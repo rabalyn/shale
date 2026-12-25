@@ -655,3 +655,19 @@ fn cfg_095_the_yes_of_the_move_survives_a_change_of_another_setting_and_is_merge
     assert!(consent::is_given(&file, &other) && file.contains(&"elsewhere".to_string()), "both entries are in the file: {file:?}");
     assert!(!consent::is_given(&file, &root), "the entry the other program removed goes");
 }
+
+// spec: VAULT-072
+#[test]
+fn vault_072_the_move_of_the_source_folders_does_not_start_while_a_move_runs() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-beside-a-move");
+    let d = test_dir::TestDir::new("addons-move-beside-a-move");
+    put(&d, "Note.md", "# Note\n");
+    let mut app = app_on(&d);
+    let ctx = egui::Context::default();
+    app.addons_move_tick(&ctx);
+    app.start_rename(Path::new("Note.md"), "Other").unwrap();
+    assert!(!app.addons_move_start(true), "the files are on their way");
+    app.finish_move_job();
+    assert!(app.addons_move_start(true), "and afterwards it starts");
+    settle(&mut app, &ctx);
+}

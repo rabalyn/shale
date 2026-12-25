@@ -685,29 +685,36 @@ fn ext_441_when_the_vault_is_changed_during_a_download_nothing_is_written_in_eit
 
 // spec: EXT-441
 #[test]
-fn ext_441_a_note_renamed_or_deleted_during_a_download_is_not_made_again_and_the_message_names_the_picture() {
-    for (addon, letter, renamed) in [("dl-renamed", "dqy", true), ("dl-deleted", "dqz", false)] {
-        let mut w = W::new(addon, letter).consent();
-        w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
-        w.hit("Photo.jpg");
-        w.list("Photo.jpg");
-        let gate = w.hold();
-        w.pick_download();
-        if renamed {
-            w.app.rename(Path::new("A.md"), "C.md").unwrap();
-        } else {
-            w.app.trash(Path::new("A.md"));
-        }
-        assert!(!w.vault.join("A.md").exists());
-        drop(gate);
-        w.finished();
-        assert!(!w.vault.join("A.md").exists(), "renamed: {renamed}");
-        assert_eq!(w.saved().len(), 1);
-        assert!(w.painted("a.jpg") && w.painted("The note keeps its text"), "renamed: {renamed}");
-        if renamed {
-            assert_eq!(w.on_disk("C.md"), W::placeholder("Photo.jpg"));
-        }
-    }
+fn ext_441_a_note_deleted_during_a_download_is_not_made_again_and_the_message_names_the_picture() {
+    let mut w = W::new("dl-deleted", "dqz").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    w.app.trash(Path::new("A.md"));
+    assert!(!w.vault.join("A.md").exists());
+    drop(gate);
+    w.finished();
+    assert!(!w.vault.join("A.md").exists());
+    assert_eq!(w.saved().len(), 1);
+    assert!(w.painted("a.jpg") && w.painted("The note keeps its text"));
+}
+
+// spec: VAULT-072, EXT-441
+#[test]
+fn vault_072_a_download_follows_its_note_that_is_renamed_meanwhile() {
+    let mut w = W::new("dl-renamed", "dqy").consent();
+    w.files(&[("a.jpg", &test_jpeg_with_a_place((8, 4)))]);
+    w.hit("Photo.jpg");
+    w.list("Photo.jpg");
+    let gate = w.hold();
+    w.pick_download();
+    w.app.rename(Path::new("A.md"), "C.md").unwrap();
+    drop(gate);
+    w.finished();
+    assert!(!w.vault.join("A.md").exists(), "the old note is not made again");
+    assert_eq!(w.on_disk("C.md"), format!("{BEFORE}{}", embed_of(&w.vault, &w.saved()[0])));
 }
 
 // spec: EXT-452, EXT-101

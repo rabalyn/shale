@@ -42,8 +42,9 @@ fn sync_145_keep_this_copy_is_one_hold_from_the_save_to_the_trash() {
             app.open(Path::new("Plan.md"), false);
         }
         let takes = app.sync.tree.takes();
-        // the break: in `conflict_keep_this` call `self.trash(copy)` in place of `self.trash_held(&tree, copy)` after `drop(tree)`
+        // the break: in `conflict_keep_this` call `self.start_trash(copy, ...)` in place of `self.start_trash_held(tree, copy, ...)` after `drop(tree)`
         app.conflict_keep_this(Path::new(COPY));
+        app.finish_move_job();
         assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(root.join("Plan.md")).unwrap()), COPY_TEXT, "open: {open}");
         assert!(!root.join(COPY).exists() && in_trash(&root, "Plan (conflict"), "the copy is in the trash, open: {open}");
         assert_eq!(app.sync.tree.takes() - takes, 1, "one hold, open: {open}");
@@ -56,8 +57,9 @@ fn sync_145_keep_this_copy_is_one_hold_from_the_save_to_the_trash() {
 fn sync_145_keep_the_original_takes_the_lock_once_and_changes_only_the_copys_place() {
     let (mut app, root) = window("other");
     let takes = app.sync.tree.takes();
-    // the break: in `conflict_keep_other` call `self.trash_held(...)` after taking a second lock of its own (`hold_sync_tree` twice): the count of holds is 2
+    // the break: in `conflict_keep_other` call `self.start_trash_held(...)` after taking a second lock of its own (`hold_sync_tree` twice): the count of holds is 2
     app.conflict_keep_other(Path::new(COPY));
+    app.finish_move_job();
     assert_eq!(std::fs::read_to_string(root.join("Plan.md")).unwrap(), ORIGINAL_TEXT);
     assert!(!root.join(COPY).exists() && in_trash(&root, "Plan (conflict"));
     assert_eq!(app.sync.tree.takes() - takes, 1);

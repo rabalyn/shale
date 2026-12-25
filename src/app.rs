@@ -323,6 +323,7 @@ mod job_note;
 mod keep_texts;
 mod key_moves;
 mod key_overlay;
+mod move_frame;
 mod move_job;
 #[cfg(all(test, feature = "bench"))]
 mod move_measure_tests;
@@ -333,6 +334,7 @@ mod paperless_token;
 #[cfg(test)]
 mod paperless_token_tests;
 mod program_end;
+mod rename_all_job;
 #[cfg(test)]
 mod sink_cache_tests;
 mod sink_describe;
@@ -354,6 +356,7 @@ mod sinks_rows_tests;
 mod sinks_ui;
 #[cfg(test)]
 mod stale_path_tests;
+mod trash_job;
 #[cfg(test)]
 mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;
@@ -3134,6 +3137,7 @@ impl ShaleApp {
         // first of all, before the tree lock: every open buffer is looked at, so that "since when is something unsaved" is known for whatever
         // set `dirty` and `last_edit`, and a held tree does not hide the first edit (DATA-001)
         self.look_at_buffers();
+        self.drop_safety_copies();
         // never save into the middle of a git merge (SYNC-013): the lock is held for the saves, and while the sync or the move has it the buffers stay
         // dirty and this frame saves nothing; a move that has ended is followed without waiting, and the next frame saves (#1372)
         // with a buffer that waits, the sync's release of the tree wakes the window (PERF-027): the save does not wait for the backoff
@@ -3326,6 +3330,7 @@ impl ShaleApp {
         // the automatic colours of the people follow the move (PPL-008)
         self.person_colours.moved(remap);
         self.move_buffers(&remap);
+        self.follow_waiting_work(&remap);
         for t in self.all_tabs_mut() {
             for view in std::iter::once(&mut t.view).chain(t.back.iter_mut()).chain(t.fwd.iter_mut()) {
                 match view {
@@ -3361,69 +3366,11 @@ impl ShaleApp {
         }
     }
 
-    pub fn trash(&mut self, rel: &Path) {
-        let Some(tree) = self.hold_sync_tree() else { return };
-        self.trash_held(&tree, rel);
-    }
-
-    /// [`Self::trash`] for a caller that has the lock on the vault's files already (`tree`): it takes none (SYNC-145).
-    pub(crate) fn trash_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
-        self.flush_dirty(tree);
-        // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
-        if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
-            self.toast(format!("“{bad}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(rel)));
-            return;
-        }
-        self.history_before_trash(tree, rel);
-        let Some(v) = self.vault.as_mut() else { return };
-        match v.trash(tree, rel) {
-            Ok(in_trash) => {
-                tree.moved();
-                self.history_trashed(rel);
-                self.trashed.push(in_trash);
-                self.drop_buffers_below(rel);
-                for t in self.all_tabs_mut() {
-                    if t.view.path().map(|p| p.starts_with(rel)).unwrap_or(false) {
-                        t.view = t.back.pop().unwrap_or(View::Empty);
-                    }
-                    t.back.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
-                    t.fwd.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
-                }
-                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Trash…” to put it back (or “Restore last deleted”)", rel_to_string(rel)));
-                self.remember_open_files();
-            }
-            Err(e) => self.toast(format!("Could not move to trash: {e}")),
-        }
-    }
-
     /// Whether "Restore last deleted" has something to restore: an item this session moved to
     /// the trash that is still there.
     pub fn can_restore_trashed(&self) -> bool {
         let Some(v) = self.vault.as_ref() else { return false };
         self.trashed.iter().any(|t| std::fs::symlink_metadata(v.abs(t)).is_ok())
-    }
-
-    /// Put the item moved to the trash last back at its original path (VAULT-020). Refuses, and
-    /// keeps it in the trash, when something is there already.
-    pub fn restore_trashed(&mut self) {
-        let Some(tree) = self.hold_sync_tree() else { return };
-        let Some(v) = self.vault.as_mut() else { return };
-        while let Some(t) = self.trashed.last().cloned() {
-            if std::fs::symlink_metadata(v.abs(&t)).is_err() {
-                self.trashed.pop(); // taken out of the trash by hand
-                continue;
-            }
-            match v.restore(&tree, &t) {
-                Ok(back) => {
-                    tree.moved();
-                    self.trashed.pop();
-                    self.toast(format!("Restored “{}”", rel_to_string(&back)));
-                }
-                Err(e) => self.toast(format!("Could not restore: {e}")),
-            }
-            return;
-        }
-        self.toast("There is nothing to restore from this session");
     }
 
     /// Open the note before (-1) or after (+1) the current one in the file list (same folder,
@@ -4550,7 +4497,7 @@ impl ShaleApp {
                 Action::OpenConflict(copy) => self.open_conflict(&copy),
                 Action::KeepConflict { copy, this: true } => self.conflict_keep_this(&copy),
                 Action::KeepConflict { copy, this: false } => self.conflict_keep_other(&copy),
-                Action::RestoreTrashed => self.restore_trashed(),
+                Action::RestoreTrashed => self.start_restore_last(),
                 Action::OpenTrash => self.open_trash(),
                 Action::NewFolder(parent) => self.open_modal(Modal::NewFolder { parent, name: String::new() }),
                 Action::OpenVault(p) => self.open_vault_in_background(&p, vault_load::After::Nothing),
@@ -4865,7 +4812,7 @@ impl ShaleApp {
         use crate::script::{Button, Step};
         // (a vault that is still being read holds the script: the window has nothing to type into; a step goes every
         // `pace:step` frames, 6 unless a script says otherwise, and typing and gliding go on between steps, DEV-140)
-        if self.frames < 30 || self.vault_load.is_loading() || self.feed_pace(raw) || self.script.steps.is_empty() || !self.script.pace.due(self.frames) {
+        if self.frames < 30 || self.vault_load.is_loading() || self.move_job.running() || self.feed_pace(raw) || self.script.steps.is_empty() || !self.script.pace.due(self.frames) {
             return;
         }
         let Some(step) = self.script.pop() else { return };
@@ -5014,7 +4961,6 @@ impl eframe::App for ShaleApp {
             ctx.request_repaint();
         }
         self.feed_replay(raw);
-        self.hold_input(raw);
         // the one place that sees pasted and IME text before any widget: the editor, table cells, Vim paste, capture and the answers of a template
         // all get text without a NUL (#1487)
         if replace_nul_in_input(&mut raw.events) {

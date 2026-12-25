@@ -100,6 +100,17 @@ impl DragState {
         }
     }
 
+    /// `rel` went to the trash (VAULT-077): a read that has not ended is not aimed at it any more, so that its import makes nothing where it was.
+    pub(crate) fn gone(&mut self, rel: &Path) {
+        for drop in &mut self.pending_drops {
+            match &mut drop.zone {
+                Some((folder, _)) if folder.starts_with(rel) => drop.zone = None,
+                Some((_, note)) if note.as_ref().is_some_and(|n| n.starts_with(rel)) => *note = None,
+                _ => {}
+            }
+        }
+    }
+
     /// Start reading `rx` for the Import dialog as a task with `label`; `zone` is where it was dropped.
     pub(crate) fn read_started(&mut self, busy: &crate::busy::Busy, label: &str, rx: DropRead, zone: Option<(PathBuf, Option<PathBuf>)>) {
         self.reads += 1;

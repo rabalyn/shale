@@ -43,6 +43,8 @@ impl W {
     fn press(&mut self, label: &str) {
         let r = self.hl.find_label(&mut self.app, label);
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+        self.app.finish_move_job();
+        self.hl.frames(&mut self.app, 3);
     }
 
     fn open(&mut self, name: &str) {

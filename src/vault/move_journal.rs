@@ -205,8 +205,12 @@ impl Vault {
         let untouched = !case_only && old.symlink_metadata().is_ok() && new.symlink_metadata().is_err();
         let followed = self.follow_waiting(tree, &record).is_empty();
         let finished = done.as_ref().is_ok_and(|u| u.formula_failures.is_empty()) && self.failed_rewrites.is_empty() && followed;
-        if finished || (done.is_err() && untouched) {
+        // the notes left to the window (VAULT-072) still have their old links: until it has saved them the journal is what finishes them
+        let left = self.claims.as_ref().is_some_and(|c| c.any_left());
+        if (finished && !left) || (done.is_err() && untouched) {
             let _ = fs::remove_file(&journal);
+        } else if let Some(claims) = self.claims.as_ref().filter(|_| finished) {
+            claims.keep_journal(journal);
         }
         done
     }

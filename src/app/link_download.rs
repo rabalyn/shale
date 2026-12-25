@@ -40,6 +40,16 @@ pub(crate) struct LinkDownloads {
 }
 
 impl LinkDownloads {
+    /// A download waits for a note: it follows the note to its new path.
+    pub(crate) fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let waiting = self.running.iter_mut().map(|(r, _)| r).chain(self.arrived.iter_mut().map(|(r, _)| r));
+        for r in waiting {
+            if let Some(to) = remap(&r.note) {
+                r.note = to;
+            }
+        }
+    }
+
     /// Every download ends without a write: the vault is another one.
     pub(crate) fn cancel(&mut self) {
         for (_, job) in &self.running {

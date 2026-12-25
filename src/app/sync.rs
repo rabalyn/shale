@@ -337,7 +337,7 @@ impl ShaleApp {
     /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
     pub(super) fn hold_or_follow(&mut self) -> TreeHold {
         // the move of the window has the lock: waiting for it on the window's thread would be waiting for the window's own next frame (VAULT-072)
-        if self.move_job.holds_tree() && !self.program_end.ending() {
+        if self.move_job.holds_tree() {
             return TreeHold::Busy;
         }
         // a wait for the lock ends when the system asks the program to end (DATA-038), unless it is the work of the end itself that waits
@@ -365,8 +365,8 @@ impl ShaleApp {
     /// nothing and the person is told to try again (#1372, ADDON-023). It never gives the lock after following a move.
     pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
         // VAULT-071: the job of the move took the lock and somebody holds it. This call could only wait and then be refused (a job that has
-        // taken the lock is never followed by a `Held`), so it is refused at once. The work of the program's end keeps its wait.
-        if self.move_job.holds_tree() && !self.program_end.ending() {
+        // taken the lock is never followed by a `Held`), so it is refused at once, also at the end of the program.
+        if self.move_job.holds_tree() {
             self.toast(self.move_busy_message());
             return None;
         }
@@ -406,6 +406,10 @@ impl ShaleApp {
     /// [`Self::try_hold_sync_tree`] that, when the lock is taken and `wake` is given, wakes the window once the lock is let go (PERF-027), so a held-back save is made at once.
     /// After a move that ended the next frame, soon, finds it followed and the lock free.
     pub(crate) fn try_hold_sync_tree_or_wake(&mut self, wake: Option<egui::Context>) -> Option<TreeGuard> {
+        // the job that the end of the program left running: its lock is let go before the process ends, and the buffers name the old paths
+        if self.move_job.holds_tree() {
+            return None;
+        }
         let window = wake.clone();
         let g = match wake {
             Some(ctx) => self.sync.tree.try_hold_or_wake(move || ctx.request_repaint())?,

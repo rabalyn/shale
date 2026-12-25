@@ -264,3 +264,21 @@ fn own_013_renaming_the_linked_note_keeps_a_layout_note_matching_and_the_same_so
     let again = go(&l, &p, Some(&now));
     assert_eq!((again.text.as_str(), again.copy, again.blocks), (now.as_str(), false, 0));
 }
+
+// spec: OWN-013, VAULT-072
+#[test]
+fn own_013_a_link_rewritten_in_an_open_buffer_keeps_a_layout_note_matching() {
+    let tag = "own1429a";
+    let (l, p) = (layout(tag), ticket(tag, "[[Target]]"));
+    let t0 = go(&l, &p, None).text;
+    let d = test_dir::TestDir::new("own-1429-buffer");
+    std::fs::create_dir_all(d.join("Tickets")).unwrap();
+    std::fs::write(d.join("Tickets/Ticket.md"), &t0).unwrap();
+    std::fs::write(d.join("Goal.md"), "t\n").unwrap();
+    let v = crate::vault::Vault::open(&d).unwrap();
+    register("own013-rewrite-buffer", &[&l]);
+    let wanted = [("Target".to_string(), std::path::PathBuf::from("Goal.md"))].into();
+    let now = v.rewritten_links(Path::new("Tickets/Ticket.md"), &t0, &wanted).unwrap();
+    crate::note_rules::register_layouts("own013-rewrite-buffer", vec![]);
+    assert_eq!(now, rewritten(&l, &t0, &renamed(&t0)).unwrap(), "the line and the hash followed the rewrite");
+}

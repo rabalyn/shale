@@ -989,8 +989,7 @@ impl ShaleApp {
             }
             ui.horizontal(|ui| {
                 if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
-                    self.trash(rel);
-                    self.waiting_deleted(rel, &waiting);
+                    self.start_trash(rel, waiting.clone());
                     keep = false;
                 }
                 if ui.button("Cancel").clicked() {
