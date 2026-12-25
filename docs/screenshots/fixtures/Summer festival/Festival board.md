@@ -1,4 +1,5 @@
 ---
+created: 2026-07-02
 type: board
 card-shows: due, priority
 ---

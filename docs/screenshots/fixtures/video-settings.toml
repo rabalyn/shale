@@ -1,8 +1,30 @@
-# The settings of the guide videos: large text, the right sidebar as it is by default (RECORDING-PLAN.md, "Rules for the picture").
+# The settings of the guide videos: large text, the graph, the sections, the links and the backlinks of the note under each other on the right (RECORDING-PLAN.md, "Rules for the picture").
 date_prefix_new_notes = false
+left_sidebar_width = 220
+right_sidebar_width = 330
 
 [fonts]
 same_everywhere = true
 
 [fonts.all]
 size = 18.0
+
+[[sidebars.right]]
+icons = ["panel:graph", "panel:calendar"]
+active = "panel:graph"
+weight = 460
+
+[[sidebars.right]]
+icons = ["panel:outline", "tags"]
+active = "panel:outline"
+weight = 140
+
+[[sidebars.right]]
+icons = ["panel:outgoing"]
+active = "panel:outgoing"
+weight = 190
+
+[[sidebars.right]]
+icons = ["panel:backlinks"]
+active = "panel:backlinks"
+weight = 210
