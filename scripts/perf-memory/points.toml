@@ -475,6 +475,7 @@ large = 900
 # ---- the dry run (memory.py dry-run): every point once, at these sizes where it has the parameter, with these sampler values
 [dry_run]
 stop_s = 300
+joint_stop_s = 900            # a joint point syncs six kinds and scrolls two views one after the other: 300 s did not do for F1 at the tiny size
 quiet_min = 2                 # shortened too (as long as `stop_s` it could never be reached); much shorter than 2 min, polls of 10 s never fill 0.9 of the window
 settle_quiet_s = 5
 settle_window_s = 5

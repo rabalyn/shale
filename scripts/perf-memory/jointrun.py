@@ -34,6 +34,9 @@ PAGE_UP, PAGE_DOWN = "ff55", "ff56"  # xrig keysyms: Ctrl+PageUp and Ctrl+PageDo
 # ---------------------------------------------------------------- the run folder
 
 
+PROFILE_MARKER = ".shale-ui-env-profile"  # of tests/ui-env/ui-env.sh (--profile)
+
+
 def merge_keyring(src, dest):
     """Mastodon's pretend keyring (files named by the checksum of the attributes) into the profile's own, so the other accounts' secrets stay: the joint run does not set FAKE_SECRET_DIR."""
     os.makedirs(dest, mode=0o700, exist_ok=True)
@@ -56,6 +59,7 @@ def prepare(env):
         drivers.write_claims(env.vault, env.plan.get("claims", ()))
         drivers.write_grants(env.vault, env.plan.get("addons", ()))
         os.makedirs(env.profile, mode=0o700)
+        open(os.path.join(env.profile, PROFILE_MARKER), "w").close()  # the harness fills the profile before the start: ui-env.sh refuses a filled one without its marker
     else:
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
     drivers.write_state(env.vault, [drivers.pick_open_note(env.vault)], active=1, feeds=env.plan["feeds"])
@@ -228,13 +232,15 @@ def watches_for(env, restart):
         e = {**expect, "count": int(expect["count"] * a["restart_min_fraction"])} if restart and expect["sign"] in syncwatch.COUNTED else expect
         out[kind] = syncwatch.Watch(e, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
         out[kind].kind_expect = e
+        if kind == "matrix":
+            out[kind].base = getattr(env, "base_rows", None)  # a small account is in the store before the first sample (acctrun.matrix_sign_in)
     return out
 
 
 def sync_all(env, watches, place, since):
     """Polls every kind about every `sync_poll_s` until each is done and the scrolling has ended; `LongerThan` at the stop time (with the fraction of each count in the record), a
     `RuntimeError` naming the kind that is stuck or that the server's log never showed."""
-    a, end = env.acct, time.monotonic() + env.cfg["run"]["stop_s"]
+    a, end = env.acct, time.monotonic() + env.p.get("stop_s", env.cfg["run"]["stop_s"])
     views, done = Views(env, place, watches), env.done_at
     while True:
         tick(env)
@@ -255,6 +261,10 @@ def sync_all(env, watches, place, since):
             for kind, w in watches.items():
                 if w.reached() is not None:
                     env.rec["durations"][f"reached_pct_{kind}"] = round(100 * w.reached(), 1)
+            for kind, secs in done.items():
+                env.rec["durations"][f"done_at_{kind}"] = secs
+            env.rec["durations"]["not_done"] = " ".join(k for k in watches if k not in done)
+            env.rec["durations"]["view_stage"] = views.stage
             raise runone.LongerThan()
         time.sleep(a["sync_poll_s"])
 
@@ -322,7 +332,7 @@ def run_book(env):
     rc, _, err = env.run([env.podman, "exec", "-d", env.fence.name, *argv], None, 120)
     if rc != 0:
         raise RuntimeError(f"the export could not be started in the container (exit {rc}): {err.strip()[-120:]}")
-    end, root = time.monotonic() + env.cfg["run"]["stop_s"], None
+    end, root = time.monotonic() + env.p.get("stop_s", env.cfg["run"]["stop_s"]), None
     t0 = env.sampler.run_time()
     while time.monotonic() < end:
         tick(env)

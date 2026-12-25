@@ -150,6 +150,25 @@ fn dev_145_a_take_is_a_folder_outside_the_repository_with_its_video_log_result_e
 
 // spec: DEV-145
 #[test]
+fn dev_145_a_take_says_how_long_its_picture_stands_still_and_warns_above_two_seconds() {
+    let s = Setup::new("still");
+    let review = s.dir.join("review");
+    // one stretch that ends, and one that goes on to the end of the 281 frames (9.37 s)
+    let lines = |second: &str| {
+        format!("#!/bin/sh\ncat >&2 <<'END'\n[freezedetect @ 0x1] lavfi.freezedetect.freeze_start: 1\n[freezedetect @ 0x1] lavfi.freezedetect.freeze_duration: 1.5\n[freezedetect @ 0x1] lavfi.freezedetect.freeze_end: 2.5\n[freezedetect @ 0x1] lavfi.freezedetect.freeze_start: {second}\nEND\n")
+    };
+    for (second, report, warns) in [("6.9", "standstill: 4.0 s of 9.4 s, longest 2.5 s", true), ("8.4", "standstill: 2.5 s of 9.4 s, longest 1.5 s", false)] {
+        executable(&s.dir.join("bin").join("ffmpeg"), &lines(second));
+        let out = s.run(&["link-completion"], &[("SHALE_REVIEW_DIR", review.to_str().unwrap())]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success() && err.contains(report), "{report} in {err}");
+        assert_eq!(err.contains("warning: the picture stands still"), warns, "{err}");
+        assert_eq!(stdout_lines(&out).len(), 1, "stdout names only the take");
+    }
+}
+
+// spec: DEV-145
+#[test]
 fn dev_145_the_recording_gets_the_recipe_the_event_log_with_content_the_result_and_a_fresh_profile() {
     let s = Setup::new("args");
     let review = s.dir.join("review");

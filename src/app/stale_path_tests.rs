@@ -190,6 +190,73 @@ fn vault_077_a_note_written_by_a_job_that_is_gone_by_then_gets_no_entry_in_the_i
     assert!(!dir.join("A.md").exists());
 }
 
+/// A window whose meeting note is a saved post, which the one-time move of the source folders takes into the addons folder.
+fn with_a_saved_post(tag: &str) -> W {
+    let meeting = format!("---\ntype: social-post\n---\n\n{}", W::new(&format!("{tag}-text")).read("Meeting.md"));
+    let mut w = W::with(tag, &[("Meeting.md", &meeting)]);
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    w
+}
+
+/// Where the move took the meeting note, relative to the vault.
+fn moved_meeting(w: &W) -> Option<std::path::PathBuf> {
+    let mut folders = vec![w.dir.join("addons")];
+    while let Some(folder) = folders.pop() {
+        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+            if entry.path().is_dir() {
+                folders.push(entry.path());
+            } else if entry.file_name() == "Meeting.md" {
+                return entry.path().strip_prefix(&w.dir).ok().map(Path::to_path_buf);
+            }
+        }
+    }
+    None
+}
+
+fn marked_after_the_source_move(w: &mut W) {
+    finish(w);
+    let moved = moved_meeting(w).expect("the post was moved");
+    marked(w, &moved.to_string_lossy());
+    marked(w, "Plan.md");
+    nothing_at(w, "Meeting.md");
+}
+
+// spec: VAULT-077, ADDON-023
+#[test]
+fn vault_077_group_lists_that_wait_follow_the_move_of_the_source_folders() {
+    let mut w = with_a_saved_post("stale-source-waiting");
+    assert!(w.app.addons_move_start(false));
+    // without a frame, so that no update of the lists starts before the file has moved
+    wait_for("the post is moved", || moved_meeting(&w).is_some() && !w.dir.join("Meeting.md").exists());
+    marked_after_the_source_move(&mut w);
+}
+
+// spec: VAULT-077, ADDON-023
+#[test]
+fn vault_077_the_update_that_waits_for_the_lock_is_held_back_by_the_move_of_the_source_folders() {
+    let mut w = with_a_saved_post("stale-source-blocked");
+    let held = w.app.sync.tree.try_hold().expect("the folder is free");
+    w.hl.frame(&mut w.app, vec![]);
+    assert!(w.app.history.groups.job_started(), "the job waits for the folder");
+    assert!(w.app.addons_move_start(false));
+    assert!(!w.app.history.groups.job_started(), "stopped before the move takes the folder");
+    w.hl.frame(&mut w.app, vec![]);
+    assert!(!w.app.history.groups.job_started(), "none starts while the folders move");
+    drop(held);
+    marked_after_the_source_move(&mut w);
+}
+
+// spec: VAULT-077, PPL-057
+#[test]
+fn vault_077_the_end_of_the_program_follows_the_move_of_the_source_folders_before_it_finishes_the_group_lists() {
+    let mut w = with_a_saved_post("stale-source-end");
+    assert!(w.app.addons_move_start(false));
+    wait_for("the post is moved", || moved_meeting(&w).is_some() && !w.dir.join("Meeting.md").exists());
+    let left = w.app.groups_finish_now();
+    assert!(left.is_empty(), "every note was updated: {}", left.len());
+    marked_after_the_source_move(&mut w);
+}
+
 #[cfg(target_os = "linux")]
 mod dropped {
     use super::super::drops_tests::W;

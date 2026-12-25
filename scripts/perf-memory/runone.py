@@ -251,14 +251,18 @@ def work_tabs(env):
     check_state(env, f"{n} tabs", files=env.expect["files"], active=n - 1)  # the stepping with the next-tab key ended on the last tab
 
 
+def export_argv(cmd, cores, group):
+    """The argv of the export. `taskset` goes outside the wrapper of the group: a shell of the wrapper that a look finds before its `exec` has the cores already."""
+    argv = groups.wrap(cmd, group)
+    return ["taskset", "-c", cores] + argv if cores else argv
+
+
 def work_export(env):
     cmd = drivers.export_command(env.shale, env.vault, env.p, os.path.join(env.dir, "out"))
-    if env.cores:
-        cmd = ["taskset", "-c", env.cores] + cmd
     os.makedirs(os.path.join(env.dir, "out"), exist_ok=True)
     log = os.path.join(env.dir, "export.log")
     with open(log, "wb") as out:
-        proc = subprocess.Popen(groups.wrap(cmd, env.spec.get("group")), env=env.app_env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(export_argv(cmd, env.cores, env.spec.get("group")), env=env.app_env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     env.reg.add(proc, "root")
     env.sampler.add_root(proc.pid)
     end = time.monotonic() + env.cfg["run"]["stop_s"]

@@ -1,6 +1,7 @@
 ---
+created: 2026-10-19
 status: todo
-priority: low
-due: 2026-11-28
+priority: medium
+due: 2026-11-25
 ---
 For the [[Summer festival]]. #festival #todo

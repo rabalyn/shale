@@ -440,6 +440,12 @@ impl ShaleApp {
         }
     }
 
+    /// A file was moved without the lock of this window (the move of the source folders): the waiting updates of the group lists take its new path as soon as the lock is free (VAULT-077).
+    pub(super) fn follow_later(&mut self, from: &Path, to: &Path) {
+        self.move_job.unfollowed.push((from.to_path_buf(), to.to_path_buf(), false));
+        self.move_job.unsettled = true;
+    }
+
     /// Whether a move ended whose new paths the waiting updates of the group lists do not have yet: none of them starts until then (VAULT-077).
     pub(super) fn moves_unfollowed(&self) -> bool {
         !self.move_job.unfollowed.is_empty()

@@ -142,6 +142,8 @@ def apply_dry(cfg, points):
     for p in points:
         q = {**p, "runs": 1, "minutes": 2}
         q.update({k: v for k, v in sizes.items() if k in p})
+        if needs.is_joint(p):
+            q["stop_s"] = cfg["dry_run"]["joint_stop_s"]
         if p["driver"] == "acct-sync" or (needs.is_joint(p) and p["mode"] == "first-restart"):
             q.update(runs=2, first_runs=1, restart_runs=1)  # one first sync and one restart
         elif needs.is_joint(p):
@@ -340,7 +342,7 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
     """Make one run (and repeat it when a build disturbed it): (record, guard kind or None). `extra`: more of the spec (an account point's stack copy and kept profile)."""
     cfg = point_cfg(cfg, p)
     g = cfg["guards"]
-    limit = cfg["run"]["stop_s"] + 3 * cfg["sampler"]["settle_timeout_s"] + g["start_timeout_s"] + g["quit_timeout_s"] + 600
+    limit = p.get("stop_s", cfg["run"]["stop_s"]) + 3 * cfg["sampler"]["settle_timeout_s"] + g["start_timeout_s"] + g["quit_timeout_s"] + 600
     notes = []
     for attempt in range(1 + g["repeat_on_disturbance"]):
         run_dir = folders.make()

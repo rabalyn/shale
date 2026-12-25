@@ -585,6 +585,7 @@ def the_window_shows_one_tab_at_a_time_so_the_feed_is_scrolled_first_then_the_fo
             raise AssertionError("longer")
         except runone.LongerThan:
             assert env3.rec["durations"]["reached_pct_mail"] == 50.0
+            assert env3.rec["durations"]["not_done"] == "mail" and env3.rec["durations"]["view_stage"] == "end", "a run that is too long says what it waited for"
         finally:
             acctrun3.observe = real
 
