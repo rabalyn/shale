@@ -16,6 +16,7 @@ Used by memory.py, inside `unshare -rn` and under the test lock. The work is don
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -246,6 +247,43 @@ def write_claims(vault, ids, computer="shale-ui"):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "w") as f:
         json.dump(settings, f, indent=2)
+
+
+def held_proposals(vault):
+    """{add-on: n} of the notes the host accepted and has not written (`.shale/addon-ledger/<id>.jsonl`, EXT-289: a line `add` when a proposal is taken, a line without it when
+    the note is written). After a run that ended, a non-empty answer means the run did not do its work: held for a grant, refused or never written."""
+    out = {}
+    folder = os.path.join(vault, ".shale", "addon-ledger")
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".jsonl"):
+            continue
+        held = set()
+        with open(os.path.join(folder, name), errors="replace") as f:
+            for line in f:
+                try:
+                    x = json.loads(line)
+                    key = (x["a"], x.get("f", ""), x["i"])
+                except (ValueError, KeyError, TypeError):
+                    continue  # a line torn by the stop of Shale
+                held.add(key) if x.get("add") else held.discard(key)
+        if held:
+            out[name[: -len(".jsonl")]] = len(held)
+    return out
+
+
+def archived_messages(vault):
+    """The messages in the chat notes below any folder `Chat` of the vault: the sum of `messages:` of their front matter (CHAT-400)."""
+    total = 0
+    for dp, dn, fn in os.walk(vault):
+        dn[:] = [d for d in dn if d not in (".shale", ".git")]
+        if "Chat" not in os.path.relpath(dp, vault).split(os.sep):
+            continue
+        for name in fn:
+            if name.endswith(".md"):
+                with open(os.path.join(dp, name), errors="replace") as f:
+                    m = re.search(r"^messages: (\d+)$", f.read(4096), re.M)
+                total += int(m.group(1)) if m else 0
+    return total
 
 
 def write_grants(vault, ids):

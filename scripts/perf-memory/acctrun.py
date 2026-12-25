@@ -434,6 +434,30 @@ def keep_profile(env):
         f.write('{"outcome": "%s"}' % env.rec["outcome"])
 
 
+def require_written(env):
+    """A run whose work ended must have written every note that was accepted: a proposal still in the add-on's ledger is a note that does not exist."""
+    held = drivers.held_proposals(env.vault) if env.vault else {}
+    if held:
+        raise RuntimeError("accepted notes were not written (held or refused): " + ", ".join(f"{n} of {a}" for a, n in held.items()))
+
+
+def require_archived(env):
+    """D14: the notes hold every message the seeding put into the room."""
+    counts = env.copy["seed"]["counts"]
+    room = int(env.p["archive_room"].split()[-1])
+    want = seed_common_messages(counts["messages"], counts["rooms"], room)
+    got = drivers.archived_messages(env.vault)
+    if got < want:
+        raise RuntimeError(f"the archive holds {got} of the {want} messages of {env.p['archive_room']}")
+    env.rec["durations"]["archive_messages"] = got
+
+
+def seed_common_messages(total, rooms, r):
+    """The messages of room `r` (the split of seed/k_matrix.py `messages_for`)."""
+    base, extra = divmod(total, rooms)
+    return base + (1 if r < extra else 0)
+
+
 def archive_run(env):
     """D14: sign in (a start that is not measured), switch the archive of the room on in the settings file as Shale stores it (the consent and the room,
     CHAT-400, CHAT-409, `since` 0: from the beginning), end Shale, start it again and measure until the room's notes are written and the store is quiet."""
@@ -455,6 +479,7 @@ def archive_run(env):
     notes = syncwatch.count_notes(env.vault, "Chat")
     if notes == 0:
         raise RuntimeError("the archive wrote no note below the folder Chat of the vault")
+    require_archived(env)
     env.rec["durations"].update({"archive_s": round(t1 - t0, 1), "archive_notes": notes})
     runone.shot(env, "after-archive")
     after = settle(env, since=t1)
@@ -501,6 +526,7 @@ def execute(spec):
     env.reg = runenv.Registry(memsample.ProcFS())
     try:
         work(env)
+        require_written(env)
         winsize.look(env)
         env.sampler.stop()
         res = env.sampler.results()

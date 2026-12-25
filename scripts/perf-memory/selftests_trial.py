@@ -350,3 +350,42 @@ def the_vault_allows_every_addon_of_a_point_to_write():
     for name in ("acctrun.py", "jointrun.py"):
         with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
             assert 'drivers.write_grants(env.vault, env.plan.get("addons", ()))' in f.read(), name
+
+
+@test
+def a_run_with_held_notes_or_a_short_archive_is_not_a_pass():
+    """spec: DEV-209. The ledger names what was accepted and not written; D14 counts the messages of its notes."""
+    import acctrun
+    import drivers
+    import types
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "v")
+        os.makedirs(os.path.join(v, ".shale", "addon-ledger"))
+        with open(os.path.join(v, ".shale", "addon-ledger", "zammad.jsonl"), "w") as f:
+            f.write('{"add":true,"a":"x","i":"1"}\n{"add":true,"a":"x","i":"2"}\n{"add":false,"a":"x","i":"1"}\n{"add":tr')
+        assert drivers.held_proposals(v) == {"zammad": 1}
+        env = types.SimpleNamespace(vault=v, rec={"durations": {}}, p={"archive_room": "Mem Room 0000"}, copy={"seed": {"counts": {"messages": 20, "rooms": 2}}})
+        try:
+            acctrun.require_written(env)
+        except RuntimeError as e:
+            assert "1 of zammad" in str(e)
+        else:
+            raise AssertionError("held notes passed")
+        chat = os.path.join(v, "addons", "Chat", "Mem Room 0000 x")
+        os.makedirs(chat)
+        with open(os.path.join(chat, "a.md"), "w") as f:
+            f.write("---\ntype: chat-archive\nmessages: 9\n---\n")
+        try:
+            acctrun.require_archived(env)
+        except RuntimeError as e:
+            assert "9 of the 10" in str(e)
+        else:
+            raise AssertionError("a short archive passed")
+        with open(os.path.join(chat, "b.md"), "w") as f:
+            f.write("---\nmessages: 1\n---\n")
+        acctrun.require_archived(env)
+        assert env.rec["durations"]["archive_messages"] == 10
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "acctrun.py")) as f:
+        s = f.read()
+    assert "work(env)\n        require_written(env)" in s and "Chat of the vault\")\n    require_archived(env)" in s
