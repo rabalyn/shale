@@ -63,6 +63,9 @@ def root_of(fs, info, home=HOME_IN, program="shale"):
     st, _ = fs.stat(init)
     if st is None:
         return None
+    # a command point has no virtual display (`--no-display`): the shell that sets up the container execs straight into Shale, which then is the first process itself
+    if fs.exe_name(init) == program and fs.home(init) == home:
+        return init
     todo, found = [init], []
     while todo:
         pid = todo.pop()

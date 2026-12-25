@@ -5,9 +5,11 @@ import json
 import os
 
 import accounts
+import fence
 import forgeview
 import memdata
 import memory
+import memsample
 from selftests import Tmp, test
 
 FACTS = {"builders": ["cargo", "rustc"], "lock": "yes", "slots": "2", "free_gb": 500.0, "mem_mb": 16000, "other_shales": 0, "psi": 0.0}
@@ -197,3 +199,25 @@ def a_forge_vault_records_the_add_on_so_its_icon_is_drawn():
 def each_click_of_the_forge_list_has_a_time_of_its_own():
     """spec: DEV-236"""
     assert forgeview.click_lines([(1, 2), (3, 4), (5, 6)]) == ["1000 C 1 2", "2500 C 3 4", "4000 C 5 6"]
+
+
+@test
+def a_command_that_is_the_first_process_of_its_container_is_found_and_accepted():
+    """spec: DEV-209"""
+
+    class FS:
+        def stat(self, pid):
+            return ({"start": 5}, None) if pid == 60 else (None, "gone")
+
+        def children(self, pid):
+            return []
+
+        def exe_name(self, pid):
+            return "shale"
+
+        def home(self, pid):
+            return fence.HOME_IN
+
+    info = {"State": {"Pid": 60}}
+    assert fence.root_of(FS(), info) == 60
+    assert memsample.container_root_check(60, 5)(FS(), 60) == (60, 5)
