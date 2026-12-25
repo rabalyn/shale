@@ -10,8 +10,7 @@
 //! * [`DiagramIndex`] is the params of `diagram/index` and [`DiagramIndexed`] its answer (EXT-363).
 //! * [`DiagramClose`] is the params of `diagram/close`; the answer has no field.
 //!
-//! **Not here yet:** `diagram/relink` (EXT-363) and the `new` flag of `diagram/open` are added
-//! with the editing (phase 3); they change nothing of what is written here, they only add. The `session` is an id the host gives (the helper keeps
+//! **Not here yet:** `diagram/relink` (EXT-363) is added later; it changes nothing of what is written here, it only adds. The `session` is an id the host gives (the helper keeps
 //! one open file per session); the host closes it with `diagram/close`.
 
 use super::display_list::{check_chars, MAX_DISPLAY_ITEMS, MAX_DISPLAY_LIST_BYTES, MAX_LINK_CHARS, MAX_NAME_CHARS, MAX_TEXT_CHARS};
@@ -101,6 +100,9 @@ pub struct FileFormatDecl {
     /// The label of the open-with button of the system's own program ("draw.io"), plain text, at most 80 characters (EXT-364).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub external_name: Option<String>,
+    /// The root elements of an XML file that make a plain `.xml` one of this format (EXT-518): the host offers to open a copy of such a file, it never claims `.xml`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub xml_roots: Vec<String>,
     pub limits: FileFormatLimits,
 }
 
@@ -166,6 +168,10 @@ impl Validate for FileFormatDecl {
         for (field, text) in [("file_formats.menu_label", &self.menu_label), ("file_formats.external_name", &self.external_name)] {
             text.as_deref().map_or(Ok(()), |t| check_label(field, t))?;
         }
+        check_len("file_formats.xml_roots", self.xml_roots.len(), MAX_FORMAT_SUFFIXES)?;
+        if let Some(name) = self.xml_roots.iter().find(|n| n.is_empty() || n.len() > MAX_SUFFIX_LEN || !n.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.:".contains(&b))) {
+            return Err(fail("file_formats.xml_roots", format!("{name:?} is not the name of an XML element of at most {MAX_SUFFIX_LEN} characters")));
+        }
         self.limits.check("file_formats.limits")
     }
 }
@@ -223,6 +229,10 @@ pub struct DiagramOpen {
     /// The host wants to edit the file (EXT-477). Without it the add-on shows the file and refuses every change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub editing: bool,
+    /// An empty diagram of one page is to be made (EXT-344, EXT-514): `file` is not read (the host puts an empty file of that name there, which an add-on that
+    /// does not know this flag cannot read, so it answers an error). The host then takes the file's bytes with `diagram/save`, so it sends this with `editing`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 impl Validate for DiagramOpen {

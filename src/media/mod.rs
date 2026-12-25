@@ -549,15 +549,24 @@ fn numbered_media_path(folder: &MediaFolder, name: &str, date: (i32, u32, u32), 
     let safe = crate::markdown::link_safe_name(name);
     let prefix = DATE_PREFIX_LEN;
     let room = crate::fsutil::MADE_NAME_MAX - prefix;
-    let name = crate::fsutil::portable_name(&safe, room);
-    let name = if name.trim().is_empty() { "file".to_string() } else { name };
-    if i == 0 {
-        return media_rel_path(folder, &name, date);
-    }
-    let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = Path::new(&name).extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
-    let suffix = format!(" {i}");
+    // an ending of two parts is kept whole and the cut and the number go before it (EXT-517)
+    let split = crate::git::double_ending(safe.as_bytes()).map(|n| safe.split_at(safe.len() - n));
+    let (stem, ext) = match split {
+        Some((stem, ext)) => (stem.to_string(), ext.to_string()),
+        None => {
+            let name = crate::fsutil::portable_name(&safe, room);
+            let name = if name.trim().is_empty() { "file".to_string() } else { name };
+            if i == 0 {
+                return media_rel_path(folder, &name, date);
+            }
+            let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let ext = Path::new(&name).extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+            (stem, ext)
+        }
+    };
+    let suffix = if i == 0 { String::new() } else { format!(" {i}") };
     let stem = crate::fsutil::portable_name(&stem, room.saturating_sub(ext.len() + suffix.len()));
+    let stem = if stem.trim().is_empty() { "file".to_string() } else { stem };
     media_rel_path(folder, &format!("{stem}{suffix}{ext}"), date)
 }
 
@@ -670,6 +679,21 @@ pub fn link_for(rel: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    // spec: EXT-517
+    #[test]
+    fn ext_517_a_numbered_or_cut_media_name_keeps_an_ending_of_two_parts() {
+        let folder = MediaFolder::default();
+        let date = (2026, 1, 2);
+        let name_of = |name: &str, i: u32| numbered_media_path(&folder, name, date, i).file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name_of("Plan.drawio.xml", 0), "260102_Plan.drawio.xml");
+        assert_eq!(name_of("Plan.drawio.xml", 1), "260102_Plan 1.drawio.xml");
+        assert_eq!(name_of("photo.png", 1), "260102_photo 1.png");
+        for i in [0, 12] {
+            let cut = name_of(&format!("{}.drawio.xml", "a".repeat(300)), i);
+            assert!(cut.ends_with(".drawio.xml") && cut.len() <= crate::fsutil::MADE_NAME_MAX, "{cut}");
+        }
+    }
+
     // spec: DEV-061
     #[test]
     fn dev_061_a_clipboard_bitmap_with_too_many_pixels_is_refused_without_a_buffer() {

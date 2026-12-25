@@ -354,6 +354,8 @@ mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;
 mod sinks_ui;
+#[cfg(test)]
+mod stale_path_tests;
 mod trash_job;
 #[cfg(test)]
 mod unsaved_tests;
@@ -1182,6 +1184,17 @@ pub(crate) fn toast_life() -> Duration {
     Duration::from_millis(3500)
 }
 
+/// Where `p` is after `rel` (a file, or with `is_dir` a folder) has become `to`; None when the move did not take it.
+fn moved_path(rel: &Path, to: &Path, is_dir: bool, p: &Path) -> Option<PathBuf> {
+    if p == rel {
+        Some(to.to_path_buf())
+    } else if is_dir {
+        p.strip_prefix(rel).ok().map(|rest| to.join(rest))
+    } else {
+        None
+    }
+}
+
 /// A pinned Chat tab pins the chat, not one room: a step from one Chat view to another stays inside
 /// it, for opening a room and for Back and Forward (CHAT-109, NAV-062).
 fn chat_in_chat(from: &View, to: &View) -> bool {
@@ -1370,6 +1383,11 @@ impl ShaleApp {
     /// `--record-limit`: how many seconds a recording may last before the run fails (DEV-144).
     pub fn set_record_limit(&mut self, seconds: u32) {
         self.shot.set_limit_seconds(seconds);
+    }
+
+    /// `--size` with `--record`: the size in pixels every frame of the clip must have (DEV-019).
+    pub fn set_record_size(&mut self, size: [usize; 2]) {
+        self.shot.size = Some(size);
     }
 
     /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
@@ -3292,17 +3310,11 @@ impl ShaleApp {
     fn after_move(&mut self, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf]) {
         // a capture window that is open follows the move (TPL-098)
         self.capture_follow.record(rel, to, is_dir);
+        let remap = |p: &Path| moved_path(rel, to, is_dir, p);
         let to = to.to_path_buf();
+        // a drop that is still being read goes where its folder and note are now (VAULT-077)
+        self.drag.moved(&remap);
         // move open buffers and tabs
-        let remap = |p: &Path| -> Option<PathBuf> {
-            if p == rel {
-                Some(to.clone())
-            } else if is_dir {
-                p.strip_prefix(rel).ok().map(|rest| to.join(rest))
-            } else {
-                None
-            }
-        };
         self.undo.moved(remap);
         // the folds of the moved notes follow (EDIT-079)
         for t in self.all_tabs_mut() {
@@ -4750,7 +4762,7 @@ impl ShaleApp {
         crate::script::pace::paint(ui.ctx(), &self.script.pace);
         ui.ctx().request_repaint();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-        if self.script.report.failed_step().is_some() {
+        if self.script.report.failure().is_some() {
             self.failed_tick(ui, &path);
             return;
         }
@@ -4773,10 +4785,7 @@ impl ShaleApp {
         }
         // a stall (the waits and checks have their own timeouts, which the limit allows for)
         if self.frames > self.script.last_frame + 900 + 60 * self.script.timeout.as_secs().min(3600) as u32 {
-            eprintln!("screenshot timed out");
-            self.script.report.fail_run("the run timed out".into());
-            self.write_report();
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            self.run_failed("the run timed out");
         }
     }
 }
@@ -4815,6 +4824,12 @@ impl ShaleApp {
             Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
             Some(_) => return,
             None => {}
+        }
+        if let Some(message) = self.script.missing_label(&step) {
+            self.script.steps.clear();
+            self.script.report.fail(message.clone());
+            self.script.exit_code = 3;
+            return self.script_failed(&step, &message);
         }
         if self.glide_start(&step, raw) {
             return;
@@ -4936,6 +4951,8 @@ impl eframe::App for ShaleApp {
         // focus from the system; the picture shows the window as a person would see it, focused
         if self.shot.path.is_some() {
             raw.focused = true;
+            // the captions of a recording have a strip of their own below what the program draws (DEV-142)
+            self.script.pace.reserve_strip(&mut raw.screen_rect);
         }
         self.feed_script(raw);
         // a window that is not a picture run (`--keys` with `--dev`, or in the fence with a lost display, DATA-029) asks for no frame of its own, and the script

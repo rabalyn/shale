@@ -366,3 +366,81 @@ fn nbx_008_a_server_that_is_gone_is_said_as_such() {
     assert_eq!(why, Why::Reason(LinkNoCard::Offline));
     assert_eq!(sentence(&why, "NetBox"), "The server cannot be reached.");
 }
+
+// spec: NBX-017
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_017_a_site_name_and_a_room_name_find_the_room_of_that_site() {
+    let _turn = turn();
+    let mut rig = rig("NETBOX_VIEWER_V2", &["search_locations"]);
+    for city in ["kiel", "berlin"] {
+        let (rows, hint) = rig.search(&format!("{city} room-224"));
+        assert_eq!((rows.len(), hint), (1, None), "{city}: {rows:?}");
+        assert!(rows[0].label == "lantern-room-224" && rows[0].detail.contains(city), "{rows:?}");
+    }
+}
+
+/// The account of `token` that searches locations and these custom fields.
+fn rooms_rig(token: &str, fields: &[&str]) -> Rig {
+    let mut rig = rig(token, &["search_locations"]);
+    let rows: Vec<serde_json::Value> = fields.iter().map(|n| serde_json::json!({"name": n})).collect();
+    rig.addons[rig.id]["accounts"][0]["custom_fields"] = rows.into();
+    rig.app.sync_accounts(&rig.addons, &[], &crate::vault_state::VaultSettings::default());
+    rig.app.follow_link_searches(&rig.addons, &[], &rig.enabled, || {});
+    rig
+}
+
+const FIELDS: [&str; 5] = ["lantern_wing", "lantern_code", "lantern_secret", "lantern_grade", "lantern_owner"];
+
+/// The hall is found for each word, and the row says the field and its value.
+fn assert_hall(rig: &mut Rig, found: &[(&str, &str)]) {
+    for (word, said) in found {
+        let (rows, hint) = rig.search_all_or_first(word);
+        assert_eq!(hint, None, "{word}: {rows:?}");
+        let row = only(&rows, "lantern-hall-a");
+        assert!(row.detail.starts_with(&format!("Location · {said}")), "{word}: {row:?}");
+    }
+}
+
+impl Rig {
+    /// The rows of every page for `text`; the muted line of the first one when there is none.
+    fn search_all_or_first(&mut self, text: &str) -> (Vec<Row>, Option<String>) {
+        let (rows, hint) = self.search(text);
+        if hint.is_some() {
+            return (rows, hint);
+        }
+        (self.search_all(text).0, None)
+    }
+}
+
+// spec: NBX-019, NBX-020
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_019_a_room_is_found_by_each_kind_of_custom_field() {
+    let _turn = turn();
+    let mut rig = rooms_rig("NETBOX_CUSTOM", &FIELDS);
+    assert_hall(&mut rig, &[("thwin", "Lantern wing: northwing"), ("77-a", "Lantern code: LW-77-AB"), ("gold", "Lantern grade: Gold grade"), ("labs", "Lantern owner: Lantern Labs")]);
+    // the filter of a switched off field is ignored by NetBox and not asked: nothing is listed wrongly
+    let (rows, _) = rig.search("hushhush");
+    assert!(rows.is_empty(), "{rows:?}");
+    let mut seats = rooms_rig("NETBOX_CUSTOM", &["lantern_seats"]);
+    assert_hall(&mut seats, &[("4711", "Lantern seats: 4711")]);
+}
+
+// spec: NBX-019, NBX-020
+#[test]
+#[ignore = "needs tests/netbox-env/netbox-env.sh up"]
+fn nbx_020_without_a_permission_only_what_is_proven_is_searched() {
+    let _turn = turn();
+    let mut plain = rooms_rig("NETBOX_CUSTOM_VALUES", &FIELDS);
+    assert_hall(&mut plain, &[("g1", "Lantern grade: Gold grade")]);
+    assert!(plain.search("gold").0.is_empty(), "the labels need the permission for choice sets");
+    assert!(plain.check().expect("a good token").contains("stored value"));
+    let mut bare = rooms_rig("NETBOX_VIEWER_V2", &FIELDS);
+    assert_hall(&mut bare, &[("thwin", "Lantern wing: northwing"), ("77-a", "Lantern code: LW-77-AB"), ("g1", "Lantern grade: Gold grade")]);
+    for word in ["gold", "labs", "hushhush", "zzz-nothing"] {
+        let (rows, _) = bare.search(word);
+        assert!(rows.is_empty(), "{word}: {rows:?}");
+    }
+    assert!(bare.check().expect("a good token").contains("extras.view_customfield"));
+}

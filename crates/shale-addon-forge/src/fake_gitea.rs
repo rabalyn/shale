@@ -293,7 +293,11 @@ impl FakeGitea {
             return crate::fake_logs::reply(req, job);
         }
         let routed = match self.overrides.get(target).or_else(|| self.overrides.get(path)) {
-            Some(body) => Some(Routed { body: body.clone(), pages: 1, total: None }),
+            Some(body) => {
+                // (the count of what changed since a time is what a list's validator is checked with, FRG-162)
+                let total = query.contains("since=").then(|| serde_json::from_str::<Vec<Value>>(body).map_or(0, |list| list.len() as u64));
+                Some(Routed { body: body.clone(), pages: 1, total })
+            }
             None => self.route(path, query),
         };
         let Some(routed) = routed else { return Ok(self.not_found()) };

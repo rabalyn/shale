@@ -93,3 +93,24 @@ fn ext_252_the_netbox_helper_conforms_to_the_protocol() {
     let subject = Subject { id: crate::ID.into(), start: Box::new(|| Helper::in_process(serve)), manifest, retry: RetryPolicy::DEFAULT };
     assert_conforms(&subject);
 }
+
+// spec: NBX-020
+#[test]
+fn nbx_020_what_is_learned_of_the_custom_fields_is_forgotten_by_a_check_and_with_the_record() {
+    let (service, mut net) = (NetboxService::default(), filled(URL));
+    net.define("wing", "text", "loose", &["dcim.location"]);
+    let send = |action: &str, url: &str| {
+        let record = crate::fake_server::record(url, json!({"custom_fields": [{"name": "wing"}]}));
+        let params = InvokeParams { account: ACCOUNT.into(), action: action.into(), items: Vec::new(), params: Value::Null, record: Some(record) };
+        call(&service, &net, methods::INVOKE, serde_json::to_value(params).unwrap()).unwrap()
+    };
+    let definitions = || net.urls().iter().filter(|u| u.contains("extras/custom-fields/?name=")).count();
+    send("account", URL);
+    search(&service, &net).unwrap();
+    send("account", URL);
+    search(&service, &net).unwrap();
+    assert_eq!(definitions(), 1, "an unchanged record keeps what was learned");
+    send("check", URL);
+    search(&service, &net).unwrap();
+    assert_eq!(definitions(), 2);
+}

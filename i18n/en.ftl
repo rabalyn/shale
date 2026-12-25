@@ -841,6 +841,7 @@ forge-filter-hint = Filter, Enter asks the server
 forge-filter-hint-branch = Filter, Enter asks for a branch
 forge-run-line = { $event } on { $branch }{ $duration } · { $age }
 forge-nothing-here = Nothing here.
+forge-page-empty = Nothing on this page. The next page may have more.
 forge-no-match = Nothing matches.
 forge-loading = Loading…
 forge-retry = Try again

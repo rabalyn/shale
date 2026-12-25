@@ -76,6 +76,7 @@ use super::services::ServiceHandler;
 use super::supervise::Timing;
 use crate::busy::Busy;
 use crate::chat::Waker;
+use crate::extension::watch::{Guard, Verdict};
 use crate::update::kind::Os;
 use scheduler::Scheduler;
 use serde_json::{json, Value};
@@ -228,6 +229,8 @@ struct Running {
     registered_logins: Vec<crate::logins::Login>,
     /// The services of this add-on, bound to the open vault (EXT-057, EXT-101 to EXT-103).
     services: Arc<Services>,
+    /// The watcher of its folder, for an add-on with `[storage]` (EXT-493).
+    guard: Option<Guard>,
 }
 
 /// The add-ons of the window.
@@ -291,6 +294,8 @@ pub struct AddonsApp {
     /// The add-ons the person stopped with Stop in Settings → Add-ons: nothing starts them on its own (the chat helper of an add-on with accounts, the scheduled syncs and cleanups) until the person starts them again
     /// ([`AddonsApp::allow_start`]) or Shale restarts (EXT-283).
     stopped_by_person: BTreeSet<String>,
+    /// The add-ons the watcher of their folder stopped, with why: they stay off until the person starts them (EXT-493).
+    halted: BTreeMap<String, String>,
     /// The folders the installed add-ons and the core sources write into, as the settings name them now (EXT-120).
     claims: claims::Claims,
     /// The entries of the busy list for the notes an add-on's writer is writing, by add-on (EXT-118).
@@ -358,6 +363,7 @@ impl AddonsApp {
             #[cfg(test)]
             gate: None,
             stopped_by_person: BTreeSet::new(),
+            halted: BTreeMap::new(),
             claims: claims::Claims::default(),
             writing: BTreeMap::new(),
             batch_done: false,
@@ -511,7 +517,7 @@ impl AddonsApp {
 
     /// The capabilities of a downloaded add-on's manifest; none while there is no manifest (a shipped helper).
     pub fn capabilities(&self, id: &str) -> Option<Capabilities> {
-        self.env.installer.manifest(id).map(|m| m.capabilities)
+        self.env.installer.manifest(id).map(|m| m.granted())
     }
 
     /// Where a started add-on is; none while it was never started or was stopped.
@@ -547,10 +553,11 @@ impl AddonsApp {
         let name = page::name_of(id);
         let helper = self.env.installer.helper(id).ok_or_else(|| format!("{name} has no program to start"))?;
         let caps = self.capabilities(id).unwrap_or_default();
+        let guard = self.watch_folder(id, &name, waker)?;
         let launcher = self.env.launchers.launcher(id, helper, caps).map_err(|e| format!("{name} could not be started: {e}"))?;
         let mut config = Config::new(id, waker.clone());
         config.allow_experimental = self.env.allow_experimental;
-        config.timing = self.env.timing.clone();
+        config.timing = self.env.timing.clone().allowing_storage(self.capabilities(id).is_some_and(|c| c.storage));
         // the host serves the accounts' features (EXT-094, EXT-104, EXT-105) and the services (EXT-101 to EXT-103), and answers
         // `http/request` for its accounts (EXT-062)
         let net = Arc::new(NetService::new());
@@ -580,7 +587,7 @@ impl AddonsApp {
             host.set_long_lived(true);
         }
         host.ensure_started();
-        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services });
+        self.hosts.insert(id.to_string(), Running { host, announced: false, ping: None, check: None, net, registered: None, registered_logins: Vec::new(), services, guard });
         Ok(())
     }
 
@@ -626,12 +633,52 @@ impl AddonsApp {
     /// The person starts add-on `id` again (the Start button, or switching it on): what [`AddonsApp::stop_by_person`] marked is lifted (EXT-283).
     pub fn allow_start(&mut self, id: &str) {
         self.stopped_by_person.remove(id);
+        self.halted.remove(id);
         self.told.remove(id);
     }
 
-    /// Whether the person stopped add-on `id` and has not started it since (EXT-283).
+    /// Whether add-on `id` is held: the person stopped it (EXT-283) or its folder did (EXT-493), and nothing started it since.
     pub fn is_stopped_by_person(&self, id: &str) -> bool {
-        self.stopped_by_person.contains(id)
+        self.stopped_by_person.contains(id) || self.halted.contains_key(id)
+    }
+
+    /// Why add-on `id` is held, in words for the person.
+    pub(super) fn why_stopped(&self, id: &str) -> String {
+        self.halted.get(id).cloned().unwrap_or_else(|| format!("{} was stopped in Settings → Add-ons", page::name_of(id)))
+    }
+
+    /// What a chat that wants add-on `id` is told while it is held: the watcher's reason (EXT-493), or where to start it (EXT-283).
+    pub(super) fn why_held(&self, id: &str) -> String {
+        self.halted.get(id).cloned().unwrap_or_else(|| format!("{}: start it there", self.why_stopped(id)))
+    }
+
+    /// Looks at the folder of add-on `id` and watches it from now on, when its manifest has `[storage]` (EXT-493). An
+    /// error is why it must not be started; it is then held.
+    fn watch_folder(&mut self, id: &str, name: &str, waker: &Waker) -> Result<Option<Guard>, String> {
+        let Some(storage) = self.env.installer.manifest(id).and_then(|m| m.storage) else { return Ok(None) };
+        let dir = super::launch::work_dir(&self.env.data_root, id);
+        // the launcher makes it too; it has to be there to be watched from the first file on
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            tracing::warn!(extension = id, "its folder could not be made: {e}");
+        }
+        Guard::start(dir, name, storage, waker.clone()).map(Some).inspect_err(|why| {
+            self.halted.insert(id.to_string(), why.clone());
+        })
+    }
+
+    /// What the watchers found: the person is told, and an add-on that must not go on is stopped in order (EXT-491).
+    fn heed_watchers(&mut self, notices: &mut Vec<String>) {
+        let found: Vec<(String, Verdict)> = self.hosts.iter().flat_map(|(id, r)| r.guard.iter().flat_map(Guard::take).map(move |v| (id.clone(), v))).collect();
+        for (id, verdict) in found {
+            match verdict {
+                Verdict::Tell(words) => notices.push(words),
+                Verdict::Stop(why) => {
+                    self.halted.insert(id.clone(), why.clone());
+                    self.stop(&id);
+                    notices.push(why);
+                }
+            }
+        }
     }
 
     /// The person retries an add-on that was switched off after crashes.
@@ -750,6 +797,7 @@ impl AddonsApp {
         }
         let mut notices = self.removal_notices();
         notices.extend(self.finish_preparing(enabled));
+        self.heed_watchers(&mut notices);
         for (id, running) in &mut self.hosts {
             // the answer of a check, if it is there (a wait of no time: the UI thread never waits)
             if let Some(answer) = running.ping.as_ref().and_then(|p| p.wait(Duration::ZERO)) {

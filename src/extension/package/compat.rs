@@ -31,6 +31,13 @@ pub fn widened(old: &Capabilities, new: &Capabilities) -> Vec<&'static str> {
         .collect()
 }
 
+/// `storage` when `new` asks for a folder it can write that `old` did not have, or for more in it (EXT-490): a new pattern or a bigger size.
+pub fn widened_storage(old: &Manifest, new: &Manifest) -> Option<&'static str> {
+    let wanted = new.storage.as_ref()?;
+    let had = old.storage.as_ref().is_some_and(|o| wanted.max_size <= o.max_size && wanted.files.iter().all(|f| o.files.iter().any(|had| had.glob == f.glob)));
+    (!had).then_some("storage")
+}
+
 /// The names of the manifest keys by which `new` may write where `old` only read (EXT-442): `read_only` was dropped, or `read_posts` has a path
 /// that `old` did not list. Nothing for an add-on that never had `read_only`.
 pub fn widened_reads(old: &Manifest, new: &Manifest) -> Option<&'static str> {

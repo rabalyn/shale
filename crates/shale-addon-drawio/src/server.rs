@@ -45,6 +45,20 @@ pub const MAX_SESSIONS: usize = 16;
 /// The stack of the thread of a request.
 const STACK: usize = 16 * 1024 * 1024;
 
+/// The empty diagram of `diagram/open` with `new` (EXT-514): one page, uncompressed, with the root cell and one layer. It is the same bytes every time (no clock, no
+/// random number), and draw.io reads it.
+const BLANK: &[u8] = br#"<mxfile host="Shale">
+  <diagram id="page-1" name="Page-1">
+    <mxGraphModel dx="800" dy="600" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
+"#;
+
 /// The methods of a later phase, which this helper does not have (DIO-090).
 const LATER: [&str; 1] = ["diagram/relink"];
 
@@ -121,7 +135,7 @@ impl Reader {
         self.map().remove(&req.session);
         self.room_for(&req.session)?;
         let limits = Limits::STANDARD;
-        let bytes = read_input(&in_dir, &req.file, limits.file_bytes as u64).map_err(internal)?;
+        let bytes = if req.new { BLANK.to_vec() } else { read_input(&in_dir, &req.file, limits.file_bytes as u64).map_err(internal)? };
         let diagram = Diagram::read(&bytes, &limits).map_err(internal)?;
         let mut session = Session::new(diagram, out_dir);
         if req.editing {

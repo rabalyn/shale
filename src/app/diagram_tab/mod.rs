@@ -17,6 +17,7 @@ mod edit;
 mod edit_tools;
 mod edit_view;
 mod links;
+mod new;
 mod pages;
 mod pictures;
 #[cfg(test)]
@@ -26,11 +27,16 @@ mod reload;
 mod tab;
 mod view;
 pub(super) mod written;
+mod xml_offer;
+#[cfg(test)]
+mod xml_tests;
 
 #[cfg(test)]
 mod edit_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod new_tests;
 #[cfg(test)]
 mod refused_tests;
 #[cfg(test)]
@@ -89,6 +95,8 @@ pub struct DiagramTabs {
     want_pages: HashMap<PathBuf, String>,
     /// The same by the id of the page, for a result of the search or a backlink (EXT-363).
     want_page_ids: HashMap<PathBuf, String>,
+    /// The new diagram whose bytes the add-on is making (EXT-513).
+    making: Option<new::Making>,
 }
 
 impl DiagramTabs {
@@ -185,6 +193,7 @@ impl DiagramTabs {
         // (a page a link asked for belongs to the vault that was left: a file of the same name in the next one must not jump to it)
         self.want_pages.clear();
         self.want_page_ids.clear();
+        self.drop_making();
         crate::diagram_embed::service().cancel_all();
     }
 
@@ -250,6 +259,9 @@ impl ShaleApp {
         self.diagram_tabs.ensure_diagrams(self.addons_app.data_root(), ctx);
         let formats = self.diagram_formats();
         self.diagram_tabs.give_pages(&formats);
+        // (the icon of the ribbon and the command show only while a new file can be made, EXT-513)
+        self.side.new_diagram = formats.creatable().next().is_some();
+        self.diagram_new_tick();
     }
 
     /// The registry of the file formats of the installed add-ons.
@@ -259,6 +271,12 @@ impl ShaleApp {
             self.toast(notice);
         }
         formats
+    }
+
+    /// Make diagram items of the dropped or chosen files that a format claims (EXT-519).
+    pub(crate) fn diagram_import_items(&mut self, items: &mut Vec<crate::import::Item>) {
+        let formats = self.diagram_formats();
+        crate::import::diagram_items(items, &|p| formats.format_for(p).map(|m| m.suffix.to_string()));
     }
 
     /// Whether `rel`, a file of the kind `kind`, opens in the diagram tab (EXT-378, EXT-365): a usable format claims it, or an add-on claims it, cannot open it now and the file has no

@@ -39,8 +39,12 @@ const CALLERS: [(&str, usize, &str, &str); 15] = [
 
 /// The same for `Vault::write_note`, the save of a note the person edits in the window (`write_atomic_in` is the one function that all of these and many files that are no notes
 /// end in: it is not scanned).
-const WRITERS: [(&str, usize, &str, &str); 2] =
-    [("src/app.rs", 3, "person", "the save of a note that is open in a tab (DATA-003 keeps what was changed outside)"), ("src/app/boards.rs", 1, "person", "a card dragged on a board that is open in a tab")];
+const WRITERS: [(&str, usize, &str, &str); 4] = [
+    ("src/app.rs", 3, "person", "the save of a note that is open in a tab (DATA-003 keeps what was changed outside)"),
+    ("src/app/boards.rs", 1, "person", "a card dragged on a board that is open in a tab"),
+    ("src/app/diagram_tab/new.rs", 1, "person", "the new diagram a person asked for: a new file, never one that is there (EXT-515)"),
+    ("src/app/diagram_tab/xml_offer.rs", 1, "person", "the copy of a `.xml` a person asked to open as a diagram: a new file, never one that is there (EXT-518)"),
+];
 
 fn sources(dir: &Path, out: &mut Vec<PathBuf>) {
     for e in fs::read_dir(dir).into_iter().flatten().flatten() {

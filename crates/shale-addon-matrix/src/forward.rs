@@ -14,7 +14,7 @@ use std::sync::Arc;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
 
-/// The name of the forwarder's socket in the add-on's data folder (a short name: a unix socket's path is limited to about 100 bytes).
+/// The name of the forwarder's socket in the exchange folder's `out` (a short name: a unix socket's path is limited to about 100 bytes).
 pub const FORWARD_SOCKET: &str = "f.sock";
 
 /// What the forwarder asks for the port of a host of the account's list: `None` for a host that is not on it.

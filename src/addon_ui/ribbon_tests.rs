@@ -191,6 +191,8 @@ fn ext_417_an_icon_is_shown_only_in_a_vault_that_uses_the_add_on() {
 #[test]
 fn ext_417_a_click_shows_the_view_a_middle_click_opens_a_tab_and_the_alt_keys_work() {
     let mut h = H::new("click", "iconclick");
+    // the Linux/Windows Alt keys, which macOS does not have (KEY-015)
+    h.app.keymap = crate::keys::Keymap::from_overrides_for(&h.app.cfg.keybindings, false);
     h.account("one");
     let tabs = h.app.tabbar.tabs.len();
     h.click(h.at(h.item), PointerButton::Primary);

@@ -380,3 +380,18 @@ fn frg_141_an_approximate_list_says_the_count_is_not_exact() {
     h.settle("the note", |h| h.has_part("not exact"));
     assert!(h.has_part("30 shown"), "{:?}", h.text);
 }
+
+// spec: FRG-310
+#[test]
+fn frg_310_an_empty_page_with_more_after_it_says_so_and_can_be_turned() {
+    let mut h = H::demo(ItemKind::Issue);
+    h.loaded();
+    let key = ListKey { r: main_ref(ItemKind::Issue), filter: Filter::default(), page: 1 };
+    let fetched = h.st.lists[&key].fetched;
+    h.extra.lock().unwrap().push(ForgeUpdate::List { key, items: vec![], next_page: Some(2), total: None, approximate: true, stale: false, fetched });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    assert!(h.has("Nothing on this page. The next page may have more.") && !h.has("Nothing here."), "{:?}", h.text);
+    h.click("forge:next");
+    assert_eq!(h.ui().page(), 2);
+}

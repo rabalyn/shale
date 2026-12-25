@@ -57,6 +57,8 @@ pub struct SideState {
     pub(crate) addons: AddonIcons,
     /// Is the forge add-on in use in the open vault: its icon is drawn then (FRG-301).
     pub(crate) forge_in_use: bool,
+    /// Can an add-on make a new diagram: the icon for it is drawn then (EXT-513).
+    pub(crate) new_diagram: bool,
 }
 
 /// The state of the views of the right sidebar that are companions of a main view: the account,
@@ -142,6 +144,9 @@ impl SideState {
         // (the Forges icon is a source of the host, and follows the same rule, FRG-301)
         if item == Item::FORGE {
             return self.forge_in_use;
+        }
+        if item == Item::Diagram {
+            return self.new_diagram;
         }
         !matches!(item, Item::Addon(id) if !self.addons.in_use.contains_key(id))
     }
@@ -261,7 +266,7 @@ impl ShaleApp {
                 Item::Import => matches!(self.modal, Some(Modal::Import(_))),
                 Item::Panel(p) => self.cfg.show_right && self.side.peek == Some(p),
                 Item::Addon(id) => self.side.addons.in_use.get(id).is_some_and(|a| a.shows(cur.as_ref())),
-                Item::Switcher | Item::Drawing | Item::NewNote => false,
+                Item::Switcher | Item::Drawing | Item::NewNote | Item::Diagram => false,
             };
             let resp = icon_button_sense(ui, self.side.icon_of(item), 30.0, active, self.side.tip_of(item), Sense::click_and_drag());
             self.side.ribbon_icons.push((item, resp.rect));

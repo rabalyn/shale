@@ -49,6 +49,19 @@ These must be done, or decided, before the unattended days start. Without them a
 4. **Fixes during the session.** Should the session fix bugs it finds (Sonnet lanes, `ready` to main, nothing lands), or only file issues? Recommended: fix small and medium bugs. A bug that needs a design choice or a new crate only gets an issue.
 5. **Clip shape.** Should each guide note get one clip of 30–120 s, plus a few long story videos (like `monday-plan`, `templates-tour`, `tuda-thesis`)? Recommended: yes. The short clips go into the guide notes, and the story videos are for publishing.
 
+## Rules for the picture
+
+A viewer watches on a laptop or a phone, often scaled down. Each rule is checked on a still scaled to 640x360: captions, note text, menus and the file list must be readable there. The `link-completion` recipe is the pattern for the others.
+
+1. **A small vault.** Every video uses a small, believable, invented vault (about 5 to 10 notes), never the user guide or another full vault. The note is short, and the action happens in the upper half of the picture.
+2. **Everything large.** The whole window is zoomed to 140 %: the steps begin with `pace:step=1|key:ctrl+Plus` (four times `key:ctrl+Plus`) and then set the normal pace. A larger font setting alone leaves menus, tabs and the file list small. More than four steps makes the icon bar overlap. The finished file starts 0.5 s later than the take, so that the zooming is not seen: `ffmpeg -ss 0.5 -i video.webm -c:v libvpx-vp9 -crf 24 -b:v 0 <ready file>`.
+3. **No right sidebar** (`show_right = false`), unless the video is about it; open it when it is (`key:alt+Period`).
+4. **The pointer rests beside the text**, not on it, when it is not in use (`move:` to an empty spot).
+5. **Start and end.** Something happens by second 4; no stretch of more than a few seconds shows nothing new; the end shows what the feature gives (follow the link, open the result). Each caption says something new. The target is 45 to 60 seconds. End about 3 s after the last change of the picture.
+6. **A believable vault name.** It shows at the bottom left and is the name of the vault's folder: "Summer festival" or "My notes", never "video-vault", "video-capture-vault", "monday-vault" or "templates-vault".
+
+**For the next takes** (seen in the first ten; none is re-recorded for these alone): `todo-list-and-kanban` to `plan-the-week` (05 to 10) run 65 to 89 s, and 07 to 10 seem to end on 10 to 20 s of an unchanged picture; the fixture vaults above need the names of rule 6; a caption of `first-start` says "Write plain text, checkboxes" and should say "Write plain text and checkboxes".
+
 ## How a clip is made
 
 1. **Fixture.** Reuse a vault in `docs/screenshots/fixtures/` or make a small new one, named `<domain>-vault`.

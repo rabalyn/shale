@@ -7,7 +7,7 @@
 
 use crate::fsutil;
 use crate::git::TreeGuard;
-use crate::vault::{abs_checked_in, kind_of, new_note_path_in, FileKind};
+use crate::vault::{abs_checked_in, kind_of, new_file_path_in, new_note_path_in, FileKind};
 use crate::vault_path::VaultPath;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -40,6 +40,18 @@ pub fn create(tree: &TreeGuard, root: &Path, folder: &Path, name: Option<&str>) 
 /// and with the `content` the file starts with (a template, a drawing's empty scene); `None` is the empty note.
 pub fn create_path(tree: &TreeGuard, root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {
     make(tree, root, folder, typed, content)
+}
+
+/// A new file that is no note, called `name` (which ends in `suffix`, `.drawio`) in `folder`, with the bytes `bytes`; its path below the root (EXT-515). The
+/// name is made as a note's is (VAULT-010: portable, numbered when taken) and an existing file is never replaced or changed. The folder is not made: one
+/// that is gone is an error. No hook runs: they are for notes.
+pub fn create_file(tree: &TreeGuard, root: &Path, folder: &Path, name: &str, suffix: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+    tree.covers(root)?;
+    let folder = VaultPath::new(folder).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", folder.display())))?;
+    let rel = new_file_path_in(root, folder.as_path(), name, suffix, fsutil::TYPED_NAME_MAX);
+    let abs = abs_checked_in(root, &rel)?;
+    fsutil::create_new(&abs, bytes)?;
+    Ok(rel)
 }
 
 fn make(tree: &TreeGuard, root: &Path, folder: &Path, typed: &str, content: Option<&str>) -> io::Result<PathBuf> {

@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The front matter keys that only say when: a change of one of them alone is no change.
 const STAMPS: &[&str] = &["created", "modified", "updated", "synced"];
@@ -42,6 +42,18 @@ pub struct Change {
 }
 
 impl Change {
+    /// The notes it names, after a move (VAULT-077).
+    pub fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let to = |p: &mut PathBuf| {
+            if let Some(new) = remap(p) {
+                *p = new;
+            }
+        };
+        to(&mut self.group);
+        self.added.iter_mut().chain(&mut self.removed).chain(&mut self.changed).for_each(to);
+        self.seen = std::mem::take(&mut self.seen).into_iter().map(|(p, looked)| (remap(&p).unwrap_or(p), looked)).collect();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.added.is_empty() && self.removed.is_empty() && self.changed.is_empty()
     }

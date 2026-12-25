@@ -25,7 +25,7 @@ pub fn brokered(id: &str) -> bool {
     super::services::SESSION_ADDONS.contains(&id)
 }
 
-/// What the helper calls the forwarder's socket in its data folder.
+/// What the helper calls the forwarder's socket in the exchange folder's `out` (it is not one of the files of `[storage]`, EXT-490).
 pub const FORWARD_SOCKET: &str = "f.sock";
 /// The variable that gives the helper the broker's endpoint.
 pub const BROKER_VARIABLE: &str = "SHALE_BROKER_SOCKET";
@@ -43,13 +43,21 @@ pub struct BrokeredLauncher {
     exe: PathBuf,
     data_root: PathBuf,
     hosts: Arc<RunHosts>,
+    /// The manifest has a `[storage]` (EXT-490): the helper may write its data folder.
+    storage: bool,
     /// The command keeps the broker of the run alive until it is dropped.
     kept: Option<Command>,
 }
 
 impl BrokeredLauncher {
     pub fn new(id: &str, exe: PathBuf, data_root: PathBuf) -> BrokeredLauncher {
-        BrokeredLauncher { id: id.to_string(), exe, data_root, hosts: hosts_for(id), kept: None }
+        BrokeredLauncher { id: id.to_string(), exe, data_root, hosts: hosts_for(id), storage: false, kept: None }
+    }
+
+    /// The helper has a `[storage]` or not.
+    pub fn storage(mut self, storage: bool) -> BrokeredLauncher {
+        self.storage = storage;
+        self
     }
 }
 
@@ -59,7 +67,7 @@ impl Launcher for BrokeredLauncher {
         self.kept = None;
         let dir = work_dir(&self.data_root, &self.id);
         std::fs::create_dir_all(&dir)?;
-        let mut policy = crate::extension::sandbox::policy(&self.exe, &dir, &Capabilities::default());
+        let mut policy = crate::extension::sandbox::policy(&self.exe, &dir, &Capabilities { storage: self.storage, ..Capabilities::default() });
         // the exchange folder (EXT-481): the helper reads `in` and writes `out`; it cannot remove or replace `out` itself (on macOS by name, on Linux Landlock gives no right in the folder above)
         let exchange = std::path::absolute(exchange_dir(&self.data_root, &self.id))?;
         let (read, write) = (exchange.join(IN), exchange.join(OUT));
@@ -68,10 +76,10 @@ impl Launcher for BrokeredLauncher {
         }
         policy.read.push(read);
         policy.write.push(write.clone());
-        let forward = std::path::absolute(dir.join(FORWARD_SOCKET))?;
+        let forward = std::path::absolute(write.join(FORWARD_SOCKET))?;
         policy.unix_sockets.push(forward.clone());
-        // the helper's forwarder listens on that socket, in its own folder, for the connections of its own client (EXT-173): on macOS the profile names `bind` and
-        // `accept` for that one socket (without it: `deny(1) network-bind <data>/f.sock`, macOS 27.2 arm64, #1046); Landlock does not restrict a bind there
+        // the helper's forwarder listens on that socket, in the exchange folder, for the connections of its own client (EXT-173): on macOS the profile names `bind` and
+        // `accept` for that one socket (without it: `deny(1) network-bind <folder>/f.sock`, macOS 27.2 arm64, #1046); Landlock does not restrict a bind there
         #[cfg(target_os = "macos")]
         {
             policy.listen_sockets.push(forward);

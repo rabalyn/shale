@@ -9,11 +9,24 @@ use crate::sandbox::{Policy, Support};
 use shale_source_protocol::Capabilities;
 use std::path::Path;
 
-/// The policy of the helper `exe` of an extension whose manifest asks for `caps`, with `data` as its folder. A manifest
+/// The policy of the helper `exe` of an extension whose manifest asks for `caps`, with `data` as its folder, which it can write only with `caps.storage`. A manifest
 /// that wants the network gets it on any port (the manifest names no ports yet: EXT-009; on Windows a container cannot do that,
 /// so such an extension is refused there with the reason, EXT-068).
 pub fn policy(exe: &Path, data: &Path, caps: &Capabilities) -> Policy {
-    crate::sandbox::policies::extension_helper(exe, data, caps.network, &[])
+    let policy = crate::sandbox::policies::extension_helper(exe, data, caps.network, &[]);
+    // without `[storage]` the folder is for reading only (EXT-490). Windows keeps the container's permission on it (EXT-068).
+    #[cfg(not(windows))]
+    let policy = if caps.storage { policy } else { read_only_folder(policy, data) };
+    policy
+}
+
+/// `policy` without the right to write `data`, which it still reads (EXT-490).
+#[cfg(not(windows))]
+fn read_only_folder(mut policy: Policy, data: &Path) -> Policy {
+    let data = std::path::absolute(data).unwrap_or_else(|_| data.to_path_buf());
+    policy.write.retain(|w| *w != data);
+    policy.kept.retain(|k| *k != data);
+    policy
 }
 
 /// Why a helper under `policy` may not be started on a system that can do `support`, or `None` when it may: the
@@ -48,14 +61,12 @@ pub fn start_refusal(exe: &Path, policy: &Policy) -> Option<String> {
     }
 }
 
-/// On macOS: why `sandbox-exec` would not wrap this start although the system has it, which is a profile that cannot be written (a
-/// folder of the policy whose name the profile cannot hold, such as one with a control character, EXT-069). Any other program would
-/// then run unconfined with a notice (SEC-061); a helper is refused instead (EXT-031). A helper that is not there is not refused here:
-/// its start fails as a missing program, and nothing runs.
+/// On macOS: why the start is refused although the system has `sandbox-exec`, which is a profile that cannot be written (a folder of
+/// the policy whose name the profile cannot hold, such as one with a control character, EXT-069, SEC-061). A helper is refused before
+/// its start, with no notice of its own. A helper that is not there is not refused here: its start fails as a missing program.
 #[cfg(target_os = "macos")]
 pub fn start_refusal(exe: &Path, policy: &Policy) -> Option<String> {
-    let absent = crate::sandbox::program_is_absent(exe.as_os_str(), None);
-    (!absent && !crate::sandbox::launch(exe.as_os_str(), policy).wrapped).then(|| "its sandbox profile cannot name one of its folders".to_string())
+    crate::sandbox::refused_start(exe.as_os_str(), policy)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

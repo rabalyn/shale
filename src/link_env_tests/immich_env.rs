@@ -68,6 +68,27 @@ fn imm_010_the_check_names_the_version_the_permissions_and_what_is_missing() {
     assert!(said.contains("Without album.read the card names no albums."), "{said}");
 }
 
+// spec: IMM-014
+#[test]
+#[ignore = "needs tests/immich-env/immich-env.sh up"]
+fn imm_014_several_words_find_pictures_by_name_and_description_together() {
+    let _turn = turn();
+    let mut rig = rig("IMMICH_FULL");
+    let (rows, hint) = rig.search("zeppelinfest tower");
+    assert_eq!((hint, rows.len()), (None, 1), "{rows:?}");
+    found(&rows, "lantern-tower.jpg");
+    let (rows, _) = rig.search("meadow lantern");
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    found(&rows, "lantern-tower.jpg");
+    found(&rows, "lantern-meadow.png");
+    // (typed without the accents of its description)
+    let (rows, _) = rig.search("river creme");
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    found(&rows, "lantern-river.webp");
+    let (rows, _) = rig.search("harbour zeppelinfest");
+    assert!(rows.is_empty(), "{rows:?}");
+}
+
 // spec: IMM-003, IMM-004, IMM-006
 #[test]
 #[ignore = "needs tests/immich-env/immich-env.sh up"]

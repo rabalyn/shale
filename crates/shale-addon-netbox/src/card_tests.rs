@@ -22,7 +22,7 @@ fn pairs(card: &LinkCard) -> Vec<(&str, &str)> {
 
 // spec: NBX-007
 #[test]
-fn nbx_007_a_device_card_has_its_fields_and_no_comment_or_custom_field() {
+fn nbx_007_a_device_card_has_its_fields_and_no_comment() {
     let net = filled(URL);
     let card = card_of(&net, "dcim/devices/1");
     assert_eq!((card.title.as_str(), card.kind.as_str(), card.state.as_str(), card.changed.as_str()), ("core-sw1", "Device", "Active", "2026-12-14T10:00:00Z"));
@@ -42,10 +42,11 @@ fn nbx_007_a_device_card_has_its_fields_and_no_comment_or_custom_field() {
             ("asset_tag", "A-1"),
             ("primary_ip4", "10.0.0.1/24"),
             ("tenant", "Ops"),
-            ("description", "Core switch")
+            ("description", "Core switch"),
+            ("cf_x", "1")
         ]
     );
-    assert_eq!(net.urls(), [format!("{URL}/api/dcim/devices/1/?fields={}", KINDS[0].card_fields)]);
+    assert_eq!(net.urls(), [format!("{URL}/api/dcim/devices/1/?fields={},custom_fields", KINDS[0].card_fields)]);
 }
 
 // spec: NBX-007, NBX-012
@@ -187,4 +188,60 @@ fn nbx_007_hostile_values_are_cut_and_cleaned_and_cost_only_their_field() {
     assert_eq!((card.title.chars().count(), card.tags.len(), card.changed.as_str()), (200, 20, ""));
     assert_eq!(card.fields.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), ["rack", "serial", "description"]);
     assert!(card.fields.iter().all(|f| f.text.chars().count() <= 500));
+}
+
+/// A room with these custom fields.
+fn custom_room(custom: serde_json::Value) -> FakeNetbox {
+    let mut net = FakeNetbox::new(URL);
+    net.put("dcim/locations", json!({"id": 7, "name": "224", "display": "224", "status": {"label": "Active"}, "custom_fields": custom}));
+    net
+}
+
+// spec: NBX-007
+#[test]
+fn nbx_007_the_custom_fields_with_a_value_follow_the_known_ones() {
+    let walnut = json!({"id": 3, "display": "Walnut Works", "url": "https://netbox.example/api/tenancy/tenants/3/", "name": "Walnut Works"});
+    let gold = json!({"value": "g1", "label": "Gold grade"});
+    let net = custom_room(json!({
+        "a_wing": "north\u{202e}", "b_open": false, "c_seats": 12, "d_grade": gold, "e_grades": [gold, {"value": "s2", "label": "Silver grade"}],
+        "f_owner": walnut, "g_owners": [walnut], "h_empty": null, "i_text": "", "j_nested": {"a": 1}, "k_list": [{"a": 1}], "l_json": [], "status_note": "kept"
+    }));
+    let card = card_of(&net, "dcim/locations/7");
+    let custom: Vec<(&str, &str, &str)> = card.fields.iter().filter(|f| f.key.starts_with("cf_")).map(|f| (f.key.as_str(), f.label.as_str(), f.text.as_str())).collect();
+    assert_eq!(
+        custom,
+        [
+            ("cf_a_wing", "A wing", "north"),
+            ("cf_b_open", "B open", "no"),
+            ("cf_c_seats", "C seats", "12"),
+            ("cf_d_grade", "D grade", "Gold grade"),
+            ("cf_e_grades", "E grades", "Gold grade, Silver grade"),
+            ("cf_f_owner", "F owner", "Walnut Works"),
+            ("cf_g_owners", "G owners", "Walnut Works"),
+            ("cf_status_note", "Status note", "kept"),
+        ]
+    );
+    assert_eq!(net.urls().len(), 1, "no further request");
+}
+
+// spec: NBX-007
+#[test]
+fn nbx_007_a_card_shows_at_most_twenty_custom_fields() {
+    let many: serde_json::Map<String, serde_json::Value> = (0..30).map(|i| (format!("f{i:02}"), json!("x"))).collect();
+    let card = card_of(&custom_room(many.into()), "dcim/locations/7");
+    assert_eq!(card.fields.iter().filter(|f| f.key.starts_with("cf_")).count(), 20);
+}
+
+// spec: NBX-007
+#[test]
+fn nbx_007_a_custom_field_takes_the_label_of_its_definition_and_json_is_left_out() {
+    let mut net = custom_room(json!({"wing": "north", "raw": "[1]"}));
+    net.define_with("wing", "text", "loose", &["dcim.location"], json!({"label": "Wing of the house"}));
+    net.define("raw", "json", "loose", &["dcim.location"]);
+    let record = json!({"custom_fields": [{"name": "wing"}, {"name": "raw"}]});
+    let account = account(URL, record);
+    let definitions = crate::facts::fetch(&net, &account, &crate::facts::Want::Definitions).unwrap();
+    account.facts().learn(&crate::facts::Want::Definitions, definitions);
+    let LinkCardAnswer::Card(card) = run(&net, &account, &format!("{URL}/dcim/locations/7/")).unwrap() else { panic!("a card") };
+    assert_eq!(card.fields.iter().filter(|f| f.key.starts_with("cf_")).map(|f| f.label.as_str()).collect::<Vec<_>>(), ["Wing of the house"]);
 }

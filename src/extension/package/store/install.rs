@@ -2,7 +2,7 @@
 //! state last. Built for tests only until the download of #1028 (EXT-027) makes it live.
 
 use super::Store;
-use crate::extension::package::compat::{widened, widened_reads};
+use crate::extension::package::compat::{widened, widened_reads, widened_storage};
 use crate::extension::package::file::{verify_and_unpack, Context, Downloaded, Expected};
 use crate::extension::package::target::Target;
 use shale_source_protocol::Manifest;
@@ -64,7 +64,7 @@ impl Store {
         std::fs::create_dir_all(&id_dir).map_err(|e| format!("{} could not be made ({e})", id_dir.display()))?;
         let unpacked = verify_and_unpack(exp, files, ctx, &dir)?;
         let installed = state.installed.contains_key(exp.id).then(|| self.manifest_of(exp.id)).flatten();
-        let added = installed.map(|old| widened(&old.capabilities, &unpacked.manifest.capabilities).into_iter().chain(widened_reads(&old, &unpacked.manifest)).collect()).unwrap_or_default();
+        let added = installed.map(|old| widened(&old.capabilities, &unpacked.manifest.capabilities).into_iter().chain(widened_reads(&old, &unpacked.manifest)).chain(widened_storage(&old, &unpacked.manifest)).collect()).unwrap_or_default();
         Ok(Staged { id: exp.id.to_string(), version: exp.version.to_string(), target: exp.target, manifest: unpacked.manifest, dir, added })
     }
 

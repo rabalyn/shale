@@ -85,6 +85,7 @@ impl ShaleApp {
                 self.history_trashed(rel);
                 self.trashed.extend(extra.went);
                 self.drop_buffers_below(rel);
+                self.drag.gone(rel);
                 for t in self.all_tabs_mut() {
                     if t.view.path().map(|p| p.starts_with(rel)).unwrap_or(false) {
                         t.view = t.back.pop().unwrap_or(View::Empty);

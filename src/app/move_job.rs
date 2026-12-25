@@ -9,7 +9,7 @@
 use super::history::BeforeTrash;
 use super::person_note::PersonMove;
 use super::rename_all_job::Batch;
-use super::{diagram_index, formula_problems, links_message, rewrite_problems, ShaleApp};
+use super::{diagram_index, formula_problems, links_message, moved_path, rewrite_problems, ShaleApp};
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
 use crate::markdown;
@@ -139,6 +139,8 @@ pub(super) enum Stage {
 pub(crate) struct MoveJob {
     /// a move ended without the lock: the waiting values may still name the old path
     pub(super) unsettled: bool,
+    /// the moves (from, to, a folder) that the waiting updates of the group lists have not followed yet: the move ended without the lock (VAULT-077)
+    unfollowed: Vec<(PathBuf, PathBuf, bool)>,
     stage: Option<Stage>,
     /// The safety copies of the buffers that could not be saved while the move held the files (DATA-042).
     pub(super) copies: super::move_frame::SafetyCopies,
@@ -164,6 +166,11 @@ pub(crate) struct MoveJob {
 }
 
 impl MoveJob {
+    /// The updates of the group lists that were to follow these moves are finished or named as left: the vault is let go of (VAULT-077).
+    pub(super) fn forget_unfollowed(&mut self) {
+        self.unfollowed.clear();
+    }
+
     /// A move was asked for and has not ended.
     pub(crate) fn running(&self) -> bool {
         self.stage.is_some() || self.has_report()
@@ -303,6 +310,8 @@ impl ShaleApp {
             _ => return self.save_all_for_move(tree),
         };
         self.flush_dirty(tree);
+        // (what a group update has written is taken in while its files are where it wrote them: VAULT-077)
+        self.groups_before_move();
         match self.first_dirty_buffer(at) {
             Some(p) if matches!(tell, Some(Tell::Trashed { .. })) => Err(format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at))),
             Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())])),
@@ -313,6 +322,7 @@ impl ShaleApp {
     /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
     pub(super) fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
         self.flush_dirty(tree);
+        self.groups_before_move();
         match self.dirty_buffers().first() {
             Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())])),
             None => Ok(()),
@@ -348,10 +358,7 @@ impl ShaleApp {
 
     /// Take the next step of the move, if it is due. Never blocks. `now` is the window's clock, for the wait for the lock.
     pub(crate) fn move_job_poll(&mut self, now: f64) {
-        if self.move_job.unsettled {
-            let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
-            self.settle_waiting(tree.as_ref());
-        }
+        self.settle_retry();
         let Some(stage) = self.move_job.stage.take() else { return self.tell_batch() };
         self.move_job.stage = match stage {
             Stage::Waiting { ask, since } => self.move_wait(ask, since.unwrap_or(now), now),
@@ -734,7 +741,9 @@ impl ShaleApp {
     /// PPL-067: what an interrupted move left of the waiting values is done now; without the lock, as soon as it is free.
     pub(super) fn settle_waiting(&mut self, tree: Option<&TreeGuard>) {
         self.move_job.unsettled = tree.is_none();
-        let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else { return };
+        let Some(tree) = tree else { return };
+        self.groups_follow_moves(tree);
+        let Some(v) = self.vault.as_ref() else { return };
         v.settle_waiting(tree, &move_journal::default_base());
         self.waiting_changed();
     }
@@ -748,6 +757,34 @@ impl ShaleApp {
         }
     }
 
+    /// What [`Self::settle_waiting`] could not do without the lock is done as soon as it is free. Asked in every frame: the move job is polled only while a move runs.
+    pub(super) fn settle_retry(&mut self) {
+        if self.move_job.unsettled {
+            let tree = self.try_hold_sync_tree_or_wake(self.ctx.clone());
+            self.settle_waiting(tree.as_ref());
+        }
+    }
+
+    /// A file was moved without the lock of this window (the move of the source folders): the waiting updates of the group lists take its new path as soon as the lock is free (VAULT-077).
+    pub(super) fn follow_later(&mut self, from: &Path, to: &Path) {
+        self.move_job.unfollowed.push((from.to_path_buf(), to.to_path_buf(), false));
+        self.move_job.unsettled = true;
+    }
+
+    /// Whether a move ended whose new paths the waiting updates of the group lists do not have yet: none of them starts until then (VAULT-077).
+    pub(super) fn moves_unfollowed(&self) -> bool {
+        !self.move_job.unfollowed.is_empty()
+    }
+
+    /// The waiting updates of the group lists take the new paths of the moves made, one after the other (VAULT-077).
+    fn groups_follow_moves(&mut self, tree: &TreeGuard) {
+        let moves = std::mem::take(&mut self.move_job.unfollowed);
+        if moves.is_empty() {
+            return;
+        }
+        self.groups_moved(tree, &|p| moves.iter().fold(None, |at: Option<PathBuf>, (rel, to, is_dir)| moved_path(rel, to, *is_dir, at.as_deref().unwrap_or(p)).or(at)));
+    }
+
     /// What the window does after files moved, under the hold of the move. Returns the notes whose links could not be written, with why.
     pub(super) fn follow_move(&mut self, tree: Option<&TreeGuard>, rel: &Path, to: &Path, is_dir: bool, changed: &[PathBuf], failed: Vec<(PathBuf, String)>) -> Vec<(PathBuf, String)> {
         // (the waiting values first, as they name the note: PPL-067)
@@ -755,6 +792,10 @@ impl ShaleApp {
             self.waiting_moved(tree, rel, to);
         }
         self.after_move(rel, to, is_dir, changed);
+        self.move_job.unfollowed.push((rel.to_path_buf(), to.to_path_buf(), is_dir));
+        if let Some(tree) = tree {
+            self.groups_follow_moves(tree);
+        }
         // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
         if let Some(tree) = tree {
             self.mark_moved_into_homes(tree, rel, to, is_dir);

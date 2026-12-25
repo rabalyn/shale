@@ -177,6 +177,8 @@ pub(super) async fn build_client_with(net: &Network, source: Source<'_>, known: 
     media.set_media_retention_policy(media_policy().with_cleanup_frequency(None)).await.map_err(setup_error)?;
     media.clean().await.map_err(setup_error)?;
     media.set_media_retention_policy(media_policy()).await.map_err(setup_error)?;
+    // (the SDK makes its databases with the plain mode; their later companions take it from them, EXT-490)
+    fsutil::make_files_private(dir).map_err(|e| format!("the account's local data cannot be kept private: {e}"))?;
     Ok((client, guarded.service_urls()))
 }
 

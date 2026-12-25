@@ -296,11 +296,14 @@ impl Client {
         Ok(super::settings::Checked { user, documents })
     }
 
-    /// One page (from 1) of the title search (DMS-014, DMS-065): the field list and nothing else, the query percent-encoded as one
-    /// value. A later page that is not there (any more) is the end of the list and not an error.
-    pub(crate) fn search(&self, query: &str, page: u32) -> Result<Page<Hit>, Error> {
+    /// One page (from 1) of the title search (DMS-014, DMS-065): the field list and nothing else, the words percent-encoded as one
+    /// value. A later page that is not there (any more) is the end of the list and not an error. `filter`: parameters of the
+    /// document list, ids only (DMS-068), or none. Without words the filter alone is asked: a blank title search would find
+    /// nothing.
+    pub(crate) fn search(&self, filter: &str, words: &str, page: u32) -> Result<Page<Hit>, Error> {
+        let title = if words.trim().is_empty() { String::new() } else { format!("title_search={}&", encode(words)) };
         let number = if page > 1 { format!("&page={page}") } else { String::new() };
-        let path = format!("/api/documents/?title_search={}&fields=id,title,created,correspondent,document_type,tags&page_size={PAGE}{number}", encode(query));
+        let path = format!("/api/documents/?{title}fields=id,title,created,correspondent,document_type,tags&page_size={PAGE}{number}{filter}");
         let v = match self.get_json(&path) {
             Err(Error::NotFound) if page > 1 => return Ok(Page { items: Vec::new(), more: false }),
             other => other?,

@@ -25,6 +25,7 @@ import accounts
 import checks
 import drivers
 import fence
+import groups
 import forgeview
 import memdata
 import memsample
@@ -32,6 +33,7 @@ import runenv
 import runone
 import stacks
 import syncwatch
+import winsize
 from runone import CapEnded, GuardStop, LongerThan, settle, tick
 
 PLACE = "podman"
@@ -54,6 +56,7 @@ class AEnv(runone.Env):
         self.expect = {}
         self.forge_place = None
         self.copies, self.cap, self.on_tick, self.done_at = spec.get("copies"), None, None, {}
+        self.watches = []  # one `CapWatch` per start of a container, on the limit of the run (DEV-227)
         self.cores = self.root_pid = None
 
 
@@ -71,6 +74,9 @@ def prepare(env):
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
     else:
         drivers.copy_tree(src, env.vault)
+        drivers.write_requires(env.vault, env.plan.get("requires", ()))
+        drivers.write_claims(env.vault, env.plan.get("claims", ()))
+        drivers.write_grants(env.vault, env.plan.get("addons", ()))
         os.makedirs(env.profile, mode=0o700)
         first = drivers.pick_open_note(env.vault) if p["kind"] != "xwiki" else None
         if first:
@@ -87,7 +93,23 @@ def install_tools(env):
     env.shale = drivers.install_bin(env.dir, env.spec["binary"], env.spec["addons"], env.p)
     xr = os.path.join(env.dir, "xrig")
     os.makedirs(xr)
-    shutil.copy(drivers.measure.build_xrig(), os.path.join(xr, "xrig"))
+    xrig = drivers.measure.build_xrig()
+    shutil.copy(xrig, os.path.join(xr, "xrig"))
+    for lib in xrig_libs(xrig):
+        shutil.copy(lib, os.path.join(xr, os.path.basename(lib)))
+
+
+# xrig is built on this machine and runs in the container of ui-env, whose image has no libXdamage and no libXtst
+XRIG_LIBS = ("libXdamage.so.", "libXtst.so.")
+
+
+def xrig_libs(xrig, run=subprocess.run):
+    """The libraries of xrig that the image lacks, as files of this machine (from `ldd`)."""
+    out = run(["ldd", xrig], capture_output=True, text=True, check=True).stdout
+    found = [line.split("=>")[1].split("(")[0].strip() for line in out.splitlines() if "=>" in line and line.strip().startswith(XRIG_LIBS)]
+    if len(found) != len(XRIG_LIBS):
+        raise RuntimeError(f"the libraries of xrig were not all found by ldd ({', '.join(XRIG_LIBS)})")
+    return found
 
 
 def seed_files(env):
@@ -125,9 +147,10 @@ def options(env, first):
 
 
 def harness_env():
-    """What ui-env.sh and podman need (the programs, the home folder for podman's own storage and the runtime folder); nothing else is passed on."""
-    keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SHALE_UI_ENV_PODMAN", "LANG")
-    return {k: v for k, v in os.environ.items() if k in keep}
+    """What ui-env.sh and podman need (the programs, the home folder for podman's own storage and the runtime folder); nothing else is passed on. The `_CONTAINERS_*` variables are how podman knows, inside `podman unshare` (where the uid is 0), that it is
+    still the rootless podman of this user; without them it looks for the storage of the system and every run fails."""
+    keep = ("PATH", "HOME", "XDG_RUNTIME_DIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "SHALE_UI_ENV_PODMAN", "LANG", "TMPDIR")
+    return {k: v for k, v in os.environ.items() if k in keep or k.startswith("_CONTAINERS_")}
 
 
 # ---------------------------------------------------------------- starting and sampling
@@ -142,12 +165,19 @@ def launch(env, first, args, sampled=True, extra=()):
     if env.p.get("cpus"):  # H1: the container is held to 4 separate performance cores by a cpuset (an affinity, DEV-218), also for the starts that are not sampled
         env.cores = env.cores or checks.pick_cores(env.p["cpus"])
         extra = list(extra) + ["--cpuset-cpus", env.cores]
+    limit = (env.spec.get("limit") or {}).get("mb")
+    if limit:  # DEV-227: first in the kernel's order; a capped point has its own `--memory` (its limit is the cap)
+        extra = list(extra) + ["--oom-score-adj", str(groups.SHALE_SCORE)] + ([] if env.p.get("cap_mb") else ["--memory", f"{limit}m"])
+    env.launched = time.time() - 1  # a server's log counts from here: a calendar asks its server as soon as Shale starts, before the window is seen
     env.fence.start(options(env, first) + list(extra), shale_args, harness_env(), os.path.join(env.dir, f"ui-env-{token[-4:]}.log"))
     env.reg.add(env.fence.proc, "infra")
     env.fence.wait_running(env.g["start_timeout_s"])
     if sampled and env.p.get("cap_mb"):  # as soon as the container runs: a process the cap ends in its first seconds is counted by the cgroup (DEV-217)
         env.cap = checks.CapWatch(env.p["cap_mb"], env.fence.info["State"]["Pid"])
         env.cap.poll(0.0)
+    elif limit:
+        env.watches.append(checks.CapWatch(limit, env.fence.info["State"]["Pid"]))
+        env.watches[-1].poll(0.0)
     pid = env.fence.wait_shale(env.fs, env.g["start_timeout_s"], poll_s=0.1 if env.plan["cli"] else 0.5)
     env.win = fence.Window(env.run, env.podman, env.fence.name, "/xrig/xrig", env.dir, fence.inner_pid(env.fs, pid))
     if sampled:
@@ -175,13 +205,27 @@ def wait_window(env):
     """The window of Shale (xrig finds it by pid; Esc leaves a question)."""
     t = time.monotonic()
     try:
-        env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)
+        first = env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)
     except fence.FenceError as e:
         raise RuntimeError(f"the Shale window did not appear within {env.g['start_timeout_s']} s ({e})") from e
     env.rec["durations"]["start_s"] = round(time.monotonic() - t, 1)
+    winsize.note(env, winsize.size_of(first))
 
 
 # ---------------------------------------------------------------- the work of a kind
+
+
+def chat_book(env):
+    """The text of the Matrix add-on's list of accounts: the core's store of the add-on (`addon-state/matrix/none.none/accounts.json`, EXT-486, #1395), else the add-on's
+    own file of before it (src/extension/chat/accounts_file.rs reads them in this order). Empty when there is neither."""
+    shale = os.path.join(env.profile, "data", "shale")
+    for parts in (("addon-state", "matrix", "none.none"), ("addons", "matrix")):
+        try:
+            with open(os.path.join(shale, *parts, "accounts.json"), encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            pass
+    return ""
 
 
 def cli_signin(env):
@@ -189,7 +233,7 @@ def cli_signin(env):
     start, not sampled, by the command `shale matrix-signin --legacy <address>` (src/extension/chat/cli.rs:230: the same helper, the same add-on folder `accounts_root`, the same
     keyring layer, no window), in the same fence and profile. `--legacy` skips the question for an account service (MAS) which this Synapse has not: without it the helper falls
     back to single sign-on by itself (crates/shale-addon-matrix/src/signin.rs:84, `is_not_supported`), with it the probe is not made. Proof: exit code 0 and the account in the
-    add-on's `accounts.json`. The command only signs in (client, session in the keyring, an SDK store): no sync of rooms runs after it (its helper ends with it), so the first
+    add-on's list (`chat_book`). The command only signs in (client, session in the keyring, an SDK store): no sync of rooms runs after it (its helper ends with it), so the first
     sync, the room list and the messages are what the sampled start does. Raises `RuntimeError` with the reason and a picture's name when it did not work."""
     args = ["matrix-signin", "--legacy", env.plan["address"]]
     launch(env, True, args, sampled=False)
@@ -200,15 +244,13 @@ def cli_signin(env):
     rc = env.fence.proc.poll()
     if rc != 0:
         env.fence.stop(env.g["quit_timeout_s"])
-        raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)} (see the log of the run)")
-    book = os.path.join(env.profile, "data", "shale", "addons", "matrix", "accounts.json")
-    try:
-        text = open(book, encoding="utf-8").read()
-    except OSError:
-        text = ""
-    if "@anna:shale.test" not in text:
+        raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)}: {fence.Fence.last_words(env.fence)}")
+    if "@anna:shale.test" not in chat_book(env):
         raise RuntimeError("`shale matrix-signin` ended 0 but the add-on's list of accounts has no @anna:shale.test")
     env.fence.stop(env.g["quit_timeout_s"])
+    # what the sign-in itself put into the store: the first sync may be over before the first sample of the measured start (syncwatch.Watch.base)
+    env.base_rows = syncwatch.growth("matrix", data_dir(env), env.vault)
+    env.rec["durations"]["store_rows_before"] = env.base_rows
 
 
 def wait_chat_entry(env):
@@ -261,6 +303,7 @@ def sync_loop(env, watch, step=None, since=None):
         count, pages = observe(env, watch, env.expect, env.p["kind"], since)
         state = watch.state()
         if state == "nothing":
+            runone.shot(env, "nothing")  # what Shale shows: a source's error is in its view, not in a log
             raise RuntimeError(f"the server's log showed none of the requests of the add-on within {a['proof_wait_min']} min (seen: {env.rec['durations'].get('requests_seen', 0)}): nothing was fetched, so this run measured nothing")
         if state == "done" and (step is None or step.finished):
             return
@@ -286,8 +329,9 @@ def first_sync(env, names=("first-sync", "after-sync")):
     wait_window(env)
     env.first = {"state": "none", "values": None}
     watch = syncwatch.Watch(env.expect, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
+    watch.base = getattr(env, "base_rows", None)
     runone.shot(env, "start")
-    since, step = time.time() - 1, None
+    since, step = getattr(env, "launched", None) or time.time() - 1, None
     if env.plan["workload"] == "forge":
         step = forgeview.ForgeScroll(env, env.forge_place)
         runone.shot(env, "forge-list")
@@ -323,7 +367,7 @@ def restart(env):
         if env.keep.get("cut_off"):
             env.rec["disturbances"].append("restart from a first sync that was cut off at the stop time")
         return first_sync(env, ("restart-list", "after-list"))
-    since = time.time()
+    since = getattr(env, "launched", None) or time.time()  # launch() sets it
     wait_window(env)
     runone.shot(env, "start")
     env.first = settle(env)
@@ -390,6 +434,37 @@ def keep_profile(env):
         f.write('{"outcome": "%s"}' % env.rec["outcome"])
 
 
+NOTE_WRITERS = ("zammad",)  # the add-ons of the points that write notes by proposals (the chat archive is written by the host: require_archived counts it)
+
+
+def require_written(env):
+    """A run whose work ended must have written every note that was accepted: a proposal still in the add-on's ledger is a note that does not exist. An add-on that
+    writes notes leaves its ledger file behind (EXT-289): without the file the check looks at the wrong place, or no note was ever proposed."""
+    for a in NOTE_WRITERS:
+        if a in env.p.get("addons", []) and not os.path.isfile(os.path.join(env.vault, ".shale", "addon-ledger", a + ".jsonl")):
+            raise RuntimeError(f"no ledger of {a} in the vault: no note was proposed, or the held notes cannot be seen")
+    held = drivers.held_proposals(env.vault) if env.vault else {}
+    if held:
+        raise RuntimeError("accepted notes were not written (held or refused): " + ", ".join(f"{n} of {a}" for a, n in held.items()))
+
+
+def require_archived(env):
+    """D14: the notes hold every message the seeding put into the room."""
+    counts = env.copy["seed"]["counts"]
+    room = int(env.p["archive_room"].split()[-1])
+    want = seed_common_messages(counts["messages"], counts["rooms"], room)
+    got = drivers.archived_messages(env.vault)
+    if got < want:
+        raise RuntimeError(f"the archive holds {got} of the {want} messages of {env.p['archive_room']}")
+    env.rec["durations"]["archive_messages"] = got
+
+
+def seed_common_messages(total, rooms, r):
+    """The messages of room `r` (the split of seed/k_matrix.py `messages_for`)."""
+    base, extra = divmod(total, rooms)
+    return base + (1 if r < extra else 0)
+
+
 def archive_run(env):
     """D14: sign in (a start that is not measured), switch the archive of the room on in the settings file as Shale stores it (the consent and the room,
     CHAT-400, CHAT-409, `since` 0: from the beginning), end Shale, start it again and measure until the room's notes are written and the store is quiet."""
@@ -401,16 +476,19 @@ def archive_run(env):
     path = os.path.join(env.profile, "config", "shale", "config.toml")
     accounts.switch_archive_on(path, accounts.matrix_room(env.copy, env.p["archive_room"]), env.acct["archive_consent_date"])
     env.expect = {**env.expect, "sign": "quiet"}
+    before = syncwatch.growth("matrix", data_dir(env), env.vault)
     launch(env, False, ["--vault", "/vault"])
     wait_window(env)
     env.first = {"state": "none", "values": None}
     watch = syncwatch.Watch(env.expect, env.acct["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"])
+    watch.base = before  # a small room is archived before the first sample: the growth counts from before the start
     t0 = env.sampler.run_time()
     sync_loop(env, watch)
     t1 = env.sampler.run_time()
     notes = syncwatch.count_notes(env.vault, "Chat")
     if notes == 0:
         raise RuntimeError("the archive wrote no note below the folder Chat of the vault")
+    require_archived(env)
     env.rec["durations"].update({"archive_s": round(t1 - t0, 1), "archive_notes": notes})
     runone.shot(env, "after-archive")
     after = settle(env, since=t1)
@@ -457,6 +535,8 @@ def execute(spec):
     env.reg = runenv.Registry(memsample.ProcFS())
     try:
         work(env)
+        require_written(env)
+        winsize.look(env)
         env.sampler.stop()
         res = env.sampler.results()
         runone.finish(env, res)
@@ -479,9 +559,26 @@ def execute(spec):
             import jointrun
 
             jointrun.cap_settle(env)  # before the container is taken away: the cgroup is read once more, and a kill that another exception came first of is still the result
+        record_limit(env)
         record_servers(env)
         cleanup(env)
     return {"record": env.rec, "guard": env.guard}
+
+
+def record_limit(env):
+    """What the kernel counted in the groups of the containers of this run, before they are taken away (DEV-227). A container that ended by SIGKILL by itself after it had nearly filled its
+    limit was ended for it, even when the kill came between two looks."""
+    if not env.watches:
+        return
+    env.watches[-1].poll(time.monotonic() - env.t0)
+    events = [w.last["events"] for w in env.watches if w.last]
+    seen = {k: sum(e.get(k, 0) for e in events) for k in ("oom", "oom_kill")}
+    peak = max((w.last["peak_kb"] or w.last["current_kb"] or 0 for w in env.watches if w.last), default=0)
+    rc = env.fence.proc.poll() if env.fence and env.fence.proc else None
+    if rc in (137, -9) and not env.guard and not seen["oom_kill"]:
+        seen["oom_kill"] = 1
+        seen["oom"] = seen["oom"] or int(peak >= 0.9 * env.watches[-1].limit_mb * 1024)
+    env.rec["limit"] = {**seen, "peak_kb": peak or None}
 
 
 def record_servers(env):

@@ -205,9 +205,10 @@ fn dio_095_the_manifest_is_a_valid_manifest_with_one_view_only_file_format_and_a
     assert_eq!(m.file_formats.len(), 1);
     let f = &m.file_formats[0];
     assert_eq!((f.id.as_str(), f.name.as_str()), (FORMAT, "draw.io"));
-    assert_eq!(f.suffixes, [".drawio", ".dio", ".drawio.svg", ".drawio.png"]);
-    assert_eq!(f.read_only_suffixes, [".drawio.svg", ".drawio.png"], "the two picture forms open read-only, and there is no new file and no menu entry");
-    assert!(f.new_suffix.is_none() && f.menu_label.is_none());
+    assert_eq!(f.suffixes, [".drawio", ".dio", ".drawio.xml", ".drawio.svg", ".drawio.png"]);
+    assert_eq!(f.xml_roots, ["mxfile", "mxGraphModel"]);
+    assert_eq!(f.read_only_suffixes, [".drawio.svg", ".drawio.png"], "the two picture forms open read-only");
+    assert_eq!((f.new_suffix.as_deref(), f.menu_label.as_deref()), (Some(".drawio"), Some("New draw.io diagram")));
     assert_eq!(f.external_name.as_deref(), Some("draw.io"));
     // the limits are the ones the reader runs with (DIO-010, EXT-360)
     assert_eq!((f.limits.max_bytes, f.limits.max_pages, f.limits.max_items), (Limits::STANDARD.file_bytes as u64, Limits::STANDARD.pages as u64, MAX_DISPLAY_ITEMS as u64));
@@ -218,11 +219,11 @@ fn dio_095_the_manifest_is_a_valid_manifest_with_one_view_only_file_format_and_a
 fn dio_095_the_longest_suffix_wins_and_the_plain_svg_and_png_stay_shales() {
     let m = manifest();
     let f = &m.file_formats[0];
-    for (name, suffix) in [("Plan.drawio", ".drawio"), ("Plan.DIO", ".dio"), ("Plan.drawio.svg", ".drawio.svg"), ("plan.DrawIO.PNG", ".drawio.png")] {
+    for (name, suffix) in [("Plan.drawio", ".drawio"), ("Plan.DIO", ".dio"), ("Plan.drawio.svg", ".drawio.svg"), ("plan.DrawIO.PNG", ".drawio.png"), ("Plan.drawio.XML", ".drawio.xml")] {
         assert_eq!(f.suffix_of(name), Some(suffix), "{name}");
         assert_eq!(f.is_read_only(suffix), [".drawio.svg", ".drawio.png"].contains(&suffix), "{name}");
     }
-    for name in ["Plan.svg", "Plan.png", "Plan.md", "drawio", ".drawio"] {
+    for name in ["Plan.svg", "Plan.png", "Plan.xml", "Plan.md", "drawio", ".drawio"] {
         assert_eq!(f.suffix_of(name), None, "{name}");
     }
 }

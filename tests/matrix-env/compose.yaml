@@ -11,6 +11,9 @@ services:
     entrypoint: ["python", "-m", "synapse.app.homeserver", "--config-path", "/synapse/homeserver.yaml"]
     # root of the container: the user of the host with rootless podman; the named volume and the read-only secrets need no other owner
     user: "0:0"
+    environment:
+      # empty (nothing changes) except while a copy is filled ahead: seed/fastsqlite (scripts/perf-memory/prefill.py)
+      PYTHONPATH: ${SHALE_MATRIX_ENV_PYTHONPATH:-}
     ports:
       - "127.0.0.1:${SHALE_MATRIX_ENV_PORT:-18448}:${SHALE_MATRIX_ENV_PORT:-18448}"
       # the pretend sign-in provider below shares this container's network, so its port is published here
@@ -27,7 +30,7 @@ services:
   # asks for no password. Synapse asks it on 127.0.0.1:18480; the browser reaches it as matrix.shale.test:18480.
   oidc:
     image: docker.io/matrixdotorg/synapse:v1.167.0@sha256:f71842bcef5d2b5e233944500f60ac1e11220425dccb125f8e1212ec25e3138a
-    entrypoint: ["python", "-I", "/seed/provider.py", "--users", "/seed/users.json", "--secret-file", "/secrets/oidc_client_secret", "--port", "${SHALE_MATRIX_ENV_OIDC_PORT:-18480}", "--redirect-prefix", "https://matrix.shale.test:${SHALE_MATRIX_ENV_PORT:-18448}/_synapse/client/oidc/callback"]
+    entrypoint: ["python", "-I", "/seed/provider.py", "--users", "/seed/users.json", "--secret-file", "/secrets/oidc_client_secret", "--port", "${SHALE_MATRIX_ENV_OIDC_PORT:-18480}", "--redirect-prefix", "${SHALE_MATRIX_ENV_PUBLIC:-https://matrix.shale.test:18448}/_synapse/client/oidc/callback"]
     user: "0:0"
     network_mode: "service:synapse"
     volumes:

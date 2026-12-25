@@ -807,7 +807,7 @@ def start_refuses_when_the_sleep_lock_is_refused_and_when_a_stage_runs():
             a = args_for(tmp)
             assert memory.cmd_start(a, ["--stage", "1"]) == 5
             lock = state.InstanceLock(state.state_dir(tmp))
-            assert lock.acquire() and memory.cmd_start(a, ["--stage", "1"]) == 4
+            assert lock.acquire() and memory.cmd_start(a, ["--stage", "1"], ask=lambda sdir: None) == 4
         finally:
             os.environ["PATH"] = old
 
@@ -1095,6 +1095,9 @@ def point_ids_with_a_suffix_sort_after_their_number():
 
 import selftests_acct  # noqa: E402,F401  (part C: its tests register themselves)
 import selftests_last  # noqa: E402,F401  (the last workloads: their tests register themselves)
+import selftests_oom  # noqa: E402,F401  (running out of memory: their tests register themselves)
+import selftests_window  # noqa: E402,F401  (the window size: their tests register themselves)
+import selftests_trial  # noqa: E402,F401  (try-outs beside builds: their tests register themselves)
 
 
 def run_all():

@@ -52,6 +52,9 @@ def prepare(env):
     keep_vault = os.path.join(env.keep.get("dir", ""), "vault")
     drivers.copy_tree(spec["vault_src"] if fresh or p.get("work") == "book" else keep_vault, env.vault)
     if fresh:
+        drivers.write_requires(env.vault, env.plan.get("requires", ()))
+        drivers.write_claims(env.vault, env.plan.get("claims", ()))
+        drivers.write_grants(env.vault, env.plan.get("addons", ()))
         os.makedirs(env.profile, mode=0o700)
     else:
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
@@ -268,7 +271,7 @@ def sync_phase(env, restart, names):
     env.first = {"state": "none", "values": None}
     watches = watches_for(env, restart)
     runone.shot(env, "start")
-    since = time.time() - 1
+    since = env.launched
     env.t_sync0 = t0 = env.sampler.run_time()
     sync_all(env, watches, env.forge_place, since)
     t1 = env.sampler.run_time()

@@ -12,6 +12,8 @@ import time
 
 import checks
 import drivers
+import groups
+import winsize
 import guards
 import memdata
 import memsample
@@ -77,6 +79,9 @@ def tick(env):
     hook = getattr(env, "on_tick", None)
     if hook:
         hook(env)  # a capped or pinned run looks at its cgroup and its processes at every look, and may end the run
+    watch = getattr(env, "watches", None)
+    if watch:
+        watch[-1].poll(time.monotonic() - env.t0)  # the container's group is gone with the container: the last good read is what counts
     now = time.monotonic()
     if now - env.last_check < env.g["guard_poll_s"]:
         return
@@ -88,6 +93,8 @@ def tick(env):
             env.rec["disturbances"].append(note)
     stop = guards.during(facts, env.g)
     if stop:
+        if stop[0] == "memory":  # looked at now: what held the memory is gone after the run
+            env.rec["largest"] = guards.largest_programs()
         raise GuardStop(*stop)
 
 
@@ -127,7 +134,7 @@ def prepare_vault(env):
     graph = {"show_all": bool(p["graph_show_all"])} if p["driver"] == "graph" else None
     drivers.write_state(env.vault, env.expect["files"], active=len(env.expect["files"]) if graph is not None else 0, graph=graph)
     if p.get("feature") == "git":
-        drivers.local_remote(env.dir, env.vault)
+        env.git_seed = drivers.local_remote(env.dir, env.vault)
         drivers.trust_repo(os.path.join(env.dir, "data"), env.vault)
     if p["driver"] == "video":
         drivers.make_clip(env.vault, p["video_height"], drivers.find_tool("ffmpeg", spec["tools"]), env.cfg["run"]["video_seconds"])
@@ -147,7 +154,7 @@ def start(env):
     env.fs = memsample.ProcFS()
     env.cores = checks.pick_cores(p["cpus"]) if p.get("cpus") else None  # H2, H3: 4 separate performance cores by `taskset -c` (an affinity, not a quota)
     kwin = p.get("display") == "kwin"  # H4: a window of kwin_wayland --virtual --xwayland of its own, as scripts/perf-window makes it, drawn by the card
-    env.rig = measure.Rig("kwin" if kwin else "xvfb", env.dir, cores=env.cores, net=False, geometry=(w, h))
+    env.rig = winsize.Rig("kwin" if kwin else "xvfb", env.dir, cores=env.cores, net=False, geometry=(w, h))
     env.reg = Registry(memsample.ProcFS())
     if kwin:
         env.rig.start_bus()  # its own private bus below the run folder (the owner's session bus is never used)
@@ -156,7 +163,7 @@ def start(env):
         env.reg.add(pr, "infra")
     dirs = [d for d in (drivers.find_tool(n, spec["tools"]) for n in p.get("needs", []) if n not in drivers.ADDON_POINTS) if d]
     env.app_env = env.rig.app_env({"PATH": drivers.tool_path(dirs)})
-    proc = env.rig.spawn(env.rig.wrap([env.shale, "--vault", env.vault]), env.app_env, "shale")
+    proc = env.rig.spawn(groups.wrap(env.rig.wrap([env.shale, "--vault", env.vault]), env.spec.get("group")), env.app_env, "shale")
     env.reg.add(proc, "root")
     env.proc = proc
     if not p.get("kernel_only"):  # H5 has no sampler: the kernel's peaks are read once at the end
@@ -165,10 +172,11 @@ def start(env):
     env.win = drivers.Window(env.rig, proc.pid, env.dir, env.reg)
     t = time.monotonic()
     try:
-        env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)  # the window; Esc leaves a question about a repository ("later")
+        first = env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)  # the window; Esc leaves a question about a repository ("later")
     except (subprocess.SubprocessError, OSError) as e:
         raise RuntimeError(f"the Shale window did not appear within {env.g['start_timeout_s']} s ({type(e).__name__})") from e
     env.rec["durations"]["start_s"] = round(time.monotonic() - t, 1)
+    winsize.note(env, winsize.size_of(first))
     if env.cores:
         env.rec.setdefault("notes", []).append(f"run on 4 cores by affinity (taskset, the list {env.cores}: separate performance cores); {checks.check_affinity(env.fs, [proc.pid], env.cores)} process(es) checked at the start, "
                                                "and every process below Shale and the export about every second during the export; the limit of EXT-368 counts online cores, which an affinity does not change")
@@ -250,7 +258,7 @@ def work_export(env):
     os.makedirs(os.path.join(env.dir, "out"), exist_ok=True)
     log = os.path.join(env.dir, "export.log")
     with open(log, "wb") as out:
-        proc = subprocess.Popen(cmd, env=env.app_env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
+        proc = subprocess.Popen(groups.wrap(cmd, env.spec.get("group")), env=env.app_env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True)
     env.reg.add(proc, "root")
     env.sampler.add_root(proc.pid)
     end = time.monotonic() + env.cfg["run"]["stop_s"]
@@ -284,14 +292,20 @@ def phase_record(st, rows):
     return {"settled": st["values"] and {**st["values"], "quiet_at_s": st.get("quiet_at_s")}, "peak": memsample.peak_of(rows)}
 
 
+GIT_PUSH_WAIT_S = 90
+
+
 def check_start(env):
     """The base: the window is there (it was found) and Shale kept the note tab it restored; B1: Shale has pushed to the local remote."""
     if env.p["driver"] in ("settle", "settle-open"):
         check_state(env, "the open note", files=env.expect["files"])
     if env.p.get("feature") == "git":
-        out = subprocess.run(["git", "--git-dir", os.path.join(env.dir, "remote.git"), "for-each-ref"], capture_output=True, text=True, env={**drivers.GIT_ENV, "HOME": env.dir})
-        if not out.stdout.strip():
-            raise RuntimeError("git sync did not run: the local remote has no branch (Shale did not trust the repository or could not reach the remote)")
+        end = time.monotonic() + GIT_PUSH_WAIT_S
+        while drivers.remote_tip(env.dir) == env.git_seed:  # the first sync of the start commits the files of `.shale` and pushes them
+            if time.monotonic() > end:
+                raise RuntimeError("git sync did not run: the local remote got no commit (Shale did not trust the repository, could not reach the remote, or held the push back)")
+            tick(env)
+            time.sleep(1.0)
     shot(env, "start")
 
 
@@ -352,6 +366,7 @@ def finish(env, res):
 def fill_results(env, res):
     rec = env.rec
     rec["pss_ok"], rec["peak"], rec["kernel_peaks"], rec["cpu"] = res["pss_ok"], res["peak"], res["kernel_peaks"], res["cpu"]
+    rec["swap_kb"] = res.get("swap_peak_kb", 0)  # SwapPss of Shale and its helpers, the most in any sample: above 0 the run is void (DEV-229)
     kinds = set(res["kernel_peaks"]) | set(res["cpu"])
     rec["roles"] = {k: memsample.role_of(k, env.cfg["roles"]) for k in sorted(kinds)}
     rec["durations"]["run_s"] = round(time.monotonic() - env.t0, 1)
@@ -371,8 +386,10 @@ def execute(spec):
         start(env)
         if spec["point"].get("kernel_only"):
             read_kernel_only(env)
+            winsize.look(env)
             return {"record": env.rec, "guard": env.guard}
         run_phases(env)
+        winsize.look(env)
         env.sampler.stop()
         res = env.sampler.results()
         finish(env, res)

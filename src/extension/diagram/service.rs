@@ -151,6 +151,14 @@ pub(super) enum Command {
     Close {
         session: String,
     },
+    /// The bytes of an empty diagram (EXT-514).
+    Make {
+        session: String,
+        format: Box<Format>,
+        suffix: String,
+        answer: Answer<Arc<[u8]>>,
+        cancel: Cancel,
+    },
     Edit {
         session: String,
         page: String,
@@ -420,6 +428,15 @@ impl Diagrams {
     pub fn open_for_editing(&self, found: Match<'_>, source: Source) -> Opening {
         let editing = !found.read_only;
         self.open_as(found, source, editing)
+    }
+
+    /// The bytes of an empty diagram of `format`, made and checked by the worker of its add-on (EXT-514); `suffix` is that of the new file. The worker writes
+    /// nothing of the vault: the caller does.
+    pub fn make(&self, format: &Format, suffix: &str) -> Reply<Arc<[u8]>> {
+        let session = format!("s{}", self.shared.next.fetch_add(1, Ordering::Relaxed));
+        let (answer, reply, cancel) = make_reply(&self.shared.waker);
+        self.send_to_worker(&format.addon, Command::Make { session, format: Box::new(format.clone()), suffix: suffix.to_string(), answer, cancel });
+        reply
     }
 
     fn open_as(&self, found: Match<'_>, source: Source, editing: bool) -> Opening {
