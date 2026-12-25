@@ -8,7 +8,7 @@ One day in the park, the last Saturday in June.
 - [[Stage programme]]
 - [[Volunteers]]
 
-## To do
+# To do
 
 - [ ] Book the stage 📅 2026-11-20
 - [ ] Ask the bakery about a stall 📅 2026-11-24
