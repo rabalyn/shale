@@ -11,6 +11,9 @@ services:
     entrypoint: ["python", "-m", "synapse.app.homeserver", "--config-path", "/synapse/homeserver.yaml"]
     # root of the container: the user of the host with rootless podman; the named volume and the read-only secrets need no other owner
     user: "0:0"
+    environment:
+      # empty (nothing changes) except while a copy is filled ahead: seed/fastsqlite (scripts/perf-memory/prefill.py)
+      PYTHONPATH: ${SHALE_MATRIX_ENV_PYTHONPATH:-}
     ports:
       - "127.0.0.1:${SHALE_MATRIX_ENV_PORT:-18448}:${SHALE_MATRIX_ENV_PORT:-18448}"
       # the pretend sign-in provider below shares this container's network, so its port is published here

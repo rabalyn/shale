@@ -1281,3 +1281,21 @@ def the_estimate_counts_the_longer_settle_and_says_what_kept_copies_save():
            {"id": "C1-again", "runs": 2, "minutes": 10, "driver": "acct-mail", "kind": "mail", "size": "small", "seed_minutes": 7},
            {"id": "F1", "runs": 1, "minutes": 5, "driver": "acct-joint", "kinds": ["mail"], "size": "small", "seed_by_kind": {"mail": 7}}]
     assert memory.totals(pts) == {"runs_min": 40, "settle_min": 28, "seed_min": 7, "start_min": 2}
+
+
+# spec: DEV-228
+@test
+def only_a_matrix_server_being_filled_commits_without_waiting_for_the_disk():
+    """the folder the variable names holds the module that does it, and a connection it opens has synchronous off"""
+    import sqlite3
+    import subprocess
+    import sys
+
+    import prefill
+
+    assert prefill.filling_env("zammad") == {} and prefill.filling_env("matrix") == {"SHALE_MATRIX_ENV_PYTHONPATH": "/seed/fastsqlite"}
+    folder = os.path.join(stacks.ROOT, "tests", "matrix-env", "seed", "fastsqlite")
+    with Tmp() as tmp:
+        code = "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA synchronous').fetchone()[0])"
+        out = subprocess.run([sys.executable, "-c", code, os.path.join(tmp, "a.db")], env={**os.environ, "PYTHONPATH": folder}, capture_output=True, text=True, check=True).stdout
+        assert out.strip() == "0"

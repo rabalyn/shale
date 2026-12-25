@@ -58,6 +58,11 @@ def filled(rec, kind, size):
     return bool(rec and rec.get("complete") and rec.get("version") == version_of(kind, size))
 
 
+def filling_env(kind):
+    """What a server is started with only while it is filled: Synapse commits without waiting for the disk (it is what its filling waits for)."""
+    return {"SHALE_MATRIX_ENV_PYTHONPATH": "/seed/fastsqlite"} if kind == "matrix" else {}
+
+
 def needed(config=None):
     """{name: (kind, size, extra, minutes)} of the copies the points of points.toml stand on, the costly ones that were asked for first."""
     if config is None:
@@ -360,6 +365,7 @@ def fill_one(a, pool, kept, name):
         import shutil
 
         shutil.copytree(pool.upstream, upstream, symlinks=True)
+    copy["env"].update(filling_env(kind))
     t0, before = time.monotonic(), rec["seconds"]
 
     def done(step):
