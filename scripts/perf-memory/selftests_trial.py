@@ -518,3 +518,13 @@ def the_matrix_watch_of_a_joint_run_counts_the_growth_from_before_the_start():
         for t in range(0, 400, 10):
             w.feed(t, 0.0, 500)
         assert w.base == 10 and w.quiet()
+
+
+@test
+def the_cores_of_an_export_are_set_before_the_shell_of_the_group_runs():
+    """spec: DEV-218. H2 and H3 failed: the first look found the group's shell, still with all cores."""
+    import runone
+
+    argv = runone.export_argv(["shale", "export"], "0,2", "/sys/fs/cgroup/g")
+    assert argv[:4] == ["taskset", "-c", "0,2", "sh"] and argv[-2:] == ["shale", "export"]
+    assert runone.export_argv(["shale"], None, None) == ["shale"]
