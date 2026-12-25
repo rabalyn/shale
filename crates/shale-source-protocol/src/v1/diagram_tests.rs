@@ -243,7 +243,7 @@ fn ext_343_the_diagram_methods_are_used_only_when_both_sides_list_the_feature() 
 }
 
 fn open() -> DiagramOpen {
-    DiagramOpen { session: "s1".into(), format: "drawio".into(), in_dir: "/spool/in".into(), file: "a.drawio".into(), out_dir: "/spool/out".into(), editing: false }
+    DiagramOpen { session: "s1".into(), format: "drawio".into(), in_dir: "/spool/in".into(), file: "a.drawio".into(), out_dir: "/spool/out".into(), editing: false, new: false }
 }
 
 // spec: EXT-343, EXT-344
