@@ -3,11 +3,11 @@
 
     memory.py list [--stage N]                     the points
     memory.py estimate [--stage N | --points A1,D2]   runs and time of a selection (the table's estimates)
-    memory.py start --stage N --binary FILE --addons DIR --data FILE [...]    detach a stage under a sleep lock, one instance at a time
+    memory.py start --stage N --binary FILE --addons DIR --data FILE [...]    run a stage as a user service of its own, under a sleep lock, one at a time
     memory.py run   (same arguments)               the same in the foreground
     memory.py dry-run [--stage N] --binary FILE --addons DIR   every point once at its smallest size, into a data file of its own
     memory.py status [--list]                      one line: stage, done / failed / skipped / left, the current run, time left, alive
-    memory.py stop                                 end the stage after cleaning up (only the recorded process)
+    memory.py stop                                 end the stage after cleaning up (only the recorded service or process)
     memory.py publish [--data FILE] [--out FILE]   copy the complete attempts of the data file into docs/perf/memory.jsonl (after the check for private data)
     memory.py tex                                  copy the TeX Live of the local test image into the state folder (the LaTeX points need it; nothing is built or downloaded)
     memory.py estimate --measured                  the measured minutes, seeding minutes and servers' memory of a result file next to the estimates
@@ -25,25 +25,31 @@ import copy
 import json
 import os
 import signal
+import statistics
 import subprocess
 import sys
+import tempfile
 import time
 import tomllib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import accounts  # noqa: E402
+import checks  # noqa: E402
 import drivers  # noqa: E402
 import fence  # noqa: E402
+import groups  # noqa: E402
 import guards  # noqa: E402
 import memdata  # noqa: E402
 import memsample  # noqa: E402
 import needs  # noqa: E402
 import runenv  # noqa: E402
 import runone  # noqa: E402
+import service  # noqa: E402
 import stacks  # noqa: E402
 import state  # noqa: E402
 import texprep  # noqa: E402
+import winsize  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCK_SCRIPT = os.path.join(ROOT, "scripts", "test-lock.sh")
@@ -126,9 +132,11 @@ def select(cfg, ids=None, stage=None):
 def apply_dry(cfg, points):
     """A copy of the table for the dry run: one run of each point at the small sizes, the shortened sampler and stop time."""
     out = copy.deepcopy(cfg)
+    out["dry"] = True
     sizes = cfg["dry_run"]["sizes"]
     out["sampler"].update({k: v for k, v in cfg["dry_run"].items() if k in out["sampler"]})
     out["run"]["stop_s"] = cfg["dry_run"]["stop_s"]
+    out["accounts"]["quiet_min"] = cfg["dry_run"]["quiet_min"]
     out["accounts"]["cap_after_s"] = sizes.get("cap_after_s", out["accounts"]["cap_after_s"])
     small = []
     for p in points:
@@ -174,6 +182,42 @@ def counts(records, wanted):
     return out
 
 
+# ---------------------------------------------------------------- the deadline (DEV-233)
+
+DEADLINE_MARGIN = 1.15  # the table's minutes are estimates, and a run also starts servers and cleans up
+LONG_SETTLE_EXTRA_S = 240  # per settled phase of a point of LONG_SETTLE_POINTS, which the table does not count
+
+
+def parse_deadline(text):
+    """`YYYY-MM-DD HH:MM` in local time, as seconds since the epoch."""
+    import datetime
+
+    try:
+        return datetime.datetime.strptime(text.replace("T", " "), "%Y-%m-%d %H:%M").timestamp()
+    except ValueError:
+        sys.exit(f'memory.py: --deadline wants "YYYY-MM-DD HH:MM" (local time), not {text!r}')
+
+
+def run_estimate(p, records, seed_min):
+    """Seconds one run of the point may take: the median of its measured runs, else the table's share; plus the seeding that is still to do, plus a margin."""
+    measured = [r["durations"]["run_s"] for r in records if r["point"] == p["id"] and r["outcome"] == "ok" and "run_s" in r["durations"]]
+    if measured:
+        run_s = statistics.median(measured)
+    else:
+        run_s = p["minutes"] * 60.0 / max(1, p["runs"])
+        if p["id"] in LONG_SETTLE_POINTS:
+            run_s += LONG_SETTLE_EXTRA_S * (2 if needs.is_joint(p) else 1)
+    return (run_s + seed_min * 60.0) * DEADLINE_MARGIN
+
+
+def missing_text(todo):
+    """`A1 (runs 2, 3), B2 (run 1)`."""
+    runs = {}
+    for p, n in todo:
+        runs.setdefault(p["id"], []).append(n)
+    return ", ".join(f"{k} ({'run' if len(v) == 1 else 'runs'} {', '.join(map(str, v))})" for k, v in runs.items())
+
+
 # ---------------------------------------------------------------- one run, from the stage
 
 
@@ -195,9 +239,25 @@ def check_places(points):
             sys.exit("memory.py: `podman unshare` does not work here, so the PSS of Shale in its container cannot be read: the harness does not run (" + err.strip()[-120:] + ")")
 
 
+# the memory a try-out (`--trial`, DEV-236) leaves to whatever else the machine does
+TRIAL_SPARE_MB = 6 * 1024
+
+
+def trial_refusal(facts, min_free_gb, need_mem_mb):
+    """Why a try-out does not start: a try-out runs beside builds and tests, but never takes the memory they may need, and never waits."""
+    why = guards.classify(facts, min_free_gb, 0)
+    if why["disk"]:
+        return why["disk"][0]
+    if need_mem_mb > facts["mem_mb"] - TRIAL_SPARE_MB:
+        return f"too big for a try-out now: the point needs {need_mem_mb} MB, {facts['mem_mb']} MB are available and {TRIAL_SPARE_MB} MB stay free"
+    return None
+
+
 def wait_ready(a, cfg, p, on_wait):
     """Before a run: go, wait for a build or test run (up to `busy_wait_s`) or for memory (up to `clear_wait_s`); a disk shortage stops the stage."""
     g = cfg["guards"]
+    if getattr(a, "trial", False):
+        return trial_refusal(guards.gather(a.run_dir, LOCK_SCRIPT, extra=g.get("extra_paths", ())), g["min_free_gb"], p["need_mem_mb"])
     started = time.monotonic()
     while True:
         why = guards.classify(guards.gather(a.run_dir, LOCK_SCRIPT, extra=g.get("extra_paths", ())), g["min_free_gb"], p["need_mem_mb"])
@@ -213,10 +273,10 @@ def wait_ready(a, cfg, p, on_wait):
         time.sleep(30 if why["busy"] else 10)
 
 
-def child_run(spec_path, result_path, limit_s, place="unshare"):
+def child_run(spec_path, result_path, limit_s, place="unshare", trial=False):
     """The run in a child under the test lock, in the place of its driver (`unshare -rn` or `podman unshare`); stopped by its process group (all of it is ours)
     at the hard limit and on Ctrl-C or SIGTERM."""
-    cmd = [LOCK_SCRIPT, "run", "--", *drivers.PLACES[place], sys.executable, os.path.abspath(__file__), "_one", spec_path, result_path]
+    cmd = [*([] if trial else [LOCK_SCRIPT, "run", "--"]), *drivers.PLACES[place], sys.executable, os.path.abspath(__file__), "_one", spec_path, result_path]
     proc = subprocess.Popen(cmd, start_new_session=True, stdin=subprocess.DEVNULL, env={**os.environ, NS_ENV: place})
     try:
         proc.wait(timeout=limit_s)
@@ -237,12 +297,48 @@ def child_run(spec_path, result_path, limit_s, place="unshare"):
                     pass
 
 
+PREFILLED = "SHALE_MEMORY_PREFILLED"  # prefill.ENV_VAR
+
+
 def make_spec(a, cfg, p, run_no, vault_src, run_dir, build, extra=None):
     return {"point": p, "run_no": run_no, "cfg": cfg, "binary": a.binary, "addons": a.addons, "tools": dict(t.split("=", 1) for t in a.tool), "vault_src": vault_src, "run_dir": run_dir, "build": build, "series_dir": a.series, **(extra or {})}
 
 
+# the base, everything small and everything medium: their settled phase is long, so growth shows (DEV-232)
+LONG_SETTLE_POINTS = ("A2", "F1", "F2")
+LONG_SETTLE_S = 300
+
+
+def point_cfg(cfg, p):
+    """The table as it counts for one point: a settled window of 5 minutes for `LONG_SETTLE_POINTS` (not in a dry run), with a settle timeout that leaves it room."""
+    if cfg.get("dry") or p["id"] not in LONG_SETTLE_POINTS:
+        return cfg
+    s = cfg["sampler"]
+    more = max(0, LONG_SETTLE_S - s["settle_window_s"])
+    return {**cfg, "sampler": {**s, "settle_window_s": s["settle_window_s"] + more, "settle_timeout_s": s["settle_timeout_s"] + more}}
+
+
+def keep_logs(run_dir, dest, cap=2_000_000):
+    """The logs and pictures of a run that did not end well, kept beside the series: the run folder is removed, and without them there is no saying why it failed. Only
+    the run folder itself and its `out` (not the vault, the profile or the spec), the last `cap` bytes of each log."""
+    for sub in ("", "out"):
+        src = os.path.join(run_dir, sub)
+        for name in sorted(os.listdir(src)) if os.path.isdir(src) else []:
+            path = os.path.join(src, name)
+            if not name.endswith((".log", ".png", ".script")) or os.path.islink(path) or not os.path.isfile(path):
+                continue
+            os.makedirs(dest, exist_ok=True)
+            with open(path, "rb") as f:
+                if name.endswith(".log"):
+                    f.seek(max(0, os.path.getsize(path) - cap))
+                data = f.read()
+            with open(os.path.join(dest, name), "wb") as f:
+                f.write(data)
+
+
 def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
     """Make one run (and repeat it when a build disturbed it): (record, guard kind or None). `extra`: more of the spec (an account point's stack copy and kept profile)."""
+    cfg = point_cfg(cfg, p)
     g = cfg["guards"]
     limit = cfg["run"]["stop_s"] + 3 * cfg["sampler"]["settle_timeout_s"] + g["start_timeout_s"] + g["quit_timeout_s"] + 600
     notes = []
@@ -253,7 +349,13 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
         os.makedirs(spec["run_dir"])
         with open(spec_path, "w") as f:
             json.dump(spec, f)
-        hung = child_run(spec_path, result_path, limit, drivers.place_of(p))
+        bound = bind_run(a, cfg, p, spec, run_dir)
+        if isinstance(bound, str):
+            folders.remove(run_dir)
+            return {**runone.skeleton(spec), "outcome": "void", "reason": bound, "largest": guards.largest_programs()}, "memory"
+        with open(spec_path, "w") as f:
+            json.dump(spec, f)
+        hung = child_run(spec_path, result_path, limit, drivers.place_of(p), getattr(a, "trial", False))
         # after a normal end and after a kill at the hard limit: stop what is left (this process is the subreaper, so what lost its parent is its child)
         runenv.reap(memsample.ProcFS(), os.getpid(), run_dir, os.path.join(spec["run_dir"], "members.json"))
         if drivers.place_of(p) == "podman":
@@ -264,19 +366,116 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
             os.unlink(result_path)
         except (OSError, ValueError):
             result = None
+        if a.series and (result is None or result["record"].get("outcome") != "ok"):
+            keep_logs(spec["run_dir"], os.path.join(a.series, f"{p['id']}-run{run_no}-logs"))
         folders.remove(run_dir)
         if result is None:
             rec = runone.skeleton(spec)
             rec["reason"] = hung or "the run ended without a result"
+            unbind_run(bound, rec)
+            judge(rec)
             return rec, None
         rec = result["record"]
+        unbind_run(bound, rec)
         if hung:
             rec["outcome"], rec["reason"] = "failed", hung
-        if not rec["disturbances"] or attempt == g["repeat_on_disturbance"]:
+        judge(rec, result["guard"])
+        if not rec["disturbances"] or attempt == g["repeat_on_disturbance"] or getattr(a, "trial", False):
             rec["disturbances"] += notes
             return rec, result["guard"]
         notes.append("repeated once: " + "; ".join(rec["disturbances"]))
     return rec, None
+
+
+def bind_run(a, cfg, p, spec, run_dir):
+    """The limits of one run (DEV-227), in place before it starts: each server of the point's stack copies limited again (a kept copy is started, not made) and second in the kernel's order,
+    Shale's limit from what is free, and for a run outside a container its group. What was bound, for `unbind_run`; a reason (str) when the machine is too short; None outside a stage."""
+    if not getattr(a, "groups", None):
+        return None
+    copies = spec.get("copies") or ({p["kind"]: spec["copy"]} if spec.get("copy") else {})
+    servers = []
+    for kind, c in sorted(copies.items()):
+        need = cfg["servers_mb"].get(kind, {}).get(p.get("size"), 0)
+        servers += [{**s, "kind": kind} for s in groups.limit_servers(stacks.default_runner, PODMAN, c["project"], need)]
+    limit = groups.limit(cfg, p, sum(s["current_kb"] or 0 for s in servers) // 1024)
+    if limit["mb"] is None:
+        return f"the machine is short of memory: {limit['available_mb']} MB available, the servers of the point need about {limit['servers_need_mb']} MB and {groups.RESERVE_MB} MB stay free"
+    limit["servers"] = [{"kind": s["kind"], "limit_mb": s["limit_mb"], "limited": s["limited"]} for s in servers]
+    group = None if drivers.place_of(p) == "podman" else groups.make(a.groups, "run-" + os.path.basename(run_dir).removeprefix(runenv.PREFIX), limit["mb"])
+    spec["limit"], spec["group"] = limit, group
+    return {"limit": limit, "group": group, "servers": servers}
+
+
+def unbind_run(bound, rec):
+    """After a run: what the kernel counted goes into the record (the limit, the processes it ended in Shale's group and in the servers' groups); the run's group is removed."""
+    if not bound:
+        return
+    limit = {**bound["limit"], **(rec.get("limit") or {})}
+    if bound["group"]:
+        read = checks.read_cgroup(bound["group"]) or {"events": {}}
+        limit.update(oom=read["events"].get("oom", 0), oom_kill=read["events"].get("oom_kill", 0), peak_kb=read.get("peak_kb"))
+        groups.remove(bound["group"])
+    ended = []
+    for s in bound["servers"]:
+        after = groups.read_kills(s["group"]) if s["group"] else None
+        if s["kills"] is not None and (after is None or after > s["kills"]):
+            ended.append(f"{s['kind']}: {s['name']}" + (" is gone" if after is None else f", {after - s['kills']} process(es) ended"))
+    rec["limit"] = limit
+    if ended:
+        rec["servers_ended"] = [memdata.scrub(x) for x in ended]
+
+
+def gb_text(mb):
+    """The size of a limit, rounded down, so "needs more than" never says more than was given."""
+    return f"{mb * 10 // 1024 / 10:g} GB"
+
+
+def judge(rec, guard=None):
+    """What a finished run says (DEV-229, DEV-230), from the kernel's counters and the guard that ended it. Numbers of a run that says nothing about Shale are `void`; a run in which
+    Shale reached its own limit is the result `more-than`. A capped point (G) keeps its own outcome: its limit is the thing measured."""
+    if rec["outcome"] == "skipped":
+        return
+    limit, why = rec.get("limit") or {}, None
+    capped = bool(rec["params"].get("cap_mb"))
+    if rec.get("swap_kb", 0) > 0:
+        why = f"{rec['swap_kb']} kB of the measured Shale were swapped out, so the numbers are too small"
+    elif winsize.why_void(rec):
+        why = winsize.why_void(rec)
+    elif not capped and limit.get("mb") and limit.get("oom") and limit.get("oom_kill"):
+        rec["outcome"], rec["reason"] = "more-than", f"needs more than {gb_text(limit['mb'])}: Shale and its helpers reached the limit of {limit['mb']} MB and the kernel ended a process"
+        return
+    elif guard == "memory":
+        why = "the machine ran short of memory" + (f"; the largest programs: {', '.join(rec['largest'])}" if rec.get("largest") else "")
+    elif rec.get("servers_ended"):
+        why = "a test server lost a process: " + "; ".join(rec["servers_ended"])
+    elif not capped and limit.get("oom_kill"):
+        why = "the kernel ended a process of Shale below its limit, so the machine ran short of memory"
+    if why:
+        rec["outcome"], rec["reason"] = "void", why + (f"; before: {rec['reason']}" if rec["reason"] else "")
+
+
+SETTLED_AS = ("more-than", "not-measurable")
+
+
+def confirm(once, before_again, settled=False, may_repeat=lambda: True):
+    """A run that reached its limit or says nothing is made once more (DEV-230): `once` makes a run, (record, guard kind); `before_again(record)` waits for the memory and takes down a
+    server that was ended; `settled`: an earlier run of the point said already that it reaches its limit or cannot be measured, so nothing is repeated."""
+    first, guard = once()
+    if first["outcome"] not in ("more-than", "void") or settled or not may_repeat():
+        return first, guard
+    before_again(first)
+    second, guard = once()
+    tries = [{"outcome": r["outcome"], "reason": r["reason"]} for r in (first, second)]
+    a, b = first["outcome"], second["outcome"]
+    if a == "void" and b == "void":
+        second["outcome"], second["reason"] = "not-measurable", f"not measurable on this machine: void twice; {second['reason']}"
+    elif a == "more-than" and b == "more-than":
+        second["reason"] += "; confirmed by a second run"
+    elif a == "more-than" and b == "void":
+        second, guard = first, guard
+        second["reason"] += "; not confirmed: the second run was void"
+    second["tries"] = tries
+    return second, guard
 
 
 def seed_vault(cfg, folders, vaults, p):
@@ -297,7 +496,8 @@ def safe_append(path, rec):
         memdata.append(path, rec)
     except ValueError as e:
         rec.update({"outcome": "failed", "reason": memdata.scrub(str(e))[:300], "settled": None, "peak": None, "pss_ok": False})
-        rec.pop("phases", None)
+        for extra in ("phases", "largest", "tries", "prefilled", "servers_ended", "notes"):  # what could itself be the reason it was refused
+            rec.pop(extra, None)
         memdata.append(path, rec)
 
 
@@ -336,6 +536,7 @@ class Stage:
     def __init__(self, a, cfg, points, label):
         self.a, self.cfg, self.points, self.label = a, cfg, points, label
         self.sdir = state.state_dir(a.state_dir)
+        self.crashes = None  # service.CrashLog when this stage is a service (DEV-225)
         self.pool, self.keeps, self.now, self.attempts, self.harness, self.outcomes, self.vaults = None, {}, None, {}, None, {}, {}
         self.status = {"stage": label, "pid": os.getpid(), "start": runenv.start_ticks(os.getpid()), "state": "running", "done": 0, "failed": 0, "skipped": 0, "left": 0, "current": None, "est_left_s": 0, "updated": time.time()}
 
@@ -365,7 +566,8 @@ class Stage:
             self.cfg["guards"]["extra_paths"] = podman_storage()
         runenv.remove_stale(self.a.run_dir)
         runenv.guard_signals()
-        final = "finished"
+        self.update(prefilled=os.environ.get(PREFILLED, ""))
+        final = "crashed: see harness.log"
         try:
             final = self.loop(folders)
         except (KeyboardInterrupt, runenv.Interrupted):
@@ -379,6 +581,8 @@ class Stage:
             leftover = folders.cleanup()
             lock.release()
             self.update(state=final + (f" (not removed: {len(leftover)} folder(s) that are not ours any more)" if leftover else ""), current=None)
+        if self.crashes:
+            self.crashes.ended()
         return 0 if final == "finished" else 1
 
     def loop(self, folders):
@@ -387,20 +591,43 @@ class Stage:
         records = memdata.load(a.data) if os.path.exists(a.data) else []
         build = drivers.build_info(a.binary, self.sdir, {"version": a.build_version, "commit": a.build_commit, "profile": a.build_profile})
         todo = plan(self.points, cfg["run"], records, build, a.retry_failed)
+        gave_up = self.crashes.given_up() if self.crashes else []
+        if "" in gave_up:
+            return f"stopped: the measurement crashed {service.MAX_CRASHES} times outside a point; see harness.log"
+        left_out = sorted({p["id"] for p, _ in todo if p["id"] in gave_up})
+        if left_out:
+            todo = [(p, n) for p, n in todo if p["id"] not in gave_up]
+            print(f"memory.py: left out after {service.MAX_CRASHES} crashes of the measurement at the point: {', '.join(left_out)}", flush=True)
+            self.update(crashed_out=left_out)
         wanted = {(p["id"], n, json.dumps(runone.point_params(p, cfg["run"]), sort_keys=True)) for p in self.points for n in range(1, p["runs"] + 1)}
         self.refresh(records, todo, wanted)
         vaults = self.vaults = {}
         self.now = stage_now(self.sdir)
         self.harness = {**a.inputs, "now": self.now}
         self.announce_images(todo)
+        self.update(missing="")
         for i, (p, n) in enumerate(todo):
+            if not self.fits_deadline(p, records):
+                missing = missing_text(todo[i:])
+                self.update(missing=missing, current=None)
+                print(f"memory.py: the deadline is too close for {p['id']} run {n}; not run: {missing}", flush=True)
+                return f"stopped at the deadline: {len(todo) - i} runs missing"
             self.update(current={"point": p["id"], "run": n, "since": time.time()})
+            if self.crashes:
+                self.crashes.at(p["id"])
             if n == 1 or p["id"] not in self.attempts:
                 self.begin_point(p)
-            rec = self.one(folders, p, n, vaults, build)
+            settled = any(self.outcomes.get((p["id"], k)) in SETTLED_AS for k in range(1, n))
+            rec = confirm(lambda: self.one(folders, p, n, vaults, build), self.before_again, settled, lambda: self.fits_deadline(p, records))
             rec[0]["attempt"], rec[0]["harness"] = self.attempts[p["id"]], self.harness
+            if getattr(a, "trial", False):
+                rec[0]["trial"] = True
+            if "prefilled" in rec[0]:
+                rec[0]["prefilled"] = {k: memdata.scrub(v) for k, v in rec[0]["prefilled"].items()}
             safe_append(a.data, rec[0])
             records.append(rec[0])
+            if self.crashes:
+                self.crashes.passed()
             self.refresh(records, todo[i + 1 :], wanted)
             self.outcomes[(p["id"], n)] = "capped" if needs.is_joint(p) and capped_run(rec[0]) else rec[0]["outcome"]
             if not any(q["id"] == p["id"] for q, _ in todo[i + 1 :]):
@@ -410,6 +637,27 @@ class Stage:
             if rec[1] == "memory":
                 self.wait_clear()
         return "finished"
+
+    def seed_min(self, p):
+        """Minutes of seeding a run of the point still has to wait for: nothing for a copy that is up, or that was filled ahead and can stand for it."""
+        keys, extra, total = needs.seed_keys(p), {(k, s): e for k, s, e in needs.copy_keys(p)}, 0
+        for (kind, size), minutes in keys.items():
+            if any(k[:2] == (kind, size) for k in getattr(self.pool, "copies", {})):
+                continue
+            kept = getattr(self.pool, "kept", None)
+            if kept:
+                import prefill
+
+                e = extra.get((kind, size), ())
+                if kept.why_not(prefill.name_of(kind, size, e), kind, size, e, self.now) is None:
+                    continue
+            total += minutes
+        return total
+
+    def fits_deadline(self, p, records, clock=time.time):
+        """Whether a run of the point that starts now is expected to end by `--deadline` (always without one)."""
+        end = getattr(self.a, "deadline_at", None)
+        return end is None or clock() + run_estimate(p, records, self.seed_min(p)) <= end
 
     def begin_point(self, p):
         """A point begins (always from run 1): a new attempt id, and a check that the binary is still the one the stage started with."""
@@ -507,6 +755,7 @@ class Stage:
         """The seconds the copies of this point took to make and seed (once per copy: a copy kept for the next point counts for the point that made it) go into the record."""
         rec, guard = result
         secs = sum(c.get("seed_s", 0) for c in copies if not c.get("seed_counted"))
+        rec["prefilled"] = {c.get("kind", ""): c.get("prefilled", "no") for c in copies}  # "yes", or why the stage seeded this copy itself (DEV-228)
         for c in copies:
             c["seed_counted"] = True
         if secs:
@@ -552,7 +801,7 @@ class Stage:
             return stub, None
         low = guards.during(guards.quick(a.run_dir), cfg["guards"])
         if low and low[0] == "memory":  # the servers are up and the machine is tight: this point is failed, the stage waits and goes on
-            stub.update(outcome="failed", reason=memdata.scrub(low[1]))
+            stub.update(outcome="void", reason=memdata.scrub(low[1]), largest=guards.largest_programs())
             return stub, "memory"
         vault_src = seed_vault(cfg, folders, vaults, p)
         keep, why = self.keep_for(folders, p, n, vault_src, build, copies)
@@ -575,7 +824,7 @@ class Stage:
                 return stub, None
         busy = wait_ready(a, cfg, p, lambda why: self.update(note=why))
         if busy:
-            stub.update(outcome="failed", reason=busy)
+            stub.update(outcome="skipped" if getattr(a, "trial", False) else "failed", reason=memdata.scrub(busy))
             return stub, None
         if needs.is_joint(p):
             return self.one_joint(folders, p, n, vaults, build, stub)
@@ -588,6 +837,13 @@ class Stage:
             stub.update(outcome="failed", reason=memdata.scrub(f"seeding the vault failed: {type(e).__name__}")[:200])
             return stub, None
         return one_record(a, cfg, folders, p, n, vault_src, build)
+
+    def before_again(self, rec):
+        """Before a run is made once more (DEV-230): a stack copy that lost a process is taken down (it is made or started again), and the memory has to be free again."""
+        self.update(note=f"{rec['point']} run {rec['run']} is made once more: {rec['outcome']}")
+        if rec.get("servers_ended"):
+            self.pool.release_all()
+        self.wait_clear()
 
     def wait_clear(self):
         """After a memory guard: wait (up to `clear_wait_s`) until MemAvailable is above the floor again, then go on."""
@@ -609,14 +865,17 @@ def add_run_args(ap):
     ap.add_argument("--data", help="the data file (default <state folder>/memory.jsonl; records are appended at once, never changed; a rerun continues what is missing)")
     ap.add_argument("--state-dir", default=state.default_state_dir(), help="status, lock, log, data, series and pictures (default ${XDG_STATE_HOME:-~/.local/state}/shale-memory; not below /tmp, not on a tmpfs)")
     ap.add_argument("--series", help="a folder for the time series of the runs (JSON lines); without it they are not kept")
-    ap.add_argument("--run-dir", help="the parent of the run folders (default: [guards] run_dir of points.toml)")
+    ap.add_argument("--run-root", help="a folder on disk for the run folders and all scratch (TMPDIR is <folder>/tmp; default: the run folders below [guards] run_dir of points.toml)")
+    ap.add_argument("--deadline", help='"YYYY-MM-DD HH:MM", local time: no run starts that is expected to end after it; the stage then ends and says what is missing')
     ap.add_argument("--retry-failed", action="store_true", help="run the failed runs again")
+    ap.add_argument("--prefilled", help=f"the folder of the test servers filled ahead with prefill.py (sets {PREFILLED} for the stage; without either the stage seeds its own copies)")
     ap.add_argument("--zammad-upstream", help="the folder tests/zammad-env/.work/upstream of a checkout: the first start of a Zammad copy clones its compose project from the internet, so it is copied from here (without it the Zammad points are skipped)")
     ap.add_argument("--build-version")
     ap.add_argument("--build-commit")
     ap.add_argument("--build-profile")
     ap.add_argument("--skip-latex", action="store_true", help="start although the LaTeX points have no TeX (run `memory.py tex` first): they are recorded as skipped")
     ap.add_argument("--check-only", action="store_true", help="look at the guards once and say whether a run would start")
+    ap.add_argument("--trial", action="store_true", help="try the points out beside builds and test runs (no test lock): the records say `trial`, never count and are never published; a point that needs more than the available memory less 6 GB is skipped; not for `start`")
 
 
 def sha256_of(path):
@@ -652,12 +911,38 @@ def check_inputs(a):
     return {"binary_sha256": sha256_of(a.binary), "addons_sha256": addons_sha(a.addons)}
 
 
+def use_run_root(a):
+    """`--run-root` (DEV-226): the run folders are made directly in it and what else is scratch goes to its `tmp` (TMPDIR of the stage and of everything it starts)."""
+    if not getattr(a, "run_root", None):
+        return None
+    root = os.path.abspath(a.run_root)
+    runenv.refuse_volatile(root)
+    os.makedirs(os.path.join(root, "tmp"), exist_ok=True)
+    os.environ["TMPDIR"] = os.path.join(root, "tmp")
+    tempfile.tempdir = None  # read TMPDIR again
+    return root
+
+
+def use_prefilled(a):
+    """`--prefilled DIR` (DEV-231), or else the variable as it is: the folder of the kept copies, which must exist, put into the environment the stage and its service read; "" without."""
+    path = getattr(a, "prefilled", None) or os.environ.get(PREFILLED)
+    if not path:
+        return ""
+    path = os.path.abspath(path)
+    if not os.path.isdir(path):
+        sys.exit(f"memory.py: the folder of the servers filled ahead, {path}, does not exist (--prefilled or {PREFILLED})")
+    os.environ[PREFILLED] = path
+    return path
+
+
 def prepare(a):
     cfg = load_cfg()
-    a.run_dir = a.run_dir or cfg["guards"]["run_dir"]
+    use_prefilled(a)
+    a.deadline_at = parse_deadline(a.deadline) if getattr(a, "deadline", None) else None
     try:
+        a.run_dir = use_run_root(a) or a.run_dir or cfg["guards"]["run_dir"]
         runenv.refuse_volatile(a.state_dir)
-        a.data = a.data or os.path.join(a.state_dir, "memory.jsonl")
+        a.data = a.data or os.path.join(a.state_dir, "trial.jsonl" if getattr(a, "trial", False) else "memory.jsonl")
         runenv.refuse_volatile(os.path.dirname(os.path.abspath(a.data)))
     except ValueError as e:
         sys.exit("memory.py: " + str(e))
@@ -691,11 +976,30 @@ def cmd_list(a):
     return 0
 
 
+KEPT_START_MIN, ROOM_PERCENT = 2, 10  # restoring, starting and counting one kept copy (tiny ones took under 80 s); room for runs that are repeated
+
+
+def totals(pts):
+    """Minutes of the points as `estimate` adds them up: the table's runs, the longer settle it does not count, the seeding, and what starting kept copies takes instead."""
+    starts, prev = 0, set()
+    for p in pts:
+        keys = set(needs.seed_keys(p))
+        starts += len(keys - prev)
+        prev = keys
+    settle = sum(LONG_SETTLE_EXTRA_S * (2 if needs.is_joint(p) else 1) * p["runs"] for p in pts if p["id"] in LONG_SETTLE_POINTS) // 60
+    return {"runs_min": sum(p["minutes"] for p in pts), "settle_min": settle, "seed_min": needs.seed_total(pts), "start_min": starts * KEPT_START_MIN}
+
+
 def cmd_estimate(a):
     cfg = load_cfg()
     pts = select(cfg, a.points, a.stage)
-    mins, seed = sum(p["minutes"] for p in pts), needs.seed_total(pts)  # a copy that the point before it stands on too is seeded once
-    print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {mins + seed} min ({(mins + seed) / 60:.1f} h), of them {seed} min ({seed / 60:.1f} h) for making and seeding the stacks; the table's estimates until a stage has measured them")
+    t = totals(pts)
+    total = t["runs_min"] + t["settle_min"] + t["seed_min"]
+    kept = t["runs_min"] + t["settle_min"] + t["start_min"]
+    print(f"{len(pts)} points, {sum(p['runs'] for p in pts)} runs, about {total} min ({total / 60:.1f} h), of them {t['seed_min']} min ({t['seed_min'] / 60:.1f} h) for making and seeding the stacks and {t['settle_min']} min for the longer settle of "
+          f"{', '.join(LONG_SETTLE_POINTS)}; the table's estimates until a stage has measured them")
+    print(f"with the servers filled ahead (--prefilled): about {kept} min ({kept / 60:.1f} h, {t['start_min']} min of it for starting {t['start_min'] // KEPT_START_MIN} kept copies); "
+          f"with {ROOM_PERCENT} % room for repeated runs {kept * (100 + ROOM_PERCENT) // 100} min ({kept * (100 + ROOM_PERCENT) / 6000:.1f} h)")
     if a.measured:
         return print_measured(cfg, pts, a.data or os.path.join(state.state_dir(a.state_dir), "memory.jsonl"))
     return 0
@@ -742,7 +1046,7 @@ def print_measured(cfg, pts, path):
     return 0
 
 
-def cmd_run(a, dry=False):
+def cmd_run(a, dry=False, argv=()):
     cfg, points = prepare(a)
     if a.check_only:
         facts = guards.gather(a.run_dir, LOCK_SCRIPT)
@@ -760,7 +1064,17 @@ def cmd_run(a, dry=False):
         if os.path.exists(a.data):
             os.unlink(a.data)
     label = "dry run" if dry else f"stage {a.stage}" if a.stage else "points " + ",".join(p["id"] for p in points)
-    code = Stage(a, cfg, points, label).run()
+    a.groups = enter_groups(argv)
+    stage, lock = Stage(a, cfg, points, label), None
+    if getattr(a, "service_unit", None):
+        stage.crashes = service.CrashLog(stage.sdir, a.service_unit)
+        lock = sleep_lock() if a.sleep_lock else None
+    code = stage.run()
+    if lock:
+        lock.stdin.close()
+        lock.wait()
+    if stage.crashes:
+        return 0  # an orderly end: the manager must not start it again (only a crash leaves with another status)
     if dry:
         code = max(code, print_dry_summary(a.data))
     return code
@@ -770,34 +1084,64 @@ def print_dry_summary(path):
     """ok / failed / skipped per workload; a failed, hung, did-not-settle or longer-than run is a failure."""
     bad = 0
     for r in memdata.load(path) if os.path.exists(path) else []:
-        word = {"ok": "ok", "skipped": "skipped", "capped": "capped"}.get(r["outcome"], "failed")  # a capped run is a result, not a failure (DEV-217)
+        word = {"ok": "ok", "skipped": "skipped", "capped": "capped", "more-than": "more-than"}.get(r["outcome"], "failed")  # a capped run and one that reached its limit are results, not failures (DEV-217, DEV-230)
         bad += word == "failed"
         print(f"{word:8} {r['point']:4} {r['title']}" + (f": {r['reason']}" if r["reason"] else ""))
     return 1 if bad else 0
 
 
-def cmd_start(a, argv):
-    """Detach `run` (new session, own log, one instance) under a sleep lock; refuses when the lock is refused unless --without-sleep-lock."""
+def enter_groups(argv, own=groups.own_cgroup, execv=os.execvp):
+    """The group of the harness's own unit, taken over for the groups of the runs (DEV-227). A `run` or `dry-run` by hand is first started again in a delegated scope of its own, so
+    nothing of the terminal's group is ever moved."""
+    base = groups.ours(own())
+    if base:
+        return groups.delegate(base)
+    unit = f"{groups.UNIT_PREFIX}{os.urandom(4).hex()}.scope"
+    execv("systemd-run", ["systemd-run", "--user", "--scope", "--quiet", "--collect", f"--unit={unit}", "--property=Delegate=yes", "--property=OOMPolicy=continue", "--",
+                          sys.executable, os.path.abspath(__file__), *argv])
+    raise groups.NoGroup("systemd-run did not start the run in a scope of its own")
+
+
+def inhibit_cmd(why):
+    return ["systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=shale-memory-harness", f"--why={why}"]
+
+
+def sleep_lock():
+    """The sleep lock of a service: a child that holds it for as long as its input is open, so it is gone when this process ends, however it ends."""
+    return subprocess.Popen(inhibit_cmd("Shale memory measurement") + ["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+
+
+def cmd_start(a, argv, launch=subprocess.run, ask=service.running):
+    """Start `run` as a user service of its own (DEV-225); refuses when the sleep lock is refused unless --without-sleep-lock."""
+    if getattr(a, "trial", False):
+        print("memory.py: `--trial` is for trying points out by hand (`run`, `dry-run`); a stage is measured without it")
+        return 2
     cfg, _ = prepare(a)
     sdir = state.state_dir(a.state_dir)
-    if state.InstanceLock(sdir).held_elsewhere():
-        print("a stage is already running here (the instance lock is held):", state.status_line(state.read_status(sdir)))
+    if state.InstanceLock(sdir).held_elsewhere() or ask(sdir):
+        print("a stage is already running here:", state.status_line(state.read_status(sdir)))
         return 4
-    why = "Shale memory measurement, stage " + str(a.stage)
-    inhibit = ["systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=shale-memory-harness", f"--why={why}"]
     if not a.without_sleep_lock:
         try:
-            ok = subprocess.run(inhibit + ["true"], capture_output=True, timeout=30).returncode == 0
+            ok = subprocess.run(inhibit_cmd("Shale memory measurement") + ["true"], capture_output=True, timeout=30).returncode == 0
         except (OSError, subprocess.SubprocessError):
             ok = False
         if not ok:
             print("memory.py: the sleep lock (systemd-inhibit) was refused, so the machine could fall asleep during the night; not started. --without-sleep-lock starts anyway.")
             return 5
-    cmd = (inhibit if not a.without_sleep_lock else []) + [sys.executable, os.path.abspath(__file__), "run"] + argv
+    unit = service.unit_name()
+    run = [sys.executable, os.path.abspath(__file__), "run"] + argv + ["--service-unit", unit] + ([] if a.without_sleep_lock else ["--sleep-lock"])
     log = os.path.join(sdir, "harness.log")
-    with open(log, "ab") as out:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=out, start_new_session=True)
-    print(f"started (process {proc.pid}); log: {log}; `memory.py status` shows the progress")
+    service.record(sdir, unit)
+    try:
+        r = launch(service.command(unit, run, log, os.getcwd(), sdir, os.environ), capture_output=True, text=True, timeout=60)
+        why = "" if r.returncode == 0 else r.stderr.strip()
+    except (OSError, subprocess.SubprocessError) as e:
+        why = str(e)
+    if why:
+        print("memory.py: not started, systemd-run failed: " + why)
+        return 6
+    print(f"started ({unit}); log: {log}; `memory.py status` shows the progress")
     return 0
 
 
@@ -806,6 +1150,15 @@ def cmd_status(a):
     sdir = state.state_dir(a.state_dir)
     st = state.read_status(sdir)
     print(state.status_line(st))
+    unit = service.recorded(sdir)
+    if unit:
+        print(f"service {unit}: {service.unit_state(unit) or 'state unknown'}")
+    if st and "prefilled" in st:
+        print(f"test servers filled ahead: {st['prefilled']}" if st["prefilled"] else "no test servers filled ahead: the stage seeds its own")
+    if st and st.get("crashed_out"):
+        print("left out after repeated crashes: " + ", ".join(st["crashed_out"]))
+    if st and st.get("missing"):
+        print("not run, the deadline came first: " + st["missing"])
     if a.list and st:
         print("\n".join(f"  {k}: {v}" for k, v in sorted(st.get("points", {}).items())))
     return 0
@@ -833,7 +1186,8 @@ def cmd_publish(a):
 
 def cmd_stop(a):
     cfg = load_cfg()
-    print(state.stop(state.read_status(state.state_dir(a.state_dir))))
+    sdir = state.state_dir(a.state_dir)
+    print(service.stop(sdir) or state.stop(state.read_status(sdir)))
     return 0
 
 
@@ -852,6 +1206,9 @@ def main(argv=None):
     for name in ("run", "start", "dry-run"):
         s = sub.add_parser(name)
         add_run_args(s)
+        if name == "run":
+            s.add_argument("--service-unit", help=argparse.SUPPRESS)
+            s.add_argument("--sleep-lock", action="store_true", help=argparse.SUPPRESS)
         if name == "start":
             s.add_argument("--without-sleep-lock", action="store_true", help="start although the sleep lock was refused")
     s = sub.add_parser("status")
@@ -872,6 +1229,7 @@ def main(argv=None):
     one.add_argument("spec")
     one.add_argument("result")
     a = ap.parse_args(argv)
+    a.run_dir = getattr(a, "run_dir", None)
     if a.cmd == "list":
         return cmd_list(a)
     if a.cmd == "estimate":
@@ -898,7 +1256,7 @@ def main(argv=None):
         return 0
     if a.cmd == "start":
         return cmd_start(a, [x for x in argv[1:] if x != "--without-sleep-lock"])
-    return cmd_run(a, dry=a.cmd == "dry-run")
+    return cmd_run(a, dry=a.cmd == "dry-run", argv=argv)
 
 
 if __name__ == "__main__":

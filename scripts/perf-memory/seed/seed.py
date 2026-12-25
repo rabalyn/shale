@@ -51,6 +51,7 @@ def parser():
     p.add_argument("--seed", type=int, default=1448)
     p.add_argument("--workers", type=int, help="how many requests or files at once (a bounded number, default by kind)")
     p.add_argument("--limit", type=int, help="make at most this many new items in this run (then exit 3); run again to go on")
+    p.add_argument("--count-only", action="store_true", help="make nothing: count what is there (a kept copy, DEV-228)")
     p.add_argument("--days", type=int, default=300, help="mastodon: the posts are dated over this many days before --now (at most 360)")
     p.add_argument("--no-backdate", action="store_true", help="mastodon: do not date the posts in the past")
     p.add_argument("--tool-timeout", type=int, default=6 * 3600, help="matrix: seconds the encrypted half (matrix-seed) may take")
@@ -82,7 +83,7 @@ def build(args, sizes):
         raise common.UsageError("--days must be 1 to 360 (Shale's post index keeps 365 days)")
     folder = common.check_dir(args.dir, args.kind, args.seed, now, counts, own)
     return module, counts, Context(kind=args.kind, size=args.size, counts=counts, seed=args.seed, now=now, folder=folder, project=args.project, port=args.port if args.port else 0, url=url,
-                                   workers=args.workers or workers, budget=common.Budget(args.limit), sleep=time.sleep, tool_timeout=args.tool_timeout, media_wait=args.media_wait,
+                                   workers=args.workers or workers, budget=common.Budget(0 if args.count_only else args.limit), count_only=args.count_only, sleep=time.sleep, tool_timeout=args.tool_timeout, media_wait=args.media_wait,
                                    days=args.days, no_backdate=args.no_backdate)
 
 

@@ -216,6 +216,16 @@ fn dev_215_the_memory_of_the_container_can_be_capped_without_swap_for_the_memory
         assert!(!out.status.success() && stderr(&out).contains("must begin with shale-ui-run-mem-"), "{args:?}: {}", stderr(&out));
         assert!(!lines(&out).iter().any(|l| l == "--memory"), "{args:?}");
     }
+    // spec: DEV-227
+    let l = lines(&run(&["--name", "shale-ui-run-mem-a1", "--oom-score-adj", "800"]));
+    assert!(
+        l.windows(2).any(|w| w[0] == "--oom-score-adj" && w[1] == "800"),
+        "{l:?}"
+    );
+    assert!(!run(&["--name", "shale-ui-run-mem-a1", "--oom-score-adj", "-1"])
+        .status
+        .success());
+    assert!(!run(&["--oom-score-adj", "800"]).status.success());
     let l = lines(&run(&["--memory", "8g", "--name", "shale-ui-run-mem-zz"]));
     assert!(l.windows(2).any(|w| w[0] == "--memory" && w[1] == "8g"), "{l:?}");
 }
