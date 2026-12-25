@@ -22,6 +22,7 @@ pub(crate) mod origin;
 pub(crate) mod pick;
 pub(crate) mod rewrite;
 pub(crate) mod seam;
+pub(crate) mod search;
 pub mod settings;
 pub(crate) mod transfer;
 #[cfg(all(test, unix))]

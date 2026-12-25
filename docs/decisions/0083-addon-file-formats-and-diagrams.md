@@ -241,3 +241,30 @@ host paints it with its own painter, as it paints a drawing. The add-on draws no
 - Which shapes the draw.io add-on draws: that is its own spec, in phase 2.
 - Automatic layout and live collaboration.
 - Whether a third-party add-on may offer a file format.
+
+## Amendment 2026-12-24: one drawing editor for Excalidraw and draw.io files (#1642)
+
+The owner decided that `.excalidraw` and `.drawio` files are edited in **one drawing editor**, in the look of the Excalidraw
+editor: the same toolbar, style panel, keys and mouse (DRAW-027). The separate tab interface of draw.io files goes. Decisions 1
+to 6 stay: the add-on knows the file, Shale paints and edits, the edits are ops with the host's undo, and every write goes
+through the check, the trash copy and the way back of decision 5. The reader, the writer and the save safety are not rebuilt.
+
+- **The line between editor and file format.** The editor (tools, toolbar, style panel, keys, mouse gestures, selection,
+  the text box, the bars for undo, zoom and arrangement) names no file format. It works on a document through requests in the
+  editor's own words (begin a step, move, resize, drop a shape, change a style, delete, ...) and through questions about what
+  is on screen (what is hit, where the boxes and line ends are, what the style panel shows). The Excalidraw document does a
+  request at once in its scene. A draw.io document will turn it into the ops of decision 4, show a preview while the pointer is
+  down, send the ops on release and paint what the add-on answers. The add-on still never writes into the vault.
+- **The editor shows only what the open file can store** (DRAW-028). The document says which tools it takes and which parts the
+  style panel has for the selected item. Pages, layers and containers appear for draw.io files only. Nothing is stored in a
+  file that other programs would drop without a word.
+- **A copy, never a conversion in place** (DRAW-030). "Make a draw.io copy" writes a new `.drawio` file from an Excalidraw
+  drawing. The original is not changed and an existing file is never overwritten.
+
+- **Shapes of the catalogue** (replaces the inline stencil of decision 4): a device cell with one small child cell per port,
+  as the amendment of ADR-0082 of the same day says (SHAPE-014, SHAPE-050, EXT-352).
+
+Order of work (#1642): this amendment and the rows; the Excalidraw editor separated from its format with no visible change and
+no change of the written bytes (DRAW-029); draw.io connected to the editor and the old tab interface removed, with a page bar
+and layers; the edits of decision 4 that are not built (lines with bends, groups, order, duplicate, rotation); the copy
+command; the shape library panel (#1427, its own design).

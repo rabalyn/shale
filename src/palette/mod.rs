@@ -61,6 +61,8 @@ pub struct Context {
     /// The folder a `FolderContext` command works on, below the vault root (the root is the empty path): the file
     /// list's selected folder, else the folder of the open note, else the root; none without a vault.
     pub folder: Option<PathBuf>,
+    /// an add-on can make a new diagram (EXT-513)
+    pub new_diagram: bool,
 }
 
 impl When {
@@ -216,7 +218,7 @@ impl Palette {
         let recent = self.recent_ids();
         let place = |id: &str| recent.iter().position(|r| r == id);
         let group = crate::i18n::tr("palette-group-global");
-        let actions = crate::keys::defs().filter(|d| d.scope == Scope::Global && d.action != Action::CommandPalette).map(|d| {
+        let actions = crate::keys::defs().filter(|d| d.scope == Scope::Global && d.action != Action::CommandPalette && (d.action != Action::NewDiagram || context.new_diagram)).map(|d| {
             let id = format!("{ACTION_SOURCE}:{}", d.id);
             let key = keymap.bindings(d.action).first().map(|b| b.display());
             Item { recent: place(&id), id, label: d.label.to_string(), group: group.clone(), key, run: Run::Action(d.action) }

@@ -208,6 +208,18 @@ pub fn sockets_reachable(policy: &Policy) -> bool {
     }
 }
 
+/// Why the start of `program` under `policy` is refused, in words for the person, or `None` (SEC-061). Only macOS refuses a start: where
+/// its sandbox is there and the profile cannot be written, [`launch`] gives a start that the sandbox denies.
+pub fn refused_start(program: &OsStr, policy: &Policy) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    return imp::refused_start(program, policy);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (program, policy);
+        None
+    }
+}
+
 /// How `program` is started under `policy`. [`crate::program::confined`] makes the command from it.
 pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
     imp::launch(program, policy)
@@ -570,8 +582,22 @@ mod imp {
 /// tested on every system; only macOS runs it.
 #[cfg(any(target_os = "macos", test))]
 pub mod sbpl {
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    use super::Launch;
     use super::Policy;
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    use std::ffi::OsStr;
     use std::path::Path;
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    use std::path::PathBuf;
+
+    /// The sandbox program of macOS.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+
+    /// The profile of a refused start: it denies everything, so `sandbox-exec` cannot even execute the program.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    pub const DENY_ALL: &str = "(version 1)\n(deny default)\n";
 
     /// The Mach services an extension helper may look up (EXT-079), each with why. A helper is a Rust program that uses only
     /// `std`, stdio pipes and files in its data folder, and so needs what the system library itself asks for; it uses no framework
@@ -737,6 +763,38 @@ pub mod sbpl {
         }
         Some(text)
     }
+
+    /// `policy` with the real path of each of its paths named too ([`with_real`]).
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    fn named_too(policy: &Policy) -> Policy {
+        let both = |paths: &[PathBuf]| -> Vec<PathBuf> { paths.iter().flat_map(|p| with_real(p)).collect() };
+        Policy { read: both(&policy.read), write: both(&policy.write), unix_sockets: both(&policy.unix_sockets), listen_sockets: both(&policy.listen_sockets), pinned: both(&policy.pinned), ..policy.clone() }
+    }
+
+    /// How `program` is started under `policy` where the sandbox is there (SEC-061): `sandbox-exec -p <profile> <program>`, and, when the
+    /// profile cannot be written, the same with [`DENY_ALL`] and the reason: never a start without the sandbox.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    pub fn start(program: &OsStr, policy: &Policy) -> (Launch, Option<String>) {
+        let real = named_too(policy);
+        let (profile, program, why) = match profile(&real) {
+            Some(profile) => (profile, program.to_os_string(), None),
+            None => {
+                // (the program's name goes into the message of `sandbox-exec`: one that cannot be written is not named)
+                let program = if literal(Path::new(program)).is_some() { program.to_os_string() } else { "/var/empty/not-started".into() };
+                (DENY_ALL.to_string(), program, Some(unnameable(&real)))
+            }
+        };
+        (Launch { program: SANDBOX_EXEC.into(), args: vec!["-p".into(), profile.into(), program], wrapped: true }, why)
+    }
+
+    /// The words about the first folder of `policy` whose name the profile cannot take, with its odd characters replaced.
+    #[cfg(any(target_os = "macos", all(test, unix)))]
+    fn unnameable(policy: &Policy) -> String {
+        let all = [&policy.read, &policy.write, &policy.pinned, &policy.unix_sockets, &policy.listen_sockets];
+        let found = all.into_iter().flatten().find(|p| literal(p).is_none());
+        let shown = found.map_or_else(String::new, |p| format!(" “{}”", super::notice::shown(p.as_os_str())));
+        format!("the sandbox profile of macOS cannot take the name of the folder{shown} (it has a control character, such as a line break, or is not text). Rename the folder.")
+    }
 }
 
 /// Whether `program` is certainly not there, as `execvp` (which `sandbox-exec` calls) looks for it. Only "nothing is there"
@@ -769,10 +827,10 @@ pub fn program_is_absent(program: &OsStr, path_var: Option<&OsStr>) -> bool {
 mod imp {
     use super::{sbpl, Launch, Policy, Support};
     use std::ffi::OsStr;
-    use std::path::{Path, PathBuf};
+    use std::path::Path;
     use std::process::Command;
 
-    const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
+    use sbpl::SANDBOX_EXEC;
 
     pub fn support() -> Support {
         if Path::new(SANDBOX_EXEC).is_file() {
@@ -783,7 +841,7 @@ mod imp {
     }
 
     /// Run the program under `sandbox-exec` with a profile made from `policy`: `sandbox-exec -p <profile> <program>`,
-    /// the arguments the caller adds come after.
+    /// the arguments the caller adds come after. A profile that cannot be written denies everything (SEC-061).
     pub fn launch(program: &OsStr, policy: &Policy) -> Launch {
         let plain = Launch { program: program.to_os_string(), args: vec![], wrapped: false };
         if !Path::new(SANDBOX_EXEC).is_file() {
@@ -798,13 +856,15 @@ mod imp {
             let program = if Path::new(program).is_absolute() { program.to_os_string() } else { Path::new("/var/empty").join(program).into_os_string() };
             return Launch { program, ..plain };
         }
-        let both = |paths: &[PathBuf]| -> Vec<PathBuf> { paths.iter().flat_map(|p| sbpl::with_real(p)).collect() };
-        let real = Policy { read: both(&policy.read), write: both(&policy.write), unix_sockets: both(&policy.unix_sockets), listen_sockets: both(&policy.listen_sockets), pinned: both(&policy.pinned), ..policy.clone() };
-        let Some(profile) = sbpl::profile(&real) else {
-            tracing::debug!("a path of the policy cannot be written in the sandbox profile: the program runs unconfined");
-            return plain;
-        };
-        Launch { program: SANDBOX_EXEC.into(), args: vec!["-p".into(), profile.into(), program.to_os_string()], wrapped: true }
+        sbpl::start(program, policy).0
+    }
+
+    /// The reason of a refused start: the sandbox is there, the program may be too, and the profile cannot be written.
+    pub fn refused_start(program: &OsStr, policy: &Policy) -> Option<String> {
+        if !Path::new(SANDBOX_EXEC).is_file() || super::program_is_absent(program, std::env::var_os("PATH").as_deref()) {
+            return None;
+        }
+        sbpl::start(program, policy).1
     }
 
     pub fn arm(_: &mut Command, _: &Policy, wrapped: bool) -> bool {

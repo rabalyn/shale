@@ -62,6 +62,8 @@ struct State {
     open_in: Option<u64>,
     /// Opened for editing (EXT-477).
     editing: bool,
+    /// An empty diagram is made instead of reading the file (EXT-514).
+    new: bool,
     /// The revision the helper said last.
     revision: u64,
     /// The edits since `kept`, which a restart applies again (EXT-360).
@@ -174,6 +176,7 @@ impl Worker {
         match command {
             Command::Index(run) => self.indexes.push_back(*run),
             Command::Open { session, format, suffix, editing, source, answer, cancel } => answer.send(self.open(session, *format, &suffix, editing, source, &cancel)),
+            Command::Make { session, format, suffix, answer, cancel } => answer.send(self.make(session, *format, &suffix, &cancel)),
             Command::Edit { session, page, ops, answer, cancel } => answer.send(self.edit(&session, &page, &ops, &cancel)),
             Command::Rebase { session, base, steps, answer, cancel } => answer.send(self.rebase(&session, &base, &steps, &cancel)),
             Command::Build { session, now, way_back, answer, cancel } => answer.send(self.build(&session, &now, way_back, &cancel)),
@@ -422,11 +425,19 @@ impl Worker {
     fn open_in_helper(&mut self, session: &str, cancel: &Cancel) -> Result<Opened, DiagramError> {
         let state = self.sessions.get(session).ok_or(DiagramError::Closed)?;
         let (format, file) = (state.format.clone(), state.file.clone());
-        let (file_bytes, state_editing) = (state.kept.len() as u64, state.editing);
+        let (file_bytes, state_editing, state_new) = (state.kept.len() as u64, state.editing, state.new);
         let base: Arc<[u8]> = Arc::from(state.kept.as_slice());
         let space = self.space.as_ref().ok_or(DiagramError::Closed)?;
         let (input, output) = space.put_session(session, &file, &state.kept).map_err(|e| DiagramError::File(format!("The diagram could not be prepared for the add-on ({e})")))?;
-        let params = DiagramOpen { session: session.to_string(), format: format.decl.id.clone(), in_dir: input.to_string_lossy().into_owned(), file: file.clone(), out_dir: output.to_string_lossy().into_owned(), editing: state_editing };
+        let params = DiagramOpen {
+            session: session.to_string(),
+            format: format.decl.id.clone(),
+            in_dir: input.to_string_lossy().into_owned(),
+            file: file.clone(),
+            out_dir: output.to_string_lossy().into_owned(),
+            editing: state_editing,
+            new: state_new,
+        };
         params.validate().map_err(|e| DiagramError::Rejected(format!("The diagram cannot be opened: {e}")))?;
         let value = self.request(DIAGRAM_OPEN, json!(params), cancel)?;
         let opened: DiagramOpened = serde_json::from_value(value).map_err(|e| rejected_answer(&e.to_string()))?;

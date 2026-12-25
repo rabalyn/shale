@@ -10,7 +10,7 @@
 #   scripts/guide-video.sh --stale <folder> which takes of a review folder must be recorded again (DEV-176, guide-video-report.sh)
 #
 # A take is the folder `<review folder>/<name>-<UTC yyyymmdd-hhmmss>/` with
-#   video.webm      the recording (VP9, the size of the recipe, a caption under the picture and a drawn pointer)
+#   video.webm      the recording (VP9, the size of the recipe, captions in a strip below the picture and a drawn pointer)
 #   events.jsonl    the event log of the run, with content (DEV-132, DEV-137)
 #   result.json     the report of the script (DEV-083)
 #   run.log         what the program said

@@ -51,7 +51,7 @@ impl ShaleApp {
         let selected = self.tree.sel.as_ref().map(|s| if vault.folders.contains(s) { s.clone() } else { s.parent().map(PathBuf::from).unwrap_or_default() });
         let folder = selected.or_else(|| self.current_path().map(|p| p.parent().map(PathBuf::from).unwrap_or_default())).unwrap_or_default();
         let event_note = note_open && self.current_path().is_some_and(|p| self.note_event_key(&p).is_some());
-        Context { note_open, editor_focused, selection, event_note, folder: Some(folder) }
+        Context { note_open, editor_focused, selection, event_note, folder: Some(folder), new_diagram: self.side.new_diagram }
     }
 
     /// The vault the folders of a step come from and the folders it leaves out: the add-ons folder (PAL-013).

@@ -503,3 +503,18 @@ fn dms_065_the_cache_holds_the_first_page_and_closing_the_list_stops_the_paging(
     assert_eq!((c.rows.len(), c.rest(), c.sel), (20, Rest::More, 0));
     assert_eq!(library.pages(), [1, 2]);
 }
+
+// spec: DMS-067
+#[test]
+fn dms_067_a_page_without_a_hit_and_more_to_look_at_says_so_and_can_be_asked_further() {
+    let backend: Backend = Arc::new(|_, page| Ok(Page { items: if page == 1 { Vec::new() } else { vec![row(7, "floor 1")] }, more: page == 1 }));
+    let ctx = egui::Context::default();
+    let mut c = configured(backend);
+    let at = Instant::now();
+    c.poll(Some("floor"), at, &ctx);
+    settle(&mut c, Some("floor"), at + DEBOUNCE, &ctx);
+    assert_eq!((c.status_line().as_deref(), c.rest()), (Some("Paperless: none found yet"), Rest::More));
+    c.more(&ctx);
+    settle(&mut c, Some("floor"), at + DEBOUNCE, &ctx);
+    assert_eq!((c.status_line(), c.rows.len(), c.rest()), (None, 1, Rest::All));
+}

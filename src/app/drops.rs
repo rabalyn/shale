@@ -89,6 +89,17 @@ impl DragState {
         self.calendar_areas.push(rect);
     }
 
+    /// A move (VAULT-077): the reads that have not ended keep the folder and the note they were dropped on.
+    pub(crate) fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        for (folder, note) in self.pending_drops.iter_mut().filter_map(|p| p.zone.as_mut()) {
+            for path in std::iter::once(folder).chain(note) {
+                if let Some(new) = remap(path) {
+                    *path = new;
+                }
+            }
+        }
+    }
+
     /// Start reading `rx` for the Import dialog as a task with `label`; `zone` is where it was dropped.
     pub(crate) fn read_started(&mut self, busy: &crate::busy::Busy, label: &str, rx: DropRead, zone: Option<(PathBuf, Option<PathBuf>)>) {
         self.reads += 1;
@@ -176,6 +187,7 @@ impl ShaleApp {
             return;
         }
         {
+            self.diagram_import_items(&mut items);
             let Some(v) = self.vault.as_ref() else { return };
             import::word_items(&mut items, &self.word_import());
             import::mark_duplicates(v, &mut items);
@@ -301,6 +313,7 @@ impl ShaleApp {
     pub(crate) fn add_import_paths(&mut self, d: &mut ImportDialog, paths: &[PathBuf]) -> bool {
         let (mut items, notes) = import::items_from_paths(paths);
         import::word_items(&mut items, &self.word_import());
+        self.diagram_import_items(&mut items);
         import::preset_how(&mut items, self.cfg.outside_files.preset());
         if let Some(v) = self.vault.as_ref() {
             import::mark_duplicates(v, &mut items);
@@ -526,7 +539,7 @@ impl ShaleApp {
             if let Some(v) = self.vault.as_ref() {
                 self.open_modal(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, made, files, linked, errors, place))));
             }
-        } else if let Some(rel) = made.first().or(files.first()) {
+        } else if let Some(rel) = made.first().or(files.first()).or_else(|| reused.iter().find_map(|r| r.open.as_ref())) {
             self.actions.push(Action::Open { rel: rel.clone(), new_tab: false });
         }
     }

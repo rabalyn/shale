@@ -347,6 +347,35 @@ fn case_search(f: &Forge) {
     r.finish();
 }
 
+/// Whether the Gitea-family server counts only the last word of several (the search index `db` of Forgejo): a word nobody wrote, then one that is there.
+fn last_word_only(r: &Rig, f: &Forge) -> bool {
+    let url = format!("{}/api/v1/repos/issues/search?q=qqzzxxjjkkvvwwqqzzxx%20needlewort&state=all", f.url);
+    let request = HttpRequest { account: ACCOUNT.into(), method: "GET".into(), url, headers: vec![], body: None, follow: true, to_blob: false, from_input: None, from_output: None, tail_bytes: None };
+    let answer = r.dyn_net.http(&request).unwrap_or_else(|e| panic!("{}: the raw search: {e:?}", f.name));
+    let total = answer.headers.iter().find(|h| h.name.eq_ignore_ascii_case("x-total-count")).map(|h| h.value.clone());
+    total.unwrap_or_else(|| panic!("{}: no total", f.name)) != "0"
+}
+
+// spec: FRG-310, FRG-311
+/// Several words, in any order, find the issue that holds them all and no other, whatever the server does with them by itself: the search over all
+/// repositories and the list of one.
+fn frg_311_case_several_words(f: &Forge) {
+    let r = rig(f, false, false, &[], Duration::ZERO);
+    // only an index that forgives typing errors and reads all words (Forgejo's default) finds #42 by a misspelt word
+    let forgiving = f.kind == "forgejo" && !last_word_only(&r, f);
+    let typo: &[&str] = if forgiving { &["42"] } else { &[] };
+    for (query, expected) in [("needlewort sandbox", &["42"][..]), ("sandbox needlewort", &["42"]), ("needlewort zzqqxxvv", &[]), ("zzqqxxvv needlewort", &[]), ("needlewort sandbax", typo)] {
+        let params = ForgeSearchParams { account: ACCOUNT.into(), query: query.into(), kind: None, page: 1 };
+        let found = r.engine.search(&r.dyn_net, params).unwrap_or_else(|e| panic!("{}: search {query}: {e}", f.name));
+        assert_eq!(found.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), expected, "{}: search {query}", f.name);
+        let mut list = list_params(LAB, ForgeItemKind::Issue, ForgeStateFilter::All, 1);
+        list.filter.query = query.into();
+        let listed = r.engine.list(&r.dyn_net, list).unwrap_or_else(|e| panic!("{}: list {query}: {e}", f.name));
+        assert_eq!(listed.items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), expected, "{}: list {query}", f.name);
+    }
+    r.finish();
+}
+
 /// What a text has when no control character is left in it (a body may keep the line break, the carriage return and the tab).
 fn has_no_control(text: &str) -> bool {
     !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
@@ -881,6 +910,7 @@ contract_tests! {
     frg_221_one_item: case_one_item;
     frg_221_35_comments_over_pages: case_comments;
     frg_221_search: case_search;
+    frg_311_several_words_find_what_holds_them_all: frg_311_case_several_words;
     frg_221_hostile_items: case_hostile;
     frg_221_second_read_by_304_or_since: case_refresh;
     frg_221_runs_view_is_empty_not_an_error: case_runs;

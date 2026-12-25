@@ -1,0 +1,244 @@
+//! Work that was started before a note or folder is moved and is finished after it (VAULT-077, #1429): nothing comes back at the old place
+//! and no change is lost. The move is the window's own move job; nothing is timed (DEV-130).
+
+use super::group_update_tests::{swapped, W};
+use std::path::Path;
+
+/// Wait, without a frame, until the job's write has reached the disk. The deadline only guards against a hang.
+fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
+    let start = std::time::Instant::now();
+    while !done() {
+        assert!(start.elapsed() < std::time::Duration::from_secs(60), "never: {what}");
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
+fn finish(w: &mut W) {
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.settle(&mut w.app);
+}
+
+fn marked(w: &W, rel: &str) {
+    let text = w.read(rel);
+    assert!(text.contains(&w.removed("Ben")) && text.contains(&w.added("Cara")), "{rel}: {text}");
+}
+
+fn nothing_at(w: &W, rel: &str) {
+    assert!(!w.dir.join(rel).exists(), "{rel} is back");
+    assert!(!w.app.vault.as_ref().unwrap().notes.contains_key(Path::new(rel)), "{rel} is in the index");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_the_group_lists_that_the_save_before_a_move_starts_reach_the_moved_note() {
+    let mut w = W::new("stale-group-note");
+    w.dirty_edit(Path::new("Adressbuch/Team A.md"), swapped);
+    w.app.rename(Path::new("Meeting.md"), "Notes").unwrap();
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_the_group_lists_reach_their_notes_when_the_group_note_itself_is_renamed() {
+    let mut w = W::new("stale-group-renamed");
+    w.dirty_edit(Path::new("Adressbuch/Team A.md"), swapped);
+    w.app.rename(Path::new("Adressbuch/Team A.md"), "Team B").unwrap();
+    finish(&mut w);
+    marked(&w, "Meeting.md");
+    marked(&w, "Plan.md");
+    assert!(w.read("Meeting.md").contains("[[Team B]]"));
+    nothing_at(&w, "Adressbuch/Team A.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_that_wait_already_follow_a_move_of_the_folder_of_the_people() {
+    let mut w = W::new("stale-group-folder");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    w.app.rename(Path::new("Adressbuch"), "People").unwrap();
+    finish(&mut w);
+    marked(&w, "Meeting.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Adressbuch/Team A.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_written_but_not_yet_taken_in_leave_nothing_at_the_old_path_after_a_move() {
+    let mut w = W::new("stale-group-written");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    w.hl.frame(&mut w.app, vec![]);
+    assert!(w.app.history.groups.running(), "the job runs");
+    let dir = w.dir.to_path_buf();
+    wait_for("the job's writes", || ["Meeting.md", "Plan.md"].iter().all(|r| std::fs::read_to_string(dir.join(r)).unwrap().contains("(added ")));
+    w.app.rename(Path::new("Meeting.md"), "Notes").unwrap();
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_of_a_job_that_waits_for_the_folder_when_a_move_is_asked_for_lose_nothing() {
+    let mut w = W::new("stale-group-blocked");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    let held = w.app.sync.tree.try_hold().expect("the folder is free");
+    w.hl.frame(&mut w.app, vec![]);
+    assert!(w.app.history.groups.running(), "the job waits for the folder");
+    w.app.start_rename(Path::new("Meeting.md"), "Notes").unwrap();
+    drop(held);
+    // the job or the move gets the folder first: the end is the same
+    w.app.finish_move_job();
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+/// The note with the lists is renamed, the job is lost after the move, and somebody else has the lock when the window follows it.
+fn renamed_without_the_lock(tag: &str) -> (W, crate::git::TreeGuard) {
+    let mut w = W::new(tag);
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    let (open, shut) = std::sync::mpsc::channel::<()>();
+    w.app.move_job.hook = Some(Box::new(move || {
+        let _ = shut.recv();
+    }));
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    w.app.start_rename(Path::new("Meeting.md"), "Notes").unwrap();
+    // polled without a frame, so that no update of the lists starts before the move has the lock
+    w.app.move_job_poll(0.0);
+    w.app.move_job_poll(0.0);
+    open.send(()).unwrap();
+    let mut other = None;
+    let tree = w.app.sync.tree.clone();
+    wait_for("the lost job lets the lock go", || {
+        other = tree.try_hold();
+        other.is_some()
+    });
+    w.app.finish_move_job();
+    (w, other.unwrap())
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_follow_a_move_that_ended_without_the_lock_once_the_lock_is_free() {
+    let (mut w, other) = renamed_without_the_lock("stale-group-lost");
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.app.history.groups.job_started(), "no update starts with the old paths");
+    drop(other);
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_group_lists_that_a_close_finishes_follow_a_move_that_ended_without_the_lock() {
+    let (mut w, other) = renamed_without_the_lock("stale-group-lost-close");
+    drop(other);
+    assert!(w.app.groups_finish_now().is_empty());
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_a_move_that_a_close_could_not_follow_is_not_applied_in_the_next_vault() {
+    let (mut w, other) = renamed_without_the_lock("stale-group-lost-left");
+    w.app.sync.tree_wait = Some(std::time::Duration::from_millis(20));
+    assert!(!w.app.groups_finish_now().is_empty(), "the notes that got nothing are named");
+    assert!(!w.app.moves_unfollowed(), "the move belongs to the vault that is closed");
+    drop(other);
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_the_update_of_another_vault_is_not_stopped_by_a_move() {
+    let mut w = W::new("stale-group-other-vault");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    let held = w.app.sync.tree.try_hold().expect("the folder is free");
+    w.hl.frame(&mut w.app, vec![]);
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    w.app.vault.as_mut().unwrap().root = root.join("another");
+    w.app.groups_before_move();
+    assert!(w.app.history.groups.job_started(), "the job goes on");
+    w.app.vault.as_mut().unwrap().root = root;
+    drop(held);
+    finish(&mut w);
+    marked(&w, "Meeting.md");
+    marked(&w, "Plan.md");
+}
+
+// spec: VAULT-077
+#[test]
+fn vault_077_a_note_written_by_a_job_that_is_gone_by_then_gets_no_entry_in_the_index() {
+    let dir = test_dir::TestDir::new("stale-index");
+    std::fs::write(dir.join("A.md"), "one\n").unwrap();
+    let mut vault = crate::vault::Vault::open(&dir).unwrap();
+    std::fs::rename(dir.join("A.md"), dir.join("B.md")).unwrap();
+    vault.rescan();
+    vault.index_written(Path::new("A.md"), "written before the move\n");
+    assert!(!vault.notes.contains_key(Path::new("A.md")));
+    assert!(vault.files.iter().all(|f| f.rel != Path::new("A.md")));
+    assert!(!dir.join("A.md").exists());
+}
+
+#[cfg(target_os = "linux")]
+mod dropped {
+    use super::super::drops_tests::W;
+    use std::path::Path;
+
+    /// A drop whose read has not ended: the test ends it after the move.
+    fn drop_then_move(folder: &str, note: Option<&str>, rel: &str, to: &str) -> W {
+        let mut w = W::new(&format!("stale-drop-{to}"));
+        let (tx, rx) = std::sync::mpsc::channel();
+        w.app.drag.read_started(&w.app.busy, "Reading the dropped files…", rx, Some((folder.into(), note.map(Into::into))));
+        w.app.rename(Path::new(rel), to).unwrap();
+        let file = w.file("second.md");
+        tx.send(Ok(crate::import::items_from_paths(&[file]))).unwrap();
+        w.until("the Import dialog", |a| a.drag.pending_drops.is_empty() && a.modal.is_some());
+        w
+    }
+
+    // spec: VAULT-077
+    #[test]
+    fn vault_077_a_drop_that_is_still_being_read_goes_to_the_renamed_folder() {
+        let w = drop_then_move("Sub", None, "Sub", "Renamed");
+        assert_eq!(w.dialog().folder.as_str(), "Renamed");
+    }
+
+    // spec: VAULT-077
+    #[test]
+    fn vault_077_a_drop_that_is_still_being_read_is_linked_from_the_renamed_note() {
+        let w = drop_then_move("Sub", Some("Sub/Inner.md"), "Sub/Inner.md", "Other");
+        assert_eq!(w.dialog().link_into.as_deref(), Some(Path::new("Sub/Other.md")));
+    }
+}
+
+// spec: VAULT-077, DMS-040
+#[test]
+fn vault_077_a_paperless_download_for_a_renamed_note_makes_nothing_at_the_old_path_and_says_so() {
+    let mut w = W::new("stale-dms-down");
+    let blob_path = w.dir.join("..").join(format!("{}-blob.tmp", w.dir.file_name().unwrap().to_string_lossy()));
+    std::fs::write(&blob_path, b"%PDF-1.4 x").unwrap();
+    let blob = crate::dms::seam::Blob { path: blob_path, name: "Doc.pdf".into(), len: 10, sha256: crate::digest::sha256_hex(b"%PDF-1.4 x") };
+    let job = w.app.busy.spawn_quiet(crate::busy::Key::new("stale-dms"), "x", move || Ok(blob), || {}).unwrap();
+    let vault = w.app.vault.as_ref().unwrap().root.clone();
+    w.app.dms.downloads.push(crate::dms::fetch::Running { id: 7, title: "Doc".into(), note: "Host.md".into(), vault, base: "https://p.example".into(), link: "First line".into(), job });
+    w.app.rename(Path::new("Host.md"), "Guest").unwrap();
+    wait_for("the download", || {
+        let ctx = w.hl.ctx().clone();
+        w.app.dms_tick(&ctx);
+        w.app.dms.downloads.is_empty() && w.app.dms.arrived.is_empty()
+    });
+    nothing_at(&w, "Host.md");
+    assert!(w.read("Guest.md").starts_with("First line"), "{}", w.read("Guest.md"));
+    assert!(w.app.toasts.iter().any(|(m, _)| m.contains("its link")), "{:?}", w.app.toasts);
+}

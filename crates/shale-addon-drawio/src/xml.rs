@@ -8,7 +8,7 @@
 //!   and refuses a document over [`Limits::xml_depth`] before roxmltree builds the tree.
 //! - **Nodes.** roxmltree stops at [`Limits::xml_nodes`] nodes.
 //! - **Attributes and namespaces** (DIO-021). The same scan counts them before the tree is built: attributes are the quoted values of a tag,
-//!   declarations are the names `xmlns` and `xmlns:…` outside quotes; the limits are per element, per file (one [`Tally`] over every document of a
+//!   declarations are the names `xmlns` and `xmlns:…` outside quotes; a start tag that does not end is counted too; the limits are per element, per file (one [`Tally`] over every document of a
 //!   file) and per document (namespaces).
 //!
 //! A `.drawio.svg` can be large and need not be read in full: [`root_element`] reads only the start tag of the root element.
@@ -192,8 +192,14 @@ fn scan(text: &str, limits: &Limits, tally: &mut Tally) -> Result<Scan, Error> {
             }
             Markup::Unterminated => {
                 // an unfinished DOCTYPE is refused here; any other unfinished markup is roxmltree's error
-                if text[start..].starts_with("<!DOCTYPE") {
+                let rest = &text[start..];
+                if rest.starts_with("<!DOCTYPE") {
                     return Err(Error::Doctype);
+                }
+                // roxmltree reads the attributes of an unfinished start tag before it finds its error, so they are counted too
+                if !["</", "<!", "<?"].iter().any(|other| rest.starts_with(other)) {
+                    let (attributes, namespaces) = tag_counts(rest);
+                    count_tag(limits, tally, &mut namespaces_seen, attributes, namespaces)?;
                 }
                 break;
             }

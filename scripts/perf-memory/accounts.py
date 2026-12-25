@@ -37,6 +37,7 @@ CALDAV_USER, CALDAV_PASSWORD = "shale", "shale-test-pw"
 XWIKI_USER, XWIKI_PASSWORD = "shale", "shale-xwiki-env-user-1"  # the test account of tests/xwiki-env/xwiki-env.sh
 FORGEJO_USER, FORGEJO_PASSWORD = "shale", "shale-forgejo-test-1"
 ZAMMAD_READABLE_BASELINE = 18  # the tickets of the stack's own seed that the agent token reads (1st and 2nd Level; src/addon_zammad/env_tests.rs, READABLE)
+ZAMMAD_FOLDER = "Zammad-Mem"  # not a folder the generated vault has: that one holds 60 notes called Zammad-Tickets, which counted as synced before the first start
 ADDON_OF = {"calendar": "caldav", "zammad": "zammad", "forgejo": "forge", "matrix": "matrix", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
@@ -73,6 +74,11 @@ def read_env_file(path, name):
     return None
 
 
+# the address of the copy's Synapse inside the fence: its second listener on 443 (stacks.env_of sets SHALE_MATRIX_ENV_PUBLIC_PORT). Not the copy's own port: `shale matrix-signin`
+# gives its connection broker port 443 of the typed host only, and a command cannot start the helper again for another port
+MATRIX_ADDRESS = "https://matrix.shale.test"
+
+
 def forgejo_token(port, opener=urllib.request.urlopen, tag=None):
     """A read-only token of the user of the copy, made through its API (plain HTTP on 127.0.0.1); the value is returned and never shown."""
     import base64
@@ -95,6 +101,21 @@ def social_entry(feeds_dir):
     return mine[0].rstrip() + "\n"
 
 
+NO_RELEASE_NOTES = "[updates]\nrelease_notes = false\n"  # a profile with a settings file is not a new install: without this the first start opens the notes in a tab over the view of the point (UPD-033)
+
+
+def mail_synced(seed):
+    """The messages a first sync stores: Trash and Junk are never synced by itself (MAIL-031). `ValueError` when the seeding left messages outside the window, because which folders
+    they are in is not said."""
+    total = int(seed.get("counts", {}).get("messages", 0))
+    in_window = int(seed.get("in_window", total))
+    folders = seed.get("folders") or {}
+    skipped = int(folders.get("Trash", 0)) + int(folders.get("Junk", 0))
+    if skipped and in_window != total:
+        raise ValueError(f"mail copy: {total - in_window} messages lie outside the window and {skipped} in Trash and Junk: the count of the sync cannot be told")
+    return in_window - skipped
+
+
 def plan(kind, copy, p, run, secrets_dir, token_of=None):
     """What one run of an account point needs. `copy` is the seeded copy (`stacks.ensure`), `p` the point, `run` the run-wide table, `secrets_dir` where the
     files with passwords may be written; `token_of(name)` gives a token (tests put a fake)."""
@@ -105,9 +126,10 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         stacks, env = ["mail"], ["SSL_CERT_FILE=/certs/mail/ca.crt"]
         cfg.append(table("mail_accounts", {"id": "mem-mail", "name": "Memory mail", "host": "dovecot", "port": 31993, "user": MAIL_USER, "auth": "Password", "security": "ImplicitTls"}))
         secrets.append(f"shale-addon/shale|mail:mem-mail|password|{MAIL_PASSWORD}")
-        out["expect"] = {"sign": "mail-index", "count": int(seed.get("in_window", seed.get("counts", {}).get("messages", 0))), "account": "mem-mail"}
+        out["expect"] = {"sign": "mail-index", "count": mail_synced(seed), "account": "mem-mail"}
     elif kind == "calendar":
         stacks, base = ["caldav"], "https://radicale:5232"
+        out["views"] = ["calendar"]
         cfg.append(table("logins", {"id": "mem-radicale", "name": "Memory Radicale", "url": base, "user": CALDAV_USER}))
         cfg.append("[[addons.caldav.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-cal", "name": "Memory calendars", "url": base + "/", "folder": "Calendar", "sync_on_start": True, "sync_hours": 1, "login": "mem-radicale", "address": ""}.items()) + "\n")
         for c in sorted((seed.get("calendars") or {"cal-01": 0, "cal-02": 0, "cal-03": 0, "cal-04": 0})):
@@ -123,10 +145,11 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         token = read_env_file(os.path.join(copy["dir"], ".work", "tokens.env"), "AGENT_TOKEN")
         if not token:
             raise ValueError("the Zammad copy has no AGENT_TOKEN (its `up` did not finish)")
-        cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": "Zammad-Tickets", "sync_on_start": True, "sync_hours": 1,
+        cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": ZAMMAD_FOLDER, "sync_on_start": True, "sync_hours": 1,
                                                                                          "queries": [{"name": "all", "text": "state.name:*", "paused": False}], "max_file_mb": 25, "ask_above": 0, "max_age_days": 0}.items()) + "\n")
         secrets.append(f"shale-addon/zammad|mem-zammad|token|{token}")
-        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets", "helper": "helper:zammad"}
+        out["claims"] = ["zammad"]  # its accounts are synced by the scheduler, which runs only on the computer the vault names (EXT-105)
+        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": ZAMMAD_FOLDER, "helper": "helper:zammad"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
         repos = sorted((seed.get("issues_per_repo") or {}))
@@ -138,6 +161,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         out["views"] = ["forge"]  # a forge tab (`{"view": "forge"}`) is restored; a ForgeRef is not saved, so clicks in its tree choose the repository (forgeview.py)
         out["repo"] = f"{FORGEJO_USER}/{repos[0]}" if repos else ""  # the first favourite of the tree (they are sorted by name), whose Issues list is scrolled
         out["workload"] = "forge"
+        out["requires"] = ["forge"]  # the Forges icon of the ribbon, which the clicks start at, is drawn only in a vault that records the add-on (FRG-301)
         # the proof is the server's log of the LIST requests of the view (`limit=30&page=N`, syncwatch.FORGE_LIST), not the background "did anything change" request (`limit=1&since=`)
         out["expect"] = {"sign": "server-log", "count": int(seed.get("counts", {}).get("issues", 0)), "helper": "helper:forge", "project": copy.get("project"), "service": "forgejo",
                          "patterns": [syncwatch.FORGE_LIST], "pages_of": syncwatch.FORGE_LIST}
@@ -153,7 +177,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         stacks, env = ["matrix"], ["SSL_CERT_FILE=/certs/matrix/ca.crt"]
         out["expect"] = {"sign": "quiet", "count": int(seed.get("counts", {}).get("messages", 0)), "helper": "helper:matrix"}
         out["workload"] = "cli-signin"
-        out["address"] = f"https://matrix.shale.test:{copy['port']}"
+        out["address"] = MATRIX_ADDRESS
     elif kind == "dokuwiki":
         mounts.append((copy["dir"], "/import", "ro"))
         out["cli"] = ["import", "dokuwiki/import", "/import", "--folder", "DokuWiki", "--vault", "/vault"]
@@ -166,7 +190,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         secrets.append(f"shale-addon/xwiki|push|password|{XWIKI_PASSWORD}")
         out["expect"] = {"sign": "cli-rest", "count": int(seed.get("counts", {}).get("pages", 0)), "port": copy.get("port"), "space": "MemorySeed"}
     out["blocks"] = cfg
-    out["config"] = "".join(["enabled_addons = " + lit(out["addons"]) + "\n\n" if out["addons"] else ""] + cfg)
+    out["config"] = "".join(["enabled_addons = " + lit(out["addons"]) + "\n\n" if out["addons"] else ""] + cfg + [NO_RELEASE_NOTES])
     out["secrets"], out["env"], out["mounts"], out["stacks"] = secrets, env, mounts, stacks
     if copy.get("project") and stacks:
         out["stack_args"] += ["--stack-project", f"{stacks[0]}={copy['project']}"]
@@ -232,7 +256,7 @@ def matrix_room(copy, name, opener=urllib.request.urlopen):
 
     for room in get("/joined_rooms")["joined_rooms"]:
         try:
-            if get(f"/rooms/{urllib.request.quote(room, safe='')}/state/m.room.name").get("name") == name:
+            if get(f"/rooms/{urllib.request.quote(room, safe='')}/state/m.room.name").get("name", "").split()[:len(name.split())] == name.split():  # the seeding adds words to the name: "Mem Room 0000 Repeat invoice ..."
                 return room
         except OSError:
             continue
@@ -292,7 +316,7 @@ def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, t
     addons = sorted({a for sp in subs.values() for a in sp["addons"]} | set(extra_addons))
     out = {"kind": "joint", "cli": None, "kinds": list(subs), "parts": {k: sp["expect"] for k, sp in subs.items()}, "workloads": {k: sp["workload"] for k, sp in subs.items()},
            "addons": addons, "feeds": [f for sp in subs.values() for f in sp["feeds"]], "views": [], "workload": "joint", "expect": {"sign": "joint", "count": 1}, "address": subs["matrix"].get("address"), "repo": subs.get("forgejo", {}).get("repo", "")}
-    out["config"] = "enabled_addons = " + lit(addons) + "\n\n" + "".join(b for sp in subs.values() for b in sp["blocks"])
+    out["config"] = "enabled_addons = " + lit(addons) + "\n\n" + "".join(b for sp in subs.values() for b in sp["blocks"]) + NO_RELEASE_NOTES
     out["secrets"] = [x for sp in subs.values() for x in sp["secrets"]]
     out["env"] = [f"SSL_CERT_FILE={CA_BUNDLE}"] + [e for sp in subs.values() for e in sp["env"] if not e.startswith(("SSL_CERT_FILE=", "FAKE_SECRET_DIR="))]
     out["mounts"] = [m for sp in subs.values() for m in sp["mounts"] if m[1] not in (CA_BUNDLE, "/fake-secrets")]
@@ -301,4 +325,6 @@ def plan_joint(kinds, copies, p, run, secrets_dir, extra_addons=(), root=None, t
     out["fake_secrets"] = os.path.join(copies["mastodon"]["dir"], "out", "fake-secrets") if "mastodon" in subs else None
     out["ca_bundle"] = os.path.join(copies["matrix"]["dir"], "certs", "ca-bundle.crt")
     out["ca_files"] = [f for k in subs if k != "matrix" for f in [ca_file_of(k, copies[k], root)] if f]
+    out["requires"] = sorted({r for sp in subs.values() for r in sp.get("requires", ())})
+    out["claims"] = sorted({r for sp in subs.values() for r in sp.get("claims", ())})
     return out

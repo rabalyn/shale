@@ -161,7 +161,6 @@ impl Formats {
     }
 
     /// Every format, usable or not, in the order they are kept.
-    #[cfg(test)]
     pub fn all(&self) -> &[Format] {
         &self.formats
     }
@@ -169,6 +168,20 @@ impl Formats {
     /// The claims that were refused, each as the message that names both add-ons (EXT-341): the window tells the person once.
     pub fn refusals(&self) -> &[String] {
         &self.refusals
+    }
+
+    /// The formats of which a new, empty file can be made (EXT-513): usable, with `new_suffix` and `menu_label` declared, and keeping the claim of that suffix.
+    pub fn creatable(&self) -> impl Iterator<Item = &Format> {
+        self.formats.iter().enumerate().filter(|(i, f)| f.usable() && f.decl.menu_label.is_some() && f.decl.new_suffix.as_ref().is_some_and(|s| self.claims.iter().any(|c| !c.refused && c.format == *i && &c.suffix == s))).map(|(_, f)| f)
+    }
+
+    /// The first format that names `root` in its `xml_roots` and of which a new file can be made (EXT-518).
+    pub fn for_xml_root(&self, root: &str) -> Option<&Format> {
+        self.formats
+            .iter()
+            .enumerate()
+            .find(|(i, f)| f.usable() && f.decl.xml_roots.iter().any(|r| r == root) && f.decl.new_suffix.as_ref().is_some_and(|s| self.claims.iter().any(|c| !c.refused && c.format == *i && &c.suffix == s)))
+            .map(|(_, f)| f)
     }
 
     /// The format with the key `<addon-id>/<id>`, usable or not.
@@ -222,6 +235,27 @@ impl AddonsApp {
     /// what the installer keeps (EXT-155), so this reads no file while nothing was installed or removed.
     pub fn file_formats(&self, enabled: &[String], disabled: &Disabled) -> Formats {
         Formats::list(self.installer(), enabled, disabled)
+    }
+}
+
+/// The name of the root element of the XML that `head`, the start of a file, begins with: after a byte order mark, white space, the declaration, processing instructions,
+/// comments and a document type without an internal subset. None when it is not such a start (EXT-518).
+pub fn root_element(head: &str) -> Option<&str> {
+    let mut rest = head.strip_prefix('\u{feff}').unwrap_or(head);
+    loop {
+        let after = rest.trim_start().strip_prefix('<')?;
+        let end = if after.starts_with('?') {
+            "?>"
+        } else if after.starts_with("!--") {
+            "-->"
+        } else if after.starts_with('!') {
+            ">"
+        } else {
+            let n = after.find(|c: char| !(c.is_ascii_alphanumeric() || "-_.:".contains(c)))?;
+            let ends = after[n..].starts_with(|c: char| c.is_whitespace() || c == '/' || c == '>');
+            return (n > 0 && ends).then(|| &after[..n]);
+        };
+        rest = &after[after.find(end)? + end.len()..];
     }
 }
 

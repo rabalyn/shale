@@ -215,3 +215,32 @@ fn ext_511_the_item_of_a_layer_that_is_hidden_is_not_selected_any_more() {
     // break: the `!visible` arm of `set_layer`
     assert_eq!(doc(&w).selected, None);
 }
+
+// spec: EXT-514, EXT-515, DIO-095
+#[test]
+fn ext_514_the_real_drawio_add_on_makes_an_empty_diagram_that_can_be_drawn_on_and_saved() {
+    let _clock = HeldClock::new();
+    let mut made = Vec::new();
+    for run in ["first", "second"] {
+        let mut w = world(&format!("new-{run}"), SMALL);
+        let offer = w.app.diagram_tabs.offers().remove(0);
+        assert_eq!((offer.label.as_str(), offer.insert_label().as_str()), ("New draw.io diagram", "Insert new draw.io diagram here"));
+        w.app.new_diagram(&offer.key, Path::new(""), None);
+        w.until("the diagram is made", |w| !w.app.diagram_tabs.making());
+        let name = w.app.with_date_prefix("Diagram.drawio");
+        let rel = Path::new(&name);
+        let bytes = std::fs::read(w.vault.join(rel)).unwrap_or_else(|e| panic!("{e}: {}", said(&w)));
+        w.until("it is shown for editing", |w| w.app.diagram_tabs.get(rel).is_some_and(|t| t.shown().is_some() && t.doc.is_some()));
+        w.app.diagram_tabs.tab_mut(rel).unwrap().apply(vec![EditOp::Insert { id: "n".into(), shape: NewShape::Rounded, x: 10.0, y: 10.0, width: 40.0, height: 30.0, text: String::new(), layer: None }]);
+        w.until("the box is there", |w| w.app.diagram_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| !d.waits()));
+        let tree = w.app.hold_sync_tree_following().expect("the tree is free");
+        w.app.save_diagram(&tree, rel);
+        drop(tree);
+        w.until("the save is over", |w| w.app.diagram_tabs.saving().next().is_none());
+        let saved = std::fs::read(w.vault.join(rel)).unwrap();
+        assert!(saved != bytes && String::from_utf8_lossy(&saved).contains("id=\"n\""), "{}", said(&w));
+        made.push(bytes);
+    }
+    assert_eq!(made[0], made[1], "the same bytes each time");
+    assert!(made[0].starts_with(b"<mxfile "), "uncompressed XML");
+}

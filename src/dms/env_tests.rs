@@ -120,7 +120,7 @@ fn unique_pdf(text: &str) -> Vec<u8> {
 fn search_until_indexed(c: &Client, query: &str, id: u64) -> Vec<super::client::Hit> {
     let start = std::time::Instant::now();
     loop {
-        let hits = c.search(query, 1).unwrap().items;
+        let hits = c.search("", query, 1).unwrap().items;
         if hits.iter().any(|h| h.id == id) || start.elapsed() > std::time::Duration::from_secs(60) {
             return hits;
         }
@@ -146,12 +146,12 @@ fn dms_013_the_client_checks_the_version_searches_titles_and_lists_names_on_the_
     // Test connection (DMS-028): the version, how many documents the token may read, and who the user is (`/api/ui_settings/`)
     let found = c.check().unwrap();
     assert_eq!((found.user.as_str(), found.documents), ("admin", 14), "{found:?}");
-    let hits = c.search("Caf", 1).unwrap().items;
+    let hits = c.search("", "Caf", 1).unwrap().items;
     let cafe = hits.iter().find(|h| h.title == "Café Zürich – Quittung").unwrap_or_else(|| panic!("{hits:?}"));
     assert_eq!(cafe.created, "2024-05-17");
     assert!(cafe.document_type.is_some(), "the document type id is there");
     // hostile titles come back as one plain line of text, nothing is rendered or dropped
-    let script = c.search("script", 1).unwrap().items;
+    let script = c.search("", "script", 1).unwrap().items;
     assert!(script.iter().any(|h| h.title.contains("<script>")), "{script:?}");
     let types = c.names(Names::DocumentTypes).unwrap();
     assert_eq!(types.len(), 5);
@@ -170,7 +170,7 @@ fn dms_016_the_client_downloads_a_pdf_and_finds_its_checksum_and_the_duplicate_p
     crate::env_lock::hold();
     let dir = test_dir::TestDir::new("dms-env-download");
     let c = client(&dir);
-    let hit = c.search("Müller & Söhne März", 1).unwrap().items.into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
+    let hit = c.search("", "Müller & Söhne März", 1).unwrap().items.into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
     // with the Accept header of version 10, the archived file (with OCR off, the original) is a PDF
     let blob = c.download(hit.id, &hit.title, 10 << 20).unwrap();
     assert_eq!(blob.name, "Rechnung Müller & Söhne März 2024.pdf");
@@ -268,7 +268,7 @@ fn dms_059_the_preview_of_a_seeded_document_names_its_correspondent_and_type_on_
     crate::env_lock::hold();
     let dir = test_dir::TestDir::new("dms-env-preview");
     let c = client(&dir);
-    let hit = c.search("Müller & Söhne März", 1).unwrap().items.into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
+    let hit = c.search("", "Müller & Söhne März", 1).unwrap().items.into_iter().find(|h| h.title.starts_with("Rechnung Müller & Söhne")).expect("document 1");
     let names = super::links::NameLists::default();
     // one read of the document with the fields of the search, then the names of its ids
     let p = super::links::preview_of(&c, &names, hit.id).unwrap();
@@ -351,4 +351,27 @@ fn dms_065_the_completion_backend_reaches_every_hit_page_by_page_on_the_real_ser
     assert_eq!(ids, expected, "every document once");
     // a page past the end is the end, on the real server too
     assert_eq!(backend("Shalepaging", 3).unwrap(), super::client::Page { items: vec![], more: false });
+}
+
+// spec: DMS-067, DMS-068
+#[test]
+#[ignore = "needs tests/paperless-env/paperless-env.sh up"]
+fn dms_068_several_words_find_seeded_documents_by_title_and_names_on_the_real_server() {
+    crate::env_lock::hold();
+    let token = token();
+    let backend = super::completion::server_backend(server(), move || Some(Secret::new(&token)));
+    let titles = |query: &str| {
+        let mut titles: Vec<String> = backend(query, 1).unwrap().items.into_iter().map(|r| r.title).collect();
+        titles.sort();
+        titles
+    };
+    let invoice = "Rechnung M\u{fc}ller & S\u{f6}hne M\u{e4}rz 2024";
+    // words of the title in any order; quoted ones as they stand
+    assert_eq!(titles("2024 sohne"), [invoice]);
+    assert_eq!(titles("\"s\u{f6}hne m\u{e4}rz\""), [invoice]);
+    assert!(titles("\"m\u{e4}rz s\u{f6}hne\"").is_empty());
+    // a correspondent (of several words), a tag, and words that are all names
+    assert_eq!(titles("\"finanzamt mitte\" 2023"), ["Steuerbescheid 2023"]);
+    assert_eq!(titles("mietvertrag wichtig"), ["Mietvertrag Wohnung 3. OG"]);
+    assert_eq!(titles("wichtig bescheid"), ["Steuerbescheid 2023"]);
 }

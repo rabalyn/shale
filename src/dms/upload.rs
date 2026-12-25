@@ -189,7 +189,7 @@ impl super::seam::DocumentSource for Client {
     #[cfg(unix)]
     fn remote_search(&self, query: &str, limit: usize) -> Result<Vec<super::seam::Hit>, Error> {
         // the first page is all the source protocol asks for here
-        Ok(self.search(query, 1)?.items.into_iter().take(limit).collect())
+        Ok(self.search("", query, 1)?.items.into_iter().take(limit).collect())
     }
 
     #[cfg(unix)]

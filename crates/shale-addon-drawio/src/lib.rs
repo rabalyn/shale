@@ -1,5 +1,5 @@
 //! The draw.io add-on (#1436, ADR-0083, DIO-001 to DIO-099): the **reader**, the **display list** and the **helper** that serves them, view only. The reader
-//! turns the bytes of a `.drawio`, `.dio`, `.drawio.svg` or `.drawio.png` file into a checked in-memory model. Bytes in, values out: the reader and the
+//! turns the bytes of a `.drawio`, `.dio`, `.drawio.xml`, `.drawio.svg` or `.drawio.png` file into a checked in-memory model. Bytes in, values out: the reader and the
 //! scene read no file, write none, open no connection and start no process (a guard in `tests/crate_rules.rs` reads the source), and every input is hostile
 //! (DIO-010 to DIO-020). Only [`server`] touches the file system, through `input.rs` (the one file it is asked to read) and `output.rs` (new files in the
 //! output folder of a session); nothing in the crate opens a connection or starts a process, and no file of a person is ever written, moved or removed.
