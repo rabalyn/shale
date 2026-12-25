@@ -332,3 +332,19 @@ def the_archive_room_is_found_by_the_start_of_its_name():
 
     with Tmp() as tmp, unittest.mock.patch.object(sp, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "tok", "")), unittest.mock.patch("ssl.create_default_context", lambda **k: None):
         assert accounts.matrix_room({"root": tmp, "env": {}, "dir": tmp, "port": 1}, "Mem Room 0000", opener) == "!b"
+
+
+@test
+def the_vault_allows_every_addon_of_a_point_to_write():
+    """spec: DEV-209. Without the grant Shale holds the proposals (EXT-120) and writes no note."""
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "v")
+        os.makedirs(os.path.join(v, ".shale"))
+        with open(os.path.join(v, ".shale", "settings.json"), "w") as f:
+            json.dump({"version": 1}, f)
+        drivers.write_grants(v, ["zammad", "matrix"])
+        with open(os.path.join(v, ".shale", "settings.json")) as f:
+            assert json.load(f) == {"version": 1, "addon_grants": {"zammad": {"folders": ["addons"]}, "matrix": {"folders": ["addons"]}}}
+    for name in ("acctrun.py", "jointrun.py"):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
+            assert 'drivers.write_grants(env.vault, env.plan.get("addons", ()))' in f.read(), name

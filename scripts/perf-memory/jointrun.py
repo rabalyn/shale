@@ -54,6 +54,7 @@ def prepare(env):
     if fresh:
         drivers.write_requires(env.vault, env.plan.get("requires", ()))
         drivers.write_claims(env.vault, env.plan.get("claims", ()))
+        drivers.write_grants(env.vault, env.plan.get("addons", ()))
         os.makedirs(env.profile, mode=0o700)
     else:
         drivers.copy_tree(os.path.join(env.keep["dir"], "profile"), env.profile)
