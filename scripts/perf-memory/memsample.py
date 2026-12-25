@@ -259,7 +259,7 @@ def container_root_check(init_pid, init_start, home="/profile/home", program="sh
             raise Refused(f"the first process of the container (pid {init_pid}) is gone or is another process now: {pid} is not read")
         # `by_cgroup`: a program that `podman exec` started (the book of G5 and G6) is no child of the first process but lies in the same cgroup
         cg_init, cg = (cgroup_of(fs, init_pid), cgroup_of(fs, pid)) if by_cgroup else (None, None)
-        if not descends_from(fs, pid, init_pid) and not (cg_init and cg and (cg == cg_init or cg.startswith(cg_init.rstrip("/") + "/"))):
+        if pid != init_pid and not descends_from(fs, pid, init_pid) and not (cg_init and cg and (cg == cg_init or cg.startswith(cg_init.rstrip("/") + "/"))):
             raise Refused(f"process {pid} is not below the first process of our container: it is not read")
         if fs.exe_name(pid) != program:
             raise Refused(f"process {pid} is not the program `{program}` of the container: it is not read")
@@ -507,7 +507,8 @@ class Sampler(threading.Thread):
         m.pss, m.rss, m.pss_reason = (roll["Pss"], roll.get("Rss"), None) if roll else (None, None, why)
         m.swap = roll.get("SwapPss", 0) if roll else 0
         if not roll:
-            if self._ended(m):
+            # ESRCH: the process has given up its memory and is not a zombie yet (a command that just ended)
+            if self._ended(m) or "No such process" in (why or ""):
                 return False
             self.problems[f"{m.kind}: {why}"] = self.problems.get(f"{m.kind}: {why}", 0) + 1
         return True

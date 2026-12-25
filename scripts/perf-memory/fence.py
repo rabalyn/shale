@@ -63,6 +63,9 @@ def root_of(fs, info, home=HOME_IN, program="shale"):
     st, _ = fs.stat(init)
     if st is None:
         return None
+    # a command point has no virtual display (`--no-display`): the shell that sets up the container execs straight into Shale, which then is the first process itself
+    if fs.exe_name(init) == program and fs.home(init) == home:
+        return init
     todo, found = [init], []
     while todo:
         pid = todo.pop()
@@ -99,6 +102,15 @@ class Fence:
         self.proc = self.popen(self.command(options, shale_args), env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         log.close()
 
+    def last_words(self):
+        """The end of the log of ui-env.sh, the only place that says why it ended (the run folder with the log is removed after the run)."""
+        try:
+            with open(self.log_path, errors="replace") as f:
+                lines = [x.strip() for x in f.read()[-4000:].splitlines() if x.strip()]
+        except (AttributeError, OSError):
+            return "(no log)"
+        return " / ".join(lines[-3:])[-220:] or "(the log is empty)"
+
     def wait_running(self, timeout_s, sleep=time.sleep, clock=time.monotonic):
         """Waits for the container to run and proves it; `FenceError` with the reason when ui-env ended first or the time is up."""
         end = clock() + timeout_s
@@ -108,7 +120,7 @@ class Fence:
                 self.info = prove_container(info, self.name, self.token, self.profile_dir)
                 return self.info
             if self.proc is not None and self.proc.poll() is not None:
-                raise FenceError(f"ui-env.sh ended with exit code {self.proc.returncode} before the container ran (see the log of the run)")
+                raise FenceError(f"ui-env.sh ended with exit code {self.proc.returncode} before the container ran: {self.last_words()}")
             sleep(1.0)
         raise FenceError(f"the container did not run within {timeout_s} s")
 
@@ -182,7 +194,7 @@ class Window:
         rel = f"xr{self.n}.script"
         with open(os.path.join(self.dir, "out", rel), "w") as f:
             f.write("\n".join(lines) + "\n")
-        cmd = [self.podman, "exec", "-e", f"DISPLAY={self.display or self.find_display()}", self.name, "/xrig/xrig", "-d", self.display, "-p", str(self.inner), "-s", f"/out/{rel}",
+        cmd = [self.podman, "exec", "-e", f"DISPLAY={self.display or self.find_display()}", "-e", "LD_LIBRARY_PATH=/xrig", self.name, "/xrig/xrig", "-d", self.display, "-p", str(self.inner), "-s", f"/out/{rel}",
                "-o", f"/out/xr{self.n}.log", "-t", str(tail), "-w", str(wait)] + (["-f"] if focus else [])
         rc, _, err = self.run(cmd, None, 3600)
         if rc != 0:

@@ -329,7 +329,7 @@ def zammad_forgejo_and_mastodon_accounts_use_the_tokens_of_their_copies_and_neve
         pz = accounts.plan("zammad", z, {}, RUN, tmp)
         acct = parse(pz)["addons"]["zammad"]["accounts"][0]
         assert acct["ask_above"] == 0 and acct["url"] == "http://localhost:18095" and acct["queries"][0]["text"] == "state.name:*" and acct["max_age_days"] == 0
-        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": "Zammad-Tickets", "helper": "helper:zammad"}
+        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": accounts.ZAMMAD_FOLDER, "helper": "helper:zammad"}
         pf = accounts.plan("forgejo", seeded("forgejo", tmp, issues_per_repo={"mem-repo-00": 25, "mem-repo-01": 25}, counts={"issues": 50}), {}, RUN, tmp, token_of=lambda name: "fj-secret")
         acct = parse(pf)["addons"]["forge"]["accounts"][0]
         assert acct["kind"] == "forgejo" and acct["url"] == "https://forgejo:3443" and [r["name"] for r in acct["repos"]] == ["shale/mem-repo-00", "shale/mem-repo-01"]
@@ -348,7 +348,7 @@ def matrix_dokuwiki_and_xwiki_have_their_own_ways_in():
     """matrix: only the add-on is on (the sign-in is driven); dokuwiki: the import command on the mounted folder; xwiki: the push command; the secrets file is mode 0600"""
     with Tmp() as tmp:
         pm = accounts.plan("matrix", seeded("matrix", tmp, counts={"messages": 1000}), {}, RUN, tmp)
-        assert parse(pm) == {"enabled_addons": ["matrix"]} and pm["workload"] == "cli-signin" and pm["stack_args"][-2:] == ["--stack-dir", f"matrix={tmp}/matrix"]
+        assert parse(pm) == {"enabled_addons": ["matrix"], "updates": {"release_notes": False}} and pm["workload"] == "cli-signin" and pm["stack_args"][-2:] == ["--stack-dir", f"matrix={tmp}/matrix"]
         pd = accounts.plan("dokuwiki", seeded("dokuwiki", tmp, counts={"pages": 100}), {}, RUN, tmp)
         assert pd["cli"][:3] == ["import", "dokuwiki/import", "/import"] and pd["mounts"] == [(os.path.join(tmp, "dokuwiki"), "/import", "ro")] and pd["stacks"] == [] and pd["expect"]["sign"] == "cli-notes"
         px = accounts.plan("xwiki", seeded("xwiki", tmp, counts={"pages": 50}), {}, RUN, tmp)
@@ -907,7 +907,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         acctrun, env = acct_env(tmp)
         env.copy = {**seeded("matrix", tmp), "port": 19458}
         env.plan = accounts.plan("matrix", env.copy, env.p, RUN, tmp)
-        assert env.plan["address"] == "https://matrix.shale.test:19458" and env.plan["workload"] == "cli-signin"
+        assert env.plan["address"] == "https://matrix.shale.test" and env.plan["workload"] == "cli-signin"
 
         class Proc:
             def __init__(self, rc):
@@ -945,7 +945,7 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
             os.makedirs(book)  # the add-on's own file of before it
             write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
             acctrun.cli_signin(env)
-            assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
+            assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test"], False) and env.fence.stopped
             acctrun.launch = lambda e, first, args, sampled=True, extra=(): setattr(e, "fence", Fx(1))
             try:
                 acctrun.cli_signin(env)
@@ -1108,8 +1108,8 @@ class KeptEngine(FakeEngine):
         project = next((c.split("=", 2)[2] for c in cmd if c.startswith("label=com.docker.compose.project=")), None)
         if project and cmd[1] == "ps":
             return 0, f"{project}_a_1\n", ""
-        if project and cmd[1] == "volume":
-            return 0, f"{project}_data\n", ""
+        if cmd[1:3] == ["volume", "ls"]:  # by name, with no label (the XWiki stack makes its volumes without one); another stack's volume is not the copy's
+            return 0, "shale-mail-mem-kept-tiny_data\nshale-mail-mem-kept-tiny-db\nshale-mail-mem-kept-tinyish_data\nshale-other_data\n", ""
         if cmd[1:3] == ["volume", "inspect"]:
             return 0, f"/volumes/{cmd[-1]}/_data\n", ""
         return rc

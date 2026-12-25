@@ -16,6 +16,7 @@ Used by memory.py, inside `unshare -rn` and under the test lock. The work is don
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -228,6 +229,96 @@ def write_state(vault, files, active=0, graph=None, feeds=(), views=()):
     os.makedirs(os.path.join(vault, ".shale"), exist_ok=True)
     with open(os.path.join(vault, ".shale", "state.json"), "w") as f:
         json.dump(state, f)
+
+
+def write_claims(vault, ids, computer="shale-ui"):
+    """`addons.<id>.sync-device` in `<vault>/.shale/settings.json` (EXT-105): the computer that syncs add-on `id` in this vault, which is what adding the account in the window writes.
+    Without it the scheduler runs no sync. `shale-ui` is the host name of the container of `ui-env.sh run`. The rest of the file is kept."""
+    if not ids:
+        return
+    path = os.path.join(vault, ".shale", "settings.json")
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except (OSError, ValueError):
+        settings = {}
+    for i in ids:
+        settings.setdefault("addons", {}).setdefault(i, {})["sync-device"] = computer
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(settings, f, indent=2)
+
+
+def held_proposals(vault):
+    """{add-on: n} of the notes the host accepted and has not written (`.shale/addon-ledger/<id>.jsonl`, EXT-289: a line `add` when a proposal is taken, a line without it when
+    the note is written). After a run that ended, a non-empty answer means the run did not do its work: held for a grant, refused or never written."""
+    out = {}
+    folder = os.path.join(vault, ".shale", "addon-ledger")
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".jsonl"):
+            continue
+        held = set()
+        with open(os.path.join(folder, name), errors="replace") as f:
+            for line in f:
+                try:
+                    x = json.loads(line)
+                    key = (x["a"], x.get("f", ""), x["i"])
+                except (ValueError, KeyError, TypeError):
+                    continue  # a line torn by the stop of Shale
+                held.add(key) if x.get("add") else held.discard(key)
+        if held:
+            out[name[: -len(".jsonl")]] = len(held)
+    return out
+
+
+def archived_messages(vault):
+    """The messages in the chat notes below any folder `Chat` of the vault: the sum of `messages:` of their front matter (CHAT-400)."""
+    total = 0
+    for dp, dn, fn in os.walk(vault):
+        dn[:] = [d for d in dn if d not in (".shale", ".git")]
+        if "Chat" not in os.path.relpath(dp, vault).split(os.sep):
+            continue
+        for name in fn:
+            if name.endswith(".md"):
+                with open(os.path.join(dp, name), errors="replace") as f:
+                    m = re.search(r"^messages: (\d+)$", f.read(4096), re.M)
+                total += int(m.group(1)) if m else 0
+    return total
+
+
+def write_grants(vault, ids):
+    """`addon_grants.<id>.folders` in `<vault>/.shale/settings.json` (EXT-033, EXT-120): what "Allow" writes. Without it the add-on's notes are accepted and held, so no note
+    is written and the run measures a waiting queue. The grant covers the addons folder of the generated vault. The rest of the file is kept."""
+    if not ids:
+        return
+    path = os.path.join(vault, ".shale", "settings.json")
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except (OSError, ValueError):
+        settings = {}
+    for i in ids:
+        settings.setdefault("addon_grants", {})[i] = {"folders": ["addons"]}
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(settings, f, indent=2)
+
+
+def write_requires(vault, ids):
+    """`ids` in the `requires` list of `<vault>/.shale/settings.json` (EXT-088), the rest of the file kept: a vault in which these add-ons have been used. The ribbon icon of the forge view
+    is drawn only in such a vault (FRG-301), and the start that finds the places of its clicks comes before anything has recorded it."""
+    if not ids:
+        return
+    path = os.path.join(vault, ".shale", "settings.json")
+    try:
+        with open(path) as f:
+            settings = json.load(f)
+    except (OSError, ValueError):
+        settings = {}
+    settings["requires"] = sorted(set(settings.get("requires", [])) | set(ids))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump(settings, f)
 
 
 def read_state(vault):
