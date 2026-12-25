@@ -101,6 +101,18 @@ def social_entry(feeds_dir):
     return mine[0].rstrip() + "\n"
 
 
+def mail_synced(seed):
+    """The messages a first sync stores: Trash and Junk are never synced by itself (MAIL-031). `ValueError` when the seeding left messages outside the window, because which folders
+    they are in is not said."""
+    total = int(seed.get("counts", {}).get("messages", 0))
+    in_window = int(seed.get("in_window", total))
+    folders = seed.get("folders") or {}
+    skipped = int(folders.get("Trash", 0)) + int(folders.get("Junk", 0))
+    if skipped and in_window != total:
+        raise ValueError(f"mail copy: {total - in_window} messages lie outside the window and {skipped} in Trash and Junk: the count of the sync cannot be told")
+    return in_window - skipped
+
+
 def plan(kind, copy, p, run, secrets_dir, token_of=None):
     """What one run of an account point needs. `copy` is the seeded copy (`stacks.ensure`), `p` the point, `run` the run-wide table, `secrets_dir` where the
     files with passwords may be written; `token_of(name)` gives a token (tests put a fake)."""
@@ -111,7 +123,7 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         stacks, env = ["mail"], ["SSL_CERT_FILE=/certs/mail/ca.crt"]
         cfg.append(table("mail_accounts", {"id": "mem-mail", "name": "Memory mail", "host": "dovecot", "port": 31993, "user": MAIL_USER, "auth": "Password", "security": "ImplicitTls"}))
         secrets.append(f"shale-addon/shale|mail:mem-mail|password|{MAIL_PASSWORD}")
-        out["expect"] = {"sign": "mail-index", "count": int(seed.get("in_window", seed.get("counts", {}).get("messages", 0))), "account": "mem-mail"}
+        out["expect"] = {"sign": "mail-index", "count": mail_synced(seed), "account": "mem-mail"}
     elif kind == "calendar":
         stacks, base = ["caldav"], "https://radicale:5232"
         cfg.append(table("logins", {"id": "mem-radicale", "name": "Memory Radicale", "url": base, "user": CALDAV_USER}))

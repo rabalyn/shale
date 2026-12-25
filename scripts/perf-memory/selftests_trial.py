@@ -252,3 +252,11 @@ def the_folder_the_zammad_sync_writes_to_is_not_one_the_generated_vault_has():
         vault = os.path.join(tmp, "vault")
         subprocess.run([sys.executable, os.path.join(memory.ROOT, "scripts", "perf-window", "make-vault.py"), vault] + drivers.vault_args(p, cfg["run"]), check=True, stdout=subprocess.DEVNULL, env={**drivers.GIT_ENV, "HOME": tmp})
         assert syncwatch.count_notes(vault, accounts.ZAMMAD_FOLDER) == 0, "the sync would count what was there before"
+
+
+@test
+def the_mail_sync_does_not_count_trash_and_junk():
+    """spec: MAIL-031"""
+    assert accounts.mail_synced({"counts": {"messages": 20}, "in_window": 20, "folders": {"INBOX": 19, "Trash": 1}}) == 19
+    assert accounts.mail_synced({"counts": {"messages": 1000}, "in_window": 1000, "folders": {"INBOX": 919, "Trash": 42, "Junk": 39}}) == 919
+    assert accounts.mail_synced({"counts": {"messages": 5}}) == 5
