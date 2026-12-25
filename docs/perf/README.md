@@ -740,6 +740,9 @@ programs (limits of at most 300 MB) and says whether each is handled.
 
 **Servers filled ahead (DEV-231).** `start --prefilled DIR` (or `SHALE_MEMORY_PREFILLED`) uses the copies that
 `prefill.py` made; `status` says whether a stage does.
+`python3 scripts/perf-memory/prefill.py make --root DIR` (with `--tool matrix-seed=FILE` and `--zammad-upstream DIR`) makes them, two
+at a time and at low priority; `status` lists them, `verify` restores, starts and counts them, `stop` ends a filling, `remove --only NAME`
+is the only way one goes. A matrix server being filled does not wait for the disk after each commit (about 7 times as fast).
 
 ### The vaults, the book and the LaTeX template
 
