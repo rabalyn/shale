@@ -19,8 +19,8 @@ pub struct Warning {
 /// The warning for the headings in `text`; `None` when it has none, or their levels run from 1 to the
 /// deepest found with no level missing in between.
 pub fn check(text: &str) -> Option<Warning> {
-    // the headings of a chat note are the senders' of a transcript (CHAT-432), not an outline
-    if markdown::is_chat_note(text) {
+    // the lanes of a board and the senders of a chat transcript are no outline (BOARD-002, CHAT-432)
+    if markdown::headings_are_structure(text) {
         return None;
     }
     let mut found = [false; 7];
@@ -90,7 +90,7 @@ impl Bar {
         if self.dismissed {
             return false;
         }
-        let Some(warning) = (match levels.filter(|_| !markdown::is_chat_note(text)) {
+        let Some(warning) = (match levels.filter(|_| !markdown::headings_are_structure(text)) {
             Some(found) => self.warning_of(found),
             None => self.warning(text),
         }) else {

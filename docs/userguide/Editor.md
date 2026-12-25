@@ -236,7 +236,8 @@ part of the text, so a `#` heading in the note is an ordinary heading, numbered 
 
 Pasting text whose headings are all `##` or deeper asks "The pasted text has no # heading. Lift its
 headings?": **Lift** moves them up so that the highest becomes `#`, **Paste as it is** (or Esc) pastes
-the text unchanged. Text without headings, or with a `#`, is pasted at once.
+the text unchanged. Text without headings, or with a `#`, is pasted at once, and so is every paste into a
+[[Boards|board]] or a chat note.
 
 # Heading levels
 
@@ -245,7 +246,8 @@ A note whose headings skip levels gets a thin bar above its text, below the tool
 heading" for a note that starts at `##`, "Headings: level 2 is skipped" for a `#` followed by a `###`, or both
 ("Headings: no level 1 heading, level 3 is skipped" for `##` and `####`). A note without headings, and one whose levels
 run from `#` to the deepest with none missing, shows nothing. Headings in code blocks, in `$$` math blocks and in the
-front matter are not counted; only `#` headings are (a title underlined with `===` is none).
+front matter are not counted; only `#` headings are (a title underlined with `===` is none). A [[Boards|board]] shows no
+bar: its `##` headings are its lanes, and nothing moves them.
 
 When the highest heading is deeper than `#`, the bar has a button **Move all up by 1** (or 2, …: the highest level found
 minus one) that takes that many `#` off the start of every heading, so `##` and `###` become `#` and `##`. It is one

@@ -198,10 +198,10 @@ fn ppl_067_a_deletion_removes_the_values_it_named_and_only_once_the_note_is_gone
     let named = w.app.waiting_of(Path::new(ANNA));
     assert_eq!(named.len(), 1);
     // the note is still there (the trash refused): nothing goes
-    w.app.waiting_deleted(Path::new(ANNA), &named);
+    w.app.waiting_deleted(&w.app.sync.tree.hold(), Path::new(ANNA), &named);
     assert!(there(&w, &file));
-    w.app.trash(Path::new(ANNA));
-    w.app.waiting_deleted(Path::new(ANNA), &named);
+    w.app.start_trash(Path::new(ANNA), named);
+    w.app.finish_move_job();
     assert!(!there(&w, &file));
 }
 

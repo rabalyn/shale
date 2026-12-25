@@ -38,6 +38,8 @@ pub struct TextTab {
     edit_total: u64,
     /// what the worker was last asked the colours of the text for: the edits and the blocks it had finished then; it is not asked again before one changes
     asked: Option<(u64, u64)>,
+    /// the id the text box was drawn under: the keyboard stays with the box when the frame of a move draws it under another (VAULT-076)
+    edit_id: Option<egui::Id>,
 }
 
 impl TextTab {
@@ -343,7 +345,12 @@ fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: O
 
 /// The tab of a file that is edited (EDIT-315).
 fn edit_tab(ui: &mut Ui, tab: &mut TextTab, word: &str, size: f32, id: egui::Id) {
-    let TextTab { doc: Some(doc), colours, scroll_to, text_layout, numbers_layout, focus_asked, edit_total, asked, .. } = tab else { return };
+    let TextTab { doc: Some(doc), colours, scroll_to, text_layout, numbers_layout, focus_asked, edit_total, asked, edit_id, .. } = tab else { return };
+    if let Some(old) = edit_id.replace(id).filter(|old| *old != id) {
+        if ui.memory(|m| m.has_focus(old)) {
+            ui.memory_mut(|m| m.request_focus(id));
+        }
+    }
     // the keyboard goes to the text when it is first shown and nothing else has it, so a file that is opened is typed into at once
     if !std::mem::replace(focus_asked, true) && ui.memory(|m| m.focused().is_none()) {
         ui.memory_mut(|m| m.request_focus(id));
@@ -360,6 +367,13 @@ fn edit_tab(ui: &mut Ui, tab: &mut TextTab, word: &str, size: f32, id: egui::Id)
         // the colours of the text before, moved by the edits (as the layout of this frame moved them), until the grammar has looked at the new text
         *colours = colours.as_ref().map(|c| c.shifted(&made));
     }
+}
+
+/// The buffer of a text file that can be edited, and nothing else of its tab: no menu, no bars, and the file is not read (VAULT-072).
+pub(crate) fn edit_only(ui: &mut Ui, tab: &mut TextTab, rel: &Path, size: f32) {
+    let word = crate::text_view::kind::language_of(&rel.to_string_lossy());
+    let id = ui.scope_id().with(("text-edit", rel));
+    edit_tab(ui, tab, &word, size, id);
 }
 
 /// The tab of a file that is read-only: its rows in view, with the numbers (EDIT-202).

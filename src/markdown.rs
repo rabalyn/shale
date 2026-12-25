@@ -1709,6 +1709,9 @@ pub fn find_headings(text: &str) -> Vec<(usize, usize, String)> {
 /// at all. Headings in fenced code and front matter, and all other text, stay as they are
 /// (IMP-034, EDIT-038).
 pub fn lift_headings(text: &str) -> Option<String> {
+    if headings_are_structure(text) {
+        return None;
+    }
     let heads = find_headings(text);
     let by = heads.iter().map(|h| h.1).min()?.checked_sub(1).filter(|by| *by > 0)?;
     let lines = lines_with_offsets(text);
@@ -1762,6 +1765,13 @@ pub fn find_heading(text: &str, heading: &str) -> Option<usize> {
 /// are the senders' in a transcript (CHAT-432): not numbered, and no matter which levels they use.
 pub fn is_chat_note(text: &str) -> bool {
     front_matter_values(text).into_iter().any(|(k, v)| k == "type" && v.iter().any(|t| t.trim().trim_matches('"').starts_with("chat-")))
+}
+
+/// Do the heading levels of this note carry meaning, so that nothing may shift them (EDIT-116)? A board's `##` headings are its
+/// lanes (BOARD-002), a chat note's are the senders of a transcript (CHAT-432).
+pub fn headings_are_structure(text: &str) -> bool {
+    let text = crate::vault::without_mark(text);
+    is_chat_note(text) || front_matter_values(text).into_iter().any(|(k, v)| k == "type" && v.iter().any(|t| t.trim().trim_matches(['"', '\'']).trim().eq_ignore_ascii_case("board")))
 }
 
 /// What the front matter's `numbered-headings:` says (`true`/`false`, `yes`/`no`); none when it has none or says something else.
@@ -2791,6 +2801,19 @@ a
         assert!(get("body").is_none() && get("# comment").is_none() && got.len() == 6, "{got:?}");
         assert!(front_matter_values("no front matter\nkey: value").is_empty());
         assert!(front_matter_values("---\nunclosed: value\n").is_empty(), "no closing line, no front matter (as front_matter_lines)");
+    }
+
+    // spec: EDIT-116, BOARD-002, CHAT-432
+    #[test]
+    fn edit_116_board_002_the_headings_of_a_board_and_of_a_chat_note_are_never_lifted() {
+        for front in ["type: board", "type: \"Board\"", "type: chat-archive"] {
+            let text = format!("---\n{front}\n---\n## Doing\nquery: x\n### Sub\n");
+            assert_eq!(lift_headings(&text), None, "{front}");
+            assert_eq!(lift_headings(&format!("\u{feff}{text}")), None, "with a byte order mark: {front}");
+        }
+        for other in ["---\ntype: note\n---\n## A\n", "---\ntype: boards\n---\n## A\n", "## A\n"] {
+            assert!(lift_headings(other).is_some(), "{other:?}");
+        }
     }
 
     // spec: IMP-034, EDIT-038

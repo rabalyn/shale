@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::git::TreeLock;
+use crate::vault::move_claims::Claims;
 use shale_fsio::fault::{self, Fault, Step};
 use std::sync::{Arc, Mutex};
 use test_dir::TestDir;
@@ -63,6 +64,73 @@ impl Setup {
         let tree = TreeLock::for_vault(&self.vault).hold();
         self.open().rename_journaled(&tree, &self.base, &[], Path::new(from), Path::new(to), true)
     }
+}
+
+/// The move `from` to `to` as the job of the window makes it, with the notes `held` in the window's buffers.
+fn rename_holding(s: &Setup, from: &str, to: &str, held: &[&str]) -> (Claims, io::Result<LinkUpdate>) {
+    let mut v = s.open();
+    let claims = Claims::new(Path::new(from), Path::new(to), s.abs(from).is_dir(), held.iter().map(PathBuf::from));
+    v.claims = Some(claims.clone());
+    let tree = TreeLock::for_vault(&s.vault).hold();
+    let done = v.rename_journaled(&tree, &s.base, &[], Path::new(from), Path::new(to), true);
+    (claims, done)
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_the_job_does_not_write_a_note_the_window_holds_and_the_journal_finishes_it() {
+    let s = Setup::new("claim", &[("a.md", LINKS), ("b.md", LINKS), ("sub/Old.md", "old\n")]);
+    let (claims, done) = rename_holding(&s, "sub/Old.md", "sub/New.md", &["a.md"]);
+    assert_eq!(done.unwrap().changed, [PathBuf::from("b.md")]);
+    assert_eq!(s.text("a.md"), LINKS);
+    assert!(s.text("b.md").contains("New"));
+    assert!(claims.any_left());
+    assert_eq!(s.journals(), [claims.journal().unwrap()]);
+    // the program ends before the window has saved the note
+    assert_eq!(s.recover().rewritten, [PathBuf::from("a.md")]);
+    assert_eq!(s.text("a.md"), s.text("b.md"));
+    assert!(s.journals().is_empty());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_note_that_moves_and_is_held_is_left_at_its_new_path() {
+    let linker = "[t](W/T.md)\n";
+    let s = Setup::new("claim-folder", &[("W/L.md", linker), ("W/T.md", "t\n")]);
+    let before = s.open();
+    let (claims, done) = rename_holding(&s, "W", "V", &["W/L.md"]);
+    done.unwrap();
+    assert_eq!(s.text("V/L.md"), linker);
+    let wanted = before.links_of_open_note(&claims, Path::new("W/L.md"), linker);
+    assert_eq!(wanted.values().collect::<Vec<_>>(), [Path::new("V/T.md")]);
+    assert_eq!(s.open().rewritten_links(Path::new("V/L.md"), linker, &wanted).unwrap(), "[t](V/T.md)\n");
+}
+
+// spec: VAULT-072, VAULT-049
+#[test]
+fn vault_072_the_formula_follow_leaves_a_held_note_and_tells_the_new_name() {
+    let s = Setup::new("claim-formula", &[("Old.md", "![[261125_Old formula 1.svg]]\n"), ("a.md", EMBEDS), (SVG, &formula("Old.md"))]);
+    let (claims, done) = rename_holding(&s, "Old.md", "New.md", &["a.md"]);
+    assert_eq!(done.unwrap().formulas, [PathBuf::from(SVG_NEW)]);
+    assert_eq!(s.text("a.md"), EMBEDS);
+    assert_eq!(claims.after(Path::new(SVG)), Path::new(SVG_NEW));
+    assert_eq!(s.journals().len(), 1);
+    s.recover();
+    assert_finished(&s);
+}
+
+// spec: VAULT-072, VAULT-075
+#[test]
+fn vault_072_a_move_with_a_failed_write_keeps_the_journal_from_the_window() {
+    let s = Setup::new("claim-fail", &[("a.md", LINKS), ("b.md", LINKS), ("sub/Old.md", "old\n")]);
+    // the writes: the journal's own, then b.md
+    let armed = fault::arm(Step::Write, 1, Fault::NoSpace);
+    let (claims, done) = rename_holding(&s, "sub/Old.md", "sub/New.md", &["a.md"]);
+    drop(armed);
+    done.unwrap();
+    assert_eq!(s.text("b.md"), LINKS);
+    assert_eq!(claims.journal(), None, "the window must not remove it");
+    assert_eq!(s.journals().len(), 1);
 }
 
 // spec: VAULT-075

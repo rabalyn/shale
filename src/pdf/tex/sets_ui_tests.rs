@@ -373,6 +373,7 @@ fn remove_asks_first_and_moves_the_set_to_the_vault_trash() {
     assert!(dir.is_dir() && t.app.tex.sets.form == Form::None);
     t.click("Remove set…");
     t.click("Move set to trash");
+    t.app.finish_move_job();
     t.hl.frames(&mut t.app, 3);
     assert!(!dir.exists(), "the set is gone from the vault");
     let day = std::fs::read_dir(t.dir.join(".trash")).unwrap().next().unwrap().unwrap().path();

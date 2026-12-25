@@ -1,10 +1,32 @@
-# The settings of the videos that show what is drawn in the editor: large text and the Markdown preview (EDIT-016).
-show_right = false
+# The settings of the videos that show what is drawn in the editor: large text, the Markdown preview (EDIT-016)
+# and the right sidebar of video-settings.toml.
 date_prefix_new_notes = false
 live_preview = true
+left_sidebar_width = 220
+right_sidebar_width = 330
 
 [fonts]
 same_everywhere = true
 
 [fonts.all]
 size = 18.0
+
+[[sidebars.right]]
+icons = ["panel:graph", "panel:calendar"]
+active = "panel:graph"
+weight = 460
+
+[[sidebars.right]]
+icons = ["panel:outline", "tags"]
+active = "panel:outline"
+weight = 140
+
+[[sidebars.right]]
+icons = ["panel:outgoing"]
+active = "panel:outgoing"
+weight = 190
+
+[[sidebars.right]]
+icons = ["panel:backlinks"]
+active = "panel:backlinks"
+weight = 210

@@ -34,6 +34,30 @@ pub struct DmsState {
     pub asks: Vec<super::upload_ui::Ask>,
 }
 
+impl DmsState {
+    /// Downloads wait for a note and uploads for their file and note: they follow to the new paths, below the vault folder `root`.
+    pub(crate) fn moved(&mut self, root: &Path, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let downloads = self.downloads.iter_mut().chain(self.arrived.iter_mut().map(|(r, _)| r));
+        for r in downloads {
+            if let Some(to) = remap(&r.note) {
+                r.note = to;
+            }
+        }
+        let uploads = self.uploads.iter_mut().map(|r| &mut r.request).chain(self.uploaded.iter_mut().map(|(r, _, _)| &mut r.request));
+        for request in uploads.chain(self.asks.iter_mut().map(|a| &mut a.request)) {
+            if let Some(to) = remap(&request.rel) {
+                request.abs = root.join(&to);
+                request.rel = to;
+            }
+            if let Some((note, _)) = &mut request.local {
+                if let Some(to) = remap(note) {
+                    *note = to;
+                }
+            }
+        }
+    }
+}
+
 /// The typed values of one vault's page.
 pub struct Form {
     /// the vault this form was made for (a form of another vault is made again)

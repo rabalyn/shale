@@ -222,6 +222,7 @@ const HOLDS: &[&str] = &["for_vault(", "try_hold", "hold_sync_tree", ".hold()", 
 /// `(file, function, reason)`: functions that write without showing the lock. The reason says why
 /// that is right: the target is not in a vault, or only a caller that shows the lock reaches it.
 const UNLOCKED: &[(&str, &str, &str)] = &[
+    ("src/app/move_frame.rs", "remove_safety_copy", "removes a safety copy and its empty folders in the recovery folder, which is in no vault (DATA-042)"),
     ("src/app/diagram_tab/recover.rs", "mark_done", "the target is in the recovery folder, which is in no vault"),
     ("src/app/diagram_tab/written.rs", "record", "the target is in the data folder of the app, which is in no vault"),
     ("src/vault/move_journal.rs", "write_record", "writes the journal of a move into the data folder of the computer, never into a vault (VAULT-075)"),

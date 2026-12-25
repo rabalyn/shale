@@ -51,6 +51,13 @@ def redact(text, values):
     return text
 
 
+def unname(text):
+    """A text with every forbidden word replaced by `<name>`, for a text that has to be kept whatever it held."""
+    for w in forbidden_words():
+        text = re.sub(re.escape(w), "<name>", text, flags=re.I)
+    return text
+
+
 def forbidden_words():
     """What must not appear in a record: this computer's host name and this user's name and home folder name (words of 3 letters or more)."""
     words = {socket.gethostname(), getpass.getuser(), os.path.basename(os.path.expanduser("~").rstrip("/"))}

@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "Side panel",
+  "at": 1794700800,
+  "look": {
+    "layout": "rings",
+    "filter": { "top": 10, "limit_links": true, "limit_over": 20, "limit_keep": 10 },
+    "follow": false,
+    "colours": "type"
+  }
+}

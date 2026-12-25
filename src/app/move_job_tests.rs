@@ -3,7 +3,7 @@
 
 use super::super::idle_tests::W;
 use crate::vault::move_journal::{default_base, journals};
-use eframe::egui::{self, Event, Key, Modifiers, PointerButton};
+use eframe::egui::{self, PointerButton};
 use shale_fsio::fault::{self, Fault, Step};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -65,33 +65,6 @@ fn index_is_the_disk(w: &W) {
     assert_eq!(texts(v), texts(&fresh));
 }
 
-fn pos() -> egui::Pos2 {
-    egui::pos2(200.0, 200.0)
-}
-
-/// Everything a person or a system can send.
-fn every_input() -> Vec<Event> {
-    let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND };
-    vec![
-        Event::Text("typed".into()),
-        Event::Paste("pasted".into()),
-        Event::Copy,
-        Event::Cut,
-        key(Key::S),
-        key(Key::P),
-        key(Key::Escape),
-        Event::Ime(egui::ImeEvent::Commit("ime".into())),
-        Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE },
-        Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, 1.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel },
-    ]
-}
-
-fn through_the_hook(w: &mut W, events: Vec<Event>) -> egui::RawInput {
-    let mut raw = egui::RawInput { events, dropped_files: vec![std::sync::Arc::new(crate::app::ScriptDrop("dropped.md".into()))], hovered_files: vec![Default::default()], ..Default::default() };
-    eframe::App::raw_input_hook(&mut w.app, w.hl.ctx(), &mut raw);
-    raw
-}
-
 // spec: VAULT-076
 #[test]
 fn vault_076_a_rename_runs_off_the_windows_thread_and_the_window_takes_it_over() {
@@ -108,21 +81,6 @@ fn vault_076_a_rename_runs_off_the_windows_thread_and_the_window_takes_it_over()
     index_is_the_disk(&w);
     assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
     assert!(w.app.toasts.iter().any(|(t, _)| t.starts_with("Renamed to “Other”")), "{:?}", w.app.toasts);
-}
-
-// spec: VAULT-076
-#[test]
-fn vault_076_no_input_reaches_the_window_while_a_move_runs() {
-    let mut w = window("input");
-    let before = through_the_hook(&mut w, every_input());
-    assert!(before.events.len() >= every_input().len() - 1 && !before.dropped_files.is_empty());
-    let open = gate(&mut w);
-    start(&mut w, "Other");
-    let raw = through_the_hook(&mut w, every_input());
-    assert!(raw.events.is_empty(), "{:?}", raw.events);
-    assert!(raw.dropped_files.is_empty() && raw.hovered_files.is_empty());
-    finish(&mut w, open);
-    assert!(!through_the_hook(&mut w, vec![Event::Text("x".into())]).events.is_empty());
 }
 
 // spec: VAULT-076
@@ -291,12 +249,7 @@ fn vault_076_the_wait_for_the_lock_can_be_cancelled_and_ends_by_itself() {
     w.app.start_rename(Path::new(TARGET), "Other").unwrap();
     w.hl.frames(&mut w.app, 2);
     assert!(w.hl.text.iter().any(|(t, _)| t.starts_with("Waiting for the sync")), "{:?}", w.hl.text);
-    // Escape reaches the window while it only waits, and nothing else that is typed
-    let raw = through_the_hook(&mut w, every_input());
-    assert!(raw.events.iter().all(|e| matches!(e, Event::Key { key: Key::Escape, .. })), "{:?}", raw.events);
     let cancel = w.hl.find_label(&mut w.app, "Cancel").center();
-    let click = |pressed| Event::PointerButton { pos: cancel, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    assert_eq!(through_the_hook(&mut w, vec![click(true), click(false)]).events.len(), 2);
     w.hl.click(&mut w.app, cancel, PointerButton::Primary);
     assert!(!w.app.move_job.running());
     // the same wait, left to the clock: it ends after the window's wait for the lock and no sooner
@@ -344,8 +297,6 @@ fn vault_076_a_close_is_held_while_the_job_runs_and_close_now_is_not_swallowed()
     assert!(close(&mut w).contains(&egui::ViewportCommand::CancelClose));
     w.hl.frames(&mut w.app, 2);
     assert!(w.hl.text.iter().any(|(t, _)| t == "Close now"), "{:?}", w.hl.text);
-    // the question takes input, though the move holds everything else
-    assert!(!through_the_hook(&mut w, vec![Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]).events.is_empty());
     finish(&mut w, open);
     moved(&w);
 }
@@ -399,12 +350,6 @@ fn vault_076_a_copy_of_pasted_files_that_runs_refuses_the_move() {
     assert_eq!(read(&w, TARGET), "the target\n");
 }
 
-/// Frames with these events as the window system hands them over: through the hook first.
-fn hooked(w: &mut W, events: Vec<Event>) {
-    let raw = through_the_hook(w, events);
-    w.hl.frame(&mut w.app, raw.events);
-}
-
 /// Type into the open note that was moved and let it be saved: the text is at the new path only.
 fn typed_text_goes_to_the_new_path(w: &mut W) {
     assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
@@ -433,24 +378,28 @@ fn vault_076_a_job_that_is_lost_after_the_move_is_followed() {
     typed_text_goes_to_the_new_path(&mut w);
 }
 
-// spec: VAULT-076
+// spec: VAULT-072, VAULT-076
 #[test]
-fn vault_076_a_lost_job_is_followed_while_somebody_else_has_the_lock() {
+fn vault_072_the_window_keeps_the_lock_until_it_has_followed_a_lost_job() {
     let mut w = window("lost-held");
     let open = gate(&mut w);
     w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
     start(&mut w, "Other");
+    let doc = w.app.notes.get_mut(Path::new(TARGET)).unwrap();
+    doc.text.push_str("unsaved-072\n");
+    doc.dirty = true;
     open.send(()).unwrap();
-    let mut other = None;
-    crate::ui_test_support::poll_until("the lost job lets the lock go", || {
-        other = w.app.sync.tree.try_hold();
-        other.is_some()
-    });
+    crate::ui_test_support::poll_until("the job is gone", || w.app.move_job.lock_holders() == 1);
+    // the files have moved, the window has not followed yet: nobody may write, the window included
+    assert!(w.dir.join("Other.md").exists());
+    assert!(w.app.sync.tree.try_hold().is_none());
+    assert!(w.app.flush_all().is_err_and(|unsaved| unsaved.busy));
+    assert!(!w.dir.join(TARGET).exists());
     w.app.finish_move_job();
-    assert_eq!(w.app.current_path(), Some(PathBuf::from("Other.md")));
+    assert!(w.app.flush_all().is_ok());
+    assert!(read(&w, "Other.md").contains("unsaved-072"));
+    assert!(!w.dir.join(TARGET).exists());
     index_is_the_disk(&w);
-    drop(other);
-    typed_text_goes_to_the_new_path(&mut w);
 }
 
 // spec: VAULT-076
@@ -544,26 +493,6 @@ fn vault_076_an_open_note_changed_under_a_failed_move_shows_the_new_text() {
 
 // spec: VAULT-076
 #[test]
-fn vault_076_a_button_let_go_during_a_move_is_up_afterwards() {
-    let mut w = window("release");
-    w.hl.frame(&mut w.app, vec![Event::PointerMoved(pos())]);
-    w.hl.frame(&mut w.app, vec![Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
-    assert!(w.hl.ctx().input(|i| i.pointer.primary_down()));
-    let open = gate(&mut w);
-    start(&mut w, "Other");
-    let release = Event::PointerButton { pos: pos(), button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE };
-    let key_up = Event::Key { key: Key::A, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
-    let touch = Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::End, pos: pos(), force: None };
-    assert_eq!(through_the_hook(&mut w, vec![release.clone(), key_up, touch]).events.len(), 3);
-    hooked(&mut w, vec![release]);
-    finish(&mut w, open);
-    hooked(&mut w, vec![Event::PointerMoved(pos() + egui::vec2(0.0, 80.0))]);
-    assert!(!w.hl.ctx().input(|i| i.pointer.any_down()));
-    assert!(!w.app.move_job.running());
-}
-
-// spec: VAULT-076
-#[test]
 fn vault_076_tabs_of_moved_files_are_not_reopened_after_close_now() {
     let mut w = window("close-now-tabs");
     let open = gate(&mut w);
@@ -582,10 +511,10 @@ fn vault_076_tabs_of_moved_files_are_not_reopened_after_close_now() {
     moved(&w);
 }
 
-/// A lost job with a waiting file that could not be written, while somebody else has the lock: the window does it once the lock is free.
+/// A lost job with a waiting file that could not be written: the window does it while it still has the lock of the move.
 // spec: PPL-067, VAULT-076
 #[test]
-fn ppl_067_a_lost_job_follows_the_waiting_value_once_the_lock_is_free() {
+fn ppl_067_a_lost_job_follows_the_waiting_value_under_the_hold_of_the_move() {
     use crate::people::waiting::store;
     let mut failed_in_the_job = 0;
     for skip in 0..6 {
@@ -604,19 +533,306 @@ fn ppl_067_a_lost_job_follows_the_waiting_value_once_the_lock_is_free() {
             continue;
         }
         w.app.move_job_poll(0.0);
-        let mut other = None;
-        crate::ui_test_support::poll_until("the lost job lets the lock go", || {
-            other = w.app.sync.tree.try_hold();
-            other.is_some()
-        });
+        crate::ui_test_support::poll_until("the job is gone", || w.app.move_job.lock_holders() == 1);
+        let left = named(&w) == Path::new("Adressbuch/Anna.md");
         w.app.finish_move_job();
         if !w.dir.join("Adressbuch/Anne.md").exists() {
             continue;
         }
-        failed_in_the_job += usize::from(named(&w) == Path::new("Adressbuch/Anna.md"));
-        drop(other);
-        w.app.move_job_poll(0.0);
+        failed_in_the_job += usize::from(left);
         assert_eq!(named(&w), Path::new("Adressbuch/Anne.md"), "{skip}");
     }
     assert!(failed_in_the_job > 0, "no fault hit the waiting file");
+}
+
+/// [`window`] with the linking note open as well.
+fn with_open_linker(tag: &str) -> W {
+    let mut w = window(tag);
+    w.app.open(Path::new(LINKER), true);
+    w.quiet();
+    w
+}
+
+fn buffer(w: &W, rel: &str) -> String {
+    w.app.notes[Path::new(rel)].text.to_string()
+}
+
+fn type_into(w: &mut W, rel: &str, what: &str) {
+    let doc = w.app.notes.get_mut(Path::new(rel)).unwrap();
+    doc.text.push_str(what);
+    doc.dirty = true;
+}
+
+fn notes_on_disk(w: &W) -> usize {
+    fs::read_dir(&w.dir).unwrap().filter(|e| e.as_ref().unwrap().path().extension().is_some_and(|x| x == "md")).count()
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_an_open_linking_note_is_rewritten_in_its_buffer_as_one_undo_step() {
+    let mut w = with_open_linker("buffer");
+    let files = notes_on_disk(&w);
+    w.app.rename(Path::new(TARGET), "Other").unwrap();
+    moved(&w);
+    assert_eq!(buffer(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(notes_on_disk(&w), files, "no copy of a conflict");
+    index_is_the_disk(&w);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("1 file")), "{:?}", w.app.toasts);
+    let mut text = buffer(&w, LINKER);
+    assert!(w.app.undo.of(Path::new(LINKER)).undo(&mut text).is_some());
+    assert_eq!(text, "see [[Target]] here\n");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_link_typed_during_the_move_points_to_the_new_name() {
+    let mut w = with_open_linker("typed-link");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    type_into(&mut w, LINKER, "and [[Target#part|there]]\n");
+    finish(&mut w, open);
+    let want = "see [[Other]] here\nand [[Other#part|there]]\n";
+    assert_eq!(buffer(&w, LINKER), read(&w, LINKER));
+    assert_eq!(crate::note_props::unstamped(&buffer(&w, LINKER)), want);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_text_typed_during_the_move_is_in_the_index_the_window_takes() {
+    let mut w = window("typed-index");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    type_into(&mut w, TARGET, "typed-072\n");
+    finish(&mut w, open);
+    let v = w.app.vault.as_ref().unwrap();
+    assert!(v.notes[Path::new("Other.md")].text.contains("typed-072"));
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_lost_job_still_has_the_open_note_rewritten() {
+    let mut w = with_open_linker("lost-buffer");
+    let open = gate(&mut w);
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    start(&mut w, "Other");
+    finish(&mut w, open);
+    assert_eq!(read(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(buffer(&w, LINKER), "see [[Other]] here\n");
+    // the journal that was kept for this note went with its save
+    assert!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).is_empty());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_an_open_note_that_cannot_be_saved_keeps_its_new_link_and_the_journal() {
+    let mut w = with_open_linker("unsaved-buffer");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    open.send(()).unwrap();
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    w.app.finish_move_job();
+    drop(armed);
+    assert_eq!(buffer(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(read(&w, LINKER), "see [[Target]] here\n");
+    assert!(w.app.notes[Path::new(LINKER)].dirty);
+    assert_eq!(journals(&default_base(), &w.app.vault.as_ref().unwrap().root).len(), 1);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("not saved yet")), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_an_open_note_changed_by_another_program_is_rewritten_from_its_new_text() {
+    let mut w = with_open_linker("changed-buffer");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    fs::write(w.dir.join(LINKER), "see [[Target]] here\nby somebody else\n").unwrap();
+    let files = notes_on_disk(&w);
+    w.app.vault.count();
+    finish(&mut w, open);
+    assert_eq!(read(&w, LINKER), "see [[Other]] here\nby somebody else\n");
+    assert_eq!(notes_on_disk(&w), files);
+}
+
+/// A window with the folder `V` and two open notes in it.
+fn with_open_folder(tag: &str) -> W {
+    let mut w = W::new(&format!("move-job-{tag}"));
+    fs::create_dir_all(w.dir.join("V")).unwrap();
+    fs::write(w.dir.join("V/A.md"), "a\n").unwrap();
+    fs::write(w.dir.join("V/B.md"), "b\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new("V/A.md"), true);
+    w.app.open(Path::new("V/B.md"), true);
+    w.quiet();
+    w
+}
+
+/// Rename the folder `V` to `W`; the job ends with an error after `change` was done to the disk.
+fn fail_after(w: &mut W, change: impl FnOnce(PathBuf) + Send + 'static) {
+    let root = w.dir.to_path_buf();
+    w.app.move_job.fail = true;
+    w.app.move_job.after = Some(Box::new(move || change(root)));
+    w.app.start_rename(Path::new("V"), "W").unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+}
+
+fn open_paths(w: &W) -> Vec<PathBuf> {
+    // (without the page a new vault opens with)
+    let mut paths: Vec<PathBuf> = w.app.buffer_paths().into_iter().filter(|p| p.starts_with("V") || p.starts_with("W")).collect();
+    paths.sort();
+    paths
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_move_that_reports_an_error_after_it_moved_is_followed() {
+    let mut w = with_open_folder("error-after");
+    fail_after(&mut w, |_| {});
+    assert_eq!(open_paths(&w), [Path::new("W").join("A.md"), Path::new("W").join("B.md")]);
+    assert_eq!(w.app.current_path(), Some(Path::new("W").join("B.md")));
+    assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_folder_moved_in_part_is_followed_file_by_file() {
+    let mut w = with_open_folder("split");
+    fail_after(&mut w, |root| {
+        fs::create_dir_all(root.join("V")).unwrap();
+        fs::rename(root.join("W").join("B.md"), root.join("V").join("B.md")).unwrap();
+    });
+    assert_eq!(open_paths(&w), [Path::new("V").join("B.md"), Path::new("W").join("A.md")]);
+    type_and_save(&mut w, "V/B.md");
+    assert!(read(&w, "V/B.md").contains("typed"));
+    assert!(!w.dir.join("W").join("B.md").exists());
+}
+
+/// The file of the open note `B` is at neither path: the buffer, at `kept`, keeps its tab and its text, and no save makes a file.
+fn no_file_is_made_at(w: &mut W, kept: &str) {
+    let path = PathBuf::from(kept);
+    assert!(w.app.vault.as_ref().unwrap().unplaced.contains(&path), "{kept}: {:?}", w.app.vault.as_ref().unwrap().unplaced);
+    assert_eq!(w.app.current_path(), Some(path.clone()), "the tab stays");
+    type_into(w, kept, "kept");
+    assert!(w.app.flush_all().is_err());
+    assert!(w.app.notes[&path].dirty && w.app.notes[&path].text.contains("kept"));
+    assert!(!w.dir.join("V").join("B.md").exists() && !w.dir.join("W").join("B.md").exists());
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place() {
+    let mut w = with_open_folder("unplaced");
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    no_file_is_made_at(&mut w, "W/B.md");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place_after_a_move_in_part() {
+    let mut w = with_open_folder("unplaced-part");
+    fail_after(&mut w, |root| {
+        fs::create_dir_all(root.join("V")).unwrap();
+        fs::remove_file(root.join("W").join("B.md")).unwrap();
+    });
+    no_file_is_made_at(&mut w, "V/B.md");
+}
+
+// spec: VAULT-072, VAULT-073
+#[test]
+fn vault_072_no_scan_is_started_or_applied_while_a_move_holds_the_files() {
+    let mut w = window("scan");
+    let ctx = egui::Context::default();
+    // a scan that began before the move: its result would bring the old names back
+    w.app.rescan.due_now();
+    w.app.rescan_tick(&ctx);
+    assert!(w.app.rescan.in_flight());
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    finish(&mut w, open);
+    assert!(!w.app.rescan.in_flight(), "it is dropped");
+    let open = gate(&mut w);
+    w.app.start_rename(Path::new("Other.md"), "Third").unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.rescan.due_now();
+    w.app.rescan_tick(&ctx);
+    assert!(!w.app.rescan.in_flight(), "none starts");
+    finish(&mut w, open);
+    w.app.rescan.due_now();
+    w.app.rescan_tick(&ctx);
+    assert!(w.app.rescan.in_flight(), "and afterwards one does");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_paperless_upload_that_waits_follows_the_moved_file_and_note() {
+    use crate::dms::upload_ui::{Ask, Request, Stage};
+    let mut w = window("upload-follows");
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    let request = Request { rel: LINKER.into(), abs: root.join(LINKER), local: Some((TARGET.into(), "the link".into())) };
+    w.app.dms.asks.push(Ask { request, stage: Stage::Consent { details: false } });
+    w.app.rename(Path::new(TARGET), "Other").unwrap();
+    w.app.rename(Path::new(LINKER), "Second").unwrap();
+    let request = &w.app.dms.asks[0].request;
+    assert_eq!(request.rel, PathBuf::from("Second.md"));
+    assert_eq!(request.abs, root.join("Second.md"));
+    assert_eq!(request.local.as_ref().unwrap().0, PathBuf::from("Other.md"));
+}
+
+fn left(w: &W) -> usize {
+    journals(&default_base(), &w.app.vault.as_ref().unwrap().root).len()
+}
+
+/// The rename of [`TARGET`] with the linking note left to the window, and `between` done while the job is stopped.
+fn rename_without_the_buffer(tag: &str, between: impl FnOnce(&mut W)) -> W {
+    let mut w = with_open_linker(tag);
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    between(&mut w);
+    finish(&mut w, open);
+    w
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_claimed_note_that_has_no_buffer_any_more_is_rewritten_on_disk() {
+    let w = rename_without_the_buffer("no-buffer", |w| {
+        w.app.notes.remove(Path::new(LINKER));
+    });
+    assert_eq!(read(&w, LINKER), "see [[Other]] here\n");
+    assert_eq!(left(&w), 0);
+    index_is_the_disk(&w);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_claimed_note_without_a_buffer_that_cannot_be_written_keeps_the_journal() {
+    let mut w = with_open_linker("no-buffer-fail");
+    let open = gate(&mut w);
+    start(&mut w, "Other");
+    w.app.notes.remove(Path::new(LINKER));
+    open.send(()).unwrap();
+    let armed = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..64 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    w.app.finish_move_job();
+    drop(armed);
+    assert_eq!(read(&w, LINKER), "see [[Target]] here\n");
+    assert_eq!(left(&w), 1);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Linker")), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_claimed_note_whose_buffer_could_not_be_read_keeps_the_journal() {
+    let w = rename_without_the_buffer("unreadable-buffer", |w| {
+        let doc = w.app.notes.get_mut(Path::new(LINKER)).unwrap();
+        doc.text = String::new().into();
+        doc.unreadable = Some("no".into());
+    });
+    assert_eq!(left(&w), 1);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Linker")), "{:?}", w.app.toasts);
 }

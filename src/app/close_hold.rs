@@ -29,7 +29,7 @@ use crate::chat::composer::hold::Quit;
 use crate::chat::state::QuitAnswer;
 use crate::dialog::Dialog;
 use crate::file_picker::Request;
-use crate::i18n::tr;
+use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Event, Key, RichText};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -308,7 +308,8 @@ impl ShaleApp {
     /// One frame of the question of a close during a move: "Close now" or stay open. Enter does nothing: it must not close during a move.
     fn close_hold_moving(&mut self, ctx: &egui::Context) -> Hold {
         let esc = std::mem::take(&mut self.close_hold.keys).esc;
-        match draw_moving(ctx).or(esc.then_some(Act::Cancel)) {
+        let (from, to) = self.move_job.names().unwrap_or_default();
+        match draw_moving(ctx, &from, &to).or(esc.then_some(Act::Cancel)) {
             Some(Act::Close) => {
                 self.close_hold.move_waived = Some(0);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -434,13 +435,13 @@ struct View {
 }
 
 /// Draw the question of a close during a move (VAULT-074).
-fn draw_moving(ctx: &egui::Context) -> Option<Act> {
+fn draw_moving(ctx: &egui::Context, from: &str, to: &str) -> Option<Act> {
     let mut view = View { act: None };
     let shown = Dialog::new("close-hold-moving", tr("close-hold-moving-title")).width(420.0).show_with_footer(
         ctx,
         &mut view,
         |ui, _| {
-            ui.label(tr("close-hold-moving-body"));
+            ui.label(tr_args("close-hold-moving-body", &[("from", from), ("to", to)]));
         },
         |ui, view| {
             ui.horizontal_wrapped(|ui| {

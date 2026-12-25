@@ -487,7 +487,7 @@ impl ShaleApp {
 
     /// Start the move in the background. `asked`: the person clicked Move now, so an empty result is told. False: nothing started.
     pub(crate) fn addons_move_start(&mut self, asked: bool) -> bool {
-        if self.addons_move.running() || self.vault.is_none() || self.remote_changes_vault() {
+        if self.addons_move.running() || self.move_job.running() || self.vault.is_none() || self.remote_changes_vault() {
             return false;
         }
         if self.unsaved_while_busy() {
@@ -501,6 +501,8 @@ impl ShaleApp {
             return false;
         }
         self.remember_open_files();
+        // the update of the group lists that runs or waits for the lock names the notes where they are now: what it has not done waits for the move to be followed (VAULT-077)
+        self.groups_before_move();
         let skip: HashSet<PathBuf> = self.dirty_buffers().into_iter().collect();
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         let hist = if self.history_active() { self.history_job_data() } else { None };
@@ -581,8 +583,13 @@ impl ShaleApp {
     /// Follow a move that has ended (`ended_unfollowed`), waiting for its result, which comes at once (the job sends it right after it let go of the
     /// lock; the wait is only a guard against a hang, and then nothing is followed). **Not with the tree lock held** (#1372).
     pub(crate) fn addons_move_follow(&mut self) {
+        self.addons_move_follow_within(RESULT_WAIT);
+    }
+
+    /// [`Self::addons_move_follow`] with a wait of at most `wait`: a move that has not ended by then is not followed.
+    pub(super) fn addons_move_follow_within(&mut self, wait: Duration) {
         let Some((_, job)) = &self.addons_move.job else { return };
-        let result = match job.recv_timeout(RESULT_WAIT) {
+        let result = match job.recv_timeout(wait) {
             Ok(r) => flatten(r),
             Err(RecvTimeoutError::Timeout) => return,
             Err(RecvTimeoutError::Disconnected) => Err("the move stopped unexpectedly".into()),
@@ -643,6 +650,7 @@ impl ShaleApp {
         let followed: Vec<(PathBuf, PathBuf)> = moves.iter().filter(|(from, _)| !kept.contains(from) && (crate::vault::kind_of(from) == crate::vault::FileKind::Note || self.open_at(from))).cloned().collect();
         for (from, to) in followed {
             self.after_move(&from, &to, false, &[]);
+            self.follow_later(&from, &to);
         }
     }
 
