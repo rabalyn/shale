@@ -30,6 +30,10 @@ A `data` document answers `damaged` at every start until the person decides.
 **5. Only the SDK's databases stay the add-on's own**, declared with `[storage]` in the manifest and shown at the installation.
 Without `[storage]` a helper has no folder it can write.
 
+**6. That folder is watched** (EXT-493): the sandbox keeps the helper inside it, the watcher says when what is inside can do harm, and
+stops the helper without deleting or moving anything. It cannot tell who wrote a file, so a file nobody declared first only gives a
+message; three that appear during one run stop the add-on. The limit of the size cannot yet be changed by the person.
+
 ## Open questions, with the answers taken here (decided by the owner 2026-12-23)
 
 1. Damaged `people` or `retired` of Zammad: the sync of that account stops until the person decides. Nothing is lost and no

@@ -10,8 +10,7 @@
 //! * [`DiagramIndex`] is the params of `diagram/index` and [`DiagramIndexed`] its answer (EXT-363).
 //! * [`DiagramClose`] is the params of `diagram/close`; the answer has no field.
 //!
-//! **Not here yet:** `diagram/relink` (EXT-363) and the `new` flag of `diagram/open` are added
-//! with the editing (phase 3); they change nothing of what is written here, they only add. The `session` is an id the host gives (the helper keeps
+//! **Not here yet:** `diagram/relink` (EXT-363) is added later; it changes nothing of what is written here, it only adds. The `session` is an id the host gives (the helper keeps
 //! one open file per session); the host closes it with `diagram/close`.
 
 use super::display_list::{check_chars, MAX_DISPLAY_ITEMS, MAX_DISPLAY_LIST_BYTES, MAX_LINK_CHARS, MAX_NAME_CHARS, MAX_TEXT_CHARS};
@@ -223,6 +222,10 @@ pub struct DiagramOpen {
     /// The host wants to edit the file (EXT-477). Without it the add-on shows the file and refuses every change.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub editing: bool,
+    /// An empty diagram of one page is to be made (EXT-344, EXT-514): `file` is not read (the host puts an empty file of that name there, which an add-on that
+    /// does not know this flag cannot read, so it answers an error). The host then takes the file's bytes with `diagram/save`, so it sends this with `editing`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub new: bool,
 }
 
 impl Validate for DiagramOpen {

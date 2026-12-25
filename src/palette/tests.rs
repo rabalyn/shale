@@ -86,7 +86,8 @@ fn ids(items: &[Item]) -> Vec<&str> {
 #[test]
 fn pal_002_every_global_action_is_listed_with_its_current_binding() {
     let (p, k) = (Palette::default(), keymap());
-    let items = p.items(&k, &Context::default());
+    // (the new diagram is listed only while an add-on makes one, EXT-513)
+    let items = p.items(&k, &Context { new_diagram: true, ..Context::default() });
     let globals: Vec<_> = crate::keys::defs().filter(|d| d.scope == Scope::Global && d.action != Action::CommandPalette).collect();
     assert!(globals.len() > 30, "the Global scope of KEY-001 is listed");
     assert_eq!(items.len(), globals.len());

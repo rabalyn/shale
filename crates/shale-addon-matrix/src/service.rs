@@ -298,7 +298,8 @@ impl Service {
         })));
         let grants = Arc::new(HostGrants { out: out.clone(), ids: ids.clone(), redirects: Arc::default() });
         let flow_browser = Arc::new(FlowBrowser::default());
-        let services = Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, dir.clone()), records: Arc::new(HostRecords(out.clone())) };
+        let services =
+            Services { sessions: sessions.clone(), browser: flow_browser.clone(), net: Network::new(route, grants, resolver, exchange.as_ref().map_or_else(|| dir.clone(), |e| e.join(OUT))), records: Arc::new(HostRecords(out.clone())) };
         let (wake, woken) = channel::<()>();
         let config = config(dir.clone(), services);
         let records = config.services.records.clone();
@@ -352,6 +353,8 @@ impl Service {
         if let Some(pump) = lock(&self.pump).take() {
             let _ = pump.join();
         }
+        // the program may end with a request still holding the service: the stores are closed here, not by its drop (EXT-491)
+        lock(&self.handle).stop();
     }
 
     fn send(&self, command: Command) {

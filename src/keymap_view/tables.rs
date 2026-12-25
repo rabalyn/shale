@@ -52,6 +52,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.go_to_heading", "Go to heading"),
     ("global.reopen_tab", "Reopen tab"),
     ("global.new_note", "New note"),
+    ("global.new_diagram", "New diagram"),
     ("global.toggle_reading", "Edit / reading"),
     ("global.close_tab", "Close tab"),
     ("global.save", "Save"),

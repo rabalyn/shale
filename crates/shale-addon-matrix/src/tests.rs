@@ -102,7 +102,7 @@ fn sec_052_a_homeserver_that_is_not_https_is_refused_unless_it_is_on_this_comput
     assert!(rt.block_on(hub::build_client(&Network::open(dir.path().to_path_buf()), hub::Source::Homeserver("https://matrix.example.org"), &dir.join("secure"), "a passphrase", false)).is_ok());
 }
 
-// spec: CHAT-423
+// spec: CHAT-423, EXT-490
 #[test]
 fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment_the_client_is_built() {
     let dir = test_dir::TestDir::new("matrix-media-policy");
@@ -113,6 +113,12 @@ fn chat_423_the_sdks_cache_of_media_follows_the_retention_policy_from_the_moment
         client.media().media_retention_policy().await.unwrap()
     });
     assert_eq!(policy, hub::media_policy());
+    // the databases of the store are the owner's only (EXT-490)
+    #[cfg(unix)]
+    for e in std::fs::read_dir(dir.join("account")).unwrap().flatten() {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(e.metadata().unwrap().permissions().mode() & 0o077, 0, "{:?}", e.file_name());
+    }
     let day = Duration::from_secs(24 * 60 * 60);
     assert_eq!((policy.max_cache_size, policy.max_file_size), (Some(1 << 30), Some(64 << 20)));
     assert_eq!((policy.last_access_expiry, policy.cleanup_frequency), (Some(30 * day), Some(day)));

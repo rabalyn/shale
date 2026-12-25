@@ -18,6 +18,8 @@ pub enum Icon {
     Tasks,
     Boards,
     Drawing,
+    /// two boxes and the line between them (EXT-513)
+    Diagram,
     Switcher,
     Settings,
     Tags,
@@ -68,6 +70,30 @@ pub enum Icon {
     Link,
     /// the icon of a callout type (EDIT-161)
     Callout(crate::callout::Kind),
+}
+
+/// The pencil, with a line under it for a drawing.
+fn paint_pencil(p: &egui::Painter, underlined: bool, cx: Pos2, w: f32, c: Color32, s: Stroke) {
+    let a = cx + Vec2::new(-w * 0.3, w * 0.3);
+    let b = cx + Vec2::new(w * 0.25, -w * 0.25);
+    let n = Vec2::new(w * 0.09, w * 0.09);
+    p.add(Shape::closed_line(vec![a, a + Vec2::new(n.x * 1.2, -n.y * 0.2) + Vec2::new(0.0, -n.y * 1.4), b - Vec2::new(n.x, 0.0) + Vec2::new(0.0, -n.y * 0.0), b, b + Vec2::new(n.x * 0.2, n.y * 1.2), a + Vec2::new(n.x * 1.6, 0.0)], s));
+    if underlined {
+        p.line_segment([cx + Vec2::new(-w * 0.35, w * 0.42), cx + Vec2::new(w * 0.35, w * 0.42)], Stroke::new(1.0, c.gamma_multiply(0.6)));
+    }
+}
+
+/// The diagram icon: two boxes and the line between them.
+fn paint_diagram(p: &egui::Painter, cx: Pos2, w: f32, s: Stroke) {
+    let size = Vec2::new(w * 0.34, w * 0.26);
+    let upper = Rect::from_min_size(cx - Vec2::new(w * 0.36, w * 0.34), size);
+    let lower = Rect::from_min_size(cx + Vec2::new(w * 0.02, w * 0.08), size);
+    for b in [upper, lower] {
+        p.add(Shape::closed_line(vec![b.left_top(), b.right_top(), b.right_bottom(), b.left_bottom()], s));
+    }
+    let (from, to) = (upper.center_bottom(), lower.left_center());
+    p.line_segment([from, Pos2::new(from.x, to.y)], s);
+    p.line_segment([Pos2::new(from.x, to.y), to], s);
 }
 
 /// The search icon: a lens and its handle.
@@ -246,18 +272,8 @@ pub fn paint_icon(p: &egui::Painter, r: Rect, icon: Icon, c: Color32) {
                 p.text(cx, Align2::CENTER_CENTER, "#", FontId::proportional(w * 0.6), c);
             }
         }
-        Icon::Drawing | Icon::Pencil => {
-            let a = cx + Vec2::new(-w * 0.3, w * 0.3);
-            let b = cx + Vec2::new(w * 0.25, -w * 0.25);
-            let n = Vec2::new(w * 0.09, w * 0.09);
-            p.add(Shape::closed_line(
-                vec![a, a + Vec2::new(n.x * 1.2, -n.y * 0.2) + Vec2::new(0.0, -n.y * 1.4), b - Vec2::new(n.x, 0.0) + Vec2::new(0.0, -n.y * 0.0), b, b + Vec2::new(n.x * 0.2, n.y * 1.2), a + Vec2::new(n.x * 1.6, 0.0)],
-                s,
-            ));
-            if matches!(icon, Icon::Drawing) {
-                p.line_segment([cx + Vec2::new(-w * 0.35, w * 0.42), cx + Vec2::new(w * 0.35, w * 0.42)], Stroke::new(1.0, c.gamma_multiply(0.6)));
-            }
-        }
+        Icon::Drawing | Icon::Pencil => paint_pencil(p, matches!(icon, Icon::Drawing), cx, w, c, s),
+        Icon::Diagram => paint_diagram(p, cx, w, s),
         Icon::Switcher | Icon::NewNote => {
             let b = Rect::from_center_size(cx, Vec2::new(w * 0.56, w * 0.72));
             p.add(Shape::closed_line(vec![b.left_top(), b.right_top() - Vec2::new(w * 0.16, 0.0), b.right_top() + Vec2::new(0.0, w * 0.16), b.right_bottom(), b.left_bottom()], s));
@@ -783,6 +799,7 @@ impl ShaleApp {
                 self.actions.extend(there.or_else(|| addon.open()).map(Action::ShowView));
             }
             Item::Import => self.open_import(vec![], vec![], None),
+            Item::Diagram => self.new_diagram_command(),
             Item::Drawing => {
                 let f = self.current_folder();
                 self.actions.push(Action::NewDrawing { folder: f, embed_into: None });
@@ -975,6 +992,16 @@ impl ShaleApp {
         self.sink_note_bar(ui, rel);
     }
 
+    /// "Insert new … here" in the menu of the note `note`: a drawing, and the diagrams an add-on makes (EXT-516).
+    fn new_drawing_entries(&mut self, ui: &mut Ui, note: &std::path::Path) {
+        if ui.button("Insert new drawing here").clicked() {
+            let folder = note.parent().map(|x| x.to_path_buf()).unwrap_or_default();
+            self.actions.push(Action::NewDrawing { folder, embed_into: Some(note.to_path_buf()) });
+            ui.close();
+        }
+        self.diagram_insert_entries(ui, note);
+    }
+
     fn view_header(&mut self, ui: &mut Ui) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let view = tab.view.clone();
@@ -1039,11 +1066,7 @@ impl ShaleApp {
                             self.actions.push(Action::CopyOutside { rel: p2.clone(), target: None });
                             ui.close();
                         }
-                        if ui.button("Insert new drawing here").clicked() {
-                            let folder = p2.parent().map(|x| x.to_path_buf()).unwrap_or_default();
-                            self.actions.push(Action::NewDrawing { folder, embed_into: Some(p2.clone()) });
-                            ui.close();
-                        }
+                        self.new_drawing_entries(ui, &p2);
                         // a template at the cursor, in place of the selection: only in a note that is open for editing (TPL-012)
                         self.insert_template_menu(ui, &p2, reading);
                         // the file the link under the cursor or the selection names (DMS-030, DMS-048)
@@ -1220,8 +1243,9 @@ impl ShaleApp {
                 self.actions.push(Action::ShowView(View::Tasks));
             }
             if ui.link("New drawing").clicked() {
-                self.actions.push(Action::NewDrawing { folder, embed_into: None });
+                self.actions.push(Action::NewDrawing { folder: folder.clone(), embed_into: None });
             }
+            self.diagram_links(ui, &folder);
         });
     }
 

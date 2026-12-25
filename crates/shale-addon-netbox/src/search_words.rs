@@ -3,6 +3,8 @@
 //! shown only when every word is matched: by the answer of NetBox to a request for that word, or by a text that Shale reads of the
 //! object. A word that names sites also asks the other words inside those sites (`site_id`), for the types that know that filter.
 //!
+//! With custom fields set (NBX-019) each asked word is also asked of each field, by [`fields`]; a text of one word comes here too.
+//!
 //! A page asks at most [`MAX_REQUESTS`] requests: the first streams that are not finished, in the order of their numbers; the
 //! others wait in the cursor, which holds numbers only and keeps nothing here.
 
@@ -13,7 +15,7 @@ use crate::net::{at_once, Failure, Net};
 use serde_json::Value;
 use shale_source_protocol::words::{holds_all, matches};
 use shale_source_protocol::{merge_fronts, LinkHit, LinkSearchAnswer};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 
 /// The most requests of one page, the look-ups of sites included. (When every one of them is forbidden, the `status/` of
 /// NBX-008 comes on top.)
@@ -25,93 +27,12 @@ const ROWS: usize = 25;
 /// The most sites that one word names.
 const MAX_SITES: usize = 20;
 
-/// The streams of one sort: one for each asked word and type.
-const PER_SORT: usize = MAX_ASKED * KINDS.len();
-/// Every stream has a number, and the numbers are the order they are asked in: first the streams inside a site (word by word, type
-/// by type), then those by name. A further sort of request (custom fields, #1629) is a further block of numbers.
-const STREAMS: usize = 2 * PER_SORT;
-const _: () = assert!(STREAMS <= 128, "the cursor's mask is a u128");
+#[path = "search_cursor.rs"]
+mod cursor;
+#[path = "search_fields.rs"]
+mod fields;
 
-fn number_of(in_site: bool, word: usize, place: usize) -> usize {
-    usize::from(!in_site) * PER_SORT + word * KINDS.len() + place
-}
-
-/// One stream: the asked word it asks, its type, and whether inside the sites that other words name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Stream {
-    number: usize,
-}
-
-impl Stream {
-    fn in_site(self) -> bool {
-        self.number < PER_SORT
-    }
-
-    fn word(self) -> usize {
-        self.number / KINDS.len() % MAX_ASKED
-    }
-
-    fn place(self) -> usize {
-        self.number % KINDS.len()
-    }
-
-    fn kind(self) -> &'static Kind {
-        &KINDS[self.place()]
-    }
-}
-
-/// The streams that are not finished (a bit for each number) and how many rows are used of those that have begun.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Cursor {
-    open: u128,
-    offsets: BTreeMap<usize, u64>,
-}
-
-impl Cursor {
-    fn streams(&self) -> impl Iterator<Item = Stream> + '_ {
-        (0..STREAMS).filter(|n| self.open >> n & 1 == 1).map(|number| Stream { number })
-    }
-
-    fn close(&mut self, stream: Stream) {
-        self.open &= !(1 << stream.number);
-        self.offsets.remove(&stream.number);
-    }
-
-    fn offset(&self, stream: Stream) -> u64 {
-        self.offsets.get(&stream.number).copied().unwrap_or(0)
-    }
-
-    /// `words;open;number:offset;…`: how many words were typed, the bits of the streams that are not finished, and the offsets of
-    /// those that have begun. None when all are finished. A stream begins only when it was asked, so there are at most
-    /// [`MAX_REQUESTS`] offsets and the text stays far below the 512 bytes of a cursor.
-    fn written(&self, words: usize) -> Option<String> {
-        let offsets: String = self.offsets.iter().map(|(number, offset)| format!(";{number}:{offset}")).collect();
-        (self.open != 0).then(|| format!("{words};{}{offsets}", self.open))
-    }
-
-    /// The cursor of `text`, read strictly: for this number of words, of which `asked` are asked.
-    fn read(text: &str, words: usize, asked: usize) -> Result<Cursor, String> {
-        let digits = |text: &str| Some(text).filter(|t| !t.is_empty() && t.len() <= 20 && t.bytes().all(|b| b.is_ascii_digit())).and_then(|t| t.parse::<u128>().ok());
-        let mut parts = text.split(';');
-        let said = parts.next().and_then(digits).filter(|n| *n == words as u128);
-        let open = parts.next().and_then(digits).filter(|open| *open != 0 && open >> STREAMS == 0);
-        let (Some(_), Some(open)) = (said, open) else { return Err(BAD_CURSOR.into()) };
-        let mut cursor = Cursor { open, offsets: BTreeMap::new() };
-        if cursor.streams().any(|s| s.word() >= asked || s.in_site() && !(asked > 1 && s.kind().in_site)) {
-            return Err(BAD_CURSOR.into());
-        }
-        for part in parts {
-            let read = part.split_once(':').and_then(|(n, o)| Some((usize::try_from(digits(n)?).ok()?, u64::try_from(digits(o)?).ok()?)));
-            let fits = |&(n, o): &(usize, u64)| n < STREAMS && open >> n & 1 == 1 && (1..=MAX_OFFSET).contains(&o) && cursor.offsets.keys().all(|&last| last < n);
-            let (number, offset) = read.filter(fits).ok_or(BAD_CURSOR)?;
-            cursor.offsets.insert(number, offset);
-            if cursor.offsets.len() > MAX_REQUESTS {
-                return Err(BAD_CURSOR.into());
-            }
-        }
-        Ok(cursor)
-    }
-}
+use cursor::{field_number, number_of, Cursor, Stream};
 
 /// The places (in `words`) of the words that are asked: those of two characters or more, the longest first, at most
 /// [`MAX_ASKED`]; without one, the first word.
@@ -132,18 +53,20 @@ fn all_streams(account: &AccountConfig, asked: usize) -> Cursor {
     let mut cursor = Cursor::default();
     for (place, kind) in KINDS.iter().enumerate().filter(|(_, k)| account.kinds.iter().any(|c| c.path == k.path)) {
         for word in 0..asked {
-            cursor.open |= 1 << number_of(false, word, place);
+            cursor.open(number_of(false, word, place));
             if kind.in_site && asked > 1 {
-                cursor.open |= 1 << number_of(true, word, place);
+                cursor.open(number_of(true, word, place));
             }
+            (0..account.custom.names.len()).for_each(|field| cursor.open(field_number(word, place, field)));
         }
     }
     cursor
 }
 
-/// Drops the streams of types that are not chosen any more.
+/// Drops the streams of types that are not chosen any more, and of custom fields that are not set any more.
 fn keep_chosen(cursor: &mut Cursor, account: &AccountConfig) {
-    let gone: Vec<Stream> = cursor.streams().filter(|s| !account.kinds.iter().any(|k| k.path == s.kind().path)).collect();
+    let set = |s: &Stream| account.kinds.iter().any(|k| k.path == s.kind().path) && s.field().is_none_or(|f| f < account.custom.names.len());
+    let gone: Vec<Stream> = cursor.streams().filter(|s| !set(s)).collect();
     gone.into_iter().for_each(|s| cursor.close(s));
 }
 
@@ -195,31 +118,37 @@ impl Asked<'_> {
         all
     }
 
-    /// The streams of this page: the first of the open ones, as many as the limit leaves. A stream inside a site is finished when
-    /// a look-up that it needs failed, or when no site is known for it: it is only a shortcut, the stream by name of its word and
-    /// type reaches every one of its rows.
+    /// The streams by site and by name of this page: the first of the open ones, as many as the limit leaves, and how many of
+    /// them begin. A stream inside a site is finished when a look-up that it needs failed, or when no site is known for it: it is
+    /// only a shortcut, the stream by name of its word and type reaches every one of its rows.
     ///
-    /// Streams only ever close and the look-ups of a page are never more than of the page before, so a stream that was asked is
-    /// asked again until it is finished: no more than [`MAX_REQUESTS`] have begun.
-    fn chosen(&self, cursor: &mut Cursor, sites: &Sites, looked: usize) -> Vec<Stream> {
-        let mut todo = Vec::new();
-        for stream in cursor.streams().collect::<Vec<_>>() {
+    /// They come before anything about custom fields, so a first page is never worse for having some (NBX-019).
+    fn chosen(&self, cursor: &mut Cursor, sites: &Sites, looked: usize) -> (Vec<Stream>, usize) {
+        let (mut todo, mut new) = (Vec::new(), 0);
+        for stream in cursor.streams().filter(|s| s.field().is_none()).collect::<Vec<_>>() {
             let failed = || sites.iter().enumerate().any(|(i, ids)| i != stream.word() && ids.is_none());
             if stream.in_site() && (failed() || self.inside(stream, sites).is_empty()) {
                 cursor.close(stream);
-            } else if todo.len() < MAX_REQUESTS - looked {
+            } else if todo.len() < MAX_REQUESTS - looked && cursor.may_begin(stream, new) {
+                new += usize::from(!cursor.has_begun(stream));
                 todo.push(stream);
             }
         }
-        todo
+        (todo, new)
+    }
+
+    /// The `fields=` of a row: what its card reads, the custom fields when some are set, and its page.
+    fn row_fields(&self, kind: &Kind) -> String {
+        let custom = if self.account.custom.names.is_empty() { "" } else { ",custom_fields" };
+        // (the address of a row is its `display_url` where the account's server says it, NBX-006)
+        let url = if kind.card_fields.split(',').any(|f| f == "display_url") { "" } else { ",display_url" };
+        format!("{}{custom}{url}", kind.card_fields)
     }
 
     fn ask(&self, stream: Stream, offset: u64, sites: &Sites) -> Result<Listed, Failure> {
         let kind = stream.kind();
         let inside: String = if stream.in_site() { self.inside(stream, sites).iter().map(|id| format!("&site_id={id}")).collect() } else { String::new() };
-        // (the address of a row is its `display_url` where the account's server says it, NBX-006)
-        let url = if kind.card_fields.split(',').any(|f| f == "display_url") { "" } else { ",display_url" };
-        let path = format!("{}/?q={}&limit={ROWS}{}{inside}&fields={}{url}", kind.path, encoded(self.word(stream)), from(offset), kind.card_fields);
+        let path = format!("{}/?q={}&limit={ROWS}{}{inside}&fields={}", kind.path, encoded(self.word(stream)), from(offset), self.row_fields(kind));
         listed(self.net, self.account, &path, (offset, ROWS))
     }
 
@@ -228,9 +157,12 @@ impl Asked<'_> {
         let hits: Vec<Vec<Option<LinkHit>>> = answers.iter().map(|(s, a)| a.objects.iter().map(|o| hit(self.account, s.kind(), o)).collect()).collect();
         // the words that NetBox itself answered each object to
         let mut said: HashMap<String, Vec<usize>> = HashMap::new();
-        for ((stream, _), rows) in answers.iter().zip(&hits) {
-            for row in rows.iter().flatten() {
-                said.entry(row.url.clone()).or_default().push(self.at[stream.word()]);
+        for ((stream, answer), rows) in answers.iter().zip(&hits) {
+            for (row, object) in rows.iter().zip(&answer.objects) {
+                let taken = stream.field().is_none() || fields::holds(self, *stream, object);
+                if let Some(row) = row.as_ref().filter(|_| taken) {
+                    said.entry(row.url.clone()).or_default().push(self.at[stream.word()]);
+                }
             }
         }
         let judged = answers.iter().zip(hits).map(|((stream, answer), rows)| {
@@ -251,17 +183,23 @@ impl Asked<'_> {
                 return false;
             }
         }
+        // (a row of a custom field has to hold the word in that field)
+        if stream.field().is_some() && !fields::holds(self, stream, object) {
+            return false;
+        }
         let answered = said.get(&row.url).map(Vec::as_slice).unwrap_or_default();
         let others: Vec<&String> = self.words.iter().enumerate().filter(|(i, _)| !answered.contains(i)).map(|(_, w)| w).collect();
-        others.is_empty() || holds_all(&others, &texts(kind, object, &row.title))
+        others.is_empty() || holds_all(&others, &texts(kind, object, &row.title, &self.account.custom.names))
     }
 }
 
-/// What a word is compared with: what the card of the object shows, but for the last change.
-fn texts(kind: &Kind, object: &Value, title: &str) -> Vec<String> {
+/// What a word is compared with: what the card of the object shows, but for the last change and the custom fields that are
+/// not set.
+fn texts(kind: &Kind, object: &Value, title: &str, custom: &[String]) -> Vec<String> {
     let mut all = vec![title.to_string(), kind.label.to_string(), named(&object["status"])];
     all.extend(kind.fields.iter().map(|field| (field.read)(object)));
     all.extend(object["tags"].as_array().into_iter().flatten().map(named));
+    all.extend(custom.iter().flat_map(|name| crate::custom::texts(&object["custom_fields"][name])));
     all
 }
 
@@ -282,7 +220,7 @@ type Answers = (Vec<(Stream, Listed)>, Vec<(Stream, Failure)>);
 /// Asks the streams of one page. A refused token ends all; when every stream failed, so does the reason, unless all are only
 /// forbidden and others wait.
 fn asked(search: &Asked, todo: &[Stream], cursor: &Cursor, sites: &Sites) -> Result<Answers, String> {
-    let results = at_once(todo, |&stream| search.ask(stream, cursor.offset(stream), sites));
+    let results = at_once(todo, |&stream| search.ask(stream, cursor.at(stream).rows, sites));
     let (mut answers, mut failed) = (Vec::new(), Vec::new());
     for (&stream, result) in todo.iter().zip(results) {
         match result {
@@ -296,7 +234,7 @@ fn asked(search: &Asked, todo: &[Stream], cursor: &Cursor, sites: &Sites) -> Res
         if token_said_no(search.net, search.account, &failures) {
             return Err(Failure::Refused.words(""));
         }
-        let waiting = cursor.streams().any(|s| !todo.contains(&s));
+        let waiting = cursor.streams().any(|s| s.field().is_none() && !todo.contains(&s));
         if !waiting || failures.iter().any(|f| *f != Failure::Forbidden) {
             // each type once, in the order of the types
             let mut of: Vec<(usize, Failure)> = failed.iter().map(|&(s, f)| (s.place(), f)).collect();
@@ -311,8 +249,8 @@ fn asked(search: &Asked, todo: &[Stream], cursor: &Cursor, sites: &Sites) -> Res
 
 /// A type that the token may not view and never listed is finished, in every stream that has not begun.
 fn close_forbidden(cursor: &mut Cursor, failed: &[(Stream, Failure)]) {
-    let not_viewed = |s: &Stream, cursor: &Cursor| failed.iter().any(|&(f, why)| why == Failure::Forbidden && f.place() == s.place() && cursor.offset(f) == 0);
-    let gone: Vec<Stream> = cursor.streams().filter(|s| cursor.offset(*s) == 0 && not_viewed(s, cursor)).collect();
+    let not_viewed = |s: &Stream, cursor: &Cursor| failed.iter().any(|&(f, why)| why == Failure::Forbidden && f.place() == s.place() && !cursor.has_begun(f));
+    let gone: Vec<Stream> = cursor.streams().filter(|s| !cursor.has_begun(*s) && not_viewed(s, cursor)).collect();
     gone.into_iter().for_each(|s| cursor.close(s));
 }
 
@@ -325,22 +263,30 @@ pub(super) fn run(net: &dyn Net, account: &AccountConfig, words: &[String], limi
     };
     keep_chosen(&mut cursor, account);
     let (sites, looked) = search.look_up(&cursor);
-    let todo = search.chosen(&mut cursor, &sites, looked);
-    let (answers, failed) = asked(&search, &todo, &cursor, &sites)?;
+    let (todo, new) = search.chosen(&mut cursor, &sites, looked);
+    let (mut answers, failed) = asked(&search, &todo, &cursor, &sites)?;
+    close_forbidden(&mut cursor, &failed);
+    let left = MAX_REQUESTS - looked - todo.len();
+    let custom = fields::run(&search, &mut cursor, left, new)?;
+    answers.extend(custom.answers);
     let mut lists = search.rows(&answers, &sites);
+    fields::say_which(&search, &answers, &mut lists);
     let lengths: Vec<usize> = lists.iter().map(Vec::len).collect();
     let (hits, used) = merge_fronts(&mut lists, limit, |h| rank(&h.title, words), |h| h.url.clone());
     if paged.is_none() {
         return Ok(LinkSearchAnswer { hits, ..Default::default() });
     }
-    close_forbidden(&mut cursor, &failed);
     let mut capped = false;
     for (((stream, answer), used), length) in answers.iter().zip(used).zip(lengths) {
         capped |= answer.capped;
         if used == length && !answer.more {
-            cursor.close(*stream);
-        } else if used > 0 {
-            *cursor.offsets.entry(stream.number).or_default() += used as u64;
+            if custom.more_ids.contains(stream) {
+                cursor.turn(*stream);
+            } else {
+                cursor.close(*stream);
+            }
+        } else {
+            cursor.advance(*stream, used as u64);
         }
     }
     Ok(LinkSearchAnswer { hits, next: cursor.written(words.len()), capped })

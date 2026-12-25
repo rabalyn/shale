@@ -86,6 +86,8 @@ With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in pla
 
 With the **draw.io** add-on installed ([[Add-ons]]) a `.drawio` or `.dio` file opens in a tab of its own, and you can change it there:
 
+To make one, use **New draw.io diagram**: in the file list, in a folder's menu, in the ribbon or in the command palette. **Insert new draw.io diagram here**, in the ⋯ menu of a note, also puts `![[Diagram.drawio]]` at the end of the note. The file is named like a new drawing, and no existing file is replaced.
+
 - **Move** a box by dragging it, **resize** it by dragging one of the four corners of the selected one.
 - **Edit text**: double click an item, or select it and press **Edit text**. Ctrl+Enter or a click elsewhere keeps what you typed, Escape drops it. A text with formatting of its own cannot be changed here.
 - **Style**: the fill, line and text colours, the line width, the text size, dashed or solid lines.

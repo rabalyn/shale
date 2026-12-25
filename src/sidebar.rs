@@ -33,6 +33,8 @@ pub enum Item {
     Import,
     Drawing,
     NewNote,
+    /// "New draw.io diagram" (EXT-513): drawn only while an add-on can make one
+    Diagram,
     /// something the right sidebar shows; in the ribbon it is a shortcut to that
     Panel(RightPanel),
     /// the icon of an add-on, by its stored id `<addon>/view` (EXT-417), and any stored key that nothing here registers. It is
@@ -93,6 +95,7 @@ impl Item {
             Item::Import => "import",
             Item::Drawing => "drawing",
             Item::NewNote => "new-note",
+            Item::Diagram => "diagram",
             Item::Keymap => "keymap",
             Item::Unlinked => "unlinked",
             Item::Trash => "trash",
@@ -136,6 +139,7 @@ impl Item {
             Item::Import => Icon::Import,
             Item::Drawing => Icon::Drawing,
             Item::NewNote => Icon::NewNote,
+            Item::Diagram => Icon::Diagram,
             Item::Keymap => Icon::Keymap,
             Item::Unlinked => Icon::Unlinked,
             Item::Trash => Icon::Trash,
@@ -165,6 +169,7 @@ impl Item {
             Item::Import => "Import",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note",
+            Item::Diagram => "New draw.io diagram",
             Item::Keymap => "Keymap",
             Item::Unlinked => "Unlinked notes",
             Item::Trash => "Trash",
@@ -194,6 +199,7 @@ impl Item {
             Item::Import => "Import e-mails, events and files (or drop them on the window)",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note (Ctrl+N)",
+            Item::Diagram => "New draw.io diagram",
             Item::Keymap => "Keymap: the keyboard with every shortcut (Ctrl+Shift+Y)",
             Item::Unlinked => "Unlinked notes: notes and drawings without links",
             Item::Trash => "Trash: what you deleted, to put back or remove for good",
@@ -212,7 +218,7 @@ impl Item {
 }
 
 /// The items that are not sources, in their default order: the ribbon's, then the panels'.
-const CORE: [Item; 21] = [
+const CORE: [Item; 22] = [
     Item::Files,
     Item::Search,
     Item::Tags,
@@ -226,6 +232,7 @@ const CORE: [Item; 21] = [
     Item::Import,
     Item::Drawing,
     Item::NewNote,
+    Item::Diagram,
     Item::Panel(RightPanel::Backlinks),
     Item::Panel(RightPanel::Outgoing),
     Item::Panel(RightPanel::Outline),
@@ -619,7 +626,7 @@ mod tests {
     fn lay_002_a_stored_order_with_unknown_missing_and_double_ids_is_repaired() {
         assert_eq!(Layout::from_config(&Config::default()), Layout::default(), "nothing stored: the default");
         let d = Layout::default();
-        assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (16, 1, 8, p(Backlinks)), "default: all eight panels in one view");
+        assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (17, 1, 8, p(Backlinks)), "default: all eight panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
         assert_eq!(&l.ribbon[..4], [Item::MAIL, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
         let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && *i != Item::FORGE && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
@@ -657,7 +664,7 @@ mod tests {
         let before = l.clone();
         mv(&mut l, Item::NewNote, Dest::Ribbon(1)).unwrap();
         assert_eq!(l, before, "dropping an icon right after itself changes nothing");
-        assert_eq!(l.ribbon.len(), 16);
+        assert_eq!(l.ribbon.len(), 17);
     }
 
     // spec: LAY-005
@@ -827,7 +834,7 @@ mod tests {
         for item in [Item::Files, Item::Search, Item::Tags, Item::MAIL, Item::CALENDAR, Item::SOCIAL] {
             assert!(item.is_movable() && item.fits_right() && !item.is_panel(), "{item:?}");
         }
-        for item in [Item::Graph, Item::Tasks, Item::Switcher, Item::Import, Item::Drawing, Item::NewNote] {
+        for item in [Item::Graph, Item::Tasks, Item::Switcher, Item::Import, Item::Drawing, Item::NewNote, Item::Diagram] {
             assert!(!item.fits_right(), "{item:?} is a main view or a command");
             let mut l = two_views();
             let before = l.clone();

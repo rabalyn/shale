@@ -13,6 +13,7 @@ impl ShaleApp {
             Some(KeyAction::GoToHeading) => self.open_headings(),
             Some(KeyAction::ReopenTab) => self.reopen_tab(),
             Some(KeyAction::PreviewLink) => self.link_preview_key(ctx),
+            Some(KeyAction::NewDiagram) => self.new_diagram_command(),
             Some(a) => {
                 if let Some(n) = a.pane_number() {
                     self.focus_pane_number(ctx, n);

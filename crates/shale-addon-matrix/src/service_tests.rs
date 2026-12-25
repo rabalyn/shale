@@ -54,6 +54,17 @@ fn changes_of(host: &mut Host) -> Changes {
     }
 }
 
+// spec: EXT-491
+#[test]
+fn ext_491_the_shutdown_of_the_service_ends_the_matrix_thread_while_a_request_still_holds_the_service() {
+    let (_dir, _out, service, _host) = started();
+    assert!(!service.handle.lock().unwrap().stopped());
+    service.shutdown();
+    assert!(service.handle.lock().unwrap().stopped(), "the thread has ended, so the stores are closed");
+    // and a second time does nothing
+    service.shutdown();
+}
+
 // spec: EXT-164
 #[test]
 fn ext_164_the_diffs_of_a_timeline_are_one_checked_batch_and_a_local_echo_that_gets_its_event_id_is_one_delete_and_one_insert() {

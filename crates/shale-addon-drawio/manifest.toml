@@ -15,7 +15,7 @@ max = "1.1"
 [capabilities]
 
 # The draw.io files (EXT-340, ADR-0083): `.drawio` and `.dio` can be changed (EXT-477), `.drawio.svg` and `.drawio.png` are read-only in this
-# version, and the manifest has no `new_suffix` and no `menu_label`. The longest suffix wins (`Plan.drawio.svg` is this format, not the `.svg` Shale opens itself). The limits are the ceilings of
+# version. A new file is `.drawio` (`new_suffix`, `menu_label`; EXT-513, EXT-514). The longest suffix wins (`Plan.drawio.svg` is this format, not the `.svg` Shale opens itself). The limits are the ceilings of
 # the host: a file of 32 MiB, 200 pages, 20,000 items on a page (EXT-360).
 [[file_formats]]
 id = "drawio"
@@ -23,5 +23,7 @@ name = "draw.io"
 kind = "diagram"
 suffixes = [".drawio", ".dio", ".drawio.svg", ".drawio.png"]
 read_only_suffixes = [".drawio.svg", ".drawio.png"]
+new_suffix = ".drawio"
+menu_label = "New draw.io diagram"
 external_name = "draw.io"
 limits = { max_bytes = 33554432, max_pages = 200, max_items = 20000 }

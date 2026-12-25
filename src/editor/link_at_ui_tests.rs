@@ -261,6 +261,44 @@ impl Rig {
     }
 }
 
+// spec: EXT-444
+#[test]
+fn ext_444_a_stamp_of_the_front_matter_while_the_list_is_open_moves_the_place_with_the_text() {
+    // the autosave adds the front matter to a note without one, and changes the `modified:` of a note with one
+    let stamped = "---\ncreated: 2026-12-24T06:34:47+00:00\nmodified: 2026-12-24T06:34:47+00:00\n---\n";
+    let older = "---\nmodified: 2026-01-01T00:00:00+00:00\n---\n";
+    for (n, head) in ["", older].into_iter().enumerate() {
+        let tag = format!("lpat-stamp-{n}");
+        let mut b = Rig::new(&tag, ["tqkc", "tqkd"][n], (6, 10));
+        b.text = format!("{head}{BEFORE}");
+        b.frame(vec![]);
+        b.ed.set_selection(&b.h.ctx, CCursorRange::two(CCursor::new(head.len() + 6), CCursor::new(head.len() + 10)));
+        b.frame(vec![]);
+        b.open(&tag);
+        assert_eq!(b.ed.assist.ext.listing.header, "Asked for <beta>", "the list was opened on the selection");
+        b.text = format!("{stamped}{BEFORE}");
+        b.frame(vec![]);
+        let action = b.press(Key::Enter, Modifiers::NONE);
+        assert!(action.is_none(), "no message");
+        assert_eq!(b.text, format!("{stamped}alpha {} gamma", link_prefix::markdown_link("beta", URL)));
+        link_prefix::unregister(&tag);
+    }
+}
+
+// spec: EXT-444
+#[test]
+fn ext_444_a_body_that_changed_under_a_new_front_matter_gets_nothing_written() {
+    let mut b = Rig::new("lpat-stamp-other", "tqke", (6, 10));
+    b.open("lpat-stamp-other");
+    let other = "---\nmodified: x\n---\nalpha BETA gamma";
+    b.text = other.to_string();
+    b.frame(vec![]);
+    let action = b.press(Key::Enter, Modifiers::NONE);
+    assert!(matches!(action, Some(EditorAction::Say(_))));
+    assert_eq!(b.text, other);
+    link_prefix::unregister("lpat-stamp-other");
+}
+
 // spec: EXT-522
 #[test]
 fn ext_522_a_typed_bar_is_part_of_the_name_and_the_row_keeps_its_cells() {

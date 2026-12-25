@@ -42,6 +42,8 @@ pub enum Failure {
     Unreachable,
     Certificate,
     NotNetbox,
+    /// 400: NetBox does not take the request. In words as [`Failure::NotNetbox`]; the probe of a filter tells them apart (NBX-020).
+    Rejected,
 }
 
 impl Failure {
@@ -54,7 +56,7 @@ impl Failure {
             Failure::Server(status) => format!("NetBox answered with an error ({status})."),
             Failure::Unreachable => "NetBox cannot be reached.".into(),
             Failure::Certificate => "The certificate of the NetBox server is not trusted.".into(),
-            Failure::Missing | Failure::NotNetbox => "This address answers, but not as a NetBox.".into(),
+            Failure::Missing | Failure::NotNetbox | Failure::Rejected => "This address answers, but not as a NetBox.".into(),
         }
     }
 }
@@ -76,6 +78,7 @@ pub fn get(net: &dyn Net, account: &str, url: String) -> Result<Value, Failure> 
     let answer = net.http(&request).map_err(|e| if e.message.to_ascii_lowercase().contains("certificate") { Failure::Certificate } else { Failure::Unreachable })?;
     match answer.status {
         200 => {}
+        400 => return Err(Failure::Rejected),
         401 => return Err(Failure::Refused),
         403 => return Err(Failure::Forbidden),
         404 => return Err(Failure::Missing),

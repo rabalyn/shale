@@ -171,6 +171,11 @@ impl Formats {
         &self.refusals
     }
 
+    /// The formats of which a new, empty file can be made (EXT-513): usable, with `new_suffix` and `menu_label` declared, and keeping the claim of that suffix.
+    pub fn creatable(&self) -> impl Iterator<Item = &Format> {
+        self.formats.iter().enumerate().filter(|(i, f)| f.usable() && f.decl.menu_label.is_some() && f.decl.new_suffix.as_ref().is_some_and(|s| self.claims.iter().any(|c| !c.refused && c.format == *i && &c.suffix == s))).map(|(_, f)| f)
+    }
+
     /// The format with the key `<addon-id>/<id>`, usable or not.
     pub fn find(&self, key: &str) -> Option<&Format> {
         self.formats.iter().find(|f| f.key() == key)
