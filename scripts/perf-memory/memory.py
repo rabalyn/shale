@@ -318,6 +318,24 @@ def point_cfg(cfg, p):
     return {**cfg, "sampler": {**s, "settle_window_s": s["settle_window_s"] + more, "settle_timeout_s": s["settle_timeout_s"] + more}}
 
 
+def keep_logs(run_dir, dest, cap=2_000_000):
+    """The logs and pictures of a run that did not end well, kept beside the series: the run folder is removed, and without them there is no saying why it failed. Only
+    the run folder itself and its `out` (not the vault, the profile or the spec), the last `cap` bytes of each log."""
+    for sub in ("", "out"):
+        src = os.path.join(run_dir, sub)
+        for name in sorted(os.listdir(src)) if os.path.isdir(src) else []:
+            path = os.path.join(src, name)
+            if not name.endswith((".log", ".png", ".script")) or os.path.islink(path) or not os.path.isfile(path):
+                continue
+            os.makedirs(dest, exist_ok=True)
+            with open(path, "rb") as f:
+                if name.endswith(".log"):
+                    f.seek(max(0, os.path.getsize(path) - cap))
+                data = f.read()
+            with open(os.path.join(dest, name), "wb") as f:
+                f.write(data)
+
+
 def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
     """Make one run (and repeat it when a build disturbed it): (record, guard kind or None). `extra`: more of the spec (an account point's stack copy and kept profile)."""
     cfg = point_cfg(cfg, p)
@@ -348,6 +366,8 @@ def one_record(a, cfg, folders, p, run_no, vault_src, build, extra=None):
             os.unlink(result_path)
         except (OSError, ValueError):
             result = None
+        if a.series and (result is None or result["record"].get("outcome") != "ok"):
+            keep_logs(spec["run_dir"], os.path.join(a.series, f"{p['id']}-run{run_no}-logs"))
         folders.remove(run_dir)
         if result is None:
             rec = runone.skeleton(spec)

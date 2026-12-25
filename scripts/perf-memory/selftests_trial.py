@@ -156,3 +156,19 @@ def the_dry_run_can_reach_the_quiet_sign():
         w.feed(t, 1.0, 100)
         t += out["accounts"]["sync_poll_s"] + 0.02
     assert w.state() == "done"
+
+
+@test
+def the_logs_of_a_failed_run_outlive_its_run_folder():
+    """spec: DEV-236"""
+    with Tmp() as tmp:
+        run = os.path.join(tmp, "run")
+        os.makedirs(os.path.join(run, "out"))
+        os.makedirs(os.path.join(run, "vault"))
+        for rel, data in (("locate.log", b"x" * 100), ("out/shot.png", b"p"), ("vault/note.log", b"v"), ("spec.json", b"{}")):
+            with open(os.path.join(run, rel), "wb") as f:
+                f.write(data)
+        dest = os.path.join(tmp, "kept")
+        memory.keep_logs(run, dest, cap=10)
+        assert sorted(os.listdir(dest)) == ["locate.log", "shot.png"]
+        assert os.path.getsize(os.path.join(dest, "locate.log")) == 10
