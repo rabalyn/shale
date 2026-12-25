@@ -434,3 +434,15 @@ fn frg_237_the_jobs_and_checks_of_a_later_page_are_asked_by_number_and_the_answe
     let second = ask(2);
     assert_eq!((second.statuses.len(), second.statuses[0].context.as_str(), second.next_page), (1, "late", None));
 }
+
+// spec: FRG-310
+#[test]
+fn frg_310_github_is_sent_several_words_as_typed() {
+    let b = bench();
+    let mut p = list_params(ForgeItemKind::Issue, 1);
+    p.filter.query = "tree \"side bar\"".into();
+    // (only the request matters: the pretend forge need not know the search)
+    let _ = Github.list(&b.cx(), &p, None);
+    let sent = b.fake.requests();
+    assert!(sent[0].contains(&encode("tree \"side bar\"")), "{sent:?}");
+}
