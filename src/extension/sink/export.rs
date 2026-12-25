@@ -152,8 +152,9 @@ mod tests {
     }
 
     /// An output with one file in each of `depth` folders inside one another, `file{n}` holding `n` bytes: 2 * depth entries, 1+..+depth bytes.
+    /// The path is short, so that a socket fits in it on every system.
     fn nested(tag: &str, depth: usize) -> test_dir::TestDir {
-        let out = test_dir::TestDir::new(tag);
+        let out = test_dir::TestDir::for_sockets(tag);
         let mut dir = out.to_path_buf();
         for n in 1..=depth {
             dir = dir.join("d");
