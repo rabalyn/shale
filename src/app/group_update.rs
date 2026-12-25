@@ -294,7 +294,8 @@ impl ShaleApp {
         self.replies_tick(ctx);
         // (after a move that ended without the lock the waiting batches still name the old paths: VAULT-077)
         self.settle_retry();
-        if !self.groups_collect(ctx) || self.moves_unfollowed() {
+        // (nor while the source folders move: the job would wait for the lock with paths that are old by the time it has it)
+        if !self.groups_collect(ctx) || self.moves_unfollowed() || self.addons_move.running() {
             return;
         }
         let Some(open) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
@@ -377,7 +378,7 @@ impl ShaleApp {
         self.history.groups.running()
     }
 
-    /// Before a move, under its hold (VAULT-077): a running job is stopped, what it has written is taken in while the paths still hold, and what it has not done waits
+    /// Before a move (VAULT-077), under the hold of a move of the window or before the job of the source folders takes the lock: a running job is stopped, what it has written is taken in while the paths still hold, and what it has not done waits
     /// again, for [`Self::groups_moved`].
     pub(crate) fn groups_before_move(&mut self) {
         let open = self.vault.as_ref().map(|v| v.root.clone());
@@ -424,6 +425,8 @@ impl ShaleApp {
     /// this is a last net (#1431).
     pub(crate) fn groups_finish_now(&mut self) -> Vec<Left> {
         let end = scheduler::now() + self.sync.tree_wait.unwrap_or(self.tree_wait);
+        // a move of the source folders that the window has not followed yet (the program ends while it runs) is waited for first (VAULT-077)
+        self.addons_move_follow_within(end.saturating_duration_since(scheduler::now()));
         // a move that ended without the lock is followed first, so that the batches find their notes (VAULT-077)
         if self.moves_unfollowed() {
             if let Some(tree) = self.sync.tree.hold_for(end.saturating_duration_since(scheduler::now())) {
