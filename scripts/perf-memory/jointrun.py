@@ -232,6 +232,8 @@ def watches_for(env, restart):
         e = {**expect, "count": int(expect["count"] * a["restart_min_fraction"])} if restart and expect["sign"] in syncwatch.COUNTED else expect
         out[kind] = syncwatch.Watch(e, a["quiet_min"] * 60, env.cfg["sampler"]["settle_cpu_low_cores"], stuck_s=a["stuck_min"] * 60, proof_wait_s=a["proof_wait_min"] * 60)
         out[kind].kind_expect = e
+        if kind == "matrix":
+            out[kind].base = getattr(env, "base_rows", None)  # a small account is in the store before the first sample (acctrun.matrix_sign_in)
     return out
 
 

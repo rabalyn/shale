@@ -502,3 +502,19 @@ def a_joint_point_of_the_dry_run_has_time_for_six_kinds_and_two_views():
     assert by["F1"]["stop_s"] == by["G1"]["stop_s"] == 900 and "stop_s" not in by["C1-medium"]
     with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "jointrun.py")) as f:
         assert 'env.p.get("stop_s", env.cfg["run"]["stop_s"])' in f.read()
+
+
+@test
+def the_matrix_watch_of_a_joint_run_counts_the_growth_from_before_the_start():
+    """spec: DEV-216. Without it a small account that is stored before the first sample is never done."""
+    import jointrun
+    from selftests_last import acct_env
+
+    with Tmp() as tmp:
+        _, env = acct_env(tmp)
+        env.plan = {"parts": {"matrix": {"sign": "quiet", "count": 5}}}
+        env.base_rows = 10
+        w = jointrun.watches_for(env, False)["matrix"]
+        for t in range(0, 400, 10):
+            w.feed(t, 0.0, 500)
+        assert w.base == 10 and w.quiet()
