@@ -121,7 +121,6 @@ def xrig_brings_its_missing_libraries_into_the_container():
 def the_matrix_copy_is_reached_on_port_443():
     """spec: DEV-209. `shale matrix-signin` is granted port 443 of the typed host only."""
     import accounts
-import forgeview
     import stacks
 
     env = stacks.Stacks("/r", None, runner=lambda *a, **k: (0, "", ""), kept=None).env_of("matrix", "tiny", "/f")

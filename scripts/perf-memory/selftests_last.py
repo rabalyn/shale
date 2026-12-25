@@ -170,7 +170,7 @@ def the_forge_list_is_scrolled_until_no_new_page_was_asked_and_the_feed_rule_doe
         syncwatch.log_seen = log_seen
         try:
             step = acctrun.forgeview.ForgeScroll(env, env.forge_place)
-            assert env.win.sent == [["1000 C 22 640", "1500 C 369 168", "1500 C 376 192"]]
+            assert env.win.sent == [["1000 C 22 640", "2500 C 369 168", "4000 C 376 192"]]
             acctrun.sync_loop(env, syncwatch.Watch(env.expect, 300, 0.1, proof_wait_s=300), step, 1.0)
         finally:
             syncwatch.log_seen = real
