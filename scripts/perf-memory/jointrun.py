@@ -261,6 +261,10 @@ def sync_all(env, watches, place, since):
             for kind, w in watches.items():
                 if w.reached() is not None:
                     env.rec["durations"][f"reached_pct_{kind}"] = round(100 * w.reached(), 1)
+            for kind, secs in done.items():
+                env.rec["durations"][f"done_at_{kind}"] = secs
+            env.rec["durations"]["not_done"] = " ".join(k for k in watches if k not in done)
+            env.rec["durations"]["view_stage"] = views.stage
             raise runone.LongerThan()
         time.sleep(a["sync_poll_s"])
 
