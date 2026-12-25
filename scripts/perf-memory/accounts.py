@@ -37,6 +37,7 @@ CALDAV_USER, CALDAV_PASSWORD = "shale", "shale-test-pw"
 XWIKI_USER, XWIKI_PASSWORD = "shale", "shale-xwiki-env-user-1"  # the test account of tests/xwiki-env/xwiki-env.sh
 FORGEJO_USER, FORGEJO_PASSWORD = "shale", "shale-forgejo-test-1"
 ZAMMAD_READABLE_BASELINE = 18  # the tickets of the stack's own seed that the agent token reads (1st and 2nd Level; src/addon_zammad/env_tests.rs, READABLE)
+ZAMMAD_FOLDER = "Zammad-Mem"  # not a folder the generated vault has: that one holds 60 notes called Zammad-Tickets, which counted as synced before the first start
 ADDON_OF = {"calendar": "caldav", "zammad": "zammad", "forgejo": "forge", "matrix": "matrix", "dokuwiki": "dokuwiki", "xwiki": "xwiki"}
 
 
@@ -128,10 +129,10 @@ def plan(kind, copy, p, run, secrets_dir, token_of=None):
         token = read_env_file(os.path.join(copy["dir"], ".work", "tokens.env"), "AGENT_TOKEN")
         if not token:
             raise ValueError("the Zammad copy has no AGENT_TOKEN (its `up` did not finish)")
-        cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": "Zammad-Tickets", "sync_on_start": True, "sync_hours": 1,
+        cfg.append("[[addons.zammad.accounts]]\n" + "".join(f"{k} = {lit(v)}\n" for k, v in {"id": "mem-zammad", "name": "Memory Zammad", "url": "http://localhost:18095", "folder": ZAMMAD_FOLDER, "sync_on_start": True, "sync_hours": 1,
                                                                                          "queries": [{"name": "all", "text": "state.name:*", "paused": False}], "max_file_mb": 25, "ask_above": 0, "max_age_days": 0}.items()) + "\n")
         secrets.append(f"shale-addon/zammad|mem-zammad|token|{token}")
-        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": "Zammad-Tickets", "helper": "helper:zammad"}
+        out["expect"] = {"sign": "notes", "count": ZAMMAD_READABLE_BASELINE + int(seed.get("tickets_made_here", 0)), "folder": ZAMMAD_FOLDER, "helper": "helper:zammad"}
     elif kind == "forgejo":
         stacks, env = ["forgejo"], ["SSL_CERT_FILE=/certs/forgejo/ca.crt"]
         repos = sorted((seed.get("issues_per_repo") or {}))

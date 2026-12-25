@@ -3,6 +3,8 @@
 import argparse
 import json
 import os
+import subprocess
+import sys
 
 import accounts
 import fence
@@ -10,6 +12,7 @@ import forgeview
 import memdata
 import memory
 import memsample
+import syncwatch
 from selftests import Tmp, test
 
 FACTS = {"builders": ["cargo", "rustc"], "lock": "yes", "slots": "2", "free_gb": 500.0, "mem_mb": 16000, "other_shales": 0, "psi": 0.0}
@@ -236,3 +239,16 @@ def the_volumes_of_a_copy_are_found_by_name_with_or_without_a_label():
             return 0, "shale-xwiki-mem-kept-large-data\nshale-xwiki-mem-kept-large-db\nshale-xwiki-mem-kept-larger-db\nshale-xwiki-env-db\n", ""
 
     assert prefill.Kept.volumes(None, Pool(), "shale-xwiki-mem-kept-large") == ["shale-xwiki-mem-kept-large-data", "shale-xwiki-mem-kept-large-db"]
+
+
+@test
+def the_folder_the_zammad_sync_writes_to_is_not_one_the_generated_vault_has():
+    """spec: DEV-209. Notes that the vault has before the sync count as synced, and the run ends at once."""
+    import drivers
+
+    cfg = memory.load_cfg()
+    p = next(p for p in cfg["point"] if p["id"] == "C5-small")
+    with Tmp() as tmp:
+        vault = os.path.join(tmp, "vault")
+        subprocess.run([sys.executable, os.path.join(memory.ROOT, "scripts", "perf-window", "make-vault.py"), vault] + drivers.vault_args(p, cfg["run"]), check=True, stdout=subprocess.DEVNULL, env={**drivers.GIT_ENV, "HOME": tmp})
+        assert syncwatch.count_notes(vault, accounts.ZAMMAD_FOLDER) == 0, "the sync would count what was there before"

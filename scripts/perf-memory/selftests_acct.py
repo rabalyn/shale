@@ -329,7 +329,7 @@ def zammad_forgejo_and_mastodon_accounts_use_the_tokens_of_their_copies_and_neve
         pz = accounts.plan("zammad", z, {}, RUN, tmp)
         acct = parse(pz)["addons"]["zammad"]["accounts"][0]
         assert acct["ask_above"] == 0 and acct["url"] == "http://localhost:18095" and acct["queries"][0]["text"] == "state.name:*" and acct["max_age_days"] == 0
-        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": "Zammad-Tickets", "helper": "helper:zammad"}
+        assert pz["secrets"] == ["shale-addon/zammad|mem-zammad|token|agt-secret"] and "agt-secret" not in pz["config"] and "adm-secret" not in json.dumps(pz) and pz["expect"] == {"sign": "notes", "count": 496, "folder": accounts.ZAMMAD_FOLDER, "helper": "helper:zammad"}
         pf = accounts.plan("forgejo", seeded("forgejo", tmp, issues_per_repo={"mem-repo-00": 25, "mem-repo-01": 25}, counts={"issues": 50}), {}, RUN, tmp, token_of=lambda name: "fj-secret")
         acct = parse(pf)["addons"]["forge"]["accounts"][0]
         assert acct["kind"] == "forgejo" and acct["url"] == "https://forgejo:3443" and [r["name"] for r in acct["repos"]] == ["shale/mem-repo-00", "shale/mem-repo-01"]
