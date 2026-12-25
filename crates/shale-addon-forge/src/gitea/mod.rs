@@ -5,6 +5,7 @@
 //! "Check the account" tells Gitea and Forgejo apart by `/version` (FRG-165). Issues, pull requests, comments, commits and repositories are mapped by `github::map`.
 
 pub(crate) mod map;
+pub(crate) mod words;
 
 use crate::account::Checked;
 use crate::backend::{named_repos, Backend, Cx, Fetch, Listed};
@@ -18,6 +19,7 @@ use shale_source_protocol::{
     ForgeActResult, ForgeAction, ForgeCommentsAnswer, ForgeCommentsParams, ForgeItem, ForgeItemDetail, ForgeItemKind, ForgeItemParams, ForgeJob, ForgeJobLogAnswer, ForgeJobLogParams, ForgeKind, ForgeLabelJoin, ForgeListAnswer,
     ForgeListFilter, ForgeListParams, ForgeReposAnswer, ForgeReposParams, ForgeRunAnswer, ForgeRunParams, ForgeRunsAnswer, ForgeRunsParams, ForgeSearchParams, ForgeStatusesAnswer, ForgeStatusesParams,
 };
+use words::Asked;
 
 /// The Gitea backend: no state, everything it needs is in the [`Cx`].
 pub struct Gitea;
@@ -61,15 +63,14 @@ fn parse_validator(v: &str) -> Option<(&str, u64)> {
 }
 
 /// The query (without paging) of a list of issues, or of pull requests read through the issues endpoint. `mine` and `assigned` need the account's login, one request.
-fn issue_query(cx: &Cx, p: &ForgeListParams, kind: &str) -> Result<String, ForgeError> {
+fn issue_query(cx: &Cx, p: &ForgeListParams, kind: &str, free: &str) -> Result<String, ForgeError> {
     let f = &p.filter;
     let mut q = format!("state={}&type={kind}&sort=recentupdate", state_word(f.state));
     if !f.labels.is_empty() {
         q.push_str(&format!("&labels={}", f.labels.iter().map(|l| encode(l)).collect::<Vec<_>>().join("%2C")));
     }
-    let free: String = f.query.chars().filter(|c| !c.is_control()).collect();
-    if !free.trim().is_empty() {
-        q.push_str(&format!("&q={}", encode(free.trim())));
+    if !free.is_empty() {
+        q.push_str(&format!("&q={}", encode(free)));
     }
     if f.mine || f.assigned {
         let login = login(cx)?;
@@ -81,6 +82,11 @@ fn issue_query(cx: &Cx, p: &ForgeListParams, kind: &str) -> Result<String, Forge
         }
     }
     Ok(q)
+}
+
+/// Whether a request has any hit; no answer: none that can be told.
+fn any_hit(cx: &Cx, target: &str) -> Option<bool> {
+    array(&cx.get(target, None).ok()?).ok().map(|list| !list.is_empty())
 }
 
 /// Whether the forge cannot filter this list itself: Gitea and Forgejo's `labels` is "any of", so AND of two or more labels is the add-on's (FRG-141).
@@ -128,14 +134,17 @@ impl Gitea {
             _ => "",
         };
         let extra = if s.extra.is_empty() { String::new() } else { format!("&{}", s.extra) };
-        let reply = cx.get(&format!("/repos/issues/search?q={}&state=all&limit={VIEW_PAGE}&page={}{kind}{extra}", encode(s.text), s.page), etag)?;
+        let asked = Asked::new(cx.account.kind, s.text);
+        let target = |q: &str, page: u32| format!("/repos/issues/search?q={}&state=all&limit={VIEW_PAGE}&page={page}{kind}{extra}", encode(q));
+        let reply = cx.get(&target(&asked.q, s.page), etag)?;
         fetched(&reply, || {
             let mut list = array(&reply)?;
+            let drops = asked.drops(cx, &list, s.repo, |q| any_hit(cx, &target(q, 1))) == Some(true);
             let (mut items, mut details) = (Vec::new(), Vec::new());
             for (index, el) in list.iter_mut().enumerate() {
                 let item_kind = if map::is_plain_issue(el) { ForgeItemKind::Issue } else { ForgeItemKind::Pull };
                 let Some(item_repo) = map::repo_of(el) else { continue };
-                if s.kind.is_some_and(|k| k != item_kind) || s.repo.is_some_and(|r| r != item_repo) {
+                if s.kind.is_some_and(|k| k != item_kind) || s.repo.is_some_and(|r| r != item_repo) || (drops && !asked.holds(el, &item_repo)) {
                     continue;
                 }
                 map::hoist_pull_request(el);
@@ -149,7 +158,8 @@ impl Gitea {
                 }
             }
             let next_page = next_of(&reply, s.page, VIEW_PAGE, list.len());
-            Ok(Listed { answer: ForgeListAnswer { items, next_page, total: total_of(&reply), stale: false, fetched_at: String::new(), approximate: false }, details })
+            let total = if drops { None } else { total_of(&reply) };
+            Ok(Listed { answer: ForgeListAnswer { items, next_page, total, stale: false, fetched_at: String::new(), approximate: drops }, details })
         })
     }
 
@@ -163,7 +173,8 @@ impl Gitea {
     fn issues(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let n = limit(p.per_page);
-        let query = issue_query(cx, p, "issues")?;
+        let asked = Asked::new(cx.account.kind, &p.filter.query);
+        let query = issue_query(cx, p, "issues", &asked.q)?;
         if let (Some(v), 1) = (etag, p.page) {
             if self.unchanged(cx, &repo, &query, v)? {
                 return Ok(Fetch::NotModified);
@@ -172,21 +183,27 @@ impl Gitea {
         let reply = cx.get(&format!("/repos/{repo}/issues?{query}&limit={n}&page={}", p.page), None)?;
         let ctx = Ctx { account: &cx.account.id, repo: &p.repo };
         let list = array(&reply)?;
-        let (mut items, mut details) = rows(ctx, p.page, &list, |v| map::is_plain_issue(v).then_some(ForgeItemKind::Issue));
+        let told = asked.drops(cx, &list, Some(&p.repo), |q| any_hit(cx, &format!("/repos/{repo}/issues?{}&limit={n}&page=1", issue_query(cx, p, "issues", q).ok()?)));
+        let drops = told == Some(true);
+        let (mut items, mut details) = rows(ctx, p.page, &list, |v| (map::is_plain_issue(v) && (!drops || asked.holds(v, &p.repo))).then_some(ForgeItemKind::Issue));
         let local = all_labels_locally(&p.filter);
         if local {
             keep_with_all(&mut items, &mut details, &p.filter.labels);
         }
-        let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if local { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate: local };
-        Ok(Fetch::Fresh { value: Listed { answer, details }, etag: if p.page == 1 { validator(&list, n) } else { None } })
+        let approximate = local || drops;
+        let answer = ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if approximate { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate };
+        // a list whose words could not be checked (FRG-311) has no validator: a refresh asks for it whole and probes again
+        let etag = validator(&list, n).filter(|_| p.page == 1 && told.is_some());
+        Ok(Fetch::Fresh { value: Listed { answer, details }, etag })
     }
 
     fn pulls(&self, cx: &Cx, p: &ForgeListParams, etag: Option<&str>) -> Result<Fetch<Listed>, ForgeError> {
         let repo = cx.account.repo_path(&p.repo);
         let n = limit(p.per_page);
         // the pulls endpoint takes the state alone; a narrower list is the issues endpoint's, which names the pull requests of it with `type=pulls` and has no branches
+        let asked = Asked::new(cx.account.kind, &p.filter.query);
         let target = if narrowed(p) {
-            format!("/repos/{repo}/issues?{}&limit={n}&page={}", issue_query(cx, p, "pulls")?, p.page)
+            format!("/repos/{repo}/issues?{}&limit={n}&page={}", issue_query(cx, p, "pulls", &asked.q)?, p.page)
         } else {
             format!("/repos/{repo}/pulls?state={}&limit={n}&page={}&sort=recentupdate", state_word(p.filter.state), p.page)
         };
@@ -195,12 +212,14 @@ impl Gitea {
         fetched(&reply, || {
             let mut list = array(&reply)?;
             list.iter_mut().for_each(map::hoist_pull_request);
-            let (mut items, mut details) = rows(ctx, p.page, &list, |_| Some(ForgeItemKind::Pull));
+            let drops = asked.drops(cx, &list, Some(&p.repo), |q| any_hit(cx, &format!("/repos/{repo}/issues?{}&limit={n}&page=1", issue_query(cx, p, "pulls", q).ok()?))) == Some(true);
+            let (mut items, mut details) = rows(ctx, p.page, &list, |v| (!drops || asked.holds(v, &p.repo)).then_some(ForgeItemKind::Pull));
             let local = all_labels_locally(&p.filter);
             if local {
                 keep_with_all(&mut items, &mut details, &p.filter.labels);
             }
-            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if local { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate: local }, details })
+            let approximate = local || drops;
+            Ok(Listed { answer: ForgeListAnswer { items, next_page: next_of(&reply, p.page, n, list.len()), total: if approximate { None } else { total_of(&reply) }, stale: false, fetched_at: String::new(), approximate }, details })
         })
     }
 

@@ -102,6 +102,14 @@ impl ShaleApp {
         }
     }
 
+    /// The header buttons that make a drawing, and the diagrams an add-on makes (EXT-513).
+    fn new_drawing_buttons(&mut self, ui: &mut Ui, folder: &Path) {
+        if icon_button(ui, Icon::Drawing, 26.0, false, "New drawing").clicked() {
+            self.actions.push(Action::NewDrawing { folder: folder.to_path_buf(), embed_into: None });
+        }
+        self.diagram_header_buttons(ui, folder);
+    }
+
     fn file_explorer(&mut self, ui: &mut Ui) {
         self.tree_keys(ui);
         // dropping anywhere on the file list (outside a folder) moves to the top of the vault
@@ -116,9 +124,7 @@ impl ShaleApp {
             if icon_button(ui, Icon::NewFolder, 26.0, false, "New folder").clicked() {
                 self.actions.push(Action::NewFolder(folder.clone()));
             }
-            if icon_button(ui, Icon::Drawing, 26.0, false, "New drawing").clicked() {
-                self.actions.push(Action::NewDrawing { folder: folder.clone(), embed_into: None });
-            }
+            self.new_drawing_buttons(ui, &folder);
             if icon_button(ui, Icon::Collapse, 26.0, false, "Collapse all folders").clicked() {
                 self.tree.expanded.clear();
             }
@@ -177,6 +183,7 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
+                self.diagram_menu_entries(ui, Path::new(""), "");
                 // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
                 let templates = self.template_list(ui.ctx());
                 if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
@@ -371,6 +378,7 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
                     ui.close();
                 }
+                self.diagram_menu_entries(ui, &f, " here");
                 let templates = self.template_list(ui.ctx());
                 if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
                     self.actions.push(crate::app::templates::pick_action(pick, &f));

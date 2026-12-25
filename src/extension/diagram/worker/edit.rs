@@ -18,7 +18,7 @@ pub(super) struct Entry {
 
 impl State {
     pub(super) fn new(format: Format, file: String, kept: Vec<u8>, editing: bool) -> State {
-        State { format, file, kept, opened: None, open_in: None, editing, revision: 0, log: Vec::new(), outputs: 0 }
+        State { format, file, kept, opened: None, open_in: None, editing, new: false, revision: 0, log: Vec::new(), outputs: 0 }
     }
 }
 
@@ -117,6 +117,43 @@ impl Worker {
             }
         }
         Ok(())
+    }
+
+    /// The bytes of an empty diagram of `format` (EXT-514): the add-on makes it (`diagram/open` with `new`) and saves it, and the file is taken only when a session
+    /// of its own opens it, shows the one page the first showed and can be changed. The worker writes no file of the vault.
+    pub(super) fn make(&mut self, session: String, format: Format, suffix: &str, cancel: &Cancel) -> Result<Arc<[u8]>, DiagramError> {
+        if cancel.is_cancelled() {
+            return Err(DiagramError::Cancelled);
+        }
+        let file = format!("diagram{suffix}");
+        let mut state = State::new(format.clone(), file.clone(), Vec::new(), true);
+        state.new = true;
+        self.sessions.insert(session.clone(), state);
+        let made = self.make_in(&session, format, file, cancel);
+        self.close(&session);
+        made.map(Arc::from)
+    }
+
+    fn make_in(&mut self, session: &str, format: Format, file: String, cancel: &Cancel) -> Result<Vec<u8>, DiagramError> {
+        let max = format.decl.limits.max_bytes;
+        let (bytes, shown) = self.call(session, cancel, |w| {
+            let bytes = w.saved_file(session, None, max, cancel)?;
+            Ok((bytes, w.all_pages(session, cancel)?))
+        })?;
+        if shown.len() != 1 {
+            return Err(refused("an empty diagram has one page."));
+        }
+        let again = self.in_check_session(format!("{session}-check"), State::new(format, file, bytes.clone(), true), cancel, |w, id| {
+            let read_only = w.sessions.get(id).and_then(|s| s.opened.as_ref()).and_then(|o| o.read_only.clone());
+            match read_only {
+                Some(why) => Err(refused(&why)),
+                None => w.all_pages(id, cancel),
+            }
+        })?;
+        if again != shown {
+            return Err(refused("it does not show the same when it is opened again."));
+        }
+        Ok(bytes)
     }
 
     pub(super) fn build(&mut self, session: &str, now: &str, way_back: bool, cancel: &Cancel) -> Result<Built, DiagramError> {

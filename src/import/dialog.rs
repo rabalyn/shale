@@ -610,9 +610,9 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     }
     if media > 0 {
         let what = if media == included().count() {
-            "Pictures, PDFs and audio files are saved as files in the media folder (no note, no folder or tags)."
+            "Pictures, PDFs, audio files and diagrams are saved as files in the media folder (no note, no folder or tags)."
         } else {
-            "Pictures, PDFs and audio files are saved as files in the media folder; folder and tags are for the notes."
+            "Pictures, PDFs, audio files and diagrams are saved as files in the media folder; folder and tags are for the notes."
         };
         ui.label(muted(what));
     }

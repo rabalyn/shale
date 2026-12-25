@@ -525,3 +525,17 @@ fn sync_146_the_two_writes_of_the_sync_before_its_commit_refuse_the_guard_of_ano
     assert_ne!(crate::fsutil::read_to_string(a.join(".gitattributes")).unwrap(), old, "the block of the vault's own lock is brought up to date");
     settle_hidden_names(&own, &a, &|_| false).unwrap();
 }
+
+// spec: EXT-517
+#[test]
+fn ext_517_a_conflict_copy_and_a_numbered_copy_keep_an_ending_of_two_parts() {
+    use super::{conflict_name, numbered_name_exact};
+    use std::path::{Path, PathBuf};
+    let dir = Path::new("d");
+    for (name, ending) in [("Plan.drawio.xml", ".drawio.xml"), ("Plan.DrawIO.XML", ".DrawIO.XML"), ("Plan.excalidraw.md", ".excalidraw.md"), ("Plan.xml", ".xml")] {
+        let path = dir.join(name);
+        assert_eq!(conflict_name(&path, "S", |_| false), dir.join(format!("Plan (conflict S){ending}")), "{name}");
+        let taken: PathBuf = dir.join(format!("Plan (old){ending}"));
+        assert_eq!(numbered_name_exact(&path, "old", |p| p == taken), dir.join(format!("Plan (old 2){ending}")), "{name}");
+    }
+}

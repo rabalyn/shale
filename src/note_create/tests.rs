@@ -148,3 +148,16 @@ fn pal_025_no_other_code_makes_a_new_note_path() {
     scan(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut hits);
     assert!(hits.is_empty(), "these call new_note_path_in instead of note_create::create: {hits:?}");
 }
+
+// spec: EXT-515
+#[test]
+fn ext_515_a_new_file_keeps_its_suffix_is_numbered_when_taken_and_never_replaces_or_makes_a_folder() {
+    let dir = vault("file");
+    let tree = crate::git::TreeGuard::shared_test();
+    let first = create_file(tree, &dir, Path::new(""), "Diagram.drawio", ".drawio", b"one").unwrap();
+    let second = create_file(tree, &dir, Path::new(""), "Diagram.drawio", ".drawio", b"two").unwrap();
+    assert_eq!((first.clone(), second.clone()), (PathBuf::from("Diagram.drawio"), PathBuf::from("Diagram 1.drawio")));
+    assert_eq!((std::fs::read(dir.join(&first)).unwrap(), std::fs::read(dir.join(&second)).unwrap()), (b"one".to_vec(), b"two".to_vec()));
+    assert!(create_file(tree, &dir, Path::new("gone"), "Diagram.drawio", ".drawio", b"x").is_err());
+    assert!(!dir.join("gone").exists());
+}

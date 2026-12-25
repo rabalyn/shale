@@ -1428,6 +1428,36 @@ fn inline_math(line: &str, off: usize, li: usize, out: &mut Vec<MathSpan>) {
     }
 }
 
+/// The lines of a text whose first line is an opening `---` that no closing `---` line follows: from that line to the first one that is neither blank nor a
+/// `#` comment, without their line ends and trailing blanks. `None` when the text does not begin so.
+pub fn unclosed_head(text: &str) -> Option<Vec<&str>> {
+    let mut lines = text.split('\n').map(str::trim_end);
+    let first = lines.next().filter(|l| l.trim_start() == "---")?;
+    if front_matter_lines(text) != 0 {
+        return None;
+    }
+    let mut head = vec![first];
+    for l in lines {
+        head.push(l);
+        if !l.is_empty() && !l.trim_start().starts_with('#') {
+            break;
+        }
+    }
+    Some(head)
+}
+
+/// Whether `text` begins with an opening `---` without a closing line and what follows it can still become front matter (VAULT-045): nothing yet, a `key:`
+/// line, a `...` end, or the line that is being typed (the last one, without a line end). Anything else under the `---` is a horizontal rule and text.
+/// No writer puts front matter in front of a block that is being typed.
+pub fn block_being_typed(text: &str) -> bool {
+    let Some(head) = unclosed_head(text) else { return false };
+    let is_key = |l: &str| !l.starts_with([' ', '\t', '-', '[', '{', '*', '>', '|', '!', '&', '%', '@', '`']) && l.split_once(':').is_some_and(|(k, v)| !k.is_empty() && (v.is_empty() || v.starts_with([' ', '\t'])));
+    match head.last().filter(|l| head.len() > 1 && !l.is_empty() && !l.trim_start().starts_with('#')) {
+        None => true,
+        Some(l) => text.split('\n').count() == head.len() || *l == "..." || is_key(l),
+    }
+}
+
 /// How many lines the front matter (`---` … `---` at the top) takes; 0 when there is none.
 pub fn front_matter_lines(text: &str) -> usize {
     let mut lines = text.split('\n');
