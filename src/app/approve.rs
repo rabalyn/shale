@@ -316,20 +316,18 @@ impl ShaleApp {
     }
 
     /// PPL-067: the person confirmed a deletion whose question named `named`: once the file is gone, their waiting files go too.
-    pub(crate) fn waiting_deleted(&mut self, rel: &Path, named: &[Entry]) {
+    pub(crate) fn waiting_deleted(&mut self, tree: &TreeGuard, rel: &Path, named: &[Entry]) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         if named.is_empty() || std::fs::symlink_metadata(root.join(rel)).is_ok() {
             return;
         }
-        let Some(tree) = self.hold_sync_tree() else { return };
         for e in named {
             if let waiting::What::Stored { stored, .. } = &e.what {
-                if let Err(err) = store::remove(&tree, &root, &stored.file, &stored.bytes) {
+                if let Err(err) = store::remove(tree, &root, &stored.file, &stored.bytes) {
                     self.toast(format!("A waiting value of “{}” was not removed: {err}", rel_to_string(rel)));
                 }
             }
         }
-        drop(tree);
         self.waiting_changed();
     }
 }

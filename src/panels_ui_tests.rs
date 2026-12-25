@@ -333,6 +333,7 @@ fn panel_trash_dialog_moves_to_trash_or_cancels() {
     assert!(p.app.modal.is_none() && p.dir.join("Notes and links.md").exists());
     p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Notes and links.md") });
     p.click(Show::Modals, "Move to trash");
+    p.app.finish_move_job();
     assert!(p.app.modal.is_none());
     assert!(!p.dir.join("Notes and links.md").exists() && p.dir.join(".trash").is_dir(), "the note is in the vault's trash folder");
     // Esc closes the question as well

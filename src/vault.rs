@@ -4108,6 +4108,7 @@ impl Vault {
     /// (VAULT-020, VAULT-057). Never replaces: if something is there, it stays and nothing moves.
     /// The folders it leaves empty in the trash are removed.
     /// Returns the restored path, relative to the vault.
+    #[cfg(test)]
     pub fn restore(&mut self, tree: &TreeGuard, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
         self.restore_to(tree, trash_rel, &orig)

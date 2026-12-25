@@ -353,6 +353,7 @@ mod sinks;
 #[cfg(test)]
 mod sinks_rows_tests;
 mod sinks_ui;
+mod trash_job;
 #[cfg(test)]
 mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;
@@ -3352,69 +3353,11 @@ impl ShaleApp {
         }
     }
 
-    pub fn trash(&mut self, rel: &Path) {
-        let Some(tree) = self.hold_sync_tree() else { return };
-        self.trash_held(&tree, rel);
-    }
-
-    /// [`Self::trash`] for a caller that has the lock on the vault's files already (`tree`): it takes none (SYNC-145).
-    pub(crate) fn trash_held(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
-        self.flush_dirty(tree);
-        // unsaved edits that could not be saved must not go away with the buffer (DATA-009)
-        if let Some(bad) = self.first_dirty_buffer(rel).map(|k| rel_to_string(&k)) {
-            self.toast(format!("“{bad}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(rel)));
-            return;
-        }
-        self.history_before_trash(tree, rel);
-        let Some(v) = self.vault.as_mut() else { return };
-        match v.trash(tree, rel) {
-            Ok(in_trash) => {
-                tree.moved();
-                self.history_trashed(rel);
-                self.trashed.push(in_trash);
-                self.drop_buffers_below(rel);
-                for t in self.all_tabs_mut() {
-                    if t.view.path().map(|p| p.starts_with(rel)).unwrap_or(false) {
-                        t.view = t.back.pop().unwrap_or(View::Empty);
-                    }
-                    t.back.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
-                    t.fwd.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
-                }
-                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Trash…” to put it back (or “Restore last deleted”)", rel_to_string(rel)));
-                self.remember_open_files();
-            }
-            Err(e) => self.toast(format!("Could not move to trash: {e}")),
-        }
-    }
-
     /// Whether "Restore last deleted" has something to restore: an item this session moved to
     /// the trash that is still there.
     pub fn can_restore_trashed(&self) -> bool {
         let Some(v) = self.vault.as_ref() else { return false };
         self.trashed.iter().any(|t| std::fs::symlink_metadata(v.abs(t)).is_ok())
-    }
-
-    /// Put the item moved to the trash last back at its original path (VAULT-020). Refuses, and
-    /// keeps it in the trash, when something is there already.
-    pub fn restore_trashed(&mut self) {
-        let Some(tree) = self.hold_sync_tree() else { return };
-        let Some(v) = self.vault.as_mut() else { return };
-        while let Some(t) = self.trashed.last().cloned() {
-            if std::fs::symlink_metadata(v.abs(&t)).is_err() {
-                self.trashed.pop(); // taken out of the trash by hand
-                continue;
-            }
-            match v.restore(&tree, &t) {
-                Ok(back) => {
-                    tree.moved();
-                    self.trashed.pop();
-                    self.toast(format!("Restored “{}”", rel_to_string(&back)));
-                }
-                Err(e) => self.toast(format!("Could not restore: {e}")),
-            }
-            return;
-        }
-        self.toast("There is nothing to restore from this session");
     }
 
     /// Open the note before (-1) or after (+1) the current one in the file list (same folder,
@@ -4541,7 +4484,7 @@ impl ShaleApp {
                 Action::OpenConflict(copy) => self.open_conflict(&copy),
                 Action::KeepConflict { copy, this: true } => self.conflict_keep_this(&copy),
                 Action::KeepConflict { copy, this: false } => self.conflict_keep_other(&copy),
-                Action::RestoreTrashed => self.restore_trashed(),
+                Action::RestoreTrashed => self.start_restore_last(),
                 Action::OpenTrash => self.open_trash(),
                 Action::NewFolder(parent) => self.open_modal(Modal::NewFolder { parent, name: String::new() }),
                 Action::OpenVault(p) => self.open_vault_in_background(&p, vault_load::After::Nothing),

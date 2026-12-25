@@ -191,7 +191,7 @@ fn vault_076_a_pasted_picture_and_a_dropped_file_make_no_file_during_a_move() {
     renamed(&w, &before);
 }
 
-// spec: VAULT-076
+// spec: VAULT-076, VAULT-073
 #[test]
 fn vault_076_what_the_editor_asks_of_the_window_is_refused_during_a_move() {
     let mut w = note("actions");
@@ -312,4 +312,170 @@ fn vault_076_a_full_disk_during_a_move_loses_no_typed_text() {
     drop(armed);
     let at = w.app.current_path().unwrap();
     assert!(w.app.notes[at.as_path()].text.contains("unsaved-full"));
+}
+
+/// Ask for the trash of `rel` and leave the job standing at its gate.
+fn start_trash(w: &mut W, rel: &str) -> Sender<()> {
+    let (open, shut) = channel::<()>();
+    w.app.move_job.hook = Some(Box::new(move || {
+        let _ = shut.recv();
+    }));
+    w.app.start_trash(Path::new(rel), Vec::new());
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.move_job.running(), "{:?}", w.app.toasts);
+    open
+}
+
+/// The texts of the files below the trash.
+fn trashed(w: &W) -> Vec<String> {
+    let in_trash = |p: &PathBuf| p.starts_with(".trash") && p.extension().is_some_and(|e| e == "md");
+    files(w).iter().filter(|p| in_trash(p)).map(|p| fs::read_to_string(w.dir.join(p)).unwrap()).collect()
+}
+
+/// Autosave is due, and frames are drawn.
+fn later(w: &mut W) {
+    crate::scheduler::advance(crate::app::autosave_limit());
+    w.hl.frames(&mut w.app, 5);
+}
+
+// spec: VAULT-073, VAULT-072
+#[test]
+fn vault_073_a_note_on_its_way_to_the_trash_is_not_edited_and_does_not_come_back() {
+    let mut w = note("trash");
+    focus(&mut w);
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-before ".into())]);
+    let open = start_trash(&mut w, NOTE);
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-during".into())]);
+    assert!(!w.app.notes[Path::new(NOTE)].text.contains("typed-during"), "read-only");
+    finish(&mut w, open);
+    later(&mut w);
+    assert!(!w.dir.join(NOTE).exists(), "{:?}", files(&w));
+    assert!(trashed(&w).iter().any(|t| t.contains("typed-before")), "what was typed before went with the file: {:?}", trashed(&w));
+    assert!(!w.app.notes.contains_key(Path::new(NOTE)));
+    assert_ne!(w.app.current_path(), Some(PathBuf::from(NOTE)));
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_a_note_below_a_folder_on_its_way_to_the_trash_is_not_edited_and_another_note_is() {
+    let mut w = note("trash-folder");
+    fs::create_dir(w.dir.join("dir")).unwrap();
+    fs::write(w.dir.join("dir/Inner.md"), "inner-body\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new("dir/Inner.md"), true);
+    w.quiet();
+    let inner = Path::new("dir").join("Inner.md");
+    focus(&mut w);
+    let open = start_trash(&mut w, "dir");
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-inner".into())]);
+    assert!(!w.app.notes[&inner].text.contains("typed-inner"), "read-only");
+    let title = w.hl.find_label(&mut w.app, "Target").center();
+    w.hl.click(&mut w.app, title, PointerButton::Primary);
+    focus(&mut w);
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-other".into())]);
+    assert!(w.app.notes[Path::new(NOTE)].text.contains("typed-other"), "the other note is edited");
+    finish(&mut w, open);
+    later(&mut w);
+    assert!(!w.dir.join("dir").exists(), "{:?}", files(&w));
+    assert!(fs::read_to_string(w.dir.join(NOTE)).unwrap().contains("typed-other"));
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_a_trash_that_fails_gives_the_note_back_to_edit() {
+    let mut w = note("trash-fails");
+    fs::write(w.dir.join(".trash"), "not a folder").unwrap();
+    focus(&mut w);
+    let open = start_trash(&mut w, NOTE);
+    finish(&mut w, open);
+    assert!(told(&w, "Could not move to trash"), "{:?}", w.app.toasts);
+    assert!(!w.app.can_restore_trashed());
+    focus(&mut w);
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-after".into())]);
+    later(&mut w);
+    assert!(fs::read_to_string(w.dir.join(NOTE)).unwrap().contains("typed-after"));
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_a_trash_that_answers_an_error_or_nothing_after_the_file_went_is_followed() {
+    for lost in [false, true] {
+        let mut w = note(if lost { "trash-lost" } else { "trash-error" });
+        focus(&mut w);
+        match lost {
+            true => w.app.move_job.after = Some(Box::new(|| panic!("the job is lost"))),
+            false => w.app.move_job.fail = true,
+        }
+        let open = start_trash(&mut w, NOTE);
+        finish(&mut w, open);
+        later(&mut w);
+        assert!(!w.dir.join(NOTE).exists(), "lost {lost}: {:?}", files(&w));
+        assert!(!w.app.notes.contains_key(Path::new(NOTE)), "lost {lost}");
+        assert_eq!(trashed(&w), ["the target\n"], "lost {lost}");
+    }
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_the_end_of_the_program_while_a_note_goes_to_the_trash_does_not_make_it_again() {
+    let mut w = note("trash-end");
+    focus(&mut w);
+    let open = start_trash(&mut w, NOTE);
+    w.hl.frame(&mut w.app, vec![Event::Text("typed-during".into())]);
+    w.app.move_job_at_end();
+    open.send(()).unwrap();
+    poll_until("the job has moved the file", || !w.dir.join(NOTE).exists());
+    later(&mut w);
+    assert!(!w.dir.join(NOTE).exists(), "{:?}", files(&w));
+    assert_eq!(trashed(&w), ["the target\n"]);
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_while_a_trash_runs_another_file_action_is_refused() {
+    let mut w = note("trash-busy");
+    fs::write(w.dir.join("Second.md"), "second-body\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    let open = start_trash(&mut w, NOTE);
+    w.app.start_trash(Path::new("Second.md"), Vec::new());
+    assert!(w.app.start_rename(Path::new("Second.md"), "Third").is_err());
+    finish(&mut w, open);
+    assert!(w.dir.join("Second.md").exists());
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_a_restore_runs_as_a_job_and_brings_the_note_back_once() {
+    for (tag, lost) in [("restore", false), ("restore-lost", true)] {
+        let mut w = note(tag);
+        let before = files(&w);
+        w.app.trash(Path::new(NOTE));
+        if lost {
+            w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+        }
+        w.app.restore_trashed();
+        assert!(told(&w, "Restored"), "lost {lost}: {:?}", w.app.toasts);
+        later(&mut w);
+        assert_eq!(files(&w), before, "lost {lost}");
+        assert_eq!(fs::read_to_string(w.dir.join(NOTE)).unwrap(), "the target\n");
+        assert!(!w.app.can_restore_trashed(), "lost {lost}");
+    }
+}
+
+// spec: VAULT-073
+#[test]
+fn vault_073_a_restore_never_replaces_a_file_and_waits_for_the_lock() {
+    let mut w = note("restore-taken");
+    w.app.trash(Path::new(NOTE));
+    fs::write(w.dir.join(NOTE), "a new one\n").unwrap();
+    let lock = w.app.sync.tree.try_hold().expect("the files are free");
+    w.app.start_restore_last();
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.move_job.running(), "waits for the lock");
+    assert_eq!(w.app.sync.tree.waits(), 0);
+    drop(lock);
+    w.app.finish_move_job();
+    assert_eq!(fs::read_to_string(w.dir.join(NOTE)).unwrap(), "a new one\n");
+    assert_eq!(trashed(&w), ["the target\n"]);
+    assert!(told(&w, "Could not restore"), "{:?}", w.app.toasts);
 }

@@ -740,7 +740,7 @@ fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place_after_a_move_in_part(
     no_file_is_made_at(&mut w, "V/B.md");
 }
 
-// spec: VAULT-072
+// spec: VAULT-072, VAULT-073
 #[test]
 fn vault_072_no_scan_is_started_or_applied_while_a_move_holds_the_files() {
     let mut w = window("scan");

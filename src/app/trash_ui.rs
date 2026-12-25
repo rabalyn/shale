@@ -8,7 +8,7 @@ use crate::time;
 use crate::trash::{self, Confirm, Emptied, Item, Totals, View};
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// What the automatic emptying did last: for which vault, day and setting, and the job that runs now.
@@ -74,31 +74,8 @@ impl ShaleApp {
         }
         self.trash_view = view;
         if let Some((rel, orig)) = acts.restore {
-            self.restore_from_trash(&rel, &orig);
+            self.start_restore(&rel, &orig, true);
         }
-    }
-
-    /// Put `trash_rel` (an entry of `.trash/<date>/`, a folder moved whole included) back at `orig`, its original path
-    /// (VAULT-057, VAULT-059): never over something that is there; the message says so in the view and the item stays.
-    pub(crate) fn restore_from_trash(&mut self, trash_rel: &Path, orig: &Path) {
-        let Some(tree) = self.hold_sync_tree() else { return };
-        let Some(v) = self.vault.as_mut() else { return };
-        match v.restore_to(&tree, trash_rel, orig) {
-            Ok(back) => {
-                tree.moved();
-                self.trashed.retain(|t| t != trash_rel);
-                let linking = v.backlinks(&back).len();
-                let again = match linking {
-                    0 => String::new(),
-                    1 => ". 1 note links to it again".to_string(),
-                    n => format!(". {n} notes link to it again"),
-                };
-                self.trash_view.error = None;
-                self.toast(format!("Restored “{}”{again}", rel_to_string(&back)));
-            }
-            Err(e) => self.trash_view.error = Some(format!("Could not restore: {e}")),
-        }
-        self.trash_view.loaded = false;
     }
 
     /// Every frame: once a day, and when the vault or its setting changed, empty the date folders of the trash that are

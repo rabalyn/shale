@@ -93,8 +93,9 @@ impl ShaleApp {
     fn move_editor(&mut self, ui: &mut egui::Ui) {
         let view = self.tabbar.tabs.get(self.tabbar.active).map(|t| t.view.clone());
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().bg_primary).inner_margin(16.0)).show(ui, |ui| match view {
-            Some(View::Note(rel)) => self.move_note(ui, &rel),
-            Some(View::Text(rel)) => self.move_text(ui, &rel),
+            // (what goes to the trash, or comes back from it, is not edited: VAULT-073)
+            Some(View::Note(rel)) if !self.move_job.takes(&rel) => self.move_note(ui, &rel),
+            Some(View::Text(rel)) if !self.move_job.takes(&rel) => self.move_text(ui, &rel),
             _ => drop(theme::hint(ui, tr("move-job-view-waits"))),
         });
     }

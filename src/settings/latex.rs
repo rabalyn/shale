@@ -12,7 +12,7 @@ impl ShaleApp {
         asks.tex_setup |= std::mem::take(&mut self.tex.setup_requested);
         // a set the person removed goes through the window's trash (tabs, undo of the last delete)
         if let Some(rel) = self.tex.sets.take_trash() {
-            self.trash(&rel);
+            self.start_trash(&rel, Vec::new());
         }
         if self.tex.sets.take_rescan() {
             if let Some(v) = self.vault.as_mut() {

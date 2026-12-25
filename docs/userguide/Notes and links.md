@@ -190,7 +190,7 @@ embeds of notes, pictures, PDFs and other files, Markdown links such as `[x](fol
 file. A note you are editing keeps its unsaved changes while its links are updated. The whole
 rename is one step in the note's history ([[File history]]). The formula SVGs made in a note follow its rename or move (see [[Formulas and the formula builder]]). The setting "Update links in other notes
 when renaming" (on by default) turns this off.
-A rename or move saves your open notes first. While it runs, a line at the top names what is being moved, and you
+A rename or move saves your open notes first (moving to the trash and restoring work the same way; what goes to the trash cannot be edited meanwhile). While it runs, a line at the top names what is being moved, and you
 can go on writing in the open notes and text files and switch between their tabs; in a large vault it can take some
 seconds. Everything else waits until it is done: opening and closing tabs, menus, keyboard shortcuts of the program,
 the sidebars and other views, pasting files and following links. What you write is saved when the move is done, under
