@@ -83,6 +83,24 @@ fn vault_077_group_lists_written_but_not_yet_taken_in_leave_nothing_at_the_old_p
 
 // spec: VAULT-077
 #[test]
+fn vault_077_group_lists_of_a_job_that_waits_for_the_folder_when_a_move_is_asked_for_lose_nothing() {
+    let mut w = W::new("stale-group-blocked");
+    w.quiet_edit("Adressbuch/Team A.md", swapped);
+    let held = w.app.sync.tree.try_hold().expect("the folder is free");
+    w.hl.frame(&mut w.app, vec![]);
+    assert!(w.app.history.groups.running(), "the job waits for the folder");
+    w.app.start_rename(Path::new("Meeting.md"), "Notes").unwrap();
+    drop(held);
+    // the job or the move gets the folder first: the end is the same
+    w.app.finish_move_job();
+    finish(&mut w);
+    marked(&w, "Notes.md");
+    marked(&w, "Plan.md");
+    nothing_at(&w, "Meeting.md");
+}
+
+// spec: VAULT-077
+#[test]
 fn vault_077_a_note_written_by_a_job_that_is_gone_by_then_gets_no_entry_in_the_index() {
     let dir = test_dir::TestDir::new("stale-index");
     std::fs::write(dir.join("A.md"), "one\n").unwrap();

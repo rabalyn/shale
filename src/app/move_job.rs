@@ -7,7 +7,7 @@
 //! index changed meanwhile, the folder is read again off the window's thread first. No elapsed time decides anything but the wait for the lock.
 
 use super::person_note::PersonMove;
-use super::{diagram_index, formula_problems, links_message, rewrite_problems, ShaleApp};
+use super::{diagram_index, formula_problems, links_message, moved_path, rewrite_problems, ShaleApp};
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
 use crate::markdown;
@@ -186,6 +186,7 @@ impl ShaleApp {
     /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
     fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
         self.flush_dirty(tree);
+        self.groups_before_move();
         match self.dirty_buffers().first() {
             Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())])),
             None => Ok(()),
@@ -432,6 +433,9 @@ impl ShaleApp {
             self.waiting_moved(tree, rel, to);
         }
         self.after_move(rel, to, is_dir, changed);
+        if let Some(tree) = tree {
+            self.groups_moved(tree, &|p| moved_path(rel, to, is_dir, p));
+        }
         // (not in `after_move`, which the move of the source folders calls without the lock: only the file list and the rename mark the homes of sinks, XWIKI-148)
         if let Some(tree) = tree {
             self.mark_moved_into_homes(tree, rel, to, is_dir);

@@ -93,6 +93,8 @@ impl Gate {
 /// The job that runs: what the window needs to take its result in, or to stop it.
 struct Running {
     job: busy::Job<Result<update::Done, String>>,
+    /// what the job was given: what it has not done is planned again after a move (VAULT-077)
+    batch: Batch,
     root: PathBuf,
     notes: Vec<Left>,
     gate: Arc<Gate>,
@@ -300,7 +302,7 @@ impl ShaleApp {
         let job_gate = gate.clone();
         let job = self.busy.spawn_quiet(GROUP_UPDATE, "Updating the group lists in the notes…", move || run_batch(&tree, TREE_WAIT, &job_batch, &job_gate, None), move || repaint.request_repaint());
         match job {
-            Some(job) => self.history.groups.job = Some(Running { job, root: batch.root.clone(), notes: batch.left(), gate, run: batch.run }),
+            Some(job) => self.history.groups.job = Some(Running { job, root: batch.root.clone(), notes: batch.left(), gate, run: batch.run, batch }),
             None => self.history.groups.waiting.push_front(batch), // the task is still listed: the next frame tries again
         }
     }
@@ -366,6 +368,48 @@ impl ShaleApp {
     /// Whether the vault may not be left yet: a job runs or a batch waits (#1431).
     pub(crate) fn groups_pending(&self) -> bool {
         self.history.groups.running()
+    }
+
+    /// Before a move, under its hold (VAULT-077): a running job is stopped, what it has written is taken in while the paths still hold, and what it has not done waits
+    /// again, for [`Self::groups_moved`].
+    pub(crate) fn groups_before_move(&mut self) {
+        let open = self.vault.as_ref().map(|v| v.root.clone());
+        let Some(running) = self.history.groups.job.take() else { return };
+        let written = running.gate.stop();
+        let mut batch = running.batch;
+        if open.as_ref() != Some(&batch.root) {
+            return;
+        }
+        let texts = written.iter().filter_map(|rel| crate::vault::read_note_bytes(&batch.root.join(rel)).ok().map(|n| (rel.clone(), n.text))).collect();
+        self.groups_apply(update::Done { written: texts, ..update::Done::default() });
+        batch.plans.retain(|p| !written.contains(&p.rel));
+        if batch.plans.is_empty() {
+            self.groups_commit(batch.run);
+        } else {
+            self.history.groups.waiting.push_front(batch);
+        }
+    }
+
+    /// After a move, under its hold (VAULT-077): the updates that wait are planned again from their changes with the new paths, so that they reach the notes where
+    /// they are now and the groups and people under their new names.
+    pub(crate) fn groups_moved(&mut self, tree: &TreeGuard, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let open = self.vault.as_ref().map(|v| v.root.clone());
+        for batch in std::mem::take(&mut self.history.groups.waiting) {
+            if open.as_ref() != Some(&batch.root) {
+                self.history.groups.waiting.push_back(batch);
+                continue;
+            }
+            let mut changes: Vec<Change> = Vec::new();
+            for change in batch.plans.into_iter().flat_map(|p| p.changes) {
+                if !changes.contains(&change) {
+                    changes.push(change);
+                }
+            }
+            for change in &mut changes {
+                change.moved(remap);
+            }
+            self.groups_update(tree, &changes, batch.run);
+        }
     }
 
     /// Finish the updates that are left, here and now, before the vault is let go of: a running job is waited for, the batches that wait are run on this
