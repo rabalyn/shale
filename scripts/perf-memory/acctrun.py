@@ -192,12 +192,25 @@ def wait_window(env):
 # ---------------------------------------------------------------- the work of a kind
 
 
+def chat_book(env):
+    """The text of the Matrix add-on's list of accounts: the core's store of the add-on (`addon-state/matrix/none.none/accounts.json`, EXT-486, #1395), else the add-on's
+    own file of before it (src/extension/chat/accounts_file.rs reads them in this order). Empty when there is neither."""
+    shale = os.path.join(env.profile, "data", "shale")
+    for parts in (("addon-state", "matrix", "none.none"), ("addons", "matrix")):
+        try:
+            with open(os.path.join(shale, *parts, "accounts.json"), encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            pass
+    return ""
+
+
 def cli_signin(env):
     """Matrix: Shale signs in through the browser, and in the fence the pretend browser is `xdg-open` (mounted by ui-env for the stack). The sign-in is made before the measured
     start, not sampled, by the command `shale matrix-signin --legacy <address>` (src/extension/chat/cli.rs:230: the same helper, the same add-on folder `accounts_root`, the same
     keyring layer, no window), in the same fence and profile. `--legacy` skips the question for an account service (MAS) which this Synapse has not: without it the helper falls
     back to single sign-on by itself (crates/shale-addon-matrix/src/signin.rs:84, `is_not_supported`), with it the probe is not made. Proof: exit code 0 and the account in the
-    add-on's `accounts.json`. The command only signs in (client, session in the keyring, an SDK store): no sync of rooms runs after it (its helper ends with it), so the first
+    add-on's list (`chat_book`). The command only signs in (client, session in the keyring, an SDK store): no sync of rooms runs after it (its helper ends with it), so the first
     sync, the room list and the messages are what the sampled start does. Raises `RuntimeError` with the reason and a picture's name when it did not work."""
     args = ["matrix-signin", "--legacy", env.plan["address"]]
     launch(env, True, args, sampled=False)
@@ -209,12 +222,7 @@ def cli_signin(env):
     if rc != 0:
         env.fence.stop(env.g["quit_timeout_s"])
         raise RuntimeError(f"`shale matrix-signin` {'did not end within ' + str(env.acct['signin_timeout_s']) + ' s' if rc is None else 'ended with exit code ' + str(rc)} (see the log of the run)")
-    book = os.path.join(env.profile, "data", "shale", "addons", "matrix", "accounts.json")
-    try:
-        text = open(book, encoding="utf-8").read()
-    except OSError:
-        text = ""
-    if "@anna:shale.test" not in text:
+    if "@anna:shale.test" not in chat_book(env):
         raise RuntimeError("`shale matrix-signin` ended 0 but the add-on's list of accounts has no @anna:shale.test")
     env.fence.stop(env.g["quit_timeout_s"])
 

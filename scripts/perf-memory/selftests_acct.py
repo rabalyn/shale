@@ -937,7 +937,12 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
                 raise AssertionError("no account in the list")
             except RuntimeError as e:
                 assert "no @anna:shale.test" in str(e)
-            os.makedirs(book)
+            state = os.path.join(env.profile, "data", "shale", "addon-state", "matrix", "none.none")  # the core's store (EXT-486, #1395)
+            os.makedirs(state)
+            write(state, "accounts.json", '{"a": {"user_id": "@anna:shale.test"}}')
+            acctrun.cli_signin(env)
+            os.unlink(os.path.join(state, "accounts.json"))
+            os.makedirs(book)  # the add-on's own file of before it
             write(book, "accounts.json", '[{"user_id": "@anna:shale.test"}]')
             acctrun.cli_signin(env)
             assert launched[-1] == (True, ["matrix-signin", "--legacy", "https://matrix.shale.test:19458"], False) and env.fence.stopped
@@ -1090,3 +1095,149 @@ def a_kind_without_a_store_is_done_on_the_servers_log_and_quiet_and_fails_fast_w
     assert syncwatch.log_hits(lambda *a, **k: (1, "", ""), "podman", "p", "s", 0, ["x"]) == {"x": 0}
     only_poll = lambda cmd, env=None, timeout=None: (0, "n\n", "") if cmd[1] == "ps" else (0, f"completed GET {forge}&limit=1&page=1&since=2026\n", "")  # noqa: E731
     assert syncwatch.log_seen(only_poll, "podman", "p", "forgejo", 0, expect["patterns"], expect["pages_of"]) == ({expect["patterns"][0]: 0}, [])
+
+
+# ---------------------------------------------------------------- the copies seeded ahead of a stage
+
+
+class KeptEngine(FakeEngine):
+    """A `FakeEngine` that has the containers and the volume of the kept copy of a project."""
+
+    def __call__(self, cmd, env=None, timeout=None, cwd=None):
+        rc = super().__call__(cmd, env, timeout, cwd)
+        project = next((c.split("=", 2)[2] for c in cmd if c.startswith("label=com.docker.compose.project=")), None)
+        if project and cmd[1] == "ps":
+            return 0, f"{project}_a_1\n", ""
+        if project and cmd[1] == "volume":
+            return 0, f"{project}_data\n", ""
+        if cmd[1:3] == ["volume", "inspect"]:
+            return 0, f"/volumes/{cmd[-1]}/_data\n", ""
+        return rc
+
+
+def kept_copy(tmp):
+    """A complete kept copy of mail tiny, and a pool that uses it."""
+    import prefill
+
+    engine = KeptEngine(images=("docker.io/test/dovecot:1", "docker.io/test/b:2"))
+    sp, root = pool(tmp, engine, "mail", kept=os.path.join(tmp, "prefilled"))
+    copy = sp.kept.copy_of(sp, "mail", "tiny", ())
+    for d in (copy["outer"], sp.kept.folder("mail-tiny", "pristine", "folder")):
+        os.makedirs(d, exist_ok=True)
+        write(d, prefill.MARKER, "")
+    sp.kept.write("mail-tiny", {"kind": "mail", "size": "tiny", "extra": [], "now": "2026-12-25", "version": prefill.version_of("mail", "tiny"), "complete": True, "seconds": 1,
+                                "steps": [], "volumes": [f"{copy['project']}_data"], "dirty": None, "result": {"counts": {"messages": 20}, "complete": True}})
+    return sp, engine, copy
+
+
+def removals(engine):
+    """The commands that would take a container, a volume or a folder of a copy away."""
+    return [c for c, _ in engine.cmds if "reset" in c or c[1:2] == ["rm"] or c[1:3] == ["volume", "rm"] or c[1:4] == ["unshare", "rm", "-rf"]]
+
+
+# spec: DEV-228
+@test
+def a_kept_copy_is_used_then_stopped_and_restored_and_no_cleanup_removes_it():
+    """a complete kept copy stands for the point (no seeding, only a counting run); release, release_all and the cleanup after a crash stop and restore it and never remove its containers, volumes or folder"""
+    with Tmp() as tmp:
+        sp, engine, kept = kept_copy(tmp)
+        copy = sp.ensure("mail", "tiny", "2026-12-27", 60)
+        assert copy["prefilled"] == "yes" and copy["project"] == "shale-mail-mem-kept-tiny" and copy["port"] == stacks.port_of("mail", "tiny") + 5 and copy["seed"]["counts"] == {"messages": 20}
+        seeds = [c for c, _ in engine.cmds if len(c) > 1 and c[1].endswith("seed.py")]
+        assert len(seeds) == 1 and "--count-only" in seeds[0] and seeds[0][seeds[0].index("--now") + 1] == "2026-12-25"
+        assert sp.kept.record("mail-tiny")["dirty"] and "seed_s" not in copy
+        engine.cmds.clear()
+        sp.release_all()
+        verbs = [c[1] for c, _ in engine.cmds]
+        assert "stop" in verbs and any(c[1:3] == ["unshare", "sh"] for c, _ in engine.cmds) and not removals(engine), engine.cmds
+        assert sp.kept.record("mail-tiny")["dirty"] is None and os.path.isdir(kept["outer"])
+        # a crash: the copy is left started by a process that is gone; the next stage puts it back, also when it was told to clean the folder of the kept copies
+        rec = sp.kept.record("mail-tiny")
+        rec["dirty"] = {"pid": 999999999, "start": 1}
+        sp.kept.write("mail-tiny", rec)
+        engine.cmds.clear()
+        assert sp.stale(os.path.join(tmp, "prefilled")) == [] and not removals(engine)
+        assert sp.kept.record("mail-tiny")["dirty"] is None
+        # neither a folder with the harness's marker nor the project's name leads to a removal
+        write(kept["outer"], stacks.STACK_MARKER, json.dumps({"kind": "mail", "size": "tiny", "project": kept["project"]}))
+        engine.cmds.clear()
+        sp.remove_project(kept["project"])
+        assert not engine.cmds
+
+
+# spec: DEV-228
+@test
+def a_kept_copy_that_does_not_match_leaves_the_stage_to_fill_its_own_and_says_why():
+    """a kept copy of an older date or other seeding is not used: the stage seeds its own copy, with the reason in the copy"""
+    with Tmp() as tmp:
+        sp, engine, _ = kept_copy(tmp)
+        assert sp.kept.why_not("mail-tiny", "mail", "tiny", (), "2027-01-05").startswith("the kept copy is dated")
+        assert sp.kept.why_not("mail-small", "mail", "small", (), "2026-12-27") == "no kept copy"
+        rec = sp.kept.record("mail-tiny")
+        rec["version"] = "old"
+        sp.kept.write("mail-tiny", rec)
+        os.symlink(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), os.path.join(sp.root, "scripts"))
+        copy = sp.ensure("mail", "tiny", "2026-12-27", 60)
+        assert copy["project"] == "shale-mail-mem-tiny" and copy["prefilled"] == "no: the seeding has changed since the kept copy was filled"
+
+
+# spec: DEV-209
+@test
+def the_matrix_seeding_is_given_the_tool_and_a_mastodon_copy_gets_a_data_folder_of_its_own():
+    """the encrypted rooms need tools/matrix-seed, so the seeding gets its path; `feeds-env.sh up` refuses the folder that holds the harness's marker, so the stack's data folder is below it"""
+    with Tmp() as tmp:
+        sp, _ = pool(tmp, FakeEngine(), "matrix", tools={"matrix-seed": "/tools/matrix-seed"})
+        assert sp.script_env({"kind": "matrix", "env": {}})["SHALE_MATRIX_SEED_BIN"] == "/tools/matrix-seed"
+        assert "SHALE_MATRIX_SEED_BIN" not in sp.script_env({"kind": "mail", "env": {}})
+        assert stacks.data_dir("mastodon", "/o") == os.path.join("/o", "data")
+
+
+# spec: DEV-228
+@test
+def filling_stands_still_only_when_memory_is_short_and_dates_a_day_that_is_past():
+    """less than 6 GB available: nothing starts and what runs stands still, until 6.5 GB are there; in the first 11 minutes of a UTC day the day before is the reference date; the xwiki seeding gets no project"""
+    import datetime
+
+    import prefill
+
+    assert not prefill.paused_now(False, 6000) and prefill.paused_now(False, 5999) and prefill.paused_now(True, 6400) and not prefill.paused_now(True, 6500)
+    at = lambda h, m: prefill.today(datetime.datetime(2026, 12, 25, h, m, tzinfo=datetime.timezone.utc))
+    assert at(0, 5) == "2026-12-24" and at(0, 20) == "2026-12-25"
+    with Tmp() as tmp:
+        sp, _ = pool(tmp, FakeEngine(), "xwiki")
+        cmd = sp.seed_cmd({"kind": "xwiki", "size": "tiny", "dir": "/d", "project": "shale-xwiki-mem-tiny", "port": 1}, "2026-12-25", [])
+        assert "--project" not in cmd and "--port" not in cmd
+
+
+# spec: DEV-228
+@test
+def only_remove_takes_a_kept_copy_away_and_it_takes_containers_that_depend_on_each_other():
+    """`remove` takes containers (with those that depend on them), volumes and folders of the named copy, and says so when something stays"""
+    with Tmp() as tmp:
+        sp, engine, kept = kept_copy(tmp)
+        try:
+            sp.kept.remove(sp, "mail-tiny")
+            raise AssertionError("the fake engine still lists the containers")
+        except stacks.StackFailed as e:
+            assert "could not be taken away" in str(e)
+        assert ["podman", "rm", "-f", "--depend", "-t", "10", f"{kept['project']}_a_1"] in [c for c, _ in engine.cmds]
+
+
+# spec: DEV-228
+@test
+def writing_a_file_that_already_holds_the_data_leaves_it_alone():
+    """counting a filled copy writes nothing: its folder may belong to the container's user by then"""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("seed_common", os.path.join(os.path.dirname(os.path.abspath(__file__)), "seed", "common.py"))
+    common = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(common)
+    with Tmp() as tmp:
+        f = os.path.join(tmp, "stack.env")
+        common.atomic_write(f, "A=1\n", 0o644)
+        before = os.stat(f).st_ino
+        common.atomic_write(f, "A=1\n", 0o644)
+        assert os.stat(f).st_ino == before
+        common.atomic_write(f, "A=2\n", 0o644)
+        with open(f) as r:
+            assert r.read() == "A=2\n"
