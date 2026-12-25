@@ -1288,7 +1288,7 @@ mod tests {
         }
     }
 
-    // spec: DEV-019
+    // spec: DEV-019, DEV-145
     #[test]
     fn dev_019_the_window_of_a_picture_run_is_not_shrunk_to_the_monitor() {
         let w = super::picture_window(window([1920.0, 1080.0]));

@@ -326,7 +326,7 @@ mod tests {
         assert_eq!(run.max_frames, recorder::FPS, "at least a second");
     }
 
-    // spec: DEV-019
+    // spec: DEV-019, DEV-145
     #[test]
     fn dev_019_a_window_of_another_size_than_asked_for_makes_no_clip() {
         let dir = test_dir::TestDir::new("rec-size");
