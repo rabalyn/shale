@@ -61,14 +61,12 @@ pub fn start_refusal(exe: &Path, policy: &Policy) -> Option<String> {
     }
 }
 
-/// On macOS: why `sandbox-exec` would not wrap this start although the system has it, which is a profile that cannot be written (a
-/// folder of the policy whose name the profile cannot hold, such as one with a control character, EXT-069). Any other program would
-/// then run unconfined with a notice (SEC-061); a helper is refused instead (EXT-031). A helper that is not there is not refused here:
-/// its start fails as a missing program, and nothing runs.
+/// On macOS: why the start is refused although the system has `sandbox-exec`, which is a profile that cannot be written (a folder of
+/// the policy whose name the profile cannot hold, such as one with a control character, EXT-069, SEC-061). A helper is refused before
+/// its start, with no notice of its own. A helper that is not there is not refused here: its start fails as a missing program.
 #[cfg(target_os = "macos")]
 pub fn start_refusal(exe: &Path, policy: &Policy) -> Option<String> {
-    let absent = crate::sandbox::program_is_absent(exe.as_os_str(), None);
-    (!absent && !crate::sandbox::launch(exe.as_os_str(), policy).wrapped).then(|| "its sandbox profile cannot name one of its folders".to_string())
+    crate::sandbox::refused_start(exe.as_os_str(), policy)
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
