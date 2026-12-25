@@ -1,5 +1,5 @@
 //! Pacing for recordings a viewer can follow (DEV-140 to DEV-144): how fast the `--keys` script goes,
-//! typing one character at a time, a caption under the picture, and a drawn pointer that glides to its
+//! typing one character at a time, a caption in a strip below the picture, and a drawn pointer that glides to its
 //! target. Everything counts frames of the app (never the wall clock), so a run is the same on a slow
 //! and on a fast machine (DEV-130).
 //!
@@ -9,7 +9,7 @@
 //! | `pace:type=N` | frames between two characters of a `type:` step (default 3) |
 //! | `pace:glide=N` | frames a pointer takes to glide to its target while the pointer is on (default 8; 0: it jumps) |
 //! | `type:text` | types the text one character at a time, as `Text` events |
-//! | `say:caption` | shows the caption under the picture until the next `say:`; an empty one removes it |
+//! | `say:caption` | shows the caption in the strip below the picture until the next `say:`; an empty one removes it |
 //! | `pointer:on` `pointer:off` | draws a pointer at the scripted pointer position; while it is on a pointer step glides there first |
 
 use super::{Step, Target};
@@ -73,6 +73,10 @@ pub struct PaceState {
     pub glide: u32,
     pub pointer: bool,
     pub caption: Option<String>,
+    /// the script says something: a strip below the window holds the captions for the whole run (DEV-142)
+    pub captions: bool,
+    /// the strip of this frame, below the part of the window the program draws in
+    pub strip: Option<egui::Rect>,
     /// the characters still to type, and the frame the next one is due
     chars: VecDeque<char>,
     next_char: u32,
@@ -86,11 +90,20 @@ pub struct PaceState {
 
 impl Default for PaceState {
     fn default() -> Self {
-        Self { step: DEFAULT_STEP, typing: DEFAULT_TYPE, glide: DEFAULT_GLIDE, pointer: false, caption: None, chars: VecDeque::new(), next_char: 0, path: VecDeque::new(), at: None, glided: false }
+        Self { step: DEFAULT_STEP, typing: DEFAULT_TYPE, glide: DEFAULT_GLIDE, pointer: false, caption: None, captions: false, strip: None, chars: VecDeque::new(), next_char: 0, path: VecDeque::new(), at: None, glided: false }
     }
 }
 
 impl PaceState {
+    /// Take the strip of the captions off the bottom of the window the program is given (`screen`), so a caption
+    /// covers nothing and the picture keeps the size of the window.
+    pub fn reserve_strip(&mut self, screen: &mut Option<egui::Rect>) {
+        let Some(rect) = screen.as_mut().filter(|_| self.captions) else { return };
+        let below = strip_height(rect.height());
+        self.strip = Some(egui::Rect::from_min_max(egui::pos2(rect.min.x, rect.max.y - below), rect.max));
+        rect.max.y -= below;
+    }
+
     /// Whether a step of the script is due in this frame (frames are counted from the start of the run).
     pub fn due(&self, frame: u32) -> bool {
         frame.is_multiple_of(self.step)
@@ -157,29 +170,53 @@ impl PaceState {
     }
 }
 
+/// The size of the caption text in a window this high: readable at 1080p (35 points).
+fn caption_size(window: f32) -> f32 {
+    (window * 0.032).max(20.0)
+}
+
+/// The height of the strip below the picture: two lines of caption text and room around them, an even number.
+pub fn strip_height(window: f32) -> f32 {
+    (caption_size(window) * 1.7).ceil() * 2.0
+}
+
 /// Slow start and stop: the pointer of a person does not move at one speed.
 fn smooth(t: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Draw what a recording shows besides the window: the caption in the lower third and the pointer, above everything.
+/// Draw what a recording shows besides the window: the strip with the caption below it and the pointer, above everything.
 pub fn paint(ctx: &egui::Context, pace: &PaceState) {
     let screen = ctx.content_rect();
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("shale-recording")));
-    if let Some(caption) = &pace.caption {
-        // readable at 1080p, and the same in every theme: white on black
-        let size = (screen.height() * 0.032).max(20.0);
-        let galley = painter.layout(caption.clone(), FontId::proportional(size), Color32::WHITE, screen.width() * 0.8);
-        let pad = egui::vec2(size * 0.8, size * 0.45);
-        let rect = egui::Rect::from_center_size(egui::pos2(screen.center().x, screen.bottom() - screen.height() * 0.14), galley.size() + pad * 2.0);
-        painter.rect_filled(rect, size * 0.35, Color32::from_black_alpha(230));
-        painter.galley(rect.min + pad, galley, Color32::WHITE);
+    let mut painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Debug, egui::Id::unique("shale-recording")));
+    if let Some(strip) = pace.strip {
+        let window = painter.clip_rect();
+        painter.set_clip_rect(strip);
+        paint_strip(&painter, strip, screen.height() + strip.height(), pace.caption.as_deref());
+        painter.set_clip_rect(window);
     }
     if pace.pointer {
         if let Some(tip) = ctx.input(|i| i.pointer.latest_pos()) {
             paint_arrow(&painter, tip, (screen.height() / 720.0).max(1.0));
         }
     }
+}
+
+/// The strip below the picture (black, the same in every theme) and the caption in the middle of it, made smaller
+/// until a long one fits.
+fn paint_strip(painter: &egui::Painter, strip: egui::Rect, window: f32, caption: Option<&str>) {
+    painter.rect_filled(strip, 0.0, Color32::BLACK);
+    let Some(caption) = caption else { return };
+    let mut size = caption_size(window);
+    let mut galley = painter.layout(caption.to_owned(), FontId::proportional(size), Color32::WHITE, strip.width() * 0.92);
+    for _ in 0..10 {
+        if galley.size().y <= strip.height() {
+            break;
+        }
+        size *= 0.9;
+        galley = painter.layout(caption.to_owned(), FontId::proportional(size), Color32::WHITE, strip.width() * 0.92);
+    }
+    painter.galley(strip.center() - galley.size() * 0.5, galley, Color32::WHITE);
 }
 
 /// An arrow with its tip at `tip`: two convex pieces, black behind white, so it shows on any background.
@@ -287,7 +324,8 @@ mod tests {
     #[test]
     fn dev_142_the_caption_and_the_pointer_are_drawn_in_the_window() {
         let ctx = egui::Context::default();
-        let mut pace = PaceState { pointer: true, caption: Some("Link completion".into()), ..Default::default() };
+        let strip = egui::Rect::from_min_max(egui::pos2(0.0, 962.0), egui::pos2(1920.0, 1080.0));
+        let mut pace = PaceState { pointer: true, strip: Some(strip), caption: Some("Link completion".into()), ..Default::default() };
         let shapes = |pace: &PaceState| {
             let mut raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0))), ..Default::default() };
             raw.events.push(egui::Event::PointerMoved(egui::pos2(300.0, 300.0)));
@@ -302,5 +340,41 @@ mod tests {
         pace.pointer = false;
         let none = shapes(&pace);
         assert!(both > pointer_only && pointer_only > none, "{both} {pointer_only} {none}");
+    }
+
+    // spec: DEV-142
+    #[test]
+    fn dev_142_the_strip_is_taken_off_the_window_and_only_for_a_script_that_says_something() {
+        let full = egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0));
+        let mut pace = PaceState::default();
+        let mut screen = Some(full);
+        pace.reserve_strip(&mut screen);
+        assert_eq!((screen, pace.strip), (Some(full), None), "no `say:`, no strip");
+        pace.captions = true;
+        pace.reserve_strip(&mut screen);
+        let (above, strip) = (screen.unwrap(), pace.strip.unwrap());
+        assert_eq!(above.min, full.min, "what is drawn keeps its places");
+        assert_eq!((above.max.y, strip.max), (strip.min.y, full.max), "the two parts make the window, nothing is covered");
+        assert_eq!(strip.height(), strip_height(1080.0));
+        assert!(strip.height() >= 2.0 * caption_size(1080.0) * 1.25 && strip.height() % 2.0 == 0.0, "two lines fit: {}", strip.height());
+    }
+
+    // spec: DEV-142
+    #[test]
+    fn dev_142_every_caption_is_drawn_inside_the_strip_also_a_very_long_one() {
+        let ctx = egui::Context::default();
+        let long = "a caption that goes on and on ".repeat(30);
+        for text in ["Short", long.as_str()] {
+            let mut pace = PaceState { captions: true, caption: Some(text.into()), ..Default::default() };
+            let mut screen = Some(egui::Rect::from_min_size(Pos2::ZERO, egui::vec2(1920.0, 1080.0)));
+            pace.reserve_strip(&mut screen);
+            let strip = pace.strip.unwrap();
+            let raw = egui::RawInput { screen_rect: screen, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| paint(ui.ctx(), &pace));
+            out.textures_delta.clear();
+            let drawn: Vec<egui::Rect> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.rect.translate(t.pos.to_vec2())) } else { None }).collect();
+            assert_eq!(drawn.len(), 1, "{text}");
+            assert!(strip.expand(1.0).contains_rect(drawn[0]), "{:?} is not in {strip:?}", drawn[0]);
+        }
     }
 }

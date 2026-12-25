@@ -1369,6 +1369,11 @@ impl ShaleApp {
         self.shot.set_limit_seconds(seconds);
     }
 
+    /// `--size` with `--record`: the size in pixels every frame of the clip must have (DEV-019).
+    pub fn set_record_size(&mut self, size: [usize; 2]) {
+        self.shot.size = Some(size);
+    }
+
     /// Testing aid (`--result`): where the report of the scripted run is written (DEV-083).
     pub fn set_script_result(&mut self, path: Option<PathBuf>) {
         self.shot.result = path;
@@ -4803,7 +4808,7 @@ impl ShaleApp {
         crate::script::pace::paint(ui.ctx(), &self.script.pace);
         ui.ctx().request_repaint();
         ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
-        if self.script.report.failed_step().is_some() {
+        if self.script.report.failure().is_some() {
             self.failed_tick(ui, &path);
             return;
         }
@@ -4826,10 +4831,7 @@ impl ShaleApp {
         }
         // a stall (the waits and checks have their own timeouts, which the limit allows for)
         if self.frames > self.script.last_frame + 900 + 60 * self.script.timeout.as_secs().min(3600) as u32 {
-            eprintln!("screenshot timed out");
-            self.script.report.fail_run("the run timed out".into());
-            self.write_report();
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
+            self.run_failed("the run timed out");
         }
     }
 }
@@ -4868,6 +4870,12 @@ impl ShaleApp {
             Some(crate::script::Verdict::Fail(message)) => return self.script_failed(&step, &message),
             Some(_) => return,
             None => {}
+        }
+        if let Some(message) = self.script.missing_label(&step) {
+            self.script.steps.clear();
+            self.script.report.fail(message.clone());
+            self.script.exit_code = 3;
+            return self.script_failed(&step, &message);
         }
         if self.glide_start(&step, raw) {
             return;
@@ -4989,6 +4997,8 @@ impl eframe::App for ShaleApp {
         // focus from the system; the picture shows the window as a person would see it, focused
         if self.shot.path.is_some() {
             raw.focused = true;
+            // the captions of a recording have a strip of their own below what the program draws (DEV-142)
+            self.script.pace.reserve_strip(&mut raw.screen_rect);
         }
         self.feed_script(raw);
         // a window that is not a picture run (`--keys` with `--dev`, or in the fence with a lost display, DATA-029) asks for no frame of its own, and the script
