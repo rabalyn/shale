@@ -41,8 +41,12 @@ class Rig(measure.Rig):
         try:
             super().stop_all()
         finally:
-            if self.runtime:
-                shutil.rmtree(self.runtime, ignore_errors=True)
+            self.remove_runtime()
+
+    def remove_runtime(self):
+        """For a run that stops its processes by its own register and not by `stop_all`."""
+        if self.runtime:
+            shutil.rmtree(self.runtime, ignore_errors=True)
 
     def spawn(self, argv, *a, **kw):
         if argv and argv[0] == "Xvfb" and has_crtcs():

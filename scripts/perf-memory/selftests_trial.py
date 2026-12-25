@@ -561,3 +561,11 @@ def the_runtime_folder_of_kwin_is_short_whatever_the_run_folder_is_and_goes_at_t
         r.stop_all()
         assert not os.path.exists(run)
         assert winsize.Rig("xvfb", long, net=False).base_env()["XDG_RUNTIME_DIR"] == os.path.join(long, "runtime")
+
+
+@test
+def a_run_of_a_window_removes_the_short_runtime_folder_of_kwin():
+    """spec: DEV-199. runone stops its processes by its register, not by the rig: the folder of /tmp stayed."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "runone.py")) as f:
+        text = f.read()
+    assert text.index("env.reg.stop_all(") < text.index("env.rig.remove_runtime()")
