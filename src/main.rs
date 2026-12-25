@@ -480,6 +480,13 @@ fn icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/shale-256.png")).expect("the bundled icon is a PNG")
 }
 
+/// The window of a `--screenshot` or `--record` run: it does not take the focus from whatever the person is doing,
+/// and it keeps the size asked for. The system would shrink it to the monitor, and a private X display may show a
+/// monitor smaller than its screen (xorg-server 26: 1280x1024), which made every larger picture and clip wrong.
+fn picture_window(viewport: egui::ViewportBuilder) -> egui::ViewportBuilder {
+    viewport.with_active(false).with_clamp_size_to_monitor_size(false)
+}
+
 /// The Shale window of `size` points, with its smallest size and the app icon.
 fn window(size: [f32; 2]) -> egui::ViewportBuilder {
     egui::ViewportBuilder::default().with_title("Shale").with_app_id("shale").with_icon(icon()).with_inner_size(size).with_min_inner_size(MIN_WINDOW)
@@ -501,6 +508,8 @@ struct Cli {
     keys: Option<String>,
     /// testing aid with --screenshot: the window size in points
     size: [f32; 2],
+    /// `--size` was given: a recording then has to be this many pixels (DEV-019)
+    size_given: bool,
     /// testing aid with --keys: where the report of the run goes, as JSON (DEV-083)
     result: Option<PathBuf>,
     /// testing aid with --keys: where the event log of the run goes, as JSON Lines (DEV-137)
@@ -552,6 +561,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         view: None,
         keys: None,
         size: [1360.0, 840.0],
+        size_given: false,
         result: None,
         events: None,
         events_content: false,
@@ -612,6 +622,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
             "--size" => {
                 let v = value()?;
                 cli.size = parse_size(&v).ok_or_else(|| format!("--size needs WIDTHxHEIGHT (at least 1280x720), e.g. 1360x840, not {v}"))?;
+                cli.size_given = true;
             }
             "-h" | "--help" => return Ok(Parsed::Help),
             o if o.starts_with('-') => return Err(format!("unknown option {o}")),
@@ -663,6 +674,8 @@ struct Extras {
     events: Option<(PathBuf, bool)>,
     overlay_keys: bool,
     record_limit: Option<u32>,
+    /// `--size` of a recording, in pixels: the size the clip must have (DEV-019)
+    record_size: Option<[usize; 2]>,
     /// `--dev`, and whether its log holds content (DEV-150)
     dev: Option<bool>,
     /// the input of `--replay`, read before the window opened (DEV-147)
@@ -678,6 +691,9 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
     app.set_script_result(extras.result);
     if let Some(seconds) = extras.record_limit {
         app.set_record_limit(seconds);
+    }
+    if let Some(size) = extras.record_size {
+        app.set_record_size(size);
     }
     if let Some((path, content)) = extras.events {
         app.start_events_file(&path, content);
@@ -751,7 +767,7 @@ fn main() -> eframe::Result {
     }
     // the commands and helpers that never open a window (askpass, Matrix, the crash window, the command line)
     windowless_modes();
-    let Cli { screenshot, record, vault, view, keys, size, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash, after_update } =
+    let Cli { screenshot, record, vault, view, keys, size, size_given, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash, after_update } =
         match parse_args(std::env::args().skip(1)) {
             Parsed::Run(cli) => *cli,
             Parsed::Help => {
@@ -771,6 +787,7 @@ fn main() -> eframe::Result {
     syntax::prewarm_in_background();
 
     // a recording is a screenshot run that ends in a clip; ffmpeg must be there before a window opens (BUILD-018)
+    let record_size = (record.is_some() && size_given).then(|| [size[0] as usize, size[1] as usize]);
     probe_ffmpeg(record.is_some());
     let screenshot = screenshot.or(record);
     // a script run of the UI tests may slow its background jobs down, to look at them and cancel them (DEV-117)
@@ -800,8 +817,7 @@ fn main() -> eframe::Result {
     }
     let mut viewport = window(size);
     if screenshot.is_some() {
-        // Don't steal focus from whatever the person is doing.
-        viewport = viewport.with_active(false);
+        viewport = picture_window(viewport);
         #[cfg(target_os = "windows")]
         {
             viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
@@ -821,7 +837,7 @@ fn main() -> eframe::Result {
     // the testing aids (screenshots, recordings, scripts) never show a dialog on the desktop when the window fails (BUILD-080)
     let script_run = screenshot.is_some() || keys.is_some();
     let opts = app::Options { screenshot, vault, view, keys };
-    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, dev: dev.then_some(dev_content), replay };
+    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, record_size, dev: dev.then_some(dev_content), replay };
     let ran = crash::guard(report_crashes, || open_window(options, opts, handover, extras));
     // a run that ended without a crash: in good order, or with a window that could not open and said why; a crash keeps its mark, and its report explains it (CRASH-010)
     if matches!(ran, crash::Guarded::Done(_)) {
@@ -1272,6 +1288,13 @@ mod tests {
         }
     }
 
+    // spec: DEV-019, DEV-145
+    #[test]
+    fn dev_019_the_window_of_a_picture_run_is_not_shrunk_to_the_monitor() {
+        let w = super::picture_window(window([1920.0, 1080.0]));
+        assert_eq!((w.clamp_size_to_monitor_size, w.inner_size), (Some(false), Some(eframe::egui::vec2(1920.0, 1080.0))));
+    }
+
     // spec: DEV-007
     #[test]
     fn a_window_size_is_width_x_height_and_not_tiny() {
@@ -1292,6 +1315,7 @@ mod tests {
                 view: None,
                 keys: None,
                 size: [1360.0, 840.0],
+                size_given: false,
                 result: None,
                 events: None,
                 events_content: false,
@@ -1321,6 +1345,7 @@ mod tests {
                 view: Some("tasks".into()),
                 keys: Some("key:Down|key:Tab".into()),
                 size: [1400.0, 900.0],
+                size_given: true,
                 result: None,
                 events: None,
                 events_content: false,
