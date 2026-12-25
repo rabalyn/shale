@@ -1241,3 +1241,20 @@ def writing_a_file_that_already_holds_the_data_leaves_it_alone():
         common.atomic_write(f, "A=2\n", 0o644)
         with open(f) as r:
             assert r.read() == "A=2\n"
+
+
+# spec: DEV-226
+@test
+def the_scripts_that_fill_a_server_get_the_scratch_folder():
+    """TMPDIR reaches the stack scripts and the seeding: without it their scratch lands in /tmp, which is memory"""
+    old = os.environ.get("TMPDIR")
+    with Tmp() as tmp:
+        sp, _ = pool(tmp, FakeEngine(), "mail")
+        os.environ["TMPDIR"] = tmp
+        try:
+            assert sp.script_env({"kind": "mail", "env": {}})["TMPDIR"] == tmp
+        finally:
+            if old is None:
+                del os.environ["TMPDIR"]
+            else:
+                os.environ["TMPDIR"] = old
