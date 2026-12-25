@@ -17,9 +17,10 @@ fn describe(it: &Item) -> String {
 
 /// What the dialog does to its items before they are shown: Word files, what was imported before, the continued
 /// threads, the people, and the presets of the settings.
-fn prepare(vault: &Vault, items: &mut Vec<Item>, cfg: &crate::config::Config, books: &[String]) {
+fn prepare(vault: &Vault, items: &mut Vec<Item>, cfg: &crate::config::Config, books: &[String], formats: &crate::extension::diagram::Formats) {
     let word = if cfg.docx_import { import::Word::On(import::docx::locate(&cfg.pandoc_path)) } else { import::Word::Off };
     import::word_items(items, &word);
+    import::diagram_items(items, &|p| formats.format_for(p).map(|m| m.suffix.to_string()));
     import::mark_duplicates(vault, items);
     import::find_continues(vault, items);
     import::find_people(vault, books, items);
@@ -44,7 +45,9 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let (mut items, mut problems) = import::items_from_paths(&paths);
     let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault_root)).value;
     let books = settings.book_folders();
-    prepare(&vault, &mut items, cfg, &books);
+    // what the installed add-ons claim, of those that are switched on (EXT-519)
+    let formats = crate::extension::app::AddonsApp::real(ctx.env.data_dir.clone()).file_formats(&cfg.enabled_addons, &Default::default());
+    prepare(&vault, &mut items, cfg, &books, &formats);
     let mut warnings: Vec<String> = items.iter().filter_map(Item::warning).collect();
     let (skipped, todo): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| !i.include);
     let mut text = String::new();
