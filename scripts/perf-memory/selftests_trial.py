@@ -337,6 +337,8 @@ def the_archive_room_is_found_by_the_start_of_its_name():
 @test
 def the_vault_allows_every_addon_of_a_point_to_write():
     """spec: DEV-209. Without the grant Shale holds the proposals (EXT-120) and writes no note."""
+    import drivers
+
     with Tmp() as tmp:
         v = os.path.join(tmp, "v")
         os.makedirs(os.path.join(v, ".shale"))
