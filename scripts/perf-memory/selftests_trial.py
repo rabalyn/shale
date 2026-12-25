@@ -1,0 +1,400 @@
+"""Self tests of the try-outs beside builds and tests (`--trial`, DEV-236)."""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+import accounts
+import fence
+import forgeview
+import memdata
+import memory
+import memsample
+import syncwatch
+from selftests import Tmp, test
+
+FACTS = {"builders": ["cargo", "rustc"], "lock": "yes", "slots": "2", "free_gb": 500.0, "mem_mb": 16000, "other_shales": 0, "psi": 0.0}
+
+
+@test
+def a_try_out_runs_beside_builds_but_keeps_six_gb():
+    """spec: DEV-236"""
+    assert memory.trial_refusal(FACTS, 50, 4000) is None
+    assert "too big" in memory.trial_refusal(FACTS, 50, 16000 - 6144 + 1)
+    assert "GB are free" in memory.trial_refusal({**FACTS, "free_gb": 1.0}, 50, 100)
+    import guards
+
+    real = guards.gather
+    guards.gather = lambda *a, **k: dict(FACTS)
+    try:
+        cfg = {"guards": {"min_free_gb": 50, "busy_wait_s": 0, "clear_wait_s": 0}}
+        args = argparse.Namespace(trial=True, run_dir=".")
+        assert memory.wait_ready(args, cfg, {"need_mem_mb": 4000}, lambda why: None) is None
+        args.trial = False
+        assert "stayed busy" in memory.wait_ready(args, cfg, {"need_mem_mb": 4000}, lambda why: None)
+    finally:
+        guards.gather = real
+
+
+@test
+def a_try_out_does_not_take_the_test_lock():
+    """spec: DEV-236"""
+    seen, real = [], memory.subprocess.Popen
+
+    class Done:
+        def __init__(self, cmd, **kw):
+            seen.append(cmd)
+
+        def wait(self, timeout=None):
+            return 0
+
+        def poll(self):
+            return 0
+
+    memory.subprocess.Popen = Done
+    try:
+        memory.child_run("s", "r", 5, "unshare", True)
+        memory.child_run("s", "r", 5, "unshare", False)
+    finally:
+        memory.subprocess.Popen = real
+    assert seen[0][0] == "unshare" and seen[1][:3] == [memory.LOCK_SCRIPT, "run", "--"], seen
+
+
+@test
+def the_records_of_a_try_out_never_count():
+    """spec: DEV-236"""
+    rec = {"point": "A2", "run": 1, "outcome": "ok", "trial": True}
+    assert "trial" in memdata.OPTIONAL
+    assert memdata.done_keys([rec]) == set() and memdata.usable([rec]) == ([], {})
+
+
+@test
+def a_stage_is_never_started_as_a_try_out():
+    """spec: DEV-236"""
+    assert memory.cmd_start(argparse.Namespace(trial=True), []) == 2
+
+
+@test
+def ui_env_is_told_it_runs_in_podman_unshare():
+    """spec: DEV-209"""
+    import acctrun
+
+    real = dict(os.environ)
+    os.environ.update({"_CONTAINERS_USERNS_CONFIGURED": "done", "_CONTAINERS_ROOTLESS_UID": "1000", "SECRET_THING": "x"})
+    try:
+        env = acctrun.harness_env()
+    finally:
+        os.environ.clear()
+        os.environ.update(real)
+    assert env["_CONTAINERS_USERNS_CONFIGURED"] == "done" and env["_CONTAINERS_ROOTLESS_UID"] == "1000" and "SECRET_THING" not in env
+
+
+@test
+def an_ui_env_that_ends_early_says_why():
+    """spec: DEV-209"""
+    import fence
+
+    with Tmp() as tmp:
+        log = os.path.join(tmp, "l")
+        with open(log, "w") as f:
+            f.write("a\n\nError: no such thing\n")
+        f = fence.Fence.__new__(fence.Fence)
+        f.log_path = log
+        assert f.last_words() == "a / Error: no such thing"
+
+
+@test
+def xrig_brings_its_missing_libraries_into_the_container():
+    """spec: DEV-209"""
+    import acctrun
+    import winsize
+
+    with Tmp() as tmp:
+        for lib in acctrun.xrig_libs(winsize.measure.build_xrig()):
+            assert os.path.isfile(lib), lib
+        seen = []
+        import fence
+
+        os.makedirs(os.path.join(tmp, "out"))
+        fence.Window(lambda cmd, *a: (seen.append(cmd), (0, "", ""))[1], "podman", "c", "/xrig/xrig", tmp, 1, display=":99").xr([])
+        assert "LD_LIBRARY_PATH=/xrig" in seen[0]
+
+
+@test
+def the_matrix_copy_is_reached_on_port_443():
+    """spec: DEV-209. `shale matrix-signin` is granted port 443 of the typed host only."""
+    import accounts
+    import stacks
+
+    env = stacks.Stacks("/r", None, runner=lambda *a, **k: (0, "", ""), kept=None).env_of("matrix", "tiny", "/f")
+    assert env["SHALE_MATRIX_ENV_PUBLIC_PORT"] == "443" and accounts.MATRIX_ADDRESS == "https://matrix.shale.test"
+
+
+@test
+def a_sync_that_is_over_before_the_first_sample_is_still_seen_as_done():
+    """spec: DEV-209. The Matrix sign is the store going quiet after it grew: it grew before the first sample when the sync was short."""
+    import syncwatch
+
+    for base, want in ((None, "going"), (100, "done"), (164, "going")):
+        w = syncwatch.Watch({"sign": "quiet", "count": 20}, 60, 0.05)
+        w.base = base
+        for t in range(0, 80, 10):
+            w.feed(float(t), 1.0, 164)
+        assert w.state() == want, (base, w.state())
+
+
+@test
+def the_dry_run_can_reach_the_quiet_sign():
+    """spec: DEV-209. Its window has to be shorter than the time at which the run is stopped."""
+    import memory
+
+    cfg = memory.load_cfg()
+    out, _ = memory.apply_dry(cfg, [])
+    quiet_s = out["accounts"]["quiet_min"] * 60
+    assert quiet_s * 2 <= out["run"]["stop_s"]
+    import syncwatch
+
+    # polls as they come (the poll plus the time of one look): the window has to fill
+    w = syncwatch.Watch({"sign": "quiet", "count": 1}, quiet_s, 0.05)
+    w.base = 0
+    t = 5.0
+    while t < out["run"]["stop_s"] and w.state() != "done":
+        w.feed(t, 1.0, 100)
+        t += out["accounts"]["sync_poll_s"] + 0.02
+    assert w.state() == "done"
+
+
+@test
+def the_logs_of_a_failed_run_outlive_its_run_folder():
+    """spec: DEV-236"""
+    with Tmp() as tmp:
+        run = os.path.join(tmp, "run")
+        os.makedirs(os.path.join(run, "out"))
+        os.makedirs(os.path.join(run, "vault"))
+        for rel, data in (("locate.log", b"x" * 100), ("out/shot.png", b"p"), ("vault/note.log", b"v"), ("spec.json", b"{}")):
+            with open(os.path.join(run, rel), "wb") as f:
+                f.write(data)
+        dest = os.path.join(tmp, "kept")
+        memory.keep_logs(run, dest, cap=10)
+        assert sorted(os.listdir(dest)) == ["locate.log", "shot.png"]
+        assert os.path.getsize(os.path.join(dest, "locate.log")) == 10
+
+
+@test
+def a_forge_vault_records_the_add_on_so_its_icon_is_drawn():
+    """spec: FRG-301"""
+    with Tmp() as tmp:
+        import drivers
+
+        os.makedirs(os.path.join(tmp, ".shale"))
+        with open(os.path.join(tmp, ".shale", "settings.json"), "w") as f:
+            f.write('{"keep": 1, "requires": ["xwiki"]}')
+        plan = accounts.plan("forgejo", {"port": 1, "project": "x", "dir": tmp, "seed": {"counts": {"issues": 1}, "repos": ["a/b"]}}, {}, {}, os.path.join(tmp, "s"), token_of=lambda _: "t")
+        drivers.write_requires(tmp, plan["requires"])
+        with open(os.path.join(tmp, ".shale", "settings.json")) as f:
+            got = json.load(f)
+        assert got == {"keep": 1, "requires": ["forge", "xwiki"]}
+
+
+@test
+def each_click_of_the_forge_list_has_a_time_of_its_own():
+    """spec: DEV-236"""
+    assert forgeview.click_lines([(1, 2), (3, 4), (5, 6)]) == ["1000 C 1 2", "2500 C 3 4", "4000 C 5 6"]
+
+
+@test
+def a_command_that_is_the_first_process_of_its_container_is_found_and_accepted():
+    """spec: DEV-209"""
+
+    class FS:
+        def stat(self, pid):
+            return ({"start": 5}, None) if pid == 60 else (None, "gone")
+
+        def children(self, pid):
+            return []
+
+        def exe_name(self, pid):
+            return "shale"
+
+        def home(self, pid):
+            return fence.HOME_IN
+
+    info = {"State": {"Pid": 60}}
+    assert fence.root_of(FS(), info) == 60
+    assert memsample.container_root_check(60, 5)(FS(), 60) == (60, 5)
+
+
+@test
+def the_volumes_of_a_copy_are_found_by_name_with_or_without_a_label():
+    """spec: DEV-228. The XWiki stack makes its volumes with no compose label: with a filter on the label they were neither kept nor put back."""
+    import prefill
+
+    class Pool:
+        podman = "podman"
+
+        def run(self, cmd, *a, **k):
+            assert "--filter" not in cmd
+            return 0, "shale-xwiki-mem-kept-large-data\nshale-xwiki-mem-kept-large-db\nshale-xwiki-mem-kept-larger-db\nshale-xwiki-env-db\n", ""
+
+    assert prefill.Kept.volumes(None, Pool(), "shale-xwiki-mem-kept-large") == ["shale-xwiki-mem-kept-large-data", "shale-xwiki-mem-kept-large-db"]
+
+
+@test
+def the_folder_the_zammad_sync_writes_to_is_not_one_the_generated_vault_has():
+    """spec: DEV-209. Notes that the vault has before the sync count as synced, and the run ends at once."""
+    import drivers
+
+    cfg = memory.load_cfg()
+    p = next(p for p in cfg["point"] if p["id"] == "C5-small")
+    with Tmp() as tmp:
+        vault = os.path.join(tmp, "vault")
+        subprocess.run([sys.executable, os.path.join(memory.ROOT, "scripts", "perf-window", "make-vault.py"), vault] + drivers.vault_args(p, cfg["run"]), check=True, stdout=subprocess.DEVNULL, env={**drivers.GIT_ENV, "HOME": tmp})
+        assert syncwatch.count_notes(vault, accounts.ZAMMAD_FOLDER) == 0, "the sync would count what was there before"
+
+
+@test
+def the_mail_sync_does_not_count_trash_and_junk():
+    """spec: MAIL-031"""
+    assert accounts.mail_synced({"counts": {"messages": 20}, "in_window": 20, "folders": {"INBOX": 19, "Trash": 1}}) == 19
+    assert accounts.mail_synced({"counts": {"messages": 1000}, "in_window": 1000, "folders": {"INBOX": 919, "Trash": 42, "Junk": 39}}) == 919
+    assert accounts.mail_synced({"counts": {"messages": 5}}) == 5
+
+
+@test
+def the_server_log_counts_from_the_start_of_shale_not_from_its_window():
+    """spec: DEV-209. A calendar asks its server when Shale starts, before the window is seen and settled."""
+    import inspect
+
+    import acctrun
+    import jointrun
+
+    assert "env.launched = time.time()" in inspect.getsource(acctrun.launch)
+    for fn in (acctrun.first_sync, acctrun.restart):
+        assert 'getattr(env, "launched"' in inspect.getsource(fn)
+    assert "since = env.launched" in inspect.getsource(jointrun)
+
+
+@test
+def a_process_that_is_just_exiting_is_no_unread_pss():
+    """spec: DEV-200. Between giving up its memory and becoming a zombie a process answers ESRCH to smaps_rollup."""
+    import types
+
+    for why, problems in (("smaps_rollup: No such process", {}), ("smaps_rollup: Permission denied", {"shale: smaps_rollup: Permission denied": 1})):
+        fake = types.SimpleNamespace(fs=types.SimpleNamespace(rollup=lambda pid, why=why: (None, why)), _ended=lambda m: False, problems={})
+        memsample.Sampler._read_pss(fake, types.SimpleNamespace(key=(7, 1), kind="shale"))
+        assert fake.problems == problems
+
+
+@test
+def the_zammad_point_claims_the_sync_of_its_add_on_for_the_container():
+    """spec: DEV-209. The scheduler runs an add-on's accounts only on the computer the vault names (EXT-105); no name, no sync."""
+    import drivers
+
+    with Tmp() as tmp:
+        os.makedirs(os.path.join(tmp, "z", ".work"))
+        with open(os.path.join(tmp, "z", ".work", "tokens.env"), "w") as f:
+            f.write("AGENT_TOKEN=t\n")
+        plan = accounts.plan("zammad", {"dir": os.path.join(tmp, "z"), "seed": {}}, {}, {"post_index_keep": 1}, os.path.join(tmp, "s"))
+        os.makedirs(os.path.join(tmp, "v", ".shale"))
+        with open(os.path.join(tmp, "v", ".shale", "settings.json"), "w") as f:
+            json.dump({"version": 1, "addons": {"zammad": {"other": 1}}}, f)
+        drivers.write_claims(os.path.join(tmp, "v"), plan["claims"])
+        with open(os.path.join(tmp, "v", ".shale", "settings.json")) as f:
+            assert json.load(f) == {"version": 1, "addons": {"zammad": {"other": 1, "sync-device": "shale-ui"}}}
+    with open(os.path.join(memory.ROOT, "tests", "ui-env", "ui-env.sh")) as f:
+        assert "--hostname shale-ui" in f.read()
+
+
+@test
+def the_archive_room_is_found_by_the_start_of_its_name():
+    """spec: DEV-209. The seeding calls the rooms `Mem Room 0000 <words>`."""
+    import io
+    import subprocess as sp
+    import unittest.mock
+
+    names = {"!a": "Mem Room 00001 x", "!b": "Mem Room 0000 Repeat invoice"}
+
+    class Reply(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout, context):
+        url = req.full_url
+        if url.endswith("/joined_rooms"):
+            return Reply(json.dumps({"joined_rooms": list(names)}).encode())
+        room = "!a" if "%21a" in url else "!b"
+        return Reply(json.dumps({"name": names[room]}).encode())
+
+    with Tmp() as tmp, unittest.mock.patch.object(sp, "run", lambda *a, **k: sp.CompletedProcess(a, 0, "tok", "")), unittest.mock.patch("ssl.create_default_context", lambda **k: None):
+        assert accounts.matrix_room({"root": tmp, "env": {}, "dir": tmp, "port": 1}, "Mem Room 0000", opener) == "!b"
+
+
+@test
+def the_vault_allows_every_addon_of_a_point_to_write():
+    """spec: DEV-209. Without the grant Shale holds the proposals (EXT-120) and writes no note."""
+    import drivers
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "v")
+        os.makedirs(os.path.join(v, ".shale"))
+        with open(os.path.join(v, ".shale", "settings.json"), "w") as f:
+            json.dump({"version": 1}, f)
+        drivers.write_grants(v, ["zammad", "matrix"])
+        with open(os.path.join(v, ".shale", "settings.json")) as f:
+            assert json.load(f) == {"version": 1, "addon_grants": {"zammad": {"folders": ["addons"]}, "matrix": {"folders": ["addons"]}}}
+    for name in ("acctrun.py", "jointrun.py"):
+        with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), name)) as f:
+            assert 'drivers.write_grants(env.vault, env.plan.get("addons", ()))' in f.read(), name
+
+
+@test
+def a_run_with_held_notes_or_a_short_archive_is_not_a_pass():
+    """spec: DEV-209. The ledger names what was accepted and not written; D14 counts the messages of its notes."""
+    import acctrun
+    import drivers
+    import types
+
+    with Tmp() as tmp:
+        v = os.path.join(tmp, "v")
+        os.makedirs(os.path.join(v, ".shale", "addon-ledger"))
+        with open(os.path.join(v, ".shale", "addon-ledger", "zammad.jsonl"), "w") as f:
+            f.write('{"add":true,"a":"x","i":"1"}\n{"add":true,"a":"x","i":"2"}\n{"add":false,"a":"x","i":"1"}\n{"add":tr')
+        assert drivers.held_proposals(v) == {"zammad": 1}
+        env = types.SimpleNamespace(vault=v, rec={"durations": {}}, p={"archive_room": "Mem Room 0000"}, copy={"seed": {"counts": {"messages": 20, "rooms": 2}}})
+        try:
+            acctrun.require_written(env)
+        except RuntimeError as e:
+            assert "1 of zammad" in str(e)
+        else:
+            raise AssertionError("held notes passed")
+        chat = os.path.join(v, "addons", "Chat", "Mem Room 0000 x")
+        os.makedirs(chat)
+        with open(os.path.join(chat, "a.md"), "w") as f:
+            f.write("---\ntype: chat-archive\nmessages: 9\n---\n")
+        try:
+            acctrun.require_archived(env)
+        except RuntimeError as e:
+            assert "9 of the 10" in str(e)
+        else:
+            raise AssertionError("a short archive passed")
+        with open(os.path.join(chat, "b.md"), "w") as f:
+            f.write("---\nmessages: 1\n---\n")
+        acctrun.require_archived(env)
+        assert env.rec["durations"]["archive_messages"] == 10
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "acctrun.py")) as f:
+        s = f.read()
+    assert "work(env)\n        require_written(env)" in s and "Chat of the vault\")\n    require_archived(env)" in s
+
+
+@test
+def the_archive_growth_counts_from_before_the_start():
+    """spec: DEV-209. A small room is archived before the first sample, and the quiet sign needs growth."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "acctrun.py")) as f:
+        s = f.read()
+    body = s[s.index("def archive_run(env):"):s.index("ENCRYPTED_NOTE = (")]
+    assert body.index("before = syncwatch.growth(") < body.rindex("launch(env, False") and "watch.base = before" in body

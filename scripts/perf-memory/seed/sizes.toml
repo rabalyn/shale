@@ -54,11 +54,11 @@ messages = 10000
 
 [zammad]
 primary = "tickets"
-# the total in the system: the 22 tickets of the stack's own seed count, so `small` adds none
+# the total in the system: the stack's own tickets count (22 of its seed and Zammad's welcome ticket), so `small` adds none
 [zammad.tiny]
 tickets = 24
 [zammad.small]
-tickets = 22
+tickets = 23
 [zammad.medium]
 tickets = 500
 [zammad.large]

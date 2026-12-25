@@ -687,7 +687,7 @@ pictures in a second phase), B1 to B5 one feature on (git sync with a local bare
 
 ```sh
 python3 scripts/perf-memory/memory.py tex                         # once: the TeX Live of the local test image for the LaTeX points (D3, D6, H3, G5, G6)
-python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates)
+python3 scripts/perf-memory/memory.py estimate --stage 1          # runs and time (the table's estimates), with the longer settle, and the total with servers filled ahead
 python3 scripts/perf-memory/memory.py estimate --stage 1 --measured   # read only: the measured minutes, seeding and servers' memory of the result file next to them
 python3 scripts/perf-memory/memory.py dry-run --stage 1 --binary B --addons DIR [--tool ffmpeg=DIR …]
 python3 scripts/perf-memory/memory.py start --stage 1 --binary B --addons DIR [--data FILE] [--tool lualatex=DIR] [--series SERIES_DIR]   # data and series default to the state folder
@@ -702,13 +702,17 @@ only the helper it needs beside a copy of `shale`, where a shipped helper is fou
 Give `--build-version/--build-commit/--build-profile` (else the version is read from `shale --version`). The sizes are the table's; `dry-run` runs every point once
 at the small sizes of `[dry_run]` with shortened settling into its own data file and lists ok, failed and skipped per point.
 
-**Unattended.** `start` detaches the stage (a new session, a log `harness.log` in the state folder `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, one instance at a
-time through a lock file there) and runs it under `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
+**Unattended.** `start` runs the stage as a systemd user service of its own (`shale-memory-….service`, DEV-225), so it does not end with the program or
+terminal that started it, goes on when the kernel ends one of its processes for memory, and is started again after a crash, continuing with what is missing (a
+point at which it crashed three times is left out until the next `start`; a reboot ends the service: run `start` again). `status` shows the service, `stop` stops
+it and nothing else. The log is `harness.log` in the state folder `${XDG_STATE_HOME:-~/.local/state}/shale-memory`, one instance at a
+time through a lock file there, and the service holds `systemd-inhibit --what=sleep:idle --mode=block`. **That inhibitor lock is the only thing that keeps the machine
 awake:** it belongs to the process and is gone when the process ends; no system or desktop setting is changed. If the lock is refused, `start` does not start and says
 so (`--without-sleep-lock` starts anyway). Each finished run is appended to the data file at once; starting the same stage again continues with what is missing (the
 resume key is point, run, parameters, Shale version and commit, so two builds are never mixed); a failed or hung run is recorded and the stage goes on;
 `--retry-failed` runs the failed ones again. A crash or reboot leaves a folder `shale-memory-…` behind; the next start removes it only if it is directly in the
-configured folder, is no link, belongs to this user, carries the marker file and its recorded process is gone.
+configured folder, is no link, belongs to this user, carries the marker file and its recorded process is gone. `--run-root DIR` puts the run folders and all
+scratch (`TMPDIR` = `DIR/tmp`) below a folder of your choice, for example on the build disk (DEV-226).
 
 **Guards.** The harness refuses to run, and looks again before every run and about every 5 s during it, while a build or test run is going on (the test lock and build
 slots of `scripts/test-lock.sh`, and `cargo`, `rustc` or `cargo-nextest` seen by name in `/proc/*/comm`), while less than 50 GB are free where the run folder is,
@@ -717,6 +721,28 @@ point fails and the next one waits again); a build that starts during a run is a
 failed and the stage waits for the machine to recover; a disk shortage stops the stage. Each run holds the machine's test lock, so no test run starts beside it. Every
 wait has an upper limit, and what hangs is stopped by the process group of the harness's own child only. The run folder is below `/var/tmp` (on disk; `/tmp` is memory),
 with its own HOME and XDG folders, no session bus, no ssh-agent and an explicit environment; the harness removes exactly the folders it made.
+
+**Running out of memory (DEV-227).** Every measured Shale with its helpers has a control group of its own with a hard limit and no swap: the memory that is
+available less what the point's test servers need less 4 GB, at most 16 GB (part G keeps its caps). The servers are limited too, and when the kernel has to end
+something it takes Shale first, then a server, and only then the desktop's programs. A `run` or `dry-run` by hand starts itself in a scope of its own for this.
+
+**Outcomes (DEV-229, DEV-230).** A run in which Shale reached its own limit is the result "needs more than X GB"
+(an open bar in the charts, never averaged). A run in which a test server lost a process, the machine ran short or
+Shale was swapped is `void`. Both are made once more; void twice is "not measurable on this machine".
+
+**Growth (DEV-232).** Each settled value records `growth_kb_per_min`; A2, F1 and F2 settle for 5 minutes.
+
+**Deadline (DEV-233).** `start --deadline "YYYY-MM-DD HH:MM"` starts no run that is expected to end after it, ends the
+stage and lists what is missing in `status`.
+
+**Trying the faults (DEV-234).** `python3 scripts/perf-memory/faults.py --dir <folder>` makes four faults with stand-in
+programs (limits of at most 300 MB) and says whether each is handled.
+
+**Servers filled ahead (DEV-231).** `start --prefilled DIR` (or `SHALE_MEMORY_PREFILLED`) uses the copies that
+`prefill.py` made; `status` says whether a stage does.
+`python3 scripts/perf-memory/prefill.py make --root DIR` (with `--tool matrix-seed=FILE` and `--zammad-upstream DIR`) makes them, two
+at a time and at low priority; `status` lists them, `verify` restores, starts and counts them, `stop` ends a filling, `remove --only NAME`
+is the only way one goes. A matrix server being filled does not wait for the disk after each commit (about 7 times as fast).
 
 ### The vaults, the book and the LaTeX template
 

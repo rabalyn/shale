@@ -15,7 +15,7 @@
 #   responder [binary] the other device of anna (`matrix-seed verify-responder`): runs until it has verified a new device of anna
 # Environment (a second copy of the stack shares nothing with the first, DEV-177): SHALE_MATRIX_ENV_PROJECT (compose project and volume name,
 # begins with shale-matrix-, default shale-matrix-env), SHALE_MATRIX_ENV_PORT (the TLS port, the same on 127.0.0.1 and in the fence; default 18448), SHALE_MATRIX_ENV_OIDC_PORT
-# (the pretend provider, default the TLS port + 32), SHALE_MATRIX_ENV_DIR (the folder of certs/ and .work/, default this folder),
+# (the pretend provider, default the TLS port + 32), SHALE_MATRIX_ENV_PUBLIC_PORT (the port of the public address, default the TLS port; another one is a second listener inside the container, 443 for an address without a port), SHALE_MATRIX_ENV_DIR (the folder of certs/ and .work/, default this folder),
 # SHALE_MATRIX_ENV_DATA (an absolute folder on disk for Synapse's data instead of the volume <project>-data: a large seeding, #1448; `reset` empties it when it holds the
 # marker of this script), SHALE_MATRIX_STACK_NOW (the frozen clock of the history, tests/matrix-env/README.md), SHALE_MATRIX_ENV_COMPOSE (e.g. "docker compose").
 # up, down and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034).
@@ -45,6 +45,10 @@ esac
 case $PORT in '' | *[!0-9]*) echo "SHALE_MATRIX_ENV_PORT must be a port number" >&2; exit 2 ;; esac
 OIDC_PORT=${SHALE_MATRIX_ENV_OIDC_PORT:-$((PORT + 32))}
 case $OIDC_PORT in '' | *[!0-9]*) echo "SHALE_MATRIX_ENV_OIDC_PORT must be a port number" >&2; exit 2 ;; esac
+# the port Synapse tells a client to use (its public address), when it is not the TLS port: a second listener in the container, not published. 443 gives the address
+# without a port, which `shale matrix-signin` needs (its broker is granted port 443 only, the memory measurement, #1448)
+PUBLIC_PORT=${SHALE_MATRIX_ENV_PUBLIC_PORT:-$PORT}
+case $PUBLIC_PORT in '' | *[!0-9]*) echo "SHALE_MATRIX_ENV_PUBLIC_PORT must be a port number" >&2; exit 2 ;; esac
 DIR=${SHALE_MATRIX_ENV_DIR:-$here}
 case $DIR in /*) ;; *) echo "SHALE_MATRIX_ENV_DIR must be an absolute path" >&2; exit 2 ;; esac
 WORK=$DIR/.work
@@ -54,6 +58,9 @@ export SHALE_MATRIX_ENV_DATA=${DATA:-matrixdata}
 export SHALE_MATRIX_ENV_PROJECT=$PROJECT SHALE_MATRIX_ENV_PORT=$PORT SHALE_MATRIX_ENV_OIDC_PORT=$OIDC_PORT SHALE_MATRIX_ENV_DIR=$DIR
 MARKER=.shale-matrix-env
 HOST=matrix.shale.test
+PUBLIC=https://$HOST:$PUBLIC_PORT
+[ "$PUBLIC_PORT" != 443 ] || PUBLIC=https://$HOST
+export SHALE_MATRIX_ENV_PUBLIC=$PUBLIC
 
 # the lock before anything that changes a stack; no container started below keeps its file descriptor (7)
 case "${1:-}" in up | down | reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
@@ -92,6 +99,10 @@ make_work() {
   # no url: this application service receives nothing, the seeding script only acts as it
   printf "id: shale-seed\nurl: null\nas_token: %s\nhs_token: %s\nsender_localpart: shaleseed\nrate_limited: false\nnamespaces:\n  users:\n    - exclusive: false\n      regex: '@.*:shale\\\\.test'\n" "$(cat "$WORK/secrets/as_token")" "$(cat "$WORK/secrets/hs_token")" > "$WORK/secrets/appservice.yaml"
   sed -e "s/18480/$OIDC_PORT/g" -e "s/18448/$PORT/g" "$here/synapse/homeserver.yaml" > "$WORK/config/homeserver.yaml"
+  if [ "$PUBLIC_PORT" != "$PORT" ]; then
+    sed -i -e "s|^public_baseurl:.*|public_baseurl: \"$PUBLIC/\"|" \
+      -e "/^listeners:/a\\  - {port: $PUBLIC_PORT, type: http, tls: true, bind_addresses: [\"0.0.0.0\"], resources: [{names: [client], compress: false}]}" "$WORK/config/homeserver.yaml"
+  fi
   cp "$here/synapse/log.config" "$WORK/config/log.config"
   # private to the user: the container reads them as root of its user namespace, which is this user with rootless podman
 }

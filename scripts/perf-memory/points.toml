@@ -475,6 +475,7 @@ large = 900
 # ---- the dry run (memory.py dry-run): every point once, at these sizes where it has the parameter, with these sampler values
 [dry_run]
 stop_s = 300
+quiet_min = 2                 # shortened too (as long as `stop_s` it could never be reached); much shorter than 2 min, polls of 10 s never fill 0.9 of the window
 settle_quiet_s = 5
 settle_window_s = 5
 settle_timeout_s = 120
@@ -812,7 +813,7 @@ addons = ["caldav"]
 id = "C5-small"
 part = "C"
 stage = 1
-title = "Zammad: 22 tickets"
+title = "Zammad: 23 tickets"
 driver = "acct-sync"
 runs = 6
 minutes = 8
@@ -1335,28 +1336,6 @@ again_if_capped = true
 addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
 git = true
 
-[[point]]
-id = "F3"
-part = "F"
-stage = 2
-title = "Everything on: 50,000 notes, all accounts large"
-driver = "acct-joint"
-runs = 4
-minutes = 90
-seed_minutes = 150
-seed_by_kind = { mail = 2, matrix = 80, mastodon = 50, calendar = 1, zammad = 12, forgejo = 5 }
-shale_mb = 10000
-need_mem_mb = 21500
-notes = 50000
-kind = "joint"
-kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
-size = "large"
-mode = "first-restart"
-first_runs = 1
-restart_runs = 3
-addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
-git = true
-
 # H4 (#1448): the base (A2) with the real graphics card: the window is a `kwin_wayland --virtual --xwayland` of its own as `scripts/perf-window/measure.py --display kwin` makes it (own runtime
 # folder and own private D-Bus, never the owner's session), and Shale draws through the card. The renderer is read from Shale itself (a DRM render node held open, no software driver mapped,
 # checks.renderer_of) and written into the record's `machine.renderer`; a run that still draws in software is `failed`.
@@ -1386,3 +1365,26 @@ need_mem_mb = 2000
 notes = 1000
 kernel_only = true
 hold_s = 150
+
+# F3 is the last point of stage 2 on purpose (#1448): it is the longest one and may be left out, and then nothing else is lost; no other point starts from its profile or uses its servers.
+[[point]]
+id = "F3"
+part = "F"
+stage = 2
+title = "Everything on: 50,000 notes, all accounts large"
+driver = "acct-joint"
+runs = 4
+minutes = 90
+seed_minutes = 150
+seed_by_kind = { mail = 2, matrix = 80, mastodon = 50, calendar = 1, zammad = 12, forgejo = 5 }
+shale_mb = 10000
+need_mem_mb = 21500
+notes = 50000
+kind = "joint"
+kinds = ["mail", "matrix", "mastodon", "calendar", "zammad", "forgejo"]
+size = "large"
+mode = "first-restart"
+first_runs = 1
+restart_runs = 3
+addons = ["matrix", "caldav", "zammad", "forge", "xwiki", "dokuwiki", "typst", "latex"]
+git = true

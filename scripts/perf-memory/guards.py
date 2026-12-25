@@ -73,6 +73,21 @@ def mem_available_mb(meminfo="/proc/meminfo"):
     return 0
 
 
+def largest_programs(n=5, proc="/proc"):
+    """The `n` programs that hold the most memory now, "name SIZE MB" (the name the kernel has, never a command line): what a `void` run of a short machine says (DEV-230)."""
+    found = []
+    for pid in os.listdir(proc):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, pid, "status")) as f:
+                fields = dict(line.split(":", 1) for line in f if ":" in line)
+            found.append((int(fields["VmRSS"].split()[0]) // 1024, fields["Name"].strip()))
+        except (OSError, KeyError, ValueError, IndexError):
+            continue
+    return [f"{name} {mb} MB" for mb, name in sorted(found, reverse=True)[:n]]
+
+
 def psi_memory(path="/proc/pressure/memory"):
     """`some avg10` of the memory pressure (percent of time some task waited for memory), or 0.0 when the file is not there."""
     try:
