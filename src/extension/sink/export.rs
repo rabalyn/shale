@@ -113,7 +113,7 @@ fn copy(tree: Option<&TreeGuard>, vault: &Path, from: &Path, to: &Path, found: &
     for rel in &found.files {
         let dest = to.join(rel);
         ExportPlace::of(vault, &dest, tree).map_err(|e| e.to_string())?;
-        let file = crate::fsutil::open_read(from.join(rel)).map_err(unreadable)?;
+        let file = crate::fsutil::open_read(from.join(rel)).map_err(|e| format!("{} could not be written ({e})", dest.display()))?;
         crate::fsutil::copy_new_plain_from(&mut Within { file, left: &mut left }, &dest).map_err(|e| format!("{} could not be written ({e}): nothing is written over a file that is there", dest.display()))?;
     }
     Ok(found.files.len())
