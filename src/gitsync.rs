@@ -47,6 +47,8 @@ pub fn connect_moving(git: &Git, vault: &Path, url: &str, history_root: &Path, t
 mod movein_tests;
 #[cfg(test)]
 mod moveout_tests;
+#[cfg(all(test, unix))]
+mod own_files_tests;
 #[cfg(test)]
 mod partial_tests;
 
