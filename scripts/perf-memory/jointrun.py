@@ -127,6 +127,10 @@ def prepare(env):
         raise RuntimeError(f"the expected count of {', '.join(bad)} is 0: a run that expects nothing would measure nothing, so it is not started")
 
 
+# biber of the TeX tree is linked against the old libcrypt, which the test image (Arch) does not have
+LIBCRYPT = "/usr/lib/libcrypt.so.1"
+
+
 def tex_options(env):
     """The options that give the container a TeX tree (G5, G6): the folder of the `lualatex` of `--tool lualatex=` (by default the tree of `memory.py tex`), which must be a self-contained TeX Live
     (`<root>/bin/<system>/lualatex` and `<root>/texmf-dist`). A tree inside a dot folder of the home folder (the state folder is one) is copied into the run's own folder first, because the fence
@@ -144,7 +148,11 @@ def tex_options(env):
         copy = os.path.join(env.dir, "texlive")
         drivers.copy_tree(root, copy)
         real, root = os.path.join(copy, os.path.relpath(real, root)), copy
-    return ["--mount", f"{root}:{root}:ro", "--env", f"PATH={os.path.dirname(real)}:/usr/local/bin:/usr/bin:/bin"]
+    lib = []
+    if os.path.isfile(LIBCRYPT):  # a copy of the machine's own, in the run folder (the fence mounts nothing of the system's)
+        shutil.copyfile(LIBCRYPT, os.path.join(env.dir, "libcrypt.so.1"))
+        lib = ["--mount", f"{os.path.join(env.dir, 'libcrypt.so.1')}:/usr/lib/libcrypt.so.1:ro"]
+    return ["--mount", f"{root}:{root}:ro", "--env", f"PATH={os.path.dirname(real)}:/usr/local/bin:/usr/bin:/bin", *lib]
 
 
 def run_options(env):

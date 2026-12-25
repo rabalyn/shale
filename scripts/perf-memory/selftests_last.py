@@ -698,6 +698,7 @@ def the_options_of_the_sampled_start_carry_the_cap_the_git_remote_and_a_tex_tree
         os.chmod(os.path.join(tex, "bin", "x86_64-linux", "lualatex"), 0o755)
         env.spec["tools"] = {"lualatex": os.path.join(tex, "bin", "x86_64-linux")}
         root = os.path.realpath(tex)
+        lib, jointrun.LIBCRYPT = jointrun.LIBCRYPT, os.path.join(tmp, "none")  # not the machine's own
         assert jointrun.tex_options(env) == ["--mount", f"{root}:{root}:ro", "--env", f"PATH={os.path.join(root, 'bin', 'x86_64-linux')}:/usr/local/bin:/usr/bin:/bin"]
         env.acct["tex_refused_roots"] = [root]
         try:
@@ -719,6 +720,7 @@ def the_options_of_the_sampled_start_carry_the_cap_the_git_remote_and_a_tex_tree
         env.p = {**env.p, "work": "book"}
         env.spec["tools"] = {"lualatex": os.path.join(tex, "bin", "x86_64-linux")}
         assert jointrun.run_options(env)[-4:-2] == ["--mount", f"{root}:{root}:ro"]
+        jointrun.LIBCRYPT = lib
 
 
 def bare_sampler(members, t_first=1000.0, t_last=1000.0 + 4000.0):
@@ -1442,10 +1444,15 @@ def the_latex_points_say_run_memory_py_tex_first_and_use_the_prepared_tree_and_t
         env.spec["tools"] = {"lualatex": os.path.join(tree, "bin", "x86_64-linux")}
         env.dir = os.path.join(tmp, "e", "run2")
         os.makedirs(env.dir)
+        lib, jointrun.LIBCRYPT = jointrun.LIBCRYPT, os.path.join(tmp, "libcrypt")
+        write(tmp, "libcrypt", "lib")
         try:
             opts = jointrun.tex_options(env)
         finally:
             os.environ["HOME"] = real_home or ""
+            jointrun.LIBCRYPT = lib
+        # without it biber of the tree does not start in the test image and the export has no TeX
+        assert opts[-2:] == ["--mount", f"{os.path.join(env.dir, 'libcrypt.so.1')}:/usr/lib/libcrypt.so.1:ro"], opts
         copy = os.path.join(env.dir, "texlive")
         assert opts[:2] == ["--mount", f"{copy}:{copy}:ro"] and os.path.isfile(os.path.join(copy, "bin", "x86_64-linux", "lualatex")) and opts[3].startswith(f"PATH={copy}/bin/x86_64-linux:")
 
