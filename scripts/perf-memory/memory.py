@@ -49,6 +49,7 @@ import service  # noqa: E402
 import stacks  # noqa: E402
 import state  # noqa: E402
 import texprep  # noqa: E402
+import winsize  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(HERE))
 LOCK_SCRIPT = os.path.join(ROOT, "scripts", "test-lock.sh")
@@ -401,6 +402,8 @@ def judge(rec, guard=None):
     capped = bool(rec["params"].get("cap_mb"))
     if rec.get("swap_kb", 0) > 0:
         why = f"{rec['swap_kb']} kB of the measured Shale were swapped out, so the numbers are too small"
+    elif winsize.why_void(rec):
+        why = winsize.why_void(rec)
     elif not capped and limit.get("mb") and limit.get("oom") and limit.get("oom_kill"):
         rec["outcome"], rec["reason"] = "more-than", f"needs more than {gb_text(limit['mb'])}: Shale and its helpers reached the limit of {limit['mb']} MB and the kernel ended a process"
         return

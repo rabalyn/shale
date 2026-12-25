@@ -17,6 +17,7 @@ import re
 import subprocess
 import time
 
+import winsize
 from drivers import measure
 
 PROFILE = "/profile"
@@ -186,6 +187,12 @@ class Window:
         rc, _, err = self.run(cmd, None, 3600)
         if rc != 0:
             raise FenceError(f"xrig failed (exit {rc}): {err.strip()[-200:]}")
+        log = os.path.join(self.dir, "out", f"xr{self.n}.log")
+        return measure.parse_log(log) if os.path.exists(log) else None
+
+    def measure(self):
+        """The window's size now, `WxH` (an xrig script with no action)."""
+        return winsize.size_of(self.xr([], 0, wait=15, focus=False))
 
     def screenshot(self, path):
         """A picture of the display as a PNG (xrig writes a PPM into /out, the harness makes the PNG)."""

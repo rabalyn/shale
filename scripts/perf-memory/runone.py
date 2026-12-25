@@ -13,6 +13,7 @@ import time
 import checks
 import drivers
 import groups
+import winsize
 import guards
 import memdata
 import memsample
@@ -153,7 +154,7 @@ def start(env):
     env.fs = memsample.ProcFS()
     env.cores = checks.pick_cores(p["cpus"]) if p.get("cpus") else None  # H2, H3: 4 separate performance cores by `taskset -c` (an affinity, not a quota)
     kwin = p.get("display") == "kwin"  # H4: a window of kwin_wayland --virtual --xwayland of its own, as scripts/perf-window makes it, drawn by the card
-    env.rig = measure.Rig("kwin" if kwin else "xvfb", env.dir, cores=env.cores, net=False, geometry=(w, h))
+    env.rig = winsize.Rig("kwin" if kwin else "xvfb", env.dir, cores=env.cores, net=False, geometry=(w, h))
     env.reg = Registry(memsample.ProcFS())
     if kwin:
         env.rig.start_bus()  # its own private bus below the run folder (the owner's session bus is never used)
@@ -171,10 +172,11 @@ def start(env):
     env.win = drivers.Window(env.rig, proc.pid, env.dir, env.reg)
     t = time.monotonic()
     try:
-        env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)  # the window; Esc leaves a question about a repository ("later")
+        first = env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)  # the window; Esc leaves a question about a repository ("later")
     except (subprocess.SubprocessError, OSError) as e:
         raise RuntimeError(f"the Shale window did not appear within {env.g['start_timeout_s']} s ({type(e).__name__})") from e
     env.rec["durations"]["start_s"] = round(time.monotonic() - t, 1)
+    winsize.note(env, winsize.size_of(first))
     if env.cores:
         env.rec.setdefault("notes", []).append(f"run on 4 cores by affinity (taskset, the list {env.cores}: separate performance cores); {checks.check_affinity(env.fs, [proc.pid], env.cores)} process(es) checked at the start, "
                                                "and every process below Shale and the export about every second during the export; the limit of EXT-368 counts online cores, which an affinity does not change")
@@ -378,8 +380,10 @@ def execute(spec):
         start(env)
         if spec["point"].get("kernel_only"):
             read_kernel_only(env)
+            winsize.look(env)
             return {"record": env.rec, "guard": env.guard}
         run_phases(env)
+        winsize.look(env)
         env.sampler.stop()
         res = env.sampler.results()
         finish(env, res)

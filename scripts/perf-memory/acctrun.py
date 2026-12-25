@@ -33,6 +33,7 @@ import runenv
 import runone
 import stacks
 import syncwatch
+import winsize
 from runone import CapEnded, GuardStop, LongerThan, settle, tick
 
 PLACE = "podman"
@@ -183,10 +184,11 @@ def wait_window(env):
     """The window of Shale (xrig finds it by pid; Esc leaves a question)."""
     t = time.monotonic()
     try:
-        env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)
+        first = env.win.xr(["4000 K ff1b 0"], 1, wait=env.g["start_timeout_s"], focus=True)
     except fence.FenceError as e:
         raise RuntimeError(f"the Shale window did not appear within {env.g['start_timeout_s']} s ({e})") from e
     env.rec["durations"]["start_s"] = round(time.monotonic() - t, 1)
+    winsize.note(env, winsize.size_of(first))
 
 
 # ---------------------------------------------------------------- the work of a kind
@@ -473,6 +475,7 @@ def execute(spec):
     env.reg = runenv.Registry(memsample.ProcFS())
     try:
         work(env)
+        winsize.look(env)
         env.sampler.stop()
         res = env.sampler.results()
         runone.finish(env, res)
