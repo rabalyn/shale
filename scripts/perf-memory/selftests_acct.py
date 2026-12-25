@@ -532,8 +532,8 @@ def part_c_has_the_runs_sizes_and_stages_of_the_plan_and_every_account_driver_ha
     assert (by["C6-small"]["first_runs"], by["C6-small"]["restart_runs"], by["C6-large"]["first_runs"]) == (3, 3, 3) and sum(by[f"C6-{s}"]["minutes"] for s in ("small", "large")) == 24
     assert [by[f"C7-{s}"]["runs"] for s in ("small", "medium", "large")] == [3, 3, 2] and [by[f"C8-{s}"]["runs"] for s in ("small", "medium", "large")] == [3, 3, 2]
     assert by["D14"]["driver"] == "acct-archive" and by["D14"]["runs"] == 3 and by["D14"]["size"] == "archive" and "seed_extra" not in by["D14"]
-    assert all(drivers.place_of(p) == "podman" for p in cfg["point"] if p["driver"].startswith("acct-")) and all(drivers.place_of(p) == "unshare" for p in cfg["point"] if not p["driver"].startswith("acct-"))  # (the joint driver too)
-    assert drivers.PLACES == {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
+    assert all(drivers.place_of(p) == "podman" for p in cfg["point"] if p["driver"].startswith("acct-")) and all(drivers.place_of(p) == ("unshare-kwin" if p.get("display") == "kwin" else "unshare") for p in cfg["point"] if not p["driver"].startswith("acct-"))  # (the joint driver too)
+    assert {k: drivers.PLACES[k] for k in ("unshare", "podman")} == {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"]}
     assert {p["id"] for p in cfg["point"] if p["stage"] == 1 and (p["part"] == "C" or p["id"] == "D14")} == {i for i in by if i.split("-")[0] in ("C2", "C4", "C5", "C6", "C7", "C8", "D14")}
     sizes = __import__("tomllib").load(open(os.path.join(os.path.dirname(memory.__file__), "seed", "sizes.toml"), "rb"))
     for p in cfg["point"]:
