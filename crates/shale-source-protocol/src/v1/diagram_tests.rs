@@ -387,3 +387,14 @@ fn ext_363_the_answer_of_index_has_its_json_shape_and_names_only_the_files_asked
     line_breaks.validate().unwrap();
     assert!(serde_json::from_value::<DiagramIndexed>(json!({"files": [{"file": "a", "extra": 1}], "more": 2})).is_ok(), "unknown fields are ignored");
 }
+
+// spec: EXT-518
+#[test]
+fn ext_518_the_xml_roots_of_a_format_are_optional_names_of_elements() {
+    let of = |items: &[&str]| changed(set("xml_roots", list(items))).map(|m| (m.validate().is_ok(), m.file_formats[0].xml_roots.len()));
+    assert_eq!(of(&["mxfile", "mxGraphModel", "a:b-c_d.e"]), Ok((true, 3)));
+    assert!(format().xml_roots.is_empty());
+    for bad in [&[""][..], &["a b"], &["<a>"], &[&"a".repeat(33)], &["a"; 9]] {
+        assert!(refused(set("xml_roots", list(bad))).contains("xml_roots"), "{bad:?}");
+    }
+}

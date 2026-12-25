@@ -133,3 +133,31 @@ fn ext_343_a_format_whose_helper_lacks_the_feature_opens_nothing_and_the_note_na
         other => panic!("{other:?}"),
     }
 }
+
+// spec: EXT-518
+#[test]
+fn ext_518_the_root_element_of_a_head_is_found_and_only_a_usable_format_that_names_it_is_offered() {
+    for (head, root) in [
+        ("<boxes/>", Some("boxes")),
+        ("\u{feff}<?xml version=\"1.0\"?>\n<!-- <other> -->\n<!DOCTYPE boxes>\n <boxes a=\"1\">", Some("boxes")),
+        ("<boxesmore/>", Some("boxesmore")),
+        ("<boxes", None),
+        ("<!DOCTYPE x [ <!ENTITY a \"b\"> ]><boxes/>", None),
+        ("<?xml version=\"1.0\"?> text <boxes/>", None),
+        ("<!-- never closed <boxes/>", None),
+        ("", None),
+        ("< boxes/>", None),
+        ("<boxes!>", None),
+    ] {
+        assert_eq!(super::root_element(head), root, "{head:?}");
+    }
+    let mut format = crate::extension::diagram::testkit::format(&[]);
+    format.decl.new_suffix = Some(".boxes".into());
+    format.decl.xml_roots = vec!["boxes".into()];
+    let on = super::Formats::from_formats(vec![format.clone()]);
+    assert!(on.for_xml_root("boxes").is_some() && on.for_xml_root("Boxes").is_none() && on.for_xml_root("other").is_none());
+    format.on = false;
+    assert!(super::Formats::from_formats(vec![format.clone()]).for_xml_root("boxes").is_none());
+    (format.on, format.decl.new_suffix) = (true, None);
+    assert!(super::Formats::from_formats(vec![format]).for_xml_root("boxes").is_none());
+}

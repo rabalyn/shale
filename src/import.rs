@@ -17,6 +17,7 @@ pub mod addon;
 mod addon_tests;
 #[cfg(test)]
 mod dataflow_tests;
+mod diagrams;
 pub mod dialog;
 pub mod docx;
 pub(crate) mod docx_look;
@@ -51,6 +52,7 @@ mod tb_fixture_tests;
 pub mod tb_store;
 #[cfg(target_os = "linux")]
 pub mod wl_drop;
+pub use diagrams::diagram_items;
 #[cfg(target_os = "linux")]
 pub use from_programs::{file_uri, items_from_parts};
 #[cfg(all(target_os = "linux", test))]
@@ -73,7 +75,7 @@ pub enum Source {
     /// `name`: its file name as it came; `how`: for a file from outside the vault, a copy in the
     /// media folder or a link to the file where it is (MEDIA-019)
     Media {
-        kind: media::Kind,
+        what: What,
         name: String,
         data: MediaData,
         how: media::intake::Choice,
@@ -340,7 +342,8 @@ impl Item {
             Source::Markdown { .. } => "Markdown note".into(),
             Source::Docx { pandoc: Some(_), .. } => "Word document".into(),
             Source::Docx { pandoc: None, .. } => "Files".into(),
-            Source::Media { kind, .. } => kind.label().into(),
+            Source::Media { what: What::Media(kind), .. } => kind.label().into(),
+            Source::Media { what: What::Diagram(_), .. } => "Diagram".into(),
             #[cfg(target_os = "linux")]
             Source::Text(_) => "Text".into(),
             Source::Clip { .. } => "Web page".into(),
@@ -572,6 +575,14 @@ pub fn word_items(items: &mut Vec<Item>, word: &Word) {
     *items = out;
 }
 
+/// What a [`Source::Media`] item is.
+#[derive(Clone, Debug)]
+pub enum What {
+    Media(media::Kind),
+    /// a file a diagram format claims, with the suffix it is claimed by (EXT-519)
+    Diagram(String),
+}
+
 /// An item for a Markdown file (IMP-033): a note named like the file, its text unchanged unless
 /// the headings are lifted (IMP-034), which is ticked when the text has headings but no `#`.
 pub fn markdown_item(name: String, text: String) -> Item {
@@ -588,7 +599,7 @@ pub fn clip_item(file: PathBuf, clip: crate::clip::Clip, place: crate::clip::imp
 
 /// An item for a picture, PDF or audio file; its title is the file name the file is saved under.
 pub fn media_item(kind: media::Kind, name: String, data: MediaData) -> Item {
-    Item { source: Source::Media { kind, name: name.clone(), data, how: Default::default() }, include: true, title: name, att_on: vec![], already: None, people: vec![], continues: None }
+    Item { source: Source::Media { what: What::Media(kind), name: name.clone(), data, how: Default::default() }, include: true, title: name, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
 fn calendar_items(ics: &[u8], calendar: &str, file_name: &str) -> Vec<Item> {
@@ -1047,6 +1058,8 @@ fn disguised(name: &str, head: &[u8]) -> Option<(String, String)> {
 #[derive(Debug)]
 pub struct Reused {
     pub link: String,
+    /// the file that was held already, when it is a diagram: the import opens it (EXT-519)
+    pub open: Option<PathBuf>,
 }
 
 /// What an import made.
@@ -1067,11 +1080,14 @@ pub struct Imported {
     pub touched: Vec<PathBuf>,
 }
 
-/// The file name a media item is saved under: the title, with the extension of the original name.
-fn media_file_name(title: &str, name: &str) -> String {
+/// The file name a media item is saved under: the title, with the extension of the original name, for a diagram its whole claimed suffix (EXT-519).
+fn media_file_name(title: &str, name: &str, what: &What) -> String {
     let title = title.trim();
     if title.is_empty() {
         return name.to_string();
+    }
+    if let What::Diagram(suffix) = what {
+        return if title.to_ascii_lowercase().ends_with(suffix.as_str()) { title.to_string() } else { format!("{title}{suffix}") };
     }
     let ext = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let has = Path::new(title).extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(&ext));
@@ -1120,8 +1136,8 @@ pub fn import(tree: &crate::git::TreeGuard, vault: &mut Vault, items: &[Item], o
     let batch = BatchChain::plan(vault, items);
     let mut new_paths: Vec<Option<PathBuf>> = vec![None; items.len()];
     for (item_no, it) in items.iter().enumerate().filter(|(_, i)| i.include) {
-        if let Source::Media { name, data, how, .. } = &it.source {
-            let mut file = media_file_name(&it.title, name);
+        if let Source::Media { what, name, data, how } = &it.source {
+            let mut file = media_file_name(&it.title, name, what);
             let date = today_ymd();
             // typed by its bytes: a program called like a picture or document gets a harmless name (SEC-058); a linked file stays the person's own
             if *how != media::intake::Choice::Link {
@@ -1157,7 +1173,7 @@ pub fn import(tree: &crate::git::TreeGuard, vault: &mut Vault, items: &[Item], o
             match saved {
                 Ok(media::intake::Taken::Reused { rel, name }) => {
                     let link = media::dedup::LinkStyle::of(&root).link(&rel, &name, media::is_image(&rel) || media::is_media(&rel), None);
-                    reused.push(Reused { link });
+                    reused.push(Reused { link, open: matches!(what, What::Diagram(_)).then_some(rel) });
                 }
                 Ok(media::intake::Taken::Linked { link, path }) => linked.push(Linked { link, path }),
                 Ok(media::intake::Taken::InVault(rel) | media::intake::Taken::Copied(rel)) => files.push(rel),
@@ -1408,6 +1424,15 @@ mod tests {
     fn temp_vault(tag: &str) -> (Vault, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("import-{tag}"));
         (Vault::open(&d).unwrap(), d)
+    }
+
+    // spec: EXT-519
+    #[test]
+    fn ext_519_a_renamed_diagram_keeps_the_whole_suffix_of_its_format() {
+        let what = What::Diagram(".drawio.xml".into());
+        for (title, file) in [("Other", "Other.drawio.xml"), ("Other.DrawIO.xml", "Other.DrawIO.xml"), ("Other.xml", "Other.xml.drawio.xml"), ("", "Plan.drawio.xml")] {
+            assert_eq!(media_file_name(title, "Plan.drawio.xml", &what), file, "{title:?}");
+        }
     }
 
     // spec: IMP-006, VAULT-018

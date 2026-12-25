@@ -26,7 +26,7 @@ pub mod service;
 mod worker;
 
 pub use error::DiagramError;
-pub use formats::{Format, Formats, Match, Unavailable};
+pub use formats::{root_element, Format, Formats, Match, Unavailable};
 pub use index_run::{IndexEvent, IndexFile, IndexJob, IndexOutcome};
 pub use pages::{find_page, wanted_pictures, DiagramPages};
 pub use reload::{decide, Reload};
