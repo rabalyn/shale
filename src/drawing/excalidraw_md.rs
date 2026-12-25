@@ -354,7 +354,7 @@ fn apply_element_links(value: &mut Value, body: &str) {
     }
 }
 
-/// The texts of `## Text Elements`: id → text.
+/// The text of a text element as it was typed (the plugin keeps that in `rawText`).
 fn scene_text(scene: &Value) -> Option<&str> {
     scene.get("rawText").or_else(|| scene.get("originalText")).or_else(|| scene.get("text")).and_then(|v| v.as_str())
 }
