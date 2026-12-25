@@ -147,6 +147,7 @@ fn ext_518_the_root_element_of_a_head_is_found_and_only_a_usable_format_that_nam
         ("<!-- never closed <boxes/>", None),
         ("", None),
         ("< boxes/>", None),
+        ("<boxes!>", None),
     ] {
         assert_eq!(super::root_element(head), root, "{head:?}");
     }
