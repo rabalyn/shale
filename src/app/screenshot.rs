@@ -22,6 +22,31 @@ pub(super) struct RecState {
     arrived: u32,
 }
 
+impl RecState {
+    /// One captured frame goes to the clip at `path`; the first one starts the encoder, when the window has the
+    /// size `asked` for (`--size`): a window that the display made smaller is no take of that size (DEV-019).
+    fn take_frame(&mut self, asked: Option<[usize; 2]>, path: &Path, size: [usize; 2], rgba: &[u8]) {
+        self.arrived += 1;
+        if self.error.is_some() {
+            return;
+        }
+        let pushed = match self.recorder.as_mut() {
+            Some(r) => r.push(size, rgba),
+            None => match asked.filter(|want| *want != size) {
+                Some([w, h]) => Err(format!("the window is {}x{}, --size asked for {w}x{h}", size[0], size[1])),
+                None => Recorder::start(recorder::FFMPEG, path, size).and_then(|mut r| {
+                    let pushed = r.push(size, rgba);
+                    self.recorder = Some(r);
+                    pushed
+                }),
+            },
+        };
+        if let Err(e) = pushed {
+            self.error = Some(e);
+        }
+    }
+}
+
 /// The state of a `--screenshot` or `--record` run: where the picture or clip goes, and whether it was
 /// asked for and saved.
 pub(super) struct ScreenshotRun {
@@ -39,6 +64,8 @@ pub(super) struct ScreenshotRun {
     failed_done: Arc<AtomicBool>,
     /// the frames a recording may have asked for (`--record-limit`, DEV-144)
     max_frames: u32,
+    /// the size a clip must have, in pixels (`--size`); none: the window's own
+    pub(super) size: Option<[usize; 2]>,
 }
 
 impl ScreenshotRun {
@@ -53,6 +80,7 @@ impl ScreenshotRun {
             failed_at: None,
             failed_done: Arc::new(AtomicBool::new(false)),
             max_frames: recorder::DEFAULT_LIMIT_SECS * recorder::FPS,
+            size: None,
         }
     }
 
@@ -116,7 +144,7 @@ pub(super) fn save_png(img: &egui::ColorImage, path: &Path) {
     }
 }
 
-/// A recording that cannot go on ends the run with exit code 1.
+/// A clip that cannot be finished ends the run with exit code 1.
 fn failed(message: &str) -> ! {
     eprintln!("record: {message}");
     std::process::exit(1);
@@ -126,11 +154,13 @@ impl ShaleApp {
     /// One frame of a `--record` run: capture it while the script runs, and when it has ended and the
     /// last captures have arrived, finish the clip and close the window.
     pub(super) fn record_tick(&mut self, ui: &Ui, path: PathBuf) {
+        let broken = self.shot.rec.lock().unwrap_or_else(|e| e.into_inner()).error.take();
+        if let Some(e) = broken {
+            self.run_failed(&format!("record: {e}"));
+            return;
+        }
         {
             let mut s = self.shot.rec.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(e) = s.error.take() {
-                failed(&e);
-            }
             if self.shot.requested && s.arrived == self.shot.asked && !self.shot.done.load(std::sync::atomic::Ordering::SeqCst) {
                 match s.recorder.take().map(Recorder::finish) {
                     Some(Ok(frames)) => eprintln!("record: {} frames ({:.1} s) to {}", frames, f64::from(frames) / f64::from(recorder::FPS), path.display()),
@@ -149,36 +179,31 @@ impl ShaleApp {
             return;
         }
         if self.shot.asked >= self.shot.max_frames {
-            failed(&format!("the script did not end within {} frames ({} s; --record-limit allows up to {} s)", self.shot.max_frames, self.shot.max_frames / recorder::FPS, recorder::MAX_LIMIT_SECS));
+            self.run_failed(&format!("record: the script did not end within {} frames ({} s; --record-limit allows up to {} s)", self.shot.max_frames, self.shot.max_frames / recorder::FPS, recorder::MAX_LIMIT_SECS));
+            return;
         }
         if self.frames < RECORD_FROM {
             return;
         }
         self.shot.asked += 1;
-        let shared = self.shot.rec.clone();
+        let (shared, size) = (self.shot.rec.clone(), self.shot.size);
         ui.ctx().request_screenshot(move |img| {
-            let [w, h] = img.size;
-            let mut bytes = Vec::with_capacity(w * h * 4);
+            let mut bytes = Vec::with_capacity(img.size[0] * img.size[1] * 4);
             for p in &img.pixels {
                 bytes.extend_from_slice(&p.to_srgba_unmultiplied());
             }
-            let mut s = shared.lock().unwrap_or_else(|e| e.into_inner());
-            s.arrived += 1;
-            if s.error.is_some() {
-                return;
-            }
-            let pushed = match s.recorder.as_mut() {
-                Some(r) => r.push([w, h], &bytes),
-                None => Recorder::start(recorder::FFMPEG, &path, [w, h]).and_then(|mut r| {
-                    let pushed = r.push([w, h], &bytes);
-                    s.recorder = Some(r);
-                    pushed
-                }),
-            };
-            if let Err(e) = pushed {
-                s.error = Some(e);
-            }
+            shared.lock().unwrap_or_else(|e| e.into_inner()).take_frame(size, &path, img.size, &bytes);
         });
+    }
+
+    /// The run cannot go on, at no step of the script: say why, write the report, and leave the picture of the
+    /// window and the exit code 1 to `failed_tick` (DEV-082).
+    pub(super) fn run_failed(&mut self, message: &str) {
+        eprintln!("{message}");
+        self.script.steps.clear();
+        self.script.report.fail_run(message.to_string());
+        self.script.exit_code = 1;
+        self.write_report();
     }
 
     /// Write the report of the script to the `--result` file, if one was asked for (DEV-083); a file
@@ -195,15 +220,15 @@ impl ShaleApp {
         }
     }
 
-    /// One frame after a check failed (DEV-082): save the picture of the window as it is, beside the
-    /// output, then end the run with `FAILED_EXIT_CODE`. A clip in the making is dropped.
+    /// One frame after the run failed (DEV-082): save the picture of the window as it is, beside the
+    /// output, then end the run with its exit code. A clip in the making is dropped.
     pub(super) fn failed_tick(&mut self, ui: &Ui, out: &Path) {
         let asked = *self.shot.failed_at.get_or_insert(self.frames);
         if asked == self.frames {
             {
                 let mut s = self.shot.rec.lock().unwrap_or_else(|e| e.into_inner());
                 s.recorder = None;
-                s.error = Some("a check of the script failed".into());
+                s.error = Some("the run failed".into());
             }
             let (target, done) = (failed_picture(out), self.shot.failed_done.clone());
             ui.ctx().request_screenshot(move |img| {
@@ -213,7 +238,7 @@ impl ShaleApp {
         }
         // (the picture is a frame or two away; a window that never draws again must not hold the run)
         if self.shot.failed_done.load(std::sync::atomic::Ordering::SeqCst) || self.frames > asked + 120 {
-            std::process::exit(crate::script::FAILED_EXIT_CODE);
+            std::process::exit(self.script.exit_code);
         }
     }
 
@@ -227,7 +252,7 @@ impl ShaleApp {
 
 #[cfg(test)]
 mod tests {
-    use super::{encode_png, failed_picture, ScreenshotRun};
+    use super::{encode_png, failed_picture, RecState, ScreenshotRun};
     use crate::recorder;
     use std::path::Path;
 
@@ -299,5 +324,17 @@ mod tests {
         assert_eq!(run.max_frames, 1800 * recorder::FPS);
         run.set_limit_seconds(0);
         assert_eq!(run.max_frames, recorder::FPS, "at least a second");
+    }
+
+    // spec: DEV-019, DEV-145
+    #[test]
+    fn dev_019_a_window_of_another_size_than_asked_for_makes_no_clip() {
+        let dir = test_dir::TestDir::new("rec-size");
+        let clip = dir.join("take.webm");
+        let mut s = RecState::default();
+        s.take_frame(Some([1920, 1080]), &clip, [1280, 1024], &vec![0; 1280 * 1024 * 4]);
+        assert_eq!(s.error.as_deref(), Some("the window is 1280x1024, --size asked for 1920x1080"));
+        assert!(s.recorder.is_none() && !clip.exists(), "no encoder is started");
+        assert_eq!(s.arrived, 1, "the frame has arrived all the same");
     }
 }
