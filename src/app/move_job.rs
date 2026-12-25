@@ -310,8 +310,6 @@ impl ShaleApp {
             _ => return self.save_all_for_move(tree),
         };
         self.flush_dirty(tree);
-        // (what a group update has written is taken in while its files are where it wrote them: VAULT-077)
-        self.groups_before_move();
         match self.first_dirty_buffer(at) {
             Some(p) if matches!(tell, Some(Tell::Trashed { .. })) => Err(format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at))),
             Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())])),
