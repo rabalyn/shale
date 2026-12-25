@@ -507,7 +507,8 @@ class Sampler(threading.Thread):
         m.pss, m.rss, m.pss_reason = (roll["Pss"], roll.get("Rss"), None) if roll else (None, None, why)
         m.swap = roll.get("SwapPss", 0) if roll else 0
         if not roll:
-            if self._ended(m):
+            # ESRCH: the process has given up its memory and is not a zombie yet (a command that just ended)
+            if self._ended(m) or "No such process" in (why or ""):
                 return False
             self.problems[f"{m.kind}: {why}"] = self.problems.get(f"{m.kind}: {why}", 0) + 1
         return True

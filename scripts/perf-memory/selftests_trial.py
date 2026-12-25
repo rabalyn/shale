@@ -274,3 +274,14 @@ def the_server_log_counts_from_the_start_of_shale_not_from_its_window():
     for fn in (acctrun.first_sync, acctrun.restart):
         assert 'getattr(env, "launched"' in inspect.getsource(fn)
     assert "since = env.launched" in inspect.getsource(jointrun)
+
+
+@test
+def a_process_that_is_just_exiting_is_no_unread_pss():
+    """spec: DEV-200. Between giving up its memory and becoming a zombie a process answers ESRCH to smaps_rollup."""
+    import types
+
+    for why, problems in (("smaps_rollup: No such process", {}), ("smaps_rollup: Permission denied", {"shale: smaps_rollup: Permission denied": 1})):
+        fake = types.SimpleNamespace(fs=types.SimpleNamespace(rollup=lambda pid, why=why: (None, why)), _ended=lambda m: False, problems={})
+        memsample.Sampler._read_pss(fake, types.SimpleNamespace(key=(7, 1), kind="shale"))
+        assert fake.problems == problems
