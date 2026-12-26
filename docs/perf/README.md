@@ -645,6 +645,8 @@ display:
 |---|---|
 | a synthetic vault (1500 notes, about 2000 links, 60 % Zammad ticket notes, German text; the same seed gives the same bytes) | `scripts/perf-window/make-vault.py OUT [--repo]` |
 | one run: idle, typing, navigating, graph | `scripts/perf-window/measure.py run --binary B --vault V --out-dir D --label L --scenario type-short [--display xvfb\|kwin] [--cores 8-11] [--opt layout=r3cal] [--flame NAME]` |
+| the speed and CPU baseline (#1668, DEV-237): all runs, resumable | `scripts/perf-window/baseline.py run --out DIR --binary B [--addons DIR] [--deadline "YYYY-MM-DD HH:MM"] [--check-only] [--retry-failed] [--no-frame-log]` |
+| what is done and what failed; the tables | `scripts/perf-window/baseline.py status --out DIR`, `baseline.py report --out DIR` |
 | a table of a result file | `scripts/perf-window/measure.py summarize D/*.json` |
 | its own tests (no display needed) | `bash scripts/test-perf-window.sh` |
 
@@ -663,6 +665,29 @@ measured on kwin); on Xvfb the drawing is Mesa's software GL (`WGPU_BACKEND=gl`,
 threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers move with other work on the machine, so CPU
 time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
 of its own: its latency numbers are not used.
+
+### The speed and CPU baseline (#1668, DEV-237)
+
+`baseline.py` runs the table of scenarios over vaults of 100, 1,000 and 10,000 notes, three times each, drawn in software,
+once on all cores and once with Shale on 4 slow cores (the stand-in for a weak computer). `--sizes`, `--scenarios`,
+`--passes` and `--repeats` make a part of the table. What its numbers mean:
+
+- **input to frame** (`summary.input_ms`): from the moment xrig sends a key, click or wheel step to the end of the first
+  frame that starts after it, seen by XDamage from outside. A frame that was coming anyway (a blinking cursor) can be
+  counted. An input without a frame within 5 s is counted apart.
+- **frame interval**: the time between the starts of consecutive frames while input is steady (first input to 1 s after
+  the last). It is not the cost of a frame: with keys every 125 ms an interval of 125 ms is the rhythm of the input.
+- **frame cost** (`frame_log`, PERF-081): what the program writes itself. `app` is Shale's own part of the frame, `whole`
+  is eframe's time for the frame without the waits for vsync. Only frames of the measured phases count.
+- **start**: `first window` is the first frame in which the left side of the screen is no longer blank, `vault shown` the
+  first frame whose left side is like the last one (ribbon and file tree), `quiet` the first second of 8 seconds with
+  flat CPU (no second above twice the lowest plus 15 ms, none above 500 ms). The CPU split of this scenario is taken when
+  the watching ends.
+- **CPU**: run time of Shale's threads (`shale_ms`, of which `main_ms` on the main thread), of the software renderer's
+  `llvmpipe-*` threads (`renderer_ms`) and of the child programs (`children_ms`). A thread that ends inside a phase is
+  not counted.
+- **memory**: PSS of Shale and every program it starts, sampled every second (peak and end, total, Shale, children), and
+  the kernel's VmHWM, which also sees a short peak.
 
 ## How much memory does Shale need? (#1448, DEV-201 to DEV-221)
 
