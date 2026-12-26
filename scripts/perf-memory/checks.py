@@ -11,6 +11,7 @@ a process tree at one moment, and the memory cap of a container's cgroup. Everyt
 """
 import os
 import re
+import time
 
 import memsample
 
@@ -86,14 +87,20 @@ def tree_of(fs, roots):
     return out
 
 
-def check_affinity(fs, roots, expected):
-    """Every process of the tree below `roots` may run on exactly the processors of the list text `expected`, else `CheckFailed` naming the kinds. Returns how many were checked."""
+def check_affinity(fs, roots, expected, again_s=0.5):
+    """Every process of the tree below `roots` may run on exactly the processors of the list text `expected`, else `CheckFailed` naming the kinds. Returns how many were checked.
+    A process is only counted as wrong when a second look `again_s` later still finds it wrong: a look can meet the `taskset` that starts the export before it has set the processors."""
     want, bad, n = expand(expected), [], 0
     for pid in tree_of(fs, roots):
         if fs.stat(pid)[0] is None:
             continue
         got = allowed_list(fs, pid)
         n += 1
+        if got != want:
+            time.sleep(again_s)
+            if fs.stat(pid)[0] is None:
+                continue  # it ended meanwhile
+            got = allowed_list(fs, pid)
         if got != want:
             bad.append(f"{memsample.kind_of(fs.exe_name(pid), fs.cmdline0(pid))} {sorted(got) if got is not None else 'unreadable'}")
     if bad:

@@ -1301,3 +1301,23 @@ def only_a_matrix_server_being_filled_commits_without_waiting_for_the_disk():
         code = "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA synchronous').fetchone()[0])"
         out = subprocess.run([sys.executable, "-c", code, os.path.join(tmp, "a.db")], env={**os.environ, "PYTHONPATH": folder}, capture_output=True, text=True, check=True).stdout
         assert out.strip() == "0"
+
+
+# spec: DEV-201
+@test
+def every_push_to_the_kept_xwiki_goes_to_a_space_of_its_own():
+    """own_space: only the space of the push sink changes, the rest of the vault's settings stays"""
+    import acctrun
+
+    with Tmp() as tmp:
+        os.makedirs(os.path.join(tmp, ".shale"))
+        path = os.path.join(tmp, ".shale", "settings.json")
+        before = {"version": 1, "sinks": {"xwiki": {"push": {"enabled": True, "space": "MemorySeed", "user": "shale"}}}}
+        with open(path, "w") as f:
+            json.dump(before, f)
+        assert acctrun.own_space(tmp, "MemorySeed17") == "MemorySeed17"
+        with open(path) as f:
+            after = json.load(f)
+        assert after["sinks"]["xwiki"]["push"].pop("space") == "MemorySeed17"
+        del before["sinks"]["xwiki"]["push"]["space"]
+        assert after == before
