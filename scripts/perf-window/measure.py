@@ -23,6 +23,7 @@ What is measured, all from outside the program:
 """
 import argparse
 import json
+import mmap
 import os
 import re
 import shutil
@@ -35,6 +36,16 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(1, os.path.join(os.path.dirname(HERE), "perf-memory"))  # memsample, checks: the memory harness's reading of /proc (stdlib only, they import nothing of this folder)
+import checks  # noqa: E402
+import framelog  # noqa: E402
+import gitlocal  # noqa: E402
+import memsample  # noqa: E402
+import metrics  # noqa: E402
+
+quiet_at = metrics.quiet_at
+WINDOW = "1360x840"  # the window the scenarios' click positions are made for
 TICK = os.sysconf("SC_CLK_TCK")
 FRAME_GAP_NS = 4_000_000
 
@@ -266,7 +277,58 @@ def busy_after(cpu, t_ns, window_ns=100_000_000, thresh_ms=1.0):
     return {"tail_s": round((last - t_ns) / 1e9, 2) if last else 0.0, "tail_cpu_ms": round((pts[-1][1] - pts[0][1]) / 1e6, 1)}
 
 
+def size_of(parsed):
+    """`WxH` of the window in what `parse_log` returns (sends, damage, (x, y, w, h, t0)); None when the log has no window line."""
+    win = parsed[2] if parsed else None
+    return f"{win[2]}x{win[3]}" if win else None
+
+
+def parse_marks(path):
+    """The signatures and window events of an xrig log: `H` (asked for in a script), `I` (after a frame) as (kind, ns, [32 hashes]), and `V` (the window is there)."""
+    out = []
+    with open(path) as f:
+        for line in f:
+            p = line.split()
+            if p and p[0] in ("H", "I", "V"):
+                out.append((p[0], int(p[1]), p[2:]))
+    return out
+
+
+def marks_of(marks, kind):
+    return [(t, b) for k, t, b in marks if k == kind]
+
+
+def size_problem(start, end, intended):
+    """Why a run's window makes it void (DEV-235, DEV-127), or None."""
+    for when, size in (("start", start), ("end", end)):
+        if size != intended:
+            return f"the window at the {when} of the run was {size or 'unreadable'} instead of {intended}"
+    return None
+
+
 # ---------------------------------------------------------------- the private environment
+
+_crtcs = None
+
+
+def has_crtcs():
+    """Whether this Xvfb knows `-crtcs` (26.1 does; an older one reports the monitor as large as the screen by itself)."""
+    global _crtcs
+    if _crtcs is None:
+        try:
+            r = subprocess.run(["Xvfb", "-help"], capture_output=True, text=True, timeout=30)
+            _crtcs = "-crtcs" in r.stdout + r.stderr
+        except (OSError, subprocess.SubprocessError):
+            _crtcs = False
+    return _crtcs
+
+
+def with_monitor(argv, geometry, crtcs):
+    """Xvfb's argv with a monitor as large as its screen: Xvfb 26.1 reports 1280x1024 whatever the screen is and Shale shrinks its window to it (#1649)."""
+    if argv and argv[0] == "Xvfb" and crtcs and "-crtcs" not in argv:
+        w, h = geometry
+        return [*argv, "-crtcs", f"1@{w}x{h}"]
+    return argv
 
 
 class Rig:
@@ -299,6 +361,7 @@ class Rig:
         return e
 
     def spawn(self, argv, env, name, log=None, **kw):
+        argv = with_monitor(argv, self.geometry, argv[:1] == ["Xvfb"] and has_crtcs())
         out = open(log or os.path.join(self.dir, f"{name}.log"), "wb")
         pr = subprocess.Popen(argv, env=env, stdout=out, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, start_new_session=True, **kw)
         self.procs.append((pr, name))
@@ -431,7 +494,16 @@ def ppm_to_png(ppm, png):
     os.unlink(ppm)
 
 
-def xr_run(xrig, rig, pid, workdir, script_lines, tail, out, wait=60, focus=False, run=None):
+FRAME_LOG_FLUSH_S = 2.5
+
+
+def knows_frame_log(binary):
+    """Whether the program has the option `--frame-log`: its log's header text is in the file (read, not started)."""
+    with open(binary, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        return m.find(b"# shale-frame-log") >= 0
+
+
+def xr_run(xrig, rig, pid, workdir, script_lines, tail, out, wait=60, focus=False, run=None, extra=()):
     """Run xrig on the window of `pid` in the rig's display with a script of lines (`<ms> K <keysym> <mods>`, `<ms> C <x> <y>`, ...); returns
     (sends, damage, window). The memory harness (scripts/perf-memory, DEV-204) uses it too; it passes `run`, which starts xrig and registers
     the process as its own (a stand-in for subprocess.run with the same arguments), so it is never taken for part of Shale."""
@@ -439,7 +511,7 @@ def xr_run(xrig, rig, pid, workdir, script_lines, tail, out, wait=60, focus=Fals
     with open(sp, "w") as f:
         f.write("\n".join(script_lines) + "\n")
     lp = os.path.join(workdir, out + ".log")
-    cmd = [xrig, "-d", rig.display, "-p", str(pid), "-s", sp, "-o", lp, "-t", str(tail), "-w", str(wait)] + (["-f"] if focus else [])
+    cmd = [xrig, "-d", rig.display, "-p", str(pid), "-s", sp, "-o", lp, "-t", str(tail), "-w", str(wait)] + (["-f"] if focus else []) + list(extra)
     (run or subprocess.run)(cmd, check=True, env={**os.environ, **rig.x_env}, timeout=3600)
     return parse_log(lp)
 
@@ -454,6 +526,8 @@ class Run:
         self.rig = Rig(a.display, self.workdir, cores=a.cores, net=not a.network)
         self.result = {"binary": a.binary, "label": a.label, "scenario": a.scenario, "display": a.display, "cores": a.cores, "loadavg_start": load_avg(), "phases": []}
         self.pid = None
+        self.fs = memsample.ProcFS()
+        self.mem, self.watcher, self.proc, self.frame_log, self.git_seed = None, None, None, None, None
 
     # -- start
     def start(self):
@@ -474,11 +548,27 @@ class Run:
             os.makedirs(os.path.join(rig.p("config"), "shale"), exist_ok=True)
             shutil.copy(a.config, os.path.join(rig.p("config"), "shale", "config.toml"))
             os.chmod(os.path.join(rig.p("config"), "shale", "config.toml"), 0o600)
+        binary = self.install()
+        if a.scenario == "type-sync":
+            os.makedirs(os.path.join(vault, ".shale"), exist_ok=True)
+            with open(os.path.join(vault, ".shale", "settings.json"), "w") as f:
+                json.dump({"sync": {"interval_minutes": 1}}, f)
+            self.git_seed = gitlocal.local_remote(self.workdir, vault)
+            gitlocal.trust_repo(rig.p("data"), vault)
+        elif a.scenario == "start":
+            gitlocal.trust_repo(rig.p("data"), vault, trusted=False)  # no "Use git sync?" question in the way, and no keys are sent
         rig.start_bus()
         rig.start_display()
         env = rig.app_env()
-        argv = rig.wrap([a.binary, "--vault", vault] + (["--size", a.size] if a.size else []) + a.args)
+        extra = []
+        if a.frame_log:
+            self.frame_log = os.path.join(self.workdir, "frames.log")
+            extra = ["--frame-log", self.frame_log]
+        argv = rig.wrap([binary, "--vault", vault] + (["--size", a.size] if a.size else []) + extra + a.args)
+        if a.scenario == "start":
+            self.watch_start()
         self.t_start = time.monotonic()
+        self.t_spawn_ns = time.monotonic_ns()
         self.perf_proc = None
         if a.flame:
             # perf starts the program itself (an attach with call graphs is refused: the program is not dumpable) and is switched
@@ -502,8 +592,47 @@ class Run:
         self.sampler = Sampler(self.pid)
         self.sampler.start()
         self.vault = vault
+        self.mem = memsample.Sampler([self.pid], rig.home, memsample.load_params(), harness_pid=os.getpid(), fs=self.fs)
+        self.mem.start()
+        if a.scenario == "start":
+            with open(self.pid_file + ".tmp", "w") as f:
+                f.write(str(self.pid))
+            os.replace(self.pid_file + ".tmp", self.pid_file)
+            return
         # the window is there; "Use git sync?" (a repository without remote) is answered with Esc: decide later
-        self.xr(["4000 K ff1b 0", "9000 K ff1b 0"], 1, "dismiss", focus=True)
+        sends, _, win = self.xr(["4000 K ff1b 0", "9000 K ff1b 0"], 1, "dismiss", focus=True)
+        self.window_start = size_of((sends, _, win))
+        self.check_renderer()
+
+    def install(self):
+        """The binary to start: a copy in the run folder with the helpers of --addons beside it (the program finds them by its own folder), else the given file."""
+        a = self.a
+        if not a.addons:
+            return a.binary
+        d = os.path.join(self.workdir, "bin")
+        os.makedirs(d)
+        files = [(a.binary, "shale")] + [(os.path.join(a.addons, n), n) for n in sorted(os.listdir(a.addons)) if n.startswith("shale-source-")]
+        for src, name in files:
+            subprocess.run(["cp", "-a", "--reflink=auto", src, os.path.join(d, name)], check=True)
+        return os.path.join(d, "shale")
+
+    def watch_start(self):
+        """Start xrig before the program: it watches the whole screen and finds the window through the pid file."""
+        self.pid_file = os.path.join(self.workdir, "shale.pid")
+        self.start_log = os.path.join(self.workdir, "start.log")
+        tail = int(self.a.opts.get("start_watch", 90))
+        cmd = [self.xrig, "-d", self.rig.display, "-F", self.pid_file, "-o", self.start_log, "-t", str(tail), "-R", "0,40,320,760", "-I"]
+        self.watcher = self.rig.spawn(cmd, {**os.environ, **self.rig.x_env}, "watcher")
+        for _ in range(200):
+            if os.path.exists(self.start_log) and "R " in open(self.start_log).read():
+                return
+            time.sleep(0.05)
+        raise metrics.ScenarioFailed("xrig did not start watching the screen")
+
+    def check_renderer(self):
+        text, hardware = checks.renderer_of(self.fs, self.pid)
+        self.result.setdefault("renderer", []).append(text)
+        metrics.require(not hardware, f"a graphics card is used: {text}")
 
     def activate(self):
         """Give the window the keyboard focus with the window manager (kwin): without it a window of kwin is not the active one."""
@@ -526,9 +655,9 @@ class Run:
             subprocess.run(["xdotool", "windowminimize", i], env=env, capture_output=True)
         return bool(ids)
 
-    def xr(self, script_lines, tail, out, wait=60, focus=False):
+    def xr(self, script_lines, tail, out, wait=60, focus=False, extra=()):
         """Run xrig with a script; returns (sends, damage, window)."""
-        return xr_run(self.xrig, self.rig, self.pid, self.workdir, script_lines, tail, out, wait, focus)
+        return xr_run(self.xrig, self.rig, self.pid, self.workdir, script_lines, tail, out, wait, focus, extra=extra)
 
     def settle(self, quiet_s=8, max_s=150, **_):
         """Wait until the start-up work is over: the CPU per second of the last `quiet_s` seconds is flat (no value above
@@ -591,7 +720,7 @@ class Run:
     def phase(self, name, fn, **kw):
         """Run fn() between two snapshots, with perf stat and the sampler, and record the cost."""
         a = snapshot(self.pid)
-        t_a = time.monotonic_ns()
+        kids_a = metrics.child_ticks(self.fs, self.pid)
         n_children = len(self.sampler.children)
         if self.a.flame:
             self.perf_ctl("enable")
@@ -611,9 +740,11 @@ class Run:
             self.stop_perf(pr2)
         b = snapshot(self.pid)
         d = diff_snap(a, b)
+        reaped = (b["cutime"] + b["cstime"] - a["cutime"] - a["cstime"]) * 1000.0 / TICK
+        cpu = {**metrics.thread_split(a, b, self.pid), "children_ms": metrics.children_ms(kids_a, metrics.child_ticks(self.fs, self.pid), reaped, TICK)}
         ps = parse_perf(pf)
         pm = parse_perf(pf2)["totals"] if not self.a.flame else {}
-        rec = {"name": name, "wall_s": round((t1 - t0) / 1e9, 2), "loadavg": load_avg(), **d, "perf": ps["totals"], "perf_main": pm, "rss_mb": round(b["rss_kb"] / 1024, 1), "children_seen": len(self.sampler.children) - n_children, "t0_ns": t0, "t1_ns": t1}
+        rec = {"name": name, "wall_s": round((t1 - t0) / 1e9, 2), "loadavg": load_avg(), "cpu": cpu, **d, "perf": ps["totals"], "perf_main": pm, "rss_mb": round(b["rss_kb"] / 1024, 1), "children_seen": len(self.sampler.children) - n_children, "t0_ns": t0, "t1_ns": t1}
         rec.update(extra)
         self.result["phases"].append(rec)
         self._perf_series = ps["series"]
@@ -626,11 +757,39 @@ class Run:
         if os.path.exists(sp):
             ppm_to_png(sp, os.path.join(self.a.out_dir, f"{self.a.label}-{self.a.scenario}-{name}.png"))
 
+    def conclude(self):
+        """After the scenario, the program still running: the window's size at the end, the graphics check, memory, and the frame log (the program is ended first)."""
+        size = self.a.size or WINDOW
+        start = self.window_start if self.a.scenario != "start" else size_of(parse_log(self.start_log))
+        end = size_of(self.xr([], 0, "end"))
+        self.result["window"] = {"intended": size, "start": start, "end": end}
+        why = size_problem(start, end, size)
+        metrics.require(why is None, why)
+        self.check_renderer()
+        self.mem.stop()
+        got = self.mem.results(final_settled=False)
+        root = self.mem.members.get(self.mem.roots[0])
+        self.result["memory"] = metrics.memory_summary(self.mem.series, root.kind if root else "shale", got["kernel_peaks"])
+        metrics.require(got["pss_ok"] and self.result["memory"], f"the memory could not be read: {got['problems']}")
+        if self.frame_log:
+            time.sleep(FRAME_LOG_FLUSH_S)  # up to about 2 s of lines may still be in the program's buffer
+            os.kill(self.pid, signal.SIGTERM)  # the end of a session: Shale saves and ends
+            try:
+                self.proc.wait(30)
+            except subprocess.TimeoutExpired:
+                pass
+            metrics.require(os.path.exists(self.frame_log), "the program wrote no frame log")
+            spans = [(p["t0_ns"], p["t1_ns"]) for p in self.result["phases"]]
+            self.result["frame_log"] = framelog.read(self.frame_log, spans)
+            metrics.require(self.result["frame_log"]["frames"] > 0, "the frame log has no frame in the measured phases")
+        self.result["summary"] = metrics.summarise(self.result["phases"])
+
     def finish(self):
-        try:
-            self.sampler.stop()
-        except Exception:
-            pass
+        for s in (getattr(self, "sampler", None), self.mem):
+            try:
+                s.stop()
+            except Exception:
+                pass
         self.result["children"] = {str(k): v[1][:160] for k, v in self.sampler.children.items()}
         self.result["loadavg_end"] = load_avg()
         if self.perf_proc is not None:
@@ -691,6 +850,8 @@ def main():
     r.add_argument("--flame-stack", type=int, default=32768)
     r.add_argument("--keep", action="store_true", help="keep the run folder")
     r.add_argument("--run-root", default=os.path.expanduser("~/.cache/perf-1104-runs"))
+    r.add_argument("--addons", help="a folder with the helpers shale-source-<id>: copied beside a copy of the binary")
+    r.add_argument("--frame-log", action="store_true", help="have the program write its frame log (`shale --frame-log`) and report the frame cost")
     r.add_argument("--opt", action="append", default=[], help="scenario option key=value")
     r.add_argument("args", nargs="*")
     s = sub.add_parser("summarize")
@@ -711,6 +872,9 @@ def main():
             if d.get("startup_cpu_ms_per_s"):
                 print("   startup cpu ms/s:", d["startup_cpu_ms_per_s"][:60])
             for p in d["phases"]:
+                if "total" not in p:
+                    print(f"  {p['name']}: wall {p['wall_s']}s {p.get('cpu')}")
+                    continue
                 t = p["total"]
                 keys = p.get("key_latency")
                 print(f"  {p['name']}: wall {p['wall_s']}s run {t['run_ms']} ms (user {t['user_ms']} sys {t['sys_ms']}) wakeups {t['vol']} frames {p.get('frames')} fpm {p.get('frames_per_min')} instr {p['perf'].get('instructions')} children_seen {p['children_seen']}")
@@ -722,6 +886,8 @@ def main():
     os.makedirs(a.run_root, exist_ok=True)
     os.makedirs(a.out_dir, exist_ok=True)
     a.opts = dict(o.split("=", 1) for o in a.opt)
+    if a.frame_log and not knows_frame_log(a.binary):
+        sys.exit(f"measure.py: {a.binary} does not know --frame-log; measure it without --frame-log (baseline.py: --no-frame-log)")
     run = Run(a)
 
     def on_signal(sig, frm):
@@ -731,8 +897,10 @@ def main():
         signal.signal(sg, on_signal)  # what was started is stopped (by PID) also when the run is cut short
     try:
         run.start()
-        run.result["settle_s"] = run.settle()
+        if a.scenario != "start":
+            run.result["settle_s"] = run.settle()
         SCENARIOS[a.scenario](run)
+        run.conclude()
     except BaseException as e:
         run.result["error"] = repr(e)
         raise
@@ -758,7 +926,10 @@ def selftest():
     assert busy_after(cpu, 0)["tail_s"] > 0.9
     assert busy_after([(i * 20_000_000, 0) for i in range(50)], 0)["tail_s"] == 0.0
     assert stats([1, 2, 3])["median"] == 2
-    print("selftest ok")
+    sys.modules.setdefault("measure", sys.modules[__name__])
+    import selftests
+
+    print(f"selftest ok ({selftests.main()} more tests)")
 
 
 if __name__ == "__main__":

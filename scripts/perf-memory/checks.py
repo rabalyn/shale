@@ -67,6 +67,21 @@ def pick_cores(n, sys_root=SYS_CPU):
     return ",".join(str(c) for c in fast[:n])
 
 
+def pick_weak_cores(n, sys_root=SYS_CPU):
+    """`n` logical processors on `n` separate physical cores of the slowest kind (the lowest `cpuinfo_max_freq`), the first of each core, as a list text; the stand-in
+    for a weak computer. `CheckFailed` when the machine has no slower kind of core or too few of them."""
+    cores = {}
+    for cpu in online_cpus(sys_root):
+        d = os.path.join(sys_root, f"cpu{cpu}")
+        key = (read_text(os.path.join(d, "topology", "physical_package_id")), read_text(os.path.join(d, "topology", "core_id")) or str(cpu))
+        cores.setdefault(key, (cpu, int(read_text(os.path.join(d, "cpufreq", "cpuinfo_max_freq")) or 0)))
+    low = min((f for _, f in cores.values()), default=0)
+    slow = sorted(c for c, f in cores.values() if f <= low * 1.05)
+    if not low or len(slow) < n or len(slow) == len(cores):
+        raise CheckFailed(f"the machine has no {n} separate efficiency cores")
+    return ",".join(str(c) for c in slow[:n])
+
+
 def allowed_list(fs, pid):
     """The set of processors a process may run on (`Cpus_allowed_list` of its status); None when it cannot be read."""
     text, _ = fs.read(pid, "status")

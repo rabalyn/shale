@@ -1107,13 +1107,8 @@ def enter_groups(argv, own=groups.own_cgroup, execv=os.execvp):
     raise groups.NoGroup("systemd-run did not start the run in a scope of its own")
 
 
-def inhibit_cmd(why):
-    return ["systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=shale-memory-harness", f"--why={why}"]
-
-
-def sleep_lock():
-    """The sleep lock of a service: a child that holds it for as long as its input is open, so it is gone when this process ends, however it ends."""
-    return subprocess.Popen(inhibit_cmd("Shale memory measurement") + ["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+inhibit_cmd = guards.inhibit_cmd
+sleep_lock = guards.sleep_lock
 
 
 def cmd_start(a, argv, launch=subprocess.run, ask=service.running):

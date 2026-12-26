@@ -4,7 +4,6 @@ the screen, reads the window's real size through xrig, records it, and a run who
 
 import os
 import shutil
-import subprocess
 import sys
 import tempfile
 
@@ -15,14 +14,10 @@ _crtcs = None
 
 
 def has_crtcs():
-    """Whether this Xvfb knows `-crtcs` (26.1 does; an older one reports the monitor as large as the screen by itself)."""
+    """Whether this Xvfb knows `-crtcs` (the probe and the arguments are measure.py's, shared with perf-window)."""
     global _crtcs
     if _crtcs is None:
-        try:
-            r = subprocess.run(["Xvfb", "-help"], capture_output=True, text=True, timeout=30)
-            _crtcs = "-crtcs" in r.stdout + r.stderr
-        except (OSError, subprocess.SubprocessError):
-            _crtcs = False
+        _crtcs = measure.has_crtcs()
     return _crtcs
 
 
@@ -49,16 +44,11 @@ class Rig(measure.Rig):
             shutil.rmtree(self.runtime, ignore_errors=True)
 
     def spawn(self, argv, *a, **kw):
-        if argv and argv[0] == "Xvfb" and has_crtcs():
-            w, h = self.geometry
-            argv = [*argv, "-crtcs", f"1@{w}x{h}"]
+        argv = measure.with_monitor(argv, self.geometry, has_crtcs())
         return super().spawn(argv, *a, **kw)
 
 
-def size_of(parsed):
-    """`WxH` of the window in what `measure.parse_log` returns (sends, damage, (x, y, w, h, t0)); None when the log has no window line."""
-    win = parsed[2] if parsed else None
-    return f"{win[2]}x{win[3]}" if win else None
+size_of = measure.size_of
 
 
 def note(env, size):
