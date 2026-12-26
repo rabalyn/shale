@@ -1321,3 +1321,16 @@ def every_push_to_the_kept_xwiki_goes_to_a_space_of_its_own():
         assert after["sinks"]["xwiki"]["push"].pop("space") == "MemorySeed17"
         del before["sinks"]["xwiki"]["push"]["space"]
         assert after == before
+
+
+# spec: DEV-204
+@test
+def a_vault_with_more_people_than_the_lists_have_plain_names_is_made():
+    """make-vault.py: 15,300 notes have 408 contacts, more than the 400 plain names (it looped for ever before): 408 different contact notes"""
+    import subprocess
+    import sys
+
+    with Tmp() as tmp:
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "perf-window", "make-vault.py")
+        subprocess.run([sys.executable, script, os.path.join(tmp, "v"), "--notes", "15300", "--links", "100", "--seed", "5"], check=True, stdout=subprocess.DEVNULL, timeout=300)
+        assert len(os.listdir(os.path.join(tmp, "v", "addons", "Zammad-Kontakte", "2026", "09"))) == 408
