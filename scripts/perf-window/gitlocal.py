@@ -8,6 +8,16 @@ SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "PATH": SAFE_PATH}
 
 
+def sync_setup(vault):
+    """Sync every minute, and `.shale/state.json` not synced. The state file names the open notes, so with a contact's note among them Shale's personal-data check holds the
+    whole push back (SYNC-092) and nothing would reach the remote; this is the ignore rule its **Exclude them** button writes. The check itself stays as it is."""
+    os.makedirs(os.path.join(vault, ".shale"), exist_ok=True)
+    with open(os.path.join(vault, ".shale", "settings.json"), "w") as f:
+        json.dump({"sync": {"interval_minutes": 1}}, f)
+    with open(os.path.join(vault, ".gitignore"), "a") as f:
+        f.write("/.shale/state.json\n")
+
+
 def local_remote(run_dir, vault):
     """A bare repository in the run folder as the vault's `origin` (an absolute folder path is a valid remote, SYNC-004), holding the vault's history already: a first
     push of the whole generated vault is stopped by Shale's check for personal data (SYNC-092), as it should be. The tip that was put there."""

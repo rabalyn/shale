@@ -69,6 +69,14 @@ def layout_config(name):
     return "\n".join(out) + "\n"
 
 
+# the layout a scenario needs without `--opt layout=`: the file with it is written before the program starts, so `prepare` cannot set it later
+SCENARIO_LAYOUT = {"graph-whole": "r3", "graph-local": "r3graph", "graph-key-whole": "r3wgraph", "graph-key-local": "r3graph"}
+
+
+def layout_for(scenario, opts):
+    return opts.get("layout") or SCENARIO_LAYOUT.get(scenario, "default")
+
+
 # ---------------------------------------------------------------- steps
 
 
@@ -291,6 +299,7 @@ def search(run):
         _, box = watch(run, name, 0, script=lines, tail=6, extra=("-R", SEARCH_REGION, "-I"))
         frames_after_input(box, name)
         seen.append(now_shown_in(run, name + "-shown"))
+        run.screenshot(name)
         keys = [t for t, s in box["sends"] if s.startswith("K ")]
         run.result["phases"][-1]["results_settled_s"] = results_settled_s(M.marks_of(box["marks"], "I"), keys[-1])
     require(note_hashes(run.vault) == before_notes, "the keys of the search went into a note")
@@ -370,10 +379,14 @@ def nav_notes(run):
 
 def nav_scroll(run):
     prepare(run, "big")
-    lines = ["0 H"] + [f"{100 + i * 150} W down 3" for i in range(60)] + ["9990 H"] + [f"{10000 + i * 150} W up 3" for i in range(60)]
+    run.xr(["0 K ff50 2"], 1, "top", focus=True)  # Ctrl+Home: `prepare` leaves the note at its end, where nothing can scroll down
+    time.sleep(1)
+    lines = ["0 H"] + [f"{100 + i * 150} W down 3" for i in range(60)] + ["9990 H"] + [f"{10000 + i * 150} W up 3" for i in range(60)] + ["19500 H"]
     _, box = watch(run, "nav-scroll-2000-lines", 0, script=lines, tail=2)
     frames_after_input(box, "nav-scroll")
-    require(signatures_differ(*shots(box)), "scrolling did not move the note")
+    at = shots(box)
+    require(signatures_differ(at[0], at[1]), "scrolling down did not move the note")
+    require(signatures_differ(at[1], at[2]), "scrolling up did not move the note")
     lines = ["0 H"] + [f"{100 + i * 300} K ff56 0" for i in range(20)] + ["7500 H"]  # PageDown
     _, box = watch(run, "nav-pagedown-x20", 0, script=lines, tail=2)
     frames_after_input(box, "nav-pagedown")
@@ -387,6 +400,7 @@ def nav_views(run):
         x, y = RIBBON[name]
         _, box = watch(run, f"nav-view-{name}", 0, script=["0 H", click(x, y, 200), "5000 H"], tail=2)
         frames_after_input(box, f"nav-view-{name}")
+        run.screenshot(f"view-{name}")
         require(signatures_differ(*shots(box)), f"the view {name} did not open: the window looks as before the click")
 
 
@@ -400,6 +414,7 @@ def graph(run, which):
         prepare(run, "short", layout="r3")
         rec, box = watch(run, "graph-whole-open", sec, script=["0 H", click(*RIBBON["graph"], 500), f"{(sec - 1) * 1000} H"], tail=1, keep_series=True)
         frames_after_input(box, "graph-whole")
+        run.screenshot("graph-open")
         require(signatures_differ(*shots(box)), "the graph did not open: the window looks as before")
     else:
         prepare(run, "short", layout="r3graph")

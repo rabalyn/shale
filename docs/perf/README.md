@@ -672,6 +672,8 @@ of its own: its latency numbers are not used.
 once on all cores and once with Shale on 4 slow cores (the stand-in for a weak computer). `--sizes`, `--scenarios`,
 `--passes` and `--repeats` make a part of the table. What its numbers mean:
 
+- **type-sync**: the run's copy of the vault ignores `.shale/state.json`, as **Exclude them** on the sync page does. The file names
+  the open notes, and with a contact's note among them the personal-data check holds the whole push back (SYNC-092).
 - **input to frame** (`summary.input_ms`): from the moment xrig sends a key, click or wheel step to the end of the first
   frame that starts after it, seen by XDamage from outside. A frame that was coming anyway (a blinking cursor) can be
   counted. An input without a frame within 5 s is counted apart.

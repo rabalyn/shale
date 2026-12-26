@@ -124,7 +124,7 @@ def compare_refuses_runs_of_different_window_sizes():
 
 
 def fake_run(marks_by_phase, workdir):
-    return types.SimpleNamespace(notes={"twenty": ["a", "b"], "short": "s"}, result={"phases": [{}]}, workdir=workdir, a=types.SimpleNamespace(opts={}), marks=marks_by_phase)
+    return types.SimpleNamespace(notes={"twenty": ["a", "b"], "short": "s"}, result={"phases": [{}]}, workdir=workdir, a=types.SimpleNamespace(opts={}), marks=marks_by_phase, xr=lambda *a, **k: None, screenshot=lambda name: None)
 
 
 def with_fake_window(signatures, fn):
@@ -144,6 +144,18 @@ def with_fake_window(signatures, fn):
         S.prepare, S.watch, S.now_shown, S.now_shown_in = real
 
 
+# spec: DEV-237
+def the_note_is_put_at_its_top_before_it_is_scrolled_and_a_graph_scenario_has_its_panels():
+    sent = []
+    run = fake_run({}, "/unused")
+    run.xr = lambda lines, *a, **k: sent.extend(lines)
+    S.M = measure
+    with_fake_window([sig(n) for n in (1, 2, 3, 4, 5)], lambda: S.nav_scroll(run))
+    assert "0 K ff50 2" in sent, sent
+    assert S.layout_for("graph-local", {}) == "r3graph" and S.layout_for("graph-local", {"layout": "r3"}) == "r3" and S.layout_for("search", {}) == "default"
+    assert 'panel:graph' in S.layout_config(S.layout_for("graph-local", {}))
+
+
 def sig(n):
     return [str(n * (i + 1)) for i in range(32)]
 
@@ -151,7 +163,7 @@ def sig(n):
 # spec: DEV-237
 def navigation_that_changes_nothing_fails_the_run():
     with tempfile.TemporaryDirectory() as d:
-        for fn, good, bad in ((S.nav_notes, [1, 2, 3], [1, 2, 2]), (S.nav_scroll, [1, 2, 3, 4], [1, 1, 3, 4]), (S.nav_views, list(range(1, 17)), [1] * 16)):
+        for fn, good, bad in ((S.nav_notes, [1, 2, 3], [1, 2, 2]), (S.nav_scroll, [1, 2, 3, 4, 5], [1, 1, 3, 4, 5]), (S.nav_scroll, [1, 2, 3, 4, 5], [1, 2, 2, 4, 5]), (S.nav_views, list(range(1, 17)), [1] * 16)):
             S.M = measure
             with_fake_window([sig(n) for n in good], lambda: fn(fake_run({}, d)))
             raises(metrics.ScenarioFailed, lambda: with_fake_window([sig(n) for n in bad], lambda: fn(fake_run({}, d))))
@@ -223,6 +235,10 @@ def the_git_remote_and_the_trust_answer():
         for cmd in (["add", "."], ["commit", "-qm", "2"], ["push", "-q"]):
             subprocess.run(["git", "-C", vault] + cmd, check=True, env=env)
         assert gitlocal.committed_files(d, tip, gitlocal.remote_tip(d)) == ["s.md"]
+        gitlocal.sync_setup(vault)
+        write(os.path.join(vault, ".shale", "state.json"), "{}")
+        ignored = lambda f: subprocess.run(["git", "-C", vault, "check-ignore", "-q", f], env=env).returncode == 0
+        assert ignored(".shale/state.json") and not ignored(".shale/settings.json") and not ignored("a.md")
         gitlocal.trust_repo(os.path.join(d, "data"), vault, trusted=False)
         folder = os.path.join(d, "data", "shale", "git-trust")
         with open(os.path.join(folder, os.listdir(folder)[0])) as f:
@@ -277,6 +293,7 @@ def a_record_and_the_report():
 # spec: DEV-237
 def the_runner_records_each_run_stops_a_hung_one_and_skips_what_is_done():
     real = baseline.command, baseline.make_vault, baseline.busy_reasons, baseline.guards.sleep_lock
+    out_max, baseline.OUT_MAX = baseline.OUT_MAX, 10_000  # TMPDIR may be long
     good = "import json,sys; json.dump({'summary': {}, 'phases': []}, open(sys.argv[1] + '/r.json', 'w'))"
     baseline.command = lambda a, run, vault, json_dir, weak, others: [sys.executable, "-c", good if run["rep"] == 1 else "import time; time.sleep(60)", json_dir]
     baseline.make_vault = lambda out, size: out
@@ -298,6 +315,7 @@ def the_runner_records_each_run_stops_a_hung_one_and_skips_what_is_done():
                 assert len(f.readlines()) == 2
     finally:
         baseline.command, baseline.make_vault, baseline.busy_reasons, baseline.guards.sleep_lock = real
+        baseline.OUT_MAX = out_max
 
 
 # spec: DEV-237

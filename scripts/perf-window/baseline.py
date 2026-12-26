@@ -35,6 +35,7 @@ PASSES = ("all", "weak")
 REPEATS = 3
 SEED = 1448
 LIMIT_S = 360
+OUT_MAX = 60  # the sockets of the run folders below `--out` have a path limit
 # scenario: (the estimate of one run in seconds, the options of measure.py)
 SCENARIOS = {
     "start": (105, []),
@@ -193,7 +194,7 @@ def cmd_run(a):
         sys.exit(f"baseline.py: --binary {a.binary} is not a file")
     if a.frame_log and not measure.knows_frame_log(a.binary):
         sys.exit(f"baseline.py: {a.binary} does not know --frame-log; run with --no-frame-log")
-    if len(os.path.abspath(a.out)) > 60:
+    if len(os.path.abspath(a.out)) > OUT_MAX:
         sys.exit("baseline.py: the --out path is longer than 60 characters, too long for the sockets of the run folders")
     build = sha256_of(a.binary)
     other = {r.get("binary_sha256") for r in done.values()} - {build}

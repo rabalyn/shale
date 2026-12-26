@@ -538,7 +538,8 @@ class Run:
 
         self.notes = scenarios_ui.pick_notes(vault)
         self.result["notes"] = {k: v for k, v in self.notes.items() if k != "twenty"}
-        layout_cfg = scenarios_ui.layout_config(a.opts.get("layout", "default"))
+        a.opts["layout"] = scenarios_ui.layout_for(a.scenario, a.opts)
+        layout_cfg = scenarios_ui.layout_config(a.opts["layout"])
         if layout_cfg and not a.config:
             a.config = os.path.join(self.workdir, "layout.toml")
             with open(a.config, "w") as f:
@@ -551,8 +552,7 @@ class Run:
         binary = self.install()
         if a.scenario == "type-sync":
             os.makedirs(os.path.join(vault, ".shale"), exist_ok=True)
-            with open(os.path.join(vault, ".shale", "settings.json"), "w") as f:
-                json.dump({"sync": {"interval_minutes": 1}}, f)
+            gitlocal.sync_setup(vault)
             self.git_seed = gitlocal.local_remote(self.workdir, vault)
             gitlocal.trust_repo(rig.p("data"), vault)
         elif a.scenario == "start":
@@ -790,7 +790,8 @@ class Run:
                 s.stop()
             except Exception:
                 pass
-        self.result["children"] = {str(k): v[1][:160] for k, v in self.sampler.children.items()}
+        sampler = getattr(self, "sampler", None)  # none when the start failed early
+        self.result["children"] = {str(k): v[1][:160] for k, v in sampler.children.items()} if sampler else {}
         self.result["loadavg_end"] = load_avg()
         if self.perf_proc is not None:
             try:
