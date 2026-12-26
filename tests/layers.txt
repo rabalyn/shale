@@ -94,6 +94,7 @@ format shared
 format_bar shared
 formula_builder shared
 formula_menu shared
+frame_log base
 front_assist shell
 fsutil base
 fts_query base

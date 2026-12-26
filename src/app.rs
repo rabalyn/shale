@@ -5011,17 +5011,21 @@ impl eframe::App for ShaleApp {
 
     /// Every pass, also one without a frame: the system may have asked the program to end (DATA-038).
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.events.frame_log.begin();
         self.session_end_tick(ctx);
         // a close that would lose text is held and asked about (DATA-037), after the system's request had its way
         self.close_hold_tick(ctx);
         self.note_for_crash(ctx);
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.run_frame(ui);
+        self.events.frame_log.end(ui.ctx().will_discard(), frame.info().cpu_usage);
     }
 
     fn on_exit(&mut self) {
+        // first: the end of the program below may end the process
+        self.events.frame_log.finish();
         // the saving is `program_end::end_program`; after the end of a session it is done and this does nothing
         self.leave_on_exit();
     }

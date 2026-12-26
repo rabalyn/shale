@@ -107,6 +107,8 @@ pub(crate) struct EventState {
     log: EventLog,
     pub(crate) recent: Recent,
     pub(crate) dev: Option<Dev>,
+    /// `--frame-log` (PERF-081): off unless asked for
+    pub(crate) frame_log: crate::frame_log::FrameLog,
 }
 
 impl std::ops::Deref for EventState {
@@ -303,6 +305,11 @@ impl ShaleApp {
             crate::config::input_log_path().display()
         );
         self.toasts.push((text, std::time::Instant::now() + std::time::Duration::from_secs(8)));
+    }
+
+    /// `--frame-log`: the frames of the window are written to this log (PERF-081).
+    pub(crate) fn set_frame_log(&mut self, log: crate::frame_log::FrameLog) {
+        self.events.frame_log = log;
     }
 
     /// `--dev` (DEV-150): the event log of this run, with every kind, into a new file of [`crate::events::dev::dir`]; the flow
