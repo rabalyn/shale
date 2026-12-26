@@ -53,7 +53,8 @@ ui --profile "$TMP/notafolder" > /dev/null 2> "$TMP/err"; [ $? -ne 0 ] && grep -
 # a reused profile has no folder of the connection broker of a Shale that was ended hard, and keeps the rest (only a real run clears them)
 mkdir -p "$TMP/p4/run/shale-broker-1000/18-2/e0" "$TMP/p4/run/other" "$TMP/elsewhere/shale-broker-1000" "$TMP/p5"; ln -s "$TMP/elsewhere" "$TMP/p5/run"
 sed -n '/^clear_endpoints() {/,/^}/p' "$UI" > "$TMP/clear.sh"
-( set -euo pipefail; . "$TMP/clear.sh"; clear_endpoints "$TMP/p4"; clear_endpoints "$TMP/p5"; clear_endpoints "$TMP/p1" ); ok $? "the leftover endpoints of a profile are cleared, also when there are none"
+printf 'for d; do clear_endpoints "$d"; done\n' >> "$TMP/clear.sh"
+bash -euo pipefail "$TMP/clear.sh" "$TMP/p4" "$TMP/p5" "$TMP/p1"; ok $? "the leftover endpoints of a profile are cleared, also when there are none"
 [ ! -e "$TMP/p4/run/shale-broker-1000" ] && [ -d "$TMP/p4/run/other" ] && [ -d "$TMP/elsewhere/shale-broker-1000" ]; ok $? "only the broker's folders go, and none behind a link"
 
 # --name, --label, --stack-project, --stack-dir and image-tag of ui-env.sh (DEV-208), in the dry run
