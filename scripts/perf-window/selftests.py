@@ -1,12 +1,15 @@
 """The pure tests of the speed baseline (#1668): made-up logs, signatures and /proc trees; no display, no program. Run by `measure.py selftest`."""
 import contextlib
 import datetime
+import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,8 +19,11 @@ import checks  # noqa: E402
 import compare  # noqa: E402
 import framelog  # noqa: E402
 import gitlocal  # noqa: E402
+import links_table  # noqa: E402
+import links_vault  # noqa: E402
 import measure  # noqa: E402
 import metrics  # noqa: E402
+import scenarios_links as L  # noqa: E402
 import scenarios_ui as S  # noqa: E402
 
 HEAD = "# shale-frame-log 1 clock=monotonic columns=start_ns,app_us,prev_frame_us\n"
@@ -308,7 +314,285 @@ def a_binary_without_the_option_is_seen_without_starting_it():
         assert not measure.knows_frame_log(os.path.join(d, "old")) and measure.knows_frame_log(os.path.join(d, "new"))
 
 
-TESTS = [v for k, v in list(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == __name__ and k not in ("raises", "write", "fake_run", "with_fake_window", "sig", "main")]
+LINK = re.compile(r"(!?)\[\[([^\]|#\n]+)(?:[|#][^\]\n]*)?\]\]")  # a reader of its own, so that the maker is not checked by itself
+
+
+# spec: DEV-238
+def every_case_of_the_links_vault_has_the_links_it_says():
+    vault = dict(links_vault.notes())
+    assert len(vault) == 10_116 and len({p.rsplit("/", 1)[-1].lower() for p in vault}) == len(vault), len(vault)
+    names = {p.rsplit("/", 1)[-1][:-3] for p in vault}
+    found = {p.rsplit("/", 1)[-1][:-3]: LINK.findall(t) for p, t in vault.items()}
+    backlinks = {}
+    for note, links in found.items():
+        for target in {t for _, t in links}:
+            backlinks.setdefault(target, set()).add(note)
+    for n in (10, 100, 1000, 10000):
+        out, text, hub_note = f"Links out {n:05d}", f"Text only {n:05d}", f"Backlinks {n:05d}"
+        targets = [t for bang, t in found[out] if not bang]
+        assert len(targets) == len(set(targets)) == n and set(targets) <= names, (out, len(targets))
+        assert not found[text] and vault[out + ".md"].replace("[[", "").replace("]]", "") == vault[text + ".md"], text
+        assert len(backlinks[hub_note]) == n and not found[hub_note], (hub_note, len(backlinks[hub_note]))
+        assert all(f"[[{hub_note}]]" in vault[f"Notes/{int(s[5:]) // 1000:02d}/{s}.md"] for s in backlinks[hub_note]), "every link to a hub is in the form the rename check knows"
+        lines = [len(LINK.findall(line)) for line in vault[out + ".md"].split("\n") if "[[" in line]
+        assert max(lines) == 10 and vault[out + ".md"].count("\n\n") >= 2, "ten links a line, in paragraphs"
+    one = found["Links to one 01000"]
+    assert len(one) == 1000 and {t for _, t in one} == {"Single target"} and "Single target" in names
+    missing = found["Links missing 01000"]
+    assert len({t for _, t in missing}) == 1000 and not {t for _, t in missing} & names
+    embeds = found["Embeds 00100"]
+    assert len(embeds) == 100 and all(bang for bang, _ in embeds) and len({t for _, t in embeds}) == 100 and {t for _, t in embeds} <= names
+    assert len({t for t in vault.values() if t.startswith(links_vault.FRONT)}) and all(t.startswith(links_vault.FRONT) for t in vault.values())
+    assert len({vault[f"Backlinks {n:05d}.md"] for n in (10, 100, 1000, 10000)}) == 1
+
+
+def tree_digest(folder):
+    h = hashlib.sha256()
+    count = 0
+    for dp, dn, fn in os.walk(folder):
+        dn.sort()
+        for f in sorted(fn):
+            path = os.path.join(dp, f)
+            with open(path, "rb") as fh:
+                h.update(os.path.relpath(path, folder).replace(os.sep, "/").encode() + b"\0" + fh.read() + b"\0")
+            count += 1
+    return count, h.hexdigest()
+
+
+# spec: DEV-238
+def two_runs_of_the_links_vault_write_the_same_bytes():
+    with tempfile.TemporaryDirectory() as d:
+        got = []
+        for seed in ("1", "2"):
+            out = os.path.join(d, seed)
+            subprocess.run([sys.executable, os.path.join(HERE, "links_vault.py"), out], check=True, stdout=subprocess.DEVNULL, env={**os.environ, "PYTHONHASHSEED": seed})
+            got.append(tree_digest(out))
+        assert got[0] == got[1] and got[0][0] == 10_116, got
+        raises(SystemExit, lambda: links_vault.write(os.path.join(d, "1")))
+
+
+# spec: DEV-238
+def the_links_table_is_in_order_and_leaves_the_default_table_alone():
+    all_runs = links_table.runs()
+    assert len(all_runs) == 57 and len({r["key"] for r in all_runs}) == 57 and {r["pass"] for r in all_runs} == {"all"}
+    assert [r["rep"] for r in all_runs] == [1] * 19 + [2] * 19 + [3] * 19 and len([r for r in all_runs if r["scenario"] == "links-rename"]) == 12
+    assert sum(links_table.estimate_s(r) for r in all_runs) <= 2.5 * 3600
+    assert not {r["key"] for r in all_runs} & {r["key"] for r in baseline.runs()} and all("table" not in r for r in baseline.runs())
+    done = {all_runs[0]["key"]: {"status": "ok"}, all_runs[1]["key"]: {"status": "failed"}}
+    assert len(baseline.pending(all_runs, done, False)) == 55 and len(baseline.pending(all_runs, done, True)) == 56
+    both = {"all/100/search/1": {"status": "ok"}, **{k: {**v, "table": "links"} for k, v in done.items()}}
+    assert list(baseline.of_table(both, "default")) == ["all/100/search/1"] and len(baseline.of_table(both, "links")) == 2
+    a = types.SimpleNamespace(binary="b", addons=None, frame_log=True, out="/o")
+    run = next(r for r in all_runs if r["case"] == "out-1000")
+    cmd = baseline.command(a, run, "v", "j", None, None)
+    assert "links-case" in cmd and "note=Links out 01000" in cmd and "count=1000" in cmd and "layout=links" in cmd and "all-out-1000-r1" in cmd, cmd
+    layout = S.layout_config("links")
+    assert layout.startswith("peek_hover_delay_ms = 0\n[sidebars]\n") and layout.count("[[sidebars.right]]") == 3
+    assert [line.split('"')[1] for line in layout.split("\n") if line.startswith("active")] == ["panel:outgoing", "panel:backlinks", "panel:graph"]
+
+
+# spec: DEV-238
+def a_rename_must_change_every_link_and_nothing_else():
+    before = {"Backlinks 00010.md": b"hub\n", "Notes/00/Note 00000.md": b"a [[Backlinks 00010]] und [[Backlinks 10000]]\n", "Other.md": b"x\n"}
+    good = L.renamed_vault(before, "Backlinks 00010", "Renamed 00010")
+    assert good["Renamed 00010.md"] == b"hub\n" and good["Notes/00/Note 00000.md"] == b"a [[Renamed 00010]] und [[Backlinks 10000]]\n" and "Backlinks 00010.md" not in good
+    assert L.rename_problem(before, good, "Backlinks 00010", "Renamed 00010") is None
+    stale = {**good, "Notes/00/Note 00000.md": before["Notes/00/Note 00000.md"]}
+    assert "1 still name the old note" in L.rename_problem(before, stale, "Backlinks 00010", "Renamed 00010")
+    assert "1 notes are not" in L.rename_problem(before, {**good, "Other.md": b"x \n"}, "Backlinks 00010", "Renamed 00010")
+    assert "1 notes are missing" in L.rename_problem(before, {k: v for k, v in good.items() if k != "Other.md"}, "Backlinks 00010", "Renamed 00010")
+    assert "1 are new" in L.rename_problem(before, {**good, "Backlinks 00010.md": b"hub\n"}, "Backlinks 00010", "Renamed 00010")
+    assert L.seconds_until([3_000_000_000, 5_500_000_000], 2_000_000_000) == 3.5
+    with tempfile.TemporaryDirectory() as d:
+        write(os.path.join(d, "n.md"), "a")
+        stamps = L.mtimes(d, ["n.md"])
+        real, L.time = L.time, types.SimpleNamespace(sleep=lambda s: None)
+        try:
+            assert list(L.wait_rewritten(d, stamps, "new", 3)) == ["n.md"]
+            os.utime(os.path.join(d, "n.md"), ns=(1, 1))
+            write(os.path.join(d, "new.md"), "a")
+            os.utime(os.path.join(d, "n.md"), ns=(2, 2))
+            assert L.wait_rewritten(d, stamps, "new", 3) == {}
+        finally:
+            L.time = real
+
+
+# spec: DEV-238
+def a_case_note_that_is_not_shown_fails_the_run():
+    with tempfile.TemporaryDirectory() as d:
+        run = types.SimpleNamespace(vault=d, xr=lambda *a, **k: None)
+        assert L.shown_note(d) is None
+        state = {"focused_pane": 0, "panes": [{"tabs": [{"file": "Other.md"}, {"file": "Links out 00010.md"}], "active": 1}]}
+        write(os.path.join(d, ".shale", "state.json"), json.dumps(state))
+        L.require_shown(run, "Links out 00010")
+        real, L.time = L.time, types.SimpleNamespace(sleep=lambda s: None)
+        try:
+            why = raises(metrics.ScenarioFailed, lambda: L.require_shown(run, "Other"))
+        finally:
+            L.time = real
+        assert "Links out 00010.md" in why, why
+
+
+# spec: DEV-238
+def the_memory_and_cost_of_an_action():
+    series = [{"total": 2048, "t": 0.0}, {"total": 10240, "t": 1.0}, {"total": None, "t": 2.0}, {"total": 4096, "t": 3.0}, {"total": 99999, "t": 9.0}]
+    mem = metrics.phase_memory(series, 100.0, 5.0, int(96e9), int(98.5e9))
+    assert mem == {"peak_mb": 10.0, "settled_mb": 4.0}, mem
+    assert metrics.phase_memory(series, 100.0, 5.0, 0, 1) == {"peak_mb": None, "settled_mb": None}
+    phase = {"wall_s": 2, "cpu": {"shale_ms": 1500, "renderer_ms": 400, "children_ms": 100}, "input_ms": [5, 7], "interval_ms": [], "rename_s": 1.5}
+    got = metrics.action_record(phase, mem, None)
+    assert got["cpu_s"] == 2.0 and got["shale_cpu_s"] == 1.5 and got["input_ms"]["p50"] == 6 and got["rename_s"] == 1.5 and "lists_filled_s" not in got, got
+
+
+# spec: DEV-238
+def the_links_report_puts_the_control_next_to_its_links_out_row():
+    def rec(case, mb, **extra):
+        return {"table": "links", "case": case, "status": "ok", "actions": {"open": {"wall_s": 1, "peak_mb": mb, "frame": {"frame_ms": {"p50": 3}}}, **extra}}
+
+    text = links_table.markdown([rec("out-10", 100), rec("out-10", 300), rec("text-10", 50), rec("back-10", 70, rename={"wall_s": 1, "rename_s": 2.5}), {"key": "links/x", "case": "out-100", "status": "failed", "reason": "why"}])
+    rows = [line for line in text.split("\n") if line.startswith("| 10")]
+    assert rows[0].startswith("| 10 | 2 | 200 (100 to 300) |") and rows[1].startswith("| 10 control (text only) | 1 | 50 (50 to 50) |"), rows
+    assert "## backlinks, rename" in text and "2.5 (2.5 to 2.5)" in text and "- links/x: why" in text
+
+
+# spec: DEV-238
+def the_runner_runs_the_links_table_and_its_report_leaves_the_default_one():
+    real = baseline.command, baseline.make_links_vault, baseline.busy_reasons, baseline.guards.sleep_lock
+    good = "import json,sys; json.dump({'summary': {}, 'phases': [], 'actions': {'open': {'wall_s': 1}}}, open(sys.argv[1] + '/r.json', 'w'))"
+    baseline.command = lambda a, run, vault, json_dir, weak, others: [sys.executable, "-c", good, json_dir]
+    baseline.make_links_vault = lambda out: out
+    baseline.busy_reasons = lambda out, load: []
+    baseline.guards.sleep_lock = lambda *a: subprocess.Popen(["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+    try:
+        with tempfile.TemporaryDirectory() as d:
+            write(os.path.join(d, "bin"), "shale")
+            args = ["run", "--table", "links", "--out", os.path.join(d, "o"), "--binary", os.path.join(d, "bin"), "--no-frame-log", "--cases", "back-10", "--repeats", "1"]
+            parsed = baseline.parser().parse_args(args)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                baseline.cmd_run(parsed)
+                baseline.cmd_report(baseline.parser().parse_args(["report", "--table", "links", "--out", os.path.join(d, "o")]))
+                baseline.cmd_report(baseline.parser().parse_args(["report", "--out", os.path.join(d, "o")]))
+            assert "2 runs to do" in out.getvalue() and "0 tables" in out.getvalue() and parsed.limit == links_table.LIMIT_S, out.getvalue()
+            done = baseline.read_results(os.path.join(d, "o", "results.jsonl"))
+            assert set(done) == {"links/all/links-case/back-10/1", "links/all/links-rename/back-10/1"} and all(r["actions"] for r in done.values()), done
+            raises(SystemExit, lambda: baseline.cmd_run(baseline.parser().parse_args(args + ["--sizes", "100"])))
+    finally:
+        baseline.command, baseline.make_links_vault, baseline.busy_reasons, baseline.guards.sleep_lock = real
+
+
+# spec: DEV-238
+def what_follows_the_script_of_a_watched_phase_runs_inside_the_phase():
+    with tempfile.TemporaryDirectory() as d:
+        write(os.path.join(d, "open.log"), "H 5 a b\n")
+        order = []
+
+        def phase(name, fn, **kw):
+            order.append("start")
+            rec = fn()
+            order.append("end")
+            return rec
+
+        run = types.SimpleNamespace(workdir=d, xr=lambda *a, **k: ([(1_000_000, "K ff0d 0")], [(2_000_000, 0, 0, 1, 1), (900_000_000, 0, 0, 1, 1)], None), phase=phase, sampler=None)
+        real, S.M = S.M, measure
+        try:
+            rec, box = S.watch(run, "open", 0, script=["0 K ff0d 0"], tail=1, after=lambda: order.append("after"))
+        finally:
+            S.M = real
+        assert order == ["start", "after", "end"] and rec["frames_after_last_key"] == 2 and len(box["frames"]) == 2, (order, rec)
+
+
+class FakeWindow:
+    """A run of a links scenario with no window: every script of xrig has the effect Shale would have on the vault."""
+
+    def __init__(self, folder, note, count, broken=None):
+        self.workdir, self.vault, self.broken, self.note = folder, os.path.join(folder, "vault"), broken, note
+        self.notes, self.result = {"case": note}, {"phases": []}
+        self.a = types.SimpleNamespace(opts={"count": str(count), "layout": "links"}, keys=20, rate=8)
+        self.sampler, self.pictures = types.SimpleNamespace(cpu=[]), []
+
+    def activate(self):
+        pass
+
+    def settle(self, **kw):
+        self.result["startup_cpu_ms_per_s"] = ["later"]
+
+    def screenshot(self, name):
+        self.pictures.append(name)
+
+    def phase(self, name, fn, **kw):
+        rec = {"name": name, **(fn() or {})}
+        self.result["phases"].append(rec)
+        return rec
+
+    def shown(self, name):
+        write(os.path.join(self.vault, ".shale", "state.json"), json.dumps({"panes": [{"tabs": [{"file": name + ".md"}]}]}))
+
+    def xr(self, lines, tail, out, focus=False, extra=()):
+        marks = [f"I 1 {' '.join('abcd')}"]
+        path = os.path.join(self.vault, self.note + ".md")
+        if out == "open" and self.broken != "shown":
+            self.shown(self.note)
+        if out == "lists":
+            marks = ["H 1 " + " ".join("abcd")]
+        if out == "scroll":
+            bands = "aaa" if self.broken == "scroll" else "aba"
+            marks = [f"H {i} " + " ".join([c] * 32) for i, c in enumerate(bands)]
+        if out == "type" and self.broken != "typed":
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(measure.TEXT[: self.a.keys])
+        if out == "rename":
+            new = L.RENAMED.format(count=int(self.a.opts["count"]))
+            after = L.renamed_vault(L.read_notes(self.vault), self.note, new)
+            os.remove(path)
+            for rel, data in after.items():
+                p = os.path.join(self.vault, *rel.split("/"))
+                if self.broken == "stale" and rel == "n1.md":
+                    data = f"[[{self.note}]]\n".encode()
+                if not os.path.exists(p) or open(p, "rb").read() != data or rel == "n1.md":
+                    write(p, data.decode())
+            self.shown(new)
+        write(os.path.join(self.workdir, out + ".log"), "\n".join(marks) + "\n")
+        sends = [(int(x.split()[0]) * 1_000_000, " ".join(x.split()[1:])) for x in lines if x.split()[1] in "KCW"]
+        dmg = [(t + 1_000_000, 0, 0, 1, 1) for t, _ in sends]
+        return sends, dmg, (0, 0, 1360, 840, time.monotonic_ns())
+
+
+def play(scenario, note, count, broken=None):
+    with tempfile.TemporaryDirectory() as d:
+        run = FakeWindow(d, note, count, broken)
+        write(os.path.join(run.vault, note + ".md"), "text\n")
+        for i in range(3):
+            write(os.path.join(run.vault, f"n{i}.md"), f"[[{note}]]\n" if i < count else "x\n")
+            os.utime(os.path.join(run.vault, f"n{i}.md"), ns=(1, 1))
+        sleeping = types.SimpleNamespace(sleep=lambda s: None, time_ns=time.time_ns, monotonic_ns=time.monotonic_ns)
+        real = S.M, S.time, L.time
+        S.M, S.time, L.time = measure, sleeping, sleeping
+        try:
+            L.SCENARIOS[scenario](run)
+        finally:
+            S.M, S.time, L.time = real
+        return run
+
+
+# spec: DEV-238
+def a_case_runs_its_three_actions_and_fails_with_the_reason():
+    run = play("links-case", "Links out 01000", 1000)
+    assert [p["name"] for p in run.result["phases"]] == ["open", "scroll", "type"] and run.pictures == ["open"], run.result
+    assert run.result["text_arrived"]["on_disk"] and run.result["scrolled"] and run.result["startup_cpu_ms_per_s"] is None
+    assert run.result["phases"][0]["lists_filled_s"] >= 0 and run.result["phases"][0]["enter_to_frame_ms"] >= 0
+    for broken, part in (("shown", "not the one shown"), ("typed", "not in the note"), ("scroll", "did not move")):
+        assert part in raises(metrics.ScenarioFailed, lambda: play("links-case", "Links out 01000", 1000, broken))
+
+
+# spec: DEV-238
+def a_rename_run_checks_the_whole_vault():
+    run = play("links-rename", "Backlinks 00002", 2)
+    assert run.result["phases"][-1]["name"] == "rename" and run.result["phases"][-1]["rename_s"] is not None and run.pictures == ["open", "renamed"], run.result
+    assert "still name the old note" in raises(metrics.ScenarioFailed, lambda: play("links-rename", "Backlinks 00002", 2, "stale"))
+
+
+TESTS = [v for k, v in list(globals().items()) if isinstance(v, types.FunctionType) and v.__module__ == __name__ and k not in ("raises", "write", "fake_run", "with_fake_window", "sig", "main", "tree_digest", "play")]
 
 
 def main():

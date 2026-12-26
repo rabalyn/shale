@@ -2,9 +2,11 @@
 """The speed and CPU baseline (#1668, DEV-237): the table of runs of measure.py over vaults of 100, 1,000 and 10,000 notes, drawn in software, once on
 all cores (`all`) and once with Shale on 4 slow cores (`weak`). Resumable: one record per run in `<out>/results.jsonl`.
 
-    baseline.py run    --out DIR --binary FILE [--addons DIR] [--deadline "YYYY-MM-DD HH:MM"] [--check-only] [--retry-failed] [--no-frame-log]
-    baseline.py status --out DIR
-    baseline.py report --out DIR
+    baseline.py run    [--table links [--cases out-10 ...]] --out DIR --binary FILE [--addons DIR] [--deadline "YYYY-MM-DD HH:MM"] [--check-only] [--retry-failed] [--no-frame-log]
+    baseline.py status [--table links] --out DIR
+    baseline.py report [--table links] --out DIR
+
+`--table links` is the table of notes with many links and many backlinks (#1673, DEV-238): see links_table.py.
 """
 import argparse
 import datetime
@@ -26,6 +28,7 @@ sys.path.insert(1, os.path.join(os.path.dirname(HERE), "perf-memory"))
 import checks  # noqa: E402
 import gitlocal  # noqa: E402
 import guards  # noqa: E402
+import links_table  # noqa: E402
 import measure  # noqa: E402
 import memsample  # noqa: E402
 
@@ -106,6 +109,18 @@ def make_vault(out, size):
     return folder
 
 
+def make_links_vault(out):
+    """The one vault of the links table, made once and kept."""
+    folder = os.path.join(out, "vaults", "links")
+    if not os.path.exists(folder + ".done"):
+        shutil.rmtree(folder, ignore_errors=True)
+        os.makedirs(folder)
+        subprocess.run([sys.executable, os.path.join(HERE, "links_vault.py"), folder], check=True, stdout=subprocess.DEVNULL)
+        with open(folder + ".done", "w") as f:
+            f.write("\n")
+    return folder
+
+
 def busy_reasons(out, max_load):
     why = guards.classify(guards.gather(out, LOCK_SCRIPT), 5, 3000)
     reasons = why["busy"] + why["disk"] + why["memory"]
@@ -143,8 +158,10 @@ def stop_run(proc, fs):
 
 def command(a, run, vault, json_dir, weak, others):
     """The command of one run. In the weak pass Shale is pinned to the weak cores (measure.py's --cores) and the harness, Xvfb and xrig to the others."""
-    cmd = [sys.executable, os.path.join(HERE, "measure.py"), "run", "--binary", a.binary, "--vault", vault, "--out-dir", json_dir, "--label", f"{run['pass']}-{run['size']}-r{run['rep']}",
-           "--scenario", run["scenario"], "--run-root", os.path.join(a.out, "r"), "--size", measure.WINDOW] + SCENARIOS[run["scenario"]][1]
+    links = run.get("table") == "links"
+    label = f"{run['pass']}-{run['case'] if links else run['size']}-r{run['rep']}"
+    cmd = [sys.executable, os.path.join(HERE, "measure.py"), "run", "--binary", a.binary, "--vault", vault, "--out-dir", json_dir, "--label", label,
+           "--scenario", run["scenario"], "--run-root", os.path.join(a.out, "r"), "--size", measure.WINDOW] + (links_table.options(run) if links else SCENARIOS[run["scenario"]][1])
     if a.addons:
         cmd += ["--addons", a.addons]
     if a.frame_log:
@@ -172,6 +189,8 @@ def record_of(run, json_dir, code, hung, wall_s, extra):
         reason = "no summary in the result"
     phase = next((p for p in d.get("phases", []) if p.get("results_settled_s") is not None), None)
     last_key = [p["last_frame_after_last_key_s"] for p in d.get("phases", []) if p.get("last_frame_after_last_key_s") is not None]
+    if run.get("table") == "links":
+        extra = {**extra, "actions": d.get("actions"), "scrolled": d.get("scrolled")}
     return {**run, **extra, "status": "failed" if reason else "ok", "reason": reason, "wall_s": round(wall_s, 1), "file": files[-1] if files else None, "summary": d.get("summary"), "memory": d.get("memory"), "start": d.get("start"),
             "frame_log": d.get("frame_log"), "window": d.get("window"), "sync": d.get("sync"), "results_settled_s": phase and phase["results_settled_s"], "last_frame_after_last_key_s": max(last_key, default=None)}
 
@@ -179,15 +198,25 @@ def record_of(run, json_dir, code, hung, wall_s, extra):
 def cmd_run(a):
     os.makedirs(a.out, exist_ok=True)
     out_results = os.path.join(a.out, "results.jsonl")
-    sizes = tuple(a.sizes) if a.sizes else SIZES
-    scenarios = tuple(a.scenarios) if a.scenarios else tuple(SCENARIOS)
+    links = a.table == "links"
+    if (links and (a.sizes or a.scenarios)) or (not links and a.cases):
+        sys.exit("baseline.py: --cases belongs to --table links, --sizes and --scenarios to the default table")
     done = read_results(out_results)
-    todo = pending(runs(sizes, scenarios, a.repeats, tuple(a.passes) if a.passes else PASSES), done, a.retry_failed)
+    if links:
+        cases = tuple(c for c in links_table.CASE_NAMES if not a.cases or c in a.cases)
+        all_runs = links_table.runs(cases, a.repeats, tuple(a.passes) if a.passes else links_table.PASSES)
+        estimate = links_table.estimate_s
+    else:
+        all_runs = runs(tuple(a.sizes) if a.sizes else SIZES, tuple(a.scenarios) if a.scenarios else tuple(SCENARIOS), a.repeats, tuple(a.passes) if a.passes else PASSES)
+        estimate = estimate_s
+    todo = pending(all_runs, done, a.retry_failed)
+    if a.limit is None:
+        a.limit = links_table.LIMIT_S if links else LIMIT_S
     deadline = datetime.datetime.strptime(a.deadline, "%Y-%m-%d %H:%M") if a.deadline else None
-    print(f"{len(todo)} runs to do, about {sum(estimate_s(r) for r in todo) / 60:.0f} min")
+    print(f"{len(todo)} runs to do, about {sum(estimate(r) for r in todo) / 60:.0f} min")
     if a.check_only:
         for r in todo:
-            print(f"  {r['key']}  ~{estimate_s(r):.0f} s")
+            print(f"  {r['key']}  ~{estimate(r):.0f} s")
         return 0
     if not os.path.isfile(a.binary):
         sys.exit(f"baseline.py: --binary {a.binary} is not a file")
@@ -217,7 +246,7 @@ def cmd_run(a):
             if not fits(datetime.datetime.now(), deadline, a.limit):
                 print(f"stop: {run['key']} might not end by the deadline {a.deadline}")
                 break
-            vault = make_vault(a.out, run["size"])
+            vault = make_links_vault(a.out) if links else make_vault(a.out, run["size"])
             said = None
             while why := busy_reasons(a.out, a.max_load):
                 if why != said:
@@ -253,9 +282,14 @@ def cmd_run(a):
     return 0
 
 
+def of_table(done, table):
+    """The records of one table: the default one's records carry no `table`."""
+    return {k: r for k, r in done.items() if r.get("table", "default") == table}
+
+
 def cmd_status(a):
-    done = read_results(os.path.join(a.out, "results.jsonl"))
-    everything = runs()
+    done = of_table(read_results(os.path.join(a.out, "results.jsonl")), a.table)
+    everything = links_table.runs() if a.table == "links" else runs()
     ok = [r for r in done.values() if r["status"] == "ok"]
     bad = [r for r in done.values() if r["status"] != "ok"]
     print(f"{len(ok)} ok, {len(bad)} failed, {len([r for r in everything if r['key'] not in done])} of {len(everything)} to do")
@@ -336,9 +370,13 @@ def markdown(rep):
 
 
 def cmd_report(a):
-    done = read_results(os.path.join(a.out, "results.jsonl"))
+    done = of_table(read_results(os.path.join(a.out, "results.jsonl")), a.table)
     folder = os.path.join(a.out, "report")
     os.makedirs(folder, exist_ok=True)
+    if a.table == "links":
+        links_table.report(list(done.values()), folder)
+        print(f"links.md and links.json in {folder}")
+        return 0
     groups = {}
     for r in done.values():
         groups.setdefault((r["size"], r["scenario"]), []).append(r)
@@ -368,14 +406,16 @@ def parser():
     r.add_argument("--check-only", action="store_true", help="list the runs and the estimate, start nothing")
     r.add_argument("--retry-failed", action="store_true")
     r.add_argument("--no-frame-log", dest="frame_log", action="store_false", help="for a binary without --frame-log: no frame cost")
-    r.add_argument("--limit", type=int, default=LIMIT_S, help="time limit of one run in seconds")
+    r.add_argument("--limit", type=int, help=f"time limit of one run in seconds (default {LIMIT_S}, links table {links_table.LIMIT_S})")
     r.add_argument("--max-load", type=float, default=3.0)
     r.add_argument("--sizes", type=int, nargs="+", choices=SIZES)
     r.add_argument("--scenarios", nargs="+", choices=tuple(SCENARIOS))
     r.add_argument("--passes", nargs="+", choices=PASSES)
     r.add_argument("--repeats", type=int, default=REPEATS)
+    r.add_argument("--cases", nargs="+", choices=links_table.CASE_NAMES, help="links table: only these cases")
     for p in (r, sub.add_parser("status"), sub.add_parser("report")):
         p.add_argument("--out", required=True, help="the folder of the measurement, on a disk with room")
+        p.add_argument("--table", choices=("default", "links"), default="default", help="which table of runs")
     return ap
 
 

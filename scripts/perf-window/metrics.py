@@ -147,6 +147,21 @@ def memory_summary(series, root_kind, kernel_peaks):
     return {"peak": split(max(rows, key=lambda r: r["total"])), "end": split(rows[-1]), "vmhwm_kb": {k: v["vmhwm_kb"] for k, v in kernel_peaks.items()}}
 
 
+def phase_memory(series, t_first, offset, t0_ns, t1_ns):
+    """Peak and last total PSS (MB) of memsample's samples inside a phase. A row's `t` counts from `t_first` on CLOCK_BOOTTIME, `offset` is that clock minus the monotonic one of the phases."""
+    totals = [r["total"] for r in series if r["total"] is not None and t0_ns / 1e9 <= t_first + r["t"] - offset <= t1_ns / 1e9]
+    return {"peak_mb": round(max(totals) / 1024, 1), "settled_mb": round(totals[-1] / 1024, 1)} if totals else {"peak_mb": None, "settled_mb": None}
+
+
+def action_record(phase, memory, frame):
+    """The numbers of one action of a case of the links table (DEV-238)."""
+    cpu = phase.get("cpu", {})
+    out = {"wall_s": phase["wall_s"], **memory, "cpu_s": round(sum(cpu.get(k, 0) for k in ("shale_ms", "renderer_ms", "children_ms")) / 1000, 3), "shale_cpu_s": round(cpu.get("shale_ms", 0) / 1000, 3),
+           "input_ms": dist(phase.get("input_ms", [])), "inputs_missed": phase.get("inputs_missed", 0), "frame_interval_ms": dist(phase.get("interval_ms", [])), "frame": frame}
+    out.update({k: phase[k] for k in ("enter_to_frame_ms", "lists_filled_s", "rename_s") if k in phase})
+    return out
+
+
 def summarise(phases):
     """One run's numbers over its measured phases: input to frame, frame intervals, CPU split, wall time."""
     lat = [x for p in phases for x in p.get("input_ms", [])]

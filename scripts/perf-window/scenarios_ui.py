@@ -59,11 +59,12 @@ def pick_notes(vault):
 
 def layout_config(name):
     """The settings file for a layout of the right sidebar: `default` (no file), `r3` (outline, links, backlinks, each a view),
-    `r3cal`, `r3graph` (plus the local graph), `r3wgraph` (r3, and the whole-vault graph in a pane next to the note)."""
-    views = {"outline": ["outline"], "r3": ["outline", "outgoing", "backlinks"], "r3cal": ["outline", "outgoing", "backlinks", "calendar"], "r3graph": ["outline", "outgoing", "backlinks", "graph"], "r3wgraph": ["outline", "outgoing", "backlinks"]}
+    `r3cal`, `r3graph` (plus the local graph), `r3wgraph` (r3, and the whole-vault graph in a pane next to the note), `links` (outgoing links, backlinks and local graph
+    stacked, and no hover preview: the links table, DEV-238)."""
+    views = {"outline": ["outline"], "r3": ["outline", "outgoing", "backlinks"], "r3cal": ["outline", "outgoing", "backlinks", "calendar"], "r3graph": ["outline", "outgoing", "backlinks", "graph"], "r3wgraph": ["outline", "outgoing", "backlinks"], "links": ["outgoing", "backlinks", "graph"]}
     if name not in views:
         return None
-    out = ["[sidebars]"]
+    out = (["peek_hover_delay_ms = 0"] if name == "links" else []) + ["[sidebars]"]
     for v in views[name]:
         out += ["[[sidebars.right]]", f'icons = ["panel:{v}"]', f'active = "panel:{v}"', "weight = 0"]
     return "\n".join(out) + "\n"
@@ -72,8 +73,8 @@ def layout_config(name):
 # ---------------------------------------------------------------- steps
 
 
-def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=False, extra=()):
-    """A phase in which xrig runs `script` (lines) and watches the window; returns the record with frames and keys."""
+def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=False, extra=(), after=None):
+    """A phase in which xrig runs `script` (lines) and watches the window, then `after()` (still in the phase); returns the record with frames and keys."""
     box = {}
 
     def fn():
@@ -92,9 +93,9 @@ def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=F
             out["key_latency"] = M.key_latencies(sends, fr)
             out["frames_per_key"] = round(len(fr) / len(keys), 2)
             last_key = keys[-1][0]
-            after = [f for f in fr if f[0] > last_key]
-            out["frames_after_last_key"] = len(after)
-            out["last_frame_after_last_key_s"] = round((after[-1][1] - last_key) / 1e9, 2) if after else 0.0
+            later = [f for f in fr if f[0] > last_key]
+            out["frames_after_last_key"] = len(later)
+            out["last_frame_after_last_key_s"] = round((later[-1][1] - last_key) / 1e9, 2) if later else 0.0
             if win and len(win) > 4:
                 out["cpu_tail"] = M.busy_after(run.sampler.cpu, win[4] + last_key)
                 # CPU used from the first to the last key (what the typing itself cost), by the sampler
@@ -103,6 +104,8 @@ def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=F
                 out["cpu_typing_ms"] = round((pts[-1] - pts[0]) / 1e6, 1) if len(pts) > 1 else None
                 out["cpu_per_key_ms"] = round(out["cpu_typing_ms"] / max(1, len(keys) - 1), 2) if out["cpu_typing_ms"] is not None else None
         out["frame_times_ns"] = [f[0] for f in fr][:3000]
+        if after:
+            after()
         return out
 
     rec = run.phase(name, fn, keep_series=keep_series)
