@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 """The Matrix clip of the meeting video (#1351), from a normally started Shale window.
 
-NOT RUN YET: every point in PRE and CLIP is an estimate until a rehearsal has shown it.
-
 Why not guide-video.sh: a recording window does not start the Matrix client (CHAT-157). Here the real
 program runs on its own Xvfb inside the fence of the UI tests (tests/ui-env: internal network, empty
 profile in a tmpfs, no D-Bus, pretend keyring, pretend browser for the sign-in), keys and pointer come
 from xrig (claude/speed-baseline-1668, scripts/perf-window/xrig.c) and ffmpeg grabs the display. The
 captions are drawn below the picture afterwards. Nothing of Shale is changed.
 
-  video-meeting-matrix.py --shale BIN --work DIR --pdf FILE [--rehearse]
+  video-meeting-matrix.py --shale BIN --seed-tool BIN --work DIR --pdf FILE [--rehearse | --interactive]
 
   --work     a folder outside the repository; the stack's certificates and data live in DIR/matrix
   --pdf      the PDF that part 3 exported; it is put into the clip's vault as exports/<name>
+  --seed-tool an already built tools/matrix-seed: it gives the account cross-signing and an encrypted room, and is the
+             account's other device that confirms the verification of the new one (no verification can be set up in Shale)
   --rehearse no video: one picture after every step (out/NNN.ppm), to set the points
 
 Needs, once, at run time: cc (xrig is compiled into DIR), the fence image (ui-env.sh builds it when it is
@@ -23,6 +23,7 @@ import datetime
 import json
 import os
 import shutil
+import signal
 import ssl
 import subprocess
 import sys
@@ -35,6 +36,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 PROJECT = "shale-matrix-mem-videos"
 PORT = 18448
 ROOM = "Room tech team"
+ROOM_AT = (520, 316)  # the only room left in the list once it is filtered (the order of the whole list is not fixed)
 W, H, STRIP = 1920, 960, 120
 
 RETURN, ESCAPE = 0xFF0D, 0xFF1B
@@ -90,46 +92,51 @@ class Steps:
 
 
 def before_camera(s):
-    """Zoom as in the other clips, sign in, open the chat view. Points are window pixels."""
+    """Zoom as in the other clips, sign in, verify the device, open the chat view. Points are window pixels."""
     s.wait(4)
-    s.picture()
     for _ in range(4):
         s.key(ord("+"), CTRL)
-    s.key(ord(","), CTRL, after=1.5)  # Settings
-    s.picture()
-    s.click(200, 520)  # ESTIMATE: Add-ons -> Matrix in the list of the settings
-    s.click(760, 640)  # ESTIMATE: the field "Sign in to a Matrix account"
+    s.wait(1)
+    s.click(30, 926, after=2)  # the gear: settings
+    s.click(519, 715, after=2)  # Add-ons -> Matrix
+    s.click(840, 541)  # the field "Sign in to a Matrix account"
     s.type(f"https://matrix.shale.test:{PORT}")
-    s.click(1230, 640, after=8)  # ESTIMATE: "Sign in"; the pretend browser picks anna, no password is typed
-    s.key(ESCAPE, after=1.5)
-    s.click(30, 300, after=2)  # ESTIMATE: "Chat" in the left sidebar
-    s.picture()
+    s.click(1093, 543, after=10)  # "Sign in"; the pretend browser picks anna, no password is typed
+    s.click(765, 607, after=2)  # "Verify this device"
+    s.click(760, 479, after=10)  # "Use another device": the seed tool's responder answers
+    s.click(718, 623, after=10)  # "They match"
+    s.click(684, 562, after=2)  # "Close"
+    s.click(492, 910, after=6)  # "Done"
+    s.click(30, 845, after=3)  # the chat view in the left sidebar
 
 
 def clip(s):
     s.say("Share the same minutes in the project's Matrix room")
-    s.click(300, 260, after=1.5)  # ESTIMATE: the room in the list
-    s.click(1000, 880)  # ESTIMATE: the message box
+    s.click(532, 130, after=0.3)  # "Filter rooms"
+    s.type("tech")
+    s.wait(0.4)
+    s.picture()
+    s.click(*ROOM_AT, after=1.2)
+    s.click(900, 851)  # the message box
     s.type("The minutes of the room panel review: ")
     s.say("Attach a file from the vault by linking it")
     s.type("[[Room panel review.")
     s.wait(0.8)
     s.picture()
-    s.click(820, 760, after=1.2)  # ESTIMATE: the PDF in the [[ list
+    s.click(1575, 855, after=1.2)  # the PDF in the [[ list
     s.say("Ctrl+Enter sends. Shale asks for every file first")
-    s.key(RETURN, CTRL, after=1.8)
+    s.key(RETURN, CTRL, after=1.0)
     s.picture()
     s.say("It names the room, who gets the file, and how large it is")
-    s.wait(1.8)
-    s.click(1060, 640)  # ESTIMATE: "Send file" (Cancel has the focus, so no key answers it)
+    s.wait(1.4)
+    s.click(737, 623, after=0.5)  # "Send file" (Cancel has the focus, so no key answers it)
     s.say("For a few seconds you can still undo")
-    s.glide(700, 600)
-    s.wait(1.8)
-    s.glide(900, 700)
-    s.wait(1.8)
-    s.say("The PDF is in the room")
-    s.glide(720, 760)
-    s.wait(2)
+    s.glide(1690, 640)
+    s.wait(1.2)
+    s.glide(1620, 700)
+    s.wait(1.0)
+    s.say("The PDF is in the room, encrypted")
+    s.glide(1690, 700)
     s.picture()
 
 
@@ -150,13 +157,10 @@ def seed(stack_dir):
 
     # anna is the person of the story in this copy: the name of the mails of part 3
     act("PUT", "/_matrix/client/v3/profile/%40anna%3Ashale.test/displayname", "anna", {"displayname": "Alex Winter"})
-    room = act("POST", "/_matrix/client/v3/createRoom", "tom", {"name": ROOM, "topic": "Rooms and their equipment", "preset": "private_chat", "invite": ["@anna:shale.test", "@grace:shale.test"]})["room_id"]
+    room = act("POST", "/_matrix/client/v3/createRoom", "tom", {"name": ROOM, "topic": "Rooms and their equipment", "preset": "private_chat", "initial_state": [{"type": "m.room.encryption", "state_key": "", "content": {"algorithm": "m.megolm.v1.aes-sha2"}}], "invite": ["@anna:shale.test", "@grace:shale.test"]})["room_id"]
     path = "/_matrix/client/v3/rooms/" + urllib.parse.quote(room)
     for who in ("anna", "grace"):
         act("POST", path + "/join", who, {})
-    now = int(time.time() * 1000)
-    for i, (who, text, minutes) in enumerate([("grace", "The flicker in A1|22/224 is on video now, I added it to the notes.", 9), ("tom", "Good. Can someone post the minutes here afterwards?", 4)]):
-        act("PUT", f"{path}/send/m.room.message/clip{i}", who, {"msgtype": "m.text", "body": text}, now - minutes * 60000)
 
 
 INNER = """set -eu
@@ -166,16 +170,22 @@ X=$!
 n=0; until [ -S /tmp/.X11-unix/X77 ]; do n=$((n+1)); [ $n -lt 150 ] || exit 1; sleep 0.2; done
 shale --vault /vault --size {w}x{h} >/out/shale.log 2>&1 &
 S=$!
-rig() {{ LD_LIBRARY_PATH=/out/lib /out/xrig -d :77 -p "$S" -f -s "$1" -o "$2" -t 2; }}
+rig() {{ LD_LIBRARY_PATH=/out/lib /out/xrig -d :77 -p "$S" -f -s "$1" -o "$2" -t "${{3:-2}}"; }}
 rig /out/pre.steps /out/pre.log
-if [ -z "{rehearse}" ]; then
+if [ -f /out/interactive ]; then
+    # setting the points: run every /out/q/N.steps as it appears (N = 1, 2, ...), until /out/q/stop
+    mkdir -p /out/q; n=1
+    while [ ! -f /out/q/stop ]; do
+        if [ -f /out/q/$n.steps ]; then rig /out/q/$n.steps /out/q/$n.log || true; : >/out/q/$n.done; n=$((n+1)); else sleep 0.2; fi
+    done
+elif [ -z "{rehearse}" ]; then
     ffmpeg -loglevel error -y -f x11grab -framerate 30 -video_size {w}x{h} -i :77 -c:v ffv1 /out/raw.mkv >/out/ffmpeg.log 2>&1 &
     F=$!
     A=$(date +%s%3N)
     sleep 1
     B=$(date +%s%3N)
     echo $((B - A)) >/out/offset-ms
-    rig /out/clip.steps /out/clip.log
+    rig /out/clip.steps /out/clip.log 1
     kill -INT $F; wait $F || true
 else
     rig /out/clip.steps /out/clip.log
@@ -205,10 +215,13 @@ def encode(out, captions):
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--shale", required=True)
+    p.add_argument("--seed-tool", required=True)
     p.add_argument("--work", required=True)
     p.add_argument("--pdf", required=True)
     p.add_argument("--rehearse", action="store_true")
+    p.add_argument("--interactive", action="store_true", help="set the points by hand: the window stays, step files are read from out/q/")
     a = p.parse_args()
+    a.rehearse = a.rehearse or a.interactive
     work = os.path.abspath(a.work)
     if (work + "/").startswith(ROOT + "/"):
         sys.exit("--work must be outside the repository")
@@ -236,9 +249,13 @@ def main():
             f.write("\n".join(s.lines) + "\n")
     with open(os.path.join(out, "inner.sh"), "w", encoding="utf-8") as f:
         f.write(INNER.format(w=W, h=H, rehearse="1" if a.rehearse else ""))
+    if a.interactive:
+        open(os.path.join(out, "interactive"), "w").close()
     config = os.path.join(run, "config.toml")
     with open(config, "w", encoding="utf-8") as f:
-        f.write('enabled_addons = ["matrix"]\nchat_send_undo_seconds = 4\n')
+        with open(os.path.join(HERE, "fixtures", "video-meeting-3.toml"), encoding="utf-8") as src:
+            layout = src.read().split("[[mail_accounts]]")[0].replace("mail_undo_secs = 10", "chat_send_undo_seconds = 2")
+        f.write('enabled_addons = ["matrix"]\n' + layout)
 
     # The window is real, so its clock is too. Message times are local times: an offset that reads as about 15:00.
     hours = (15 - datetime.datetime.now(datetime.timezone.utc).hour + 12) % 24 - 12
@@ -252,13 +269,20 @@ def main():
     for name in ("shale-source-matrix", "shale-source-matrix.toml"):
         mounts += ["--mount", f"{os.path.join(addons, name)}:/usr/local/bin/{name}:ro"]
     subprocess.run([matrix_env, "reset"], env=env, check=True)
+    responder = None
     try:
         subprocess.run([matrix_env, "up"], env=env, check=True)
+        tool = os.path.abspath(a.seed_tool)
+        subprocess.run([matrix_env, "e2ee", tool], env=env, check=True)
         seed(stack_dir)
+        with open(os.path.join(out, "responder.log"), "w", encoding="utf-8") as log:
+            responder = subprocess.Popen([matrix_env, "responder", tool], env=env, stdout=log, stderr=log, start_new_session=True)
         subprocess.run([os.path.join(ROOT, "tests", "ui-env", "ui-env.sh"), "run", "--no-display", "--shale", a.shale, "--stacks", "matrix",
                         "--stack-project", f"matrix={PROJECT}", "--stack-dir", f"matrix={stack_dir}", "--vault", vault, "--out", out,
                         "--config", config, "--env", f"TZ={tz}", *mounts, "--", "sh", "/out/inner.sh"], env=env, check=True)
     finally:
+        if responder and responder.poll() is None:
+            os.killpg(responder.pid, signal.SIGTERM)  # our own process group
         subprocess.run([matrix_env, "down"], env=env, check=False)
     if not a.rehearse:
         encode(out, main_steps.captions)
