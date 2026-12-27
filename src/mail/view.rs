@@ -100,12 +100,8 @@ impl MailView {
         self.handle_keys(ui, cfg, keys, modal_open, &mut actions);
         let full = ui.available_rect_before_wrap();
         ui.allocate_rect(full, Sense::hover());
-        let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), 38.0));
-        ui.scope_builder(UiBuilder::new().max_rect(bar).layout(Layout::left_to_right(Align::Center)), |ui| {
-            ui.set_clip_rect(bar.intersect(ui.clip_rect()));
-            self.top_bar(ui, cfg, &mut actions, &mut rects);
-        });
-        let mut body = Rect::from_min_max(Pos2::new(full.min.x, bar.max.y), full.max);
+        let bar_bottom = self.bar_ui(ui, cfg, full, &mut actions, &mut rects);
+        let mut body = Rect::from_min_max(Pos2::new(full.min.x, bar_bottom), full.max);
         if self.has_sync_line(cfg) {
             let strip = Rect::from_min_size(body.min, Vec2::new(body.width(), 24.0));
             ui.scope_builder(UiBuilder::new().max_rect(strip).layout(Layout::left_to_right(Align::Center)), |ui| {
@@ -398,6 +394,17 @@ impl MailView {
     }
 
     // ------------------------------------------------------------ top bar
+
+    /// The toolbar at the top of `full`: its controls go on to another row where they do not fit (MAIL-263). Returns where it ends.
+    fn bar_ui(&mut self, ui: &mut Ui, cfg: &Config, full: Rect, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) -> f32 {
+        const PAD: f32 = 7.0;
+        let drawn = ui.scope_builder(UiBuilder::new().max_rect(full), |ui| {
+            ui.set_clip_rect(full.intersect(ui.clip_rect()));
+            ui.add_space(PAD);
+            ui.horizontal_wrapped(|ui| self.top_bar(ui, cfg, actions, rects)).response.rect.bottom()
+        });
+        (drawn.inner + PAD).max(full.min.y + 38.0)
+    }
 
     fn top_bar(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {
         ui.add_space(8.0);

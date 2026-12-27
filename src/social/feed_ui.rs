@@ -664,6 +664,38 @@ pub(super) fn account_label(e: &SocialAccountEntry) -> String {
     format!("{} · @{}", e.account.network.label(), e.account.handle)
 }
 
+/// "New post" and "Accounts…" of the toolbar, at the right end of its row when both fit there, else in the next free places of the
+/// wrapping row (SOC-086). Returns whether "New post" was clicked.
+fn end_buttons(ui: &mut Ui, rects: &mut Vec<(String, Rect)>, asks: &mut Vec<Ask>) -> bool {
+    let wide = |ui: &Ui, text: &str| egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x + 2.0 * ui.spacing().button_padding.x;
+    let need = wide(ui, "New post") + wide(ui, "Accounts…") + ui.spacing().item_spacing.x;
+    let room = ui.available_size_before_wrap().x;
+    let mut accounts = |ui: &mut Ui, rects: &mut Vec<(String, Rect)>| {
+        let r = ui.button("Accounts…");
+        rects.push(("accounts".into(), r.rect));
+        if r.clicked() {
+            asks.push(Ask::Accounts);
+        }
+    };
+    let new_post = |ui: &mut Ui, rects: &mut Vec<(String, Rect)>| {
+        let r = ui.button("New post").on_hover_text("Write a new post");
+        rects.push(("new-post".into(), r.rect));
+        r.clicked()
+    };
+    if room >= need {
+        let size = Vec2::new(room, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            accounts(ui, rects);
+            new_post(ui, rects)
+        })
+        .inner
+    } else {
+        let clicked = new_post(ui, rects);
+        accounts(ui, rects);
+        clicked
+    }
+}
+
 /// The whole view of one tab.
 pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], tab: &TabCtx) -> Vec<Ask> {
     let mut asks = vec![];
@@ -720,7 +752,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
     let mut scheduled = false;
     let mut pick: Option<(FeedRef, bool)> = None;
     column(ui, width, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let c = egui::ComboBox::from_id_salt(("social-account", tab.id)).selected_text(account_label(&entry)).width(130.0).show_pointer(ui, |ui| {
                 for e in accounts {
                     if ui.selectable_label(e.account.id == aid, account_label(e)).clicked() {
@@ -785,16 +817,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
             });
             seen_rects.push(("feed-menu".into(), menu.response.rect));
             st.rects.extend(seen_rects);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = ui.button("Accounts…");
-                st.rects.push(("accounts".into(), r.rect));
-                if r.clicked() {
-                    asks.push(Ask::Accounts);
-                }
-                let r = ui.button("New post").on_hover_text("Write a new post");
-                st.rects.push(("new-post".into(), r.rect));
-                new_post = r.clicked();
-            });
+            new_post = end_buttons(ui, &mut st.rects, &mut asks);
         });
         if let Some(FeedsState::Failed(e)) = st.feeds.get(&aid) {
             ui.add(egui::Label::new(RichText::new(format!("Could not load the feeds: {e}")).color(theme::palette().link_missing)).wrap());
