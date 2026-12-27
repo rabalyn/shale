@@ -175,9 +175,9 @@ fn addon_023_an_interrupted_move_is_taken_up_at_the_start_before_any_sync() {
     assert!(!journal::interrupted(&d));
 }
 
-// spec: ADDON-023
+// spec: ADDON-023, SYNC-245
 #[test]
-fn addon_023_in_a_vault_with_git_the_move_is_one_commit_of_all_moved_paths_data_files_included() {
+fn addon_023_in_a_vault_with_git_private_files_that_move_go_to_the_held_store_and_their_old_places_wait() {
     let _cfg = crate::config::testing::TestConfig::new("addons-move-history");
     let d = old_vault("addons-move-history");
     assert!(std::process::Command::new("git").arg("-C").arg(&*d).args(["init", "--quiet"]).envs(hermetic().env.iter().cloned()).status().unwrap().success());
@@ -221,6 +221,8 @@ fn addon_023_in_a_vault_with_git_and_a_server_of_ones_own_the_move_is_one_commit
     git(&["init", "--quiet"]);
     git(&["add", "-A"]);
     git(&["commit", "--quiet", "-m", "before"]);
+    // (the switch is tied to a server: a made-up address, nothing is contacted)
+    git(&["remote", "add", "origin", "https://example.org/notes.git"]);
     crate::git::known::trust(&d).unwrap();
     crate::git::own_server::turn_on(&hermetic(), &d).unwrap();
     let mut app = app_on(&d);
