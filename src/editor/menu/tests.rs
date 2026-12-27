@@ -1,5 +1,6 @@
 //! What the entries of the right-click menu do to a note (EDIT-321 to EDIT-326). The table of [`every_entry`] is walked at
 //! every kind of place, so that no entry can cut a character, a line end or anything outside what it changes.
+//! It covers the attendee list entries too (EDIT-467).
 
 use super::*;
 use crate::callout::Kind;

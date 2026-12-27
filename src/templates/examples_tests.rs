@@ -166,7 +166,7 @@ fn tpl_072_each_example_expands_without_leftover_placeholders() {
     }
 }
 
-// spec: TPL-072, TPL-085, TPL-094
+// spec: TPL-072, TPL-085, TPL-094, TPL-105
 #[test]
 fn tpl_072_the_examples_name_their_keys_and_the_capture_help_lists_them() {
     let _en = Lang::set("en");

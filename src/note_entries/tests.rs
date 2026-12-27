@@ -1,3 +1,5 @@
+//! What the insert commands make, the attendee list among them (EDIT-467).
+
 use super::*;
 use crate::format::apply;
 

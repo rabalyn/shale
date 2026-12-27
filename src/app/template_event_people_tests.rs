@@ -13,7 +13,7 @@ fn dropped(who: &str, how: Removal) -> Edits {
     Edits { removed: vec![(who.to_string(), how)], ..Default::default() }
 }
 
-// spec: TPL-088
+// spec: TPL-088, TPL-107
 #[test]
 fn tpl_088_a_person_added_is_a_line_with_the_status_at_the_end_of_the_attendee_list() {
     let note = "---\nevent: u\n---\n## Attendees\n\n- [[Jane]] (accepted)\n- Hand written\n\n## Notes\n\n- Jane is not an attendee line here\n";
@@ -127,7 +127,7 @@ fn tpl_088_a_changed_reply_of_update_from_event_reaches_a_ticked_line() {
     assert_eq!(apply(stamped, &edits, WORD), stamped.replace("(accepted)", "(declined)"));
 }
 
-// spec: TPL-106
+// spec: TPL-106, LINK-087
 #[test]
 fn tpl_106_a_person_added_goes_into_the_attendee_list_box() {
     let new = &added(&["Carl (accepted)"]);

@@ -231,7 +231,7 @@ fn ppl_045_an_added_person_of_a_block_of_tick_boxes_gets_an_open_box() {
     assert_eq!(apply(ticked, &c, &english()).unwrap(), format!("{ticked}{}\n", ADDED_CARA.replace("> - ", "> - [ ] ")));
 }
 
-// spec: PPL-042, PPL-045
+// spec: PPL-042, PPL-045, TPL-106
 #[test]
 fn ppl_045_a_group_inside_an_attendee_list_is_updated_there_and_the_lines_of_the_list_stay() {
     let c = Change { added: vec![p("Cara")], ..change("Team A") };
