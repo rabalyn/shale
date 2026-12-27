@@ -73,28 +73,14 @@ fn with_line(old: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::git::Git;
-    use std::ffi::{OsStr, OsString};
 
-    /// A git without the settings of this computer.
-    fn git() -> Git {
+    /// Plain git, as a person would run it, without the settings of this computer (Shale's own runs only in a trusted repository).
+    fn run(dir: &Path, args: &[&str]) -> String {
         let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
         let env = [("GIT_CONFIG_GLOBAL", null), ("GIT_CONFIG_NOSYSTEM", "1"), ("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@localhost"), ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@localhost")];
-        Git { program: "git".into(), env: env.iter().map(|(k, v)| (OsString::from(k), OsString::from(v))).collect() }
-    }
-
-    fn run(dir: &Path, args: &[&str]) -> String {
-        run_in(dir, dir, args)
-    }
-
-    /// Git for the folder `repo`, started in `root`: git may write below the folder it is started in only, and a linked work tree
-    /// or a separate git folder writes beside its own.
-    fn run_in(root: &Path, repo: &Path, args: &[&str]) -> String {
-        let mut args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        args.splice(0..0, [OsStr::new("-C"), repo.as_os_str()]);
-        let out = git().run(root, &args).unwrap();
-        assert!(out.ok, "git {args:?}: {}", out.stderr);
-        out.text()
+        let out = std::process::Command::new("git").arg("-C").arg(dir).args(args).envs(env).output().unwrap();
+        assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
     fn put(path: &Path, bytes: &[u8]) {
@@ -103,11 +89,11 @@ mod tests {
     }
 
     /// The vault with a note and the private file; what a plain `git add -A` in `repo` takes.
-    fn added(root: &Path, repo: &Path, vault: &Path) -> String {
+    fn added(repo: &Path, vault: &Path) -> String {
         put(&vault.join("Note.md"), b"n\n");
         put(&vault.join(".shale/state-private.json"), b"{}\n");
-        run_in(root, repo, &["add", "-A"]);
-        run_in(root, repo, &["ls-files"])
+        run(repo, &["add", "-A"]);
+        run(repo, &["ls-files"])
     }
 
     // spec: SYNC-235
@@ -123,7 +109,7 @@ mod tests {
         assert_eq!(new, [old, b"\r\n", LINE.as_bytes(), b"\r\n"].concat());
         assert!(private_state(&d));
         assert_eq!(crate::fsutil::read(&path).unwrap(), new);
-        assert_eq!(added(&d, &d, &d).trim(), "Note.md");
+        assert_eq!(added(&d, &d).trim(), "Note.md");
     }
 
     // spec: SYNC-235
@@ -134,17 +120,17 @@ mod tests {
         std::fs::create_dir_all(&main).unwrap();
         run(&main, &["init", "--quiet"]);
         run(&main, &["commit", "--quiet", "--allow-empty", "-m", "start"]);
-        run_in(&d, &main, &["worktree", "add", "--quiet", "-b", "other", "../tree"]);
+        run(&main, &["worktree", "add", "--quiet", "-b", "other", "../tree"]);
         assert!(private_state(&tree));
         assert!(crate::fsutil::read_to_string(main.join(".git/info/exclude")).unwrap().contains(LINE));
-        assert_eq!(added(&d, &tree, &tree).trim(), "Note.md");
+        assert_eq!(added(&tree, &tree).trim(), "Note.md");
 
         let (vault, kept) = (d.join("vault"), d.join("kept.git"));
         std::fs::create_dir_all(&vault).unwrap();
-        run_in(&d, &vault, &["init", "--quiet", "--separate-git-dir", "../kept.git"]);
+        run(&vault, &["init", "--quiet", "--separate-git-dir", "../kept.git"]);
         assert!(private_state(&vault));
         assert!(crate::fsutil::read_to_string(kept.join("info/exclude")).unwrap().contains(LINE));
-        assert_eq!(added(&d, &vault, &vault).trim(), "Note.md");
+        assert_eq!(added(&vault, &vault).trim(), "Note.md");
     }
 
     // spec: SYNC-235
@@ -155,7 +141,7 @@ mod tests {
         let vault = d.join("a").join("notes");
         std::fs::create_dir_all(&vault).unwrap();
         assert!(private_state(&vault));
-        assert_eq!(added(&d, &d, &vault).trim(), "a/notes/Note.md");
+        assert_eq!(added(&d, &vault).trim(), "a/notes/Note.md");
     }
 
     // spec: SYNC-235
