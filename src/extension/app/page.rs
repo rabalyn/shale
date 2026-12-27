@@ -166,7 +166,7 @@ impl Page {
                     enabled: on,
                     can_start: on && matches!(status, None | Some(Status::Stopped)),
                     can_stop: status.is_some(),
-                    views: view_keys.iter().map(|k| (k.to_string(), format!("{} {}", name_of(&s.id), crate::extension::services::panels::kind_named(k.name()).title()))).collect(),
+                    views: view_keys.iter().map(|k| (k.to_string(), format!("{} {}", app.written_name(&s.id), crate::extension::services::panels::kind_named(k.name()).title()))).collect(),
                     panel: panel.map(|k| k.to_string()),
                     state,
                 }

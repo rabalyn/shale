@@ -1243,7 +1243,9 @@ impl ShaleApp {
     /// What the window says over its views: the toasts, and the notices that stay until the person closes them.
     fn paint_notices(&mut self, ui: &mut Ui) {
         self.sandbox_notice_toast();
-        if let Some(followed) = self.paint_toasts(ui) {
+        // no message is drawn over the open list of the bell; its time runs on (NOTIF-186)
+        let followed = if self.notify.popup_open { None } else { self.paint_toasts(ui) };
+        if let Some(followed) = followed {
             let new_tab = ui.input(|i| i.modifiers.command);
             self.follow_message(followed, new_tab);
         }
@@ -2832,6 +2834,9 @@ impl ShaleApp {
             }
         }
         self.open(&rel, false);
+        if let Some(d) = self.drawings.get_mut(&rel) {
+            d.take_keys = true;
+        }
     }
 
     /// Open `rel` with the heading on `line` at the top of the view, in the mode the tab is in:

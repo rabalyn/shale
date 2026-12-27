@@ -31,6 +31,22 @@ pub fn name_of(id: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The longest name an add-on writes itself with in a title or a button.
+const MAX_WRITTEN_NAME: usize = 40;
+
+/// The name add-on `id` writes itself with in titles and buttons (EXT-232): the `name` of its manifest, which is text from outside
+/// (one line, no invisible or control character, at most 40 characters), else [`name_of`]. Not for a place that asks for a
+/// permission or an account: an add-on can give itself the name of another.
+pub fn written_name(manifest_name: Option<&str>, id: &str) -> String {
+    let mut name: String = crate::remote_text::plain_name(manifest_name.unwrap_or_default()).chars().take(MAX_WRITTEN_NAME).collect();
+    name.truncate(name.trim_end().len());
+    if name.is_empty() {
+        name_of(id)
+    } else {
+        name
+    }
+}
+
 /// The name in the texts of an add-on's page (EXT-232): the `name` of its manifest, else the one made from the id. Never the name of a folder.
 pub fn shown_name(manifest_name: Option<&str>, id: &str) -> String {
     manifest_name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| name_of(id), str::to_string)

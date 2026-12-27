@@ -312,6 +312,8 @@ pub struct AddonsApp {
     cached: Rc<Cached>,
     /// Every sink of every installed add-on, with its add-on's name, built from `cached` when its generation changed (EXT-155).
     sink_cache: RefCell<Option<(u64, Rc<Vec<SinkEntry>>)>>,
+    /// The names the add-ons write themselves with, by id, for one state of the installed set (EXT-232).
+    written_names: RefCell<(u64, BTreeMap<String, Rc<str>>)>,
     /// The add-ons of the signed index that are not installed (EXT-027, EXT-230); empty until the index is downloaded (#1028).
     offered: Vec<Offered>,
 }
@@ -372,6 +374,7 @@ impl AddonsApp {
             engine_checks: Default::default(),
             cached,
             sink_cache: RefCell::new(None),
+            written_names: RefCell::default(),
             offered: Vec::new(),
         }
     }
@@ -476,6 +479,22 @@ impl AddonsApp {
     #[cfg(test)]
     pub(crate) fn installer_changed(&self) {
         self.cached.invalidate();
+    }
+
+    /// The name add-on `id` writes itself with in titles and buttons (EXT-232, `addon_settings::written_name`), kept until the
+    /// installed set changes: a frame clones no manifest (EXT-155).
+    pub(crate) fn written_name(&self, id: &str) -> Rc<str> {
+        let generation = self.cached.generation();
+        let mut kept = self.written_names.borrow_mut();
+        if kept.0 != generation {
+            *kept = (generation, BTreeMap::new());
+        }
+        if let Some(name) = kept.1.get(id) {
+            return Rc::clone(name);
+        }
+        let name: Rc<str> = crate::addon_settings::written_name(self.manifest(id).and_then(|m| m.name).as_deref(), id).into();
+        kept.1.insert(id.to_string(), Rc::clone(&name));
+        name
     }
 
     /// The name of add-on `addon` as its manifest gives it, from what is kept (EXT-155).

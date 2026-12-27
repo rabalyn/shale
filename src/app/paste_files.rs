@@ -47,6 +47,11 @@ impl Pasting {
     pub(crate) fn arrive(&mut self, ctx: &eframe::egui::Context, raw: &mut eframe::egui::RawInput) -> Option<String> {
         self.watch.arrive(ctx, raw, &self.clipboard)
     }
+
+    /// Whether the paste events of this frame answer a request of Shale's own (KEY-083).
+    pub(crate) fn answers_own_request(&self) -> bool {
+        self.watch.own_answer
+    }
 }
 
 impl ShaleApp {

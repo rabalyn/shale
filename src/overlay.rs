@@ -36,6 +36,11 @@ pub fn register(ctx: &Context, id: Id) {
     });
 }
 
+/// Is any layer open (one of this frame or of the last)?
+pub fn any_open(ctx: &Context) -> bool {
+    with_stack(ctx, |s| !s.0.is_empty())
+}
+
 /// Is `id` the innermost open layer?
 pub fn is_top(ctx: &Context, id: Id) -> bool {
     with_stack(ctx, |s| s.0.last().is_some_and(|(l, _)| *l == id))

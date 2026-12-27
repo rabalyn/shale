@@ -3,6 +3,16 @@
 use super::*;
 
 impl DrawingDoc {
+    /// The keys, when they are the canvas's: nothing types, and the pointer is over it, or it has the keyboard, or the drawing was
+    /// just made and no press, dialog or menu came since (DRAW-036).
+    pub(super) fn keyboard_of_canvas(&mut self, ui: &mut Ui, resp: &egui::Response, typing: bool) {
+        self.take_keys &= !ui.input(|i| i.pointer.any_pressed());
+        let new_here = self.take_keys && !crate::overlay::any_open(ui.ctx()) && !egui::Popup::is_any_open(ui.ctx());
+        if !typing && (resp.contains_pointer() || resp.has_focus() || new_here) {
+            self.keyboard(ui);
+        }
+    }
+
     pub(super) fn keyboard(&mut self, ui: &mut Ui) {
         let mut undo = false;
         let mut redo = false;
