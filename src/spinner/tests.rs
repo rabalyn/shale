@@ -165,7 +165,7 @@ fn job_043_no_source_uses_egui_s_spinner_or_an_animated_progress_bar() {
     assert!(files.len() > 100);
     let mut found = Vec::new();
     for file in files.iter().filter(|f| !f.starts_with(&own) && **f != src.join("spinner.rs")) {
-        let text = std::fs::read_to_string(file).expect("a source file");
+        let text = crate::fsutil::read_to_string(file).expect("a source file");
         for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
             let imported = line.trim_start().starts_with("use ") && line.contains("egui") && line.contains("Spinner");
             if imported || line.contains("egui::Spinner") || line.contains(".spinner()") || line.contains(".animate(true)") {

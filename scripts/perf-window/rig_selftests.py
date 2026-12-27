@@ -475,7 +475,8 @@ def the_links_report_puts_the_control_next_to_its_links_out_row():
 
 # spec: DEV-238
 def the_runner_runs_the_links_table_and_its_report_leaves_the_default_one():
-    real = baseline.command, baseline.make_links_vault, baseline.busy_reasons, baseline.guards.sleep_lock
+    real = baseline.command, baseline.make_links_vault, baseline.busy_reasons, baseline.guards.sleep_lock, baseline.OUT_MAX
+    baseline.OUT_MAX = 10_000  # TMPDIR may be long
     good = "import json,sys; json.dump({'summary': {}, 'phases': [], 'actions': {'open': {'wall_s': 1}}}, open(sys.argv[1] + '/r.json', 'w'))"
     baseline.command = lambda a, run, vault, json_dir, weak, others: [sys.executable, "-c", good, json_dir]
     baseline.make_links_vault = lambda out: out
@@ -496,7 +497,7 @@ def the_runner_runs_the_links_table_and_its_report_leaves_the_default_one():
             assert set(done) == {"links/all/links-case/back-10/1", "links/all/links-rename/back-10/1"} and all(r["actions"] for r in done.values()), done
             raises(SystemExit, lambda: baseline.cmd_run(baseline.parser().parse_args(args + ["--sizes", "100"])))
     finally:
-        baseline.command, baseline.make_links_vault, baseline.busy_reasons, baseline.guards.sleep_lock = real
+        baseline.command, baseline.make_links_vault, baseline.busy_reasons, baseline.guards.sleep_lock, baseline.OUT_MAX = real
 
 
 # spec: DEV-238

@@ -5037,6 +5037,8 @@ impl ShaleApp {
         if let Some(m) = self.fonts.sync(ctx, &self.cfg.fonts) {
             self.toast(m);
         }
+        // asked in every frame, so that egui keeps what tells a dropped glyph atlas (CFG-062)
+        crate::fonts::atlas(ctx);
     }
 
     /// One frame of the window (the body of `eframe::App::ui`; tests call it directly).
@@ -5071,8 +5073,6 @@ impl ShaleApp {
         self.settings_file_tick(ui.ctx());
         self.sync_look(ui.ctx());
         self.fonts_tick(ui.ctx());
-        // asked in every frame, so that egui keeps what tells a dropped glyph atlas (CFG-062)
-        crate::fonts::atlas(ui.ctx());
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);
@@ -5134,7 +5134,6 @@ impl ShaleApp {
         }
         self.vault_load_tick(ui.ctx());
         self.presence.poll();
-        self.vault_cache.poll();
         self.rescan_tick(ui.ctx());
 
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());
