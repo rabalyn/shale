@@ -5,9 +5,11 @@ Why not guide-video.sh: a recording window does not start the Matrix client (CHA
 program runs on its own Xvfb inside the fence of the UI tests (tests/ui-env: internal network, empty
 profile in a tmpfs, no D-Bus, pretend keyring, pretend browser for the sign-in), keys and pointer come
 from xrig (claude/speed-baseline-1668, scripts/perf-window/xrig.c) and ffmpeg grabs the display. The
-captions are drawn below the picture afterwards. Nothing of Shale is changed.
+captions are drawn below the picture afterwards, in the font, size and place of the captions of guide-video.sh
+(src/script/pace.rs: Ubuntu Light of the crate epaint_default_fonts, taken from the cargo registry). Nothing of Shale is changed.
 
   video-meeting-matrix.py --shale BIN --seed-tool BIN --work DIR --pdf FILE [--rehearse | --interactive]
+  video-meeting-matrix.py --recaption DIR/matrix-clip/<run>/out      captions drawn again on a kept take, no new recording
 
   --work     a folder outside the repository; the stack's certificates and data live in DIR/matrix
   --pdf      the PDF that part 3 exported; it is put into the clip's vault as exports/<name>
@@ -20,6 +22,7 @@ missing) and podman. It starts its own copy of the Matrix test stack and stops i
 """
 import argparse
 import datetime
+import glob
 import json
 import os
 import shutil
@@ -31,7 +34,7 @@ import time
 import urllib.parse
 import urllib.request
 
-HERE = os.path.dirname(os.path.realpath(__file__))  # a link to it beside join3.py works too
+HERE = os.path.dirname(os.path.realpath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 PROJECT = "shale-matrix-mem-videos"
 PORT = 18448
@@ -195,9 +198,19 @@ kill $X
 """
 
 
+def caption_font():
+    """The font the recorder of guide-video.sh draws captions with: egui's Ubuntu Light."""
+    home = os.environ.get("CARGO_HOME") or os.path.expanduser("~/.cargo")
+    found = sorted(glob.glob(os.path.join(home, "registry", "src", "*", "epaint_default_fonts-*", "fonts", "Ubuntu-Light.ttf")))
+    if not found:
+        sys.exit("Ubuntu-Light.ttf of epaint_default_fonts is not in the cargo registry (cargo fetch)")
+    return found[-1]
+
+
 def encode(out, captions):
     with open(os.path.join(out, "offset-ms"), encoding="utf-8") as f:
         offset = int(f.read())
+    font = caption_font()
     filters = [f"pad={W}:{H + STRIP}:0:0:black"]
     starts = [(ms + offset) / 1000 for ms, _ in captions]
     for i, ((_, text), start) in enumerate(zip(captions, starts)):
@@ -205,7 +218,7 @@ def encode(out, captions):
         path = os.path.join(out, f"caption{i}.txt")
         with open(path, "w", encoding="utf-8") as f:
             f.write(text)
-        filters.append(f"drawtext=fontfile=/usr/share/fonts/TTF/DejaVuSans.ttf:textfile='{path}':fontsize=34:fontcolor=white:x=(w-tw)/2:y={H}+({STRIP}-th)/2:enable='between(t,{start:.3f},{end:.3f})'")
+        filters.append(f"drawtext=fontfile='{font}':textfile='{path}':fontsize={(H + STRIP) * 0.032:.2f}:fontcolor=white:x=(w-tw)/2:y={H}+({STRIP}-th)/2+4:enable='between(t,{start:.3f},{end:.3f})'")
     target = os.path.join(out, "meeting-3-chat.webm")
     subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-i", os.path.join(out, "raw.mkv"), "-vf", ",".join(filters), "-c:v", "libvpx-vp9", "-crf", "24", "-b:v", "0", "-pix_fmt", "yuv420p", target], check=True)
     print(target)
@@ -214,13 +227,20 @@ def encode(out, captions):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("--shale", required=True)
-    p.add_argument("--seed-tool", required=True)
-    p.add_argument("--work", required=True)
-    p.add_argument("--pdf", required=True)
+    p.add_argument("--recaption", metavar="OUT", help="the out/ folder of a kept take: draw its captions again")
+    again = "--recaption" in sys.argv
+    p.add_argument("--shale", required=not again)
+    p.add_argument("--seed-tool", required=not again)
+    p.add_argument("--work", required=not again)
+    p.add_argument("--pdf", required=not again)
     p.add_argument("--rehearse", action="store_true")
     p.add_argument("--interactive", action="store_true", help="set the points by hand: the window stays, step files are read from out/q/")
     a = p.parse_args()
+    if a.recaption:
+        steps = Steps(False)
+        clip(steps)
+        encode(os.path.abspath(a.recaption), steps.captions)
+        return
     a.rehearse = a.rehearse or a.interactive
     work = os.path.abspath(a.work)
     if (work + "/").startswith(ROOT + "/"):
