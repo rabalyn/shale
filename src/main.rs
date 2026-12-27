@@ -160,6 +160,7 @@ mod formula_builder;
 mod formula_menu;
 #[cfg(test)]
 mod formula_menu_tests;
+mod frame_log;
 mod front_assist;
 mod fsutil;
 mod fts_query;
@@ -523,6 +524,8 @@ struct Cli {
     overlay_keys: bool,
     /// `--record-limit <seconds>`: how long a recording may be before the run fails (DEV-144)
     record_limit: Option<u32>,
+    /// `--frame-log <file>`: how long every frame took goes to this new file (PERF-081); a developer option, not in the usage
+    frame_log: Option<PathBuf>,
     /// `--dev`: the normal window with an event log of the run in the dev-logs folder (DEV-150)
     dev: bool,
     /// `--dev=content`: that log also holds typed text and note paths, for this run only (DEV-150)
@@ -569,6 +572,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
         replay: None,
         overlay_keys: false,
         record_limit: None,
+        frame_log: None,
         dev: false,
         dev_content: false,
         restarted: false,
@@ -614,6 +618,7 @@ fn read_args(args: impl IntoIterator<Item = String>) -> Result<Parsed, String> {
                 "keys" => cli.overlay_keys = true,
                 other => return Err(format!("--overlay needs keys, not {other}")),
             },
+            "--frame-log" => cli.frame_log = Some(PathBuf::from(value()?)),
             "--dev" => cli.dev = true,
             "--dev=content" => {
                 cli.dev = true;
@@ -677,6 +682,8 @@ struct Extras {
     record_limit: Option<u32>,
     /// `--size` of a recording, in pixels: the size the clip must have (DEV-019)
     record_size: Option<[usize; 2]>,
+    /// `--frame-log`, opened before the window (PERF-081); off by default
+    frame_log: frame_log::FrameLog,
     /// `--dev`, and whether its log holds content (DEV-150)
     dev: Option<bool>,
     /// the input of `--replay`, read before the window opened (DEV-147)
@@ -696,6 +703,7 @@ fn new_app(cc: &eframe::CreationContext<'_>, opts: app::Options, handover: Optio
     if let Some(size) = extras.record_size {
         app.set_record_size(size);
     }
+    app.set_frame_log(extras.frame_log);
     if let Some((path, content)) = extras.events {
         app.start_events_file(&path, content);
     }
@@ -735,6 +743,17 @@ fn read_replay(path: Option<&std::path::Path>, keys: Option<String>) -> (Option<
     (replay, keys)
 }
 
+/// `--frame-log`: the new file of the log; a refusal ends the run with exit code 2 (PERF-081).
+fn open_frame_log(path: Option<&std::path::Path>) -> frame_log::FrameLog {
+    match path.map(frame_log::FrameLog::open).transpose() {
+        Ok(log) => log.unwrap_or_default(),
+        Err(message) => {
+            eprintln!("shale: {message}");
+            std::process::exit(2);
+        }
+    }
+}
+
 /// The modes that run before anything else of the app and end with an exit code, or `None` for any other start: on Linux the image
 /// that confines a program (SEC-060, `sandbox/confine_exec.rs`), then on Unix `shale --broker` (the connection broker of one
 /// confined run, SEC-067, SEC-071, ADR-0065) and `shale --relay <socket> <host> <port>` (the `ProxyCommand` of ssh, SEC-076). They
@@ -768,7 +787,7 @@ fn main() -> eframe::Result {
     }
     // the commands and helpers that never open a window (askpass, Matrix, the crash window, the command line)
     windowless_modes();
-    let Cli { screenshot, record, vault, view, keys, size, size_given, result, events, events_content, replay, overlay_keys, record_limit, dev, dev_content, restarted, without_tabs, after_crash, after_update } =
+    let Cli { screenshot, record, vault, view, keys, size, size_given, result, events, events_content, replay, overlay_keys, record_limit, frame_log, dev, dev_content, restarted, without_tabs, after_crash, after_update } =
         match parse_args(std::env::args().skip(1)) {
             Parsed::Run(cli) => *cli,
             Parsed::Help => {
@@ -797,7 +816,9 @@ fn main() -> eframe::Result {
     // Not for screenshots: they use their own temporary folders and may run beside the real app. A script run of the UI
     // tests that asks for it (SHALE_SCRIPT_INSTANCE=1, in the fence's profile of its own) is the one exception (DEV-103).
     let start = start_of(after_crash, restarted, after_update);
-    let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), start, vault.as_slice());
+    let (_instance_lock, handover) = claim_instance(screenshot.is_none() || script_live::keeps_instance(true, keys.is_some()), start, vault.as_slice(), frame_log.is_some());
+    // after the claim: a start that gives up to the running Shale leaves no file behind (PERF-081)
+    let frame_log = open_frame_log(frame_log.as_deref());
 
     // the system ending the session (logout, shutdown, kill, a closed terminal) is heard in a window run only, never in a script or picture run (DATA-038)
     let windowed = screenshot.is_none();
@@ -838,7 +859,7 @@ fn main() -> eframe::Result {
     // the testing aids (screenshots, recordings, scripts) never show a dialog on the desktop when the window fails (BUILD-080)
     let script_run = screenshot.is_some() || keys.is_some();
     let opts = app::Options { screenshot, vault, view, keys };
-    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, record_size, dev: dev.then_some(dev_content), replay };
+    let extras = Extras { result, events: events.map(|path| (path, events_content)), overlay_keys, record_limit, record_size, frame_log, dev: dev.then_some(dev_content), replay };
     let ran = crash::guard(report_crashes, || open_window(options, opts, handover, extras));
     // a run that ended without a crash: in good order, or with a window that could not open and said why; a crash keeps its mark, and its report explains it (CRASH-010)
     if matches!(ran, crash::Guarded::Done(_)) {
@@ -952,7 +973,8 @@ fn start_of(after_crash: Option<Option<u64>>, restarted: bool, after_update: Opt
 /// Takes the lock of the single instance when `wanted` and starts the hand-over socket; a second start hands its folders `vault` to the running Shale and ends
 /// (DATA-015). A start after an update waits for the old Shale to let go of the lock (UPD-019) and, when it does not, hands nothing to it either (#1494). A start from the crash window waits too, but hands nothing to the
 /// Shale that crashed, and when it does not let go says so in a window with "Try again" (CRASH-007). What each kind does is `instance::decide`.
-fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (Option<fsutil::FileLock>, Option<instance::Handover>) {
+/// With `own_process` (`--frame-log`) the run is about this process: it never hands over, but says so and ends with exit code 1 (PERF-081).
+fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf], own_process: bool) -> (Option<fsutil::FileLock>, Option<instance::Handover>) {
     // (before anything else of the start: the run's start time is the one a crash report and `shale/hello` tell)
     instance::run_started();
     let mut handover = None;
@@ -964,6 +986,10 @@ fn claim_instance(wanted: bool, start: instance::Start, vault: &[PathBuf]) -> (O
     let step = instance::decide(instance::Found::from(&claim), start, || start.old().map_or(instance::Who::Other, |old| instance::who_holds(&dir, old)));
     // DATA-015: the running Shale takes the folder or file and comes forward
     let hand_over_and_end = || -> Option<fsutil::FileLock> {
+        if own_process {
+            eprintln!("shale: --frame-log logs the Shale it starts, but Shale already runs with this profile; quit it first");
+            std::process::exit(1)
+        }
         if instance::hand_over(&dir, vault) {
             std::process::exit(0);
         }
@@ -1284,7 +1310,7 @@ mod tests {
     // spec: BUILD-019
     #[test]
     fn an_option_needs_its_value() {
-        for o in ["--screenshot", "--record", "--vault", "--view", "--keys", "--size", "--result", "--events", "--record-limit"] {
+        for o in ["--screenshot", "--record", "--vault", "--view", "--keys", "--size", "--result", "--events", "--record-limit", "--frame-log"] {
             assert_eq!(bad(&[o]), format!("{o} needs a value"));
         }
     }
@@ -1294,6 +1320,14 @@ mod tests {
     fn dev_019_the_window_of_a_picture_run_is_not_shrunk_to_the_monitor() {
         let w = super::picture_window(window([1920.0, 1080.0]));
         assert_eq!((w.clamp_size_to_monitor_size, w.inner_size), (Some(false), Some(eframe::egui::vec2(1920.0, 1080.0))));
+    }
+
+    // spec: PERF-081
+    #[test]
+    fn perf_081_frame_log_takes_a_file_goes_with_a_normal_window_and_is_not_in_the_usage() {
+        assert_eq!(cli(parse(&[])).frame_log, None);
+        assert_eq!(cli(parse(&["--frame-log", "f.log", "--vault", "/v"])).frame_log, Some(PathBuf::from("f.log")));
+        assert!(!super::USAGE.contains("--frame-log"), "a developer option of measurements");
     }
 
     // spec: DEV-007
@@ -1323,6 +1357,7 @@ mod tests {
                 replay: None,
                 overlay_keys: false,
                 record_limit: None,
+                frame_log: None,
                 dev: false,
                 dev_content: false,
                 restarted: false,
@@ -1353,6 +1388,7 @@ mod tests {
                 replay: None,
                 overlay_keys: false,
                 record_limit: None,
+                frame_log: None,
                 dev: false,
                 dev_content: false,
                 restarted: false,

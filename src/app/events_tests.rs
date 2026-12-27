@@ -475,3 +475,28 @@ fn dev_154_closing_the_window_writes_the_report_as_the_last_line() {
     plain.app.finish_dev_log();
     assert!(!plain.log.text().contains("coverage"));
 }
+
+// spec: PERF-081
+#[test]
+fn perf_081_the_hooks_of_the_real_window_write_one_line_for_each_frame() {
+    let mut w = W::new("frame-log", false);
+    let path = w.base.join("frames.log");
+    w.app.set_frame_log(crate::frame_log::FrameLog::open(&path).unwrap());
+    let ctx = w.hl.ctx().clone();
+    let mut frame = eframe::Frame::_new_kittest();
+    let before = ctx.cumulative_frame_nr();
+    for _ in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1500.0, 900.0))), time: Some(w.hl.next_time()), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            eframe::App::logic(&mut w.app, ui.ctx(), &mut frame);
+            eframe::App::ui(&mut w.app, ui, &mut frame);
+        });
+        out.textures_delta.clear();
+    }
+    let drawn = ctx.cumulative_frame_nr() - before;
+    w.app.set_frame_log(Default::default());
+    let log = std::fs::read_to_string(&path).unwrap();
+    assert!(log.starts_with("# shale-frame-log 1 "), "{log}");
+    assert_eq!(log.lines().count() as u64, drawn + 1, "{log}");
+    assert!(log.lines().skip(1).all(|l| l.bytes().all(|b| b.is_ascii_digit() || b == b',')), "{log}");
+}
