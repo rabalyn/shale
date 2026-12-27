@@ -81,3 +81,48 @@ fn tpl_088_a_dropped_person_with_no_line_of_the_event_in_the_note_is_not_found()
     assert!(!line_exists(note, "Cy"), "not under the attendees");
     assert!(!line_exists(note, "Dan"), "no line at all");
 }
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_person_added_to_a_list_of_tick_boxes_gets_an_open_box() {
+    let new = &added(&["Carl (accepted)"]);
+    for (note, want) in [
+        ("## Attendees\n\n- [x] Jane (accepted)\n", "## Attendees\n\n- [x] Jane (accepted)\n- [ ] Carl (accepted)\n"),
+        ("## Attendees\n\n- [ ] Jane (accepted)\n- Hand written\n", "## Attendees\n\n- [ ] Jane (accepted)\n- Hand written\n- [ ] Carl (accepted)\n"),
+        ("> [!info] Attendees\n> - [/] Jane\n", "> [!info] Attendees\n> - [/] Jane\n> - [ ] Carl (accepted)\n"),
+        ("## Attendees\r\n\r\n1. [x] Jane\r\n", "## Attendees\r\n\r\n1. [x] Jane\r\n- [ ] Carl (accepted)\r\n"),
+    ] {
+        assert_eq!(apply(note, new, WORD), want);
+    }
+    let nested = "## Attendees\n\n- Jane\n  - [ ] bring cake\n";
+    assert_eq!(apply(nested, new, WORD), "## Attendees\n\n- Jane\n  - [ ] bring cake\n  - Carl (accepted)\n", "a task below a person makes no list of boxes");
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_dropped_person_on_a_tick_box_line_is_marked_and_the_box_stays() {
+    use super::template_event_people::line_exists;
+    for before in ["- [ ] ", "- [x] ", "- [-] ", "3. [X] ", "> - [x] ", "> 1) [ ] "] {
+        let note = format!("## Attendees\n\n{before}Bob (declined)\n- [x] Eve\n");
+        assert!(line_exists(&note, "Bob"), "{note:?}");
+        let want = format!("## Attendees\n\n{before}~~Bob (declined)~~ (removed from the event)\n- [x] Eve\n");
+        assert_eq!(apply(&note, &dropped("Bob", Removal::Strike), WORD), want);
+        assert_eq!(apply(&note, &dropped("Bob", Removal::Remove), WORD), "## Attendees\n\n- [x] Eve\n");
+        assert_eq!(apply(&note, &dropped("Bob", Removal::Keep), WORD), note);
+    }
+    let stamped = "## Attendees\n\n- [-] Bob (declined) ✅ 2026-12-14\n";
+    assert_eq!(apply(stamped, &dropped("Bob", Removal::Strike), WORD), "## Attendees\n\n- [-] ~~Bob (declined)~~ (removed from the event) ✅ 2026-12-14\n");
+    let own = "## Attendees\n\n- [x] Bob likes tea\n- [ ] Bob (declined) and his dog\n";
+    assert_eq!(apply(own, &dropped("Bob", Removal::Strike), WORD), own);
+}
+
+// spec: TPL-088
+#[test]
+fn tpl_088_a_changed_reply_of_update_from_event_reaches_a_ticked_line() {
+    let note = "## Attendees\n\n- [x] [[Jane]] (accepted)\n- [-] [[Jane]] (accepted) ✅ 2026-12-14\n";
+    let edits = Edits { replied: vec![("[[Jane]]".to_string(), vec!["accepted".to_string()], "declined".to_string())], ..Default::default() };
+    // one line per person is changed, as for a plain list: the first
+    assert_eq!(apply(note, &edits, WORD), note.replacen("(accepted)", "(declined)", 1));
+    let stamped = "## Attendees\n\n- [-] [[Jane]] (accepted) ✅ 2026-12-14\n";
+    assert_eq!(apply(stamped, &edits, WORD), stamped.replace("(accepted)", "(declined)"));
+}

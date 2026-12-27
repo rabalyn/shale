@@ -3,7 +3,7 @@
 //! blocks of the note (PPL-042), in one write. Only the notes the calendar knows by their `event:` are looked at. A line a person edited stays.
 
 use super::template_event::{code_word, code_words};
-use super::template_event_people::{attendee_lines, heading_names, split_prefix};
+use super::template_event_people::{attendee_lines, heading_names, split_prefix, stamp_start};
 use super::ShaleApp;
 use crate::calendar::meeting;
 use crate::git::TreeGuard;
@@ -74,18 +74,20 @@ pub(super) fn rewrite<'m>(text: &str, moved: &'m [Moved], same: &dyn Fn(&str, &s
             if split_prefix(&line).1 != range.start {
                 continue;
             }
-            if let Some(rest) = new_rest(&line[range.end..], m, true) {
+            let stamp = stamp_start(&line);
+            if let Some(rest) = line.get(range.end..stamp).and_then(|r| new_rest(r, m, true)) {
                 let cr = lines[*n][line.len()..].to_string();
-                lines[*n] = format!("{}{rest}{cr}", &line[..range.end]);
+                lines[*n] = format!("{}{rest}{}{cr}", &line[..range.end], &line[stamp..]);
                 hit = true;
             }
         }
         for n in &attendees {
             let line = lines[*n].trim_end_matches('\r').to_string();
             let start = split_prefix(&line).1;
-            let Some(rest) = line[start..].strip_prefix(m.who.as_str()).and_then(|r| new_rest(r, m, false)) else { continue };
+            let stamp = stamp_start(&line);
+            let Some(rest) = line[start..stamp].strip_prefix(m.who.as_str()).and_then(|r| new_rest(r, m, false)) else { continue };
             let cr = lines[*n][line.len()..].to_string();
-            lines[*n] = format!("{}{}{rest}{cr}", &line[..start], m.who);
+            lines[*n] = format!("{}{}{rest}{}{cr}", &line[..start], m.who, &line[stamp..]);
             hit = true;
         }
         if hit {
@@ -253,6 +255,35 @@ mod tests {
     fn tpl_097_the_word_stays_in_its_language_and_line_ends_stay() {
         let text = "## Attendees\r\n\r\n- Bob (zugesagt)\r\n";
         assert_eq!(run(text, moved("Bob", "accepted", "tentative")).0, "## Attendees\r\n\r\n- Bob (vorläufig)\r\n");
+    }
+
+    // spec: TPL-097, PPL-042
+    #[test]
+    fn tpl_097_a_reply_reaches_open_and_ticked_lines_and_the_box_stays() {
+        let jane = || moved("[[Jane]]", "accepted", "declined");
+        for mark in [" ", "x", "X", "/", "-", "?", "!", ">"] {
+            for marker in ["- ", "* ", "+ ", "1. ", "12) ", "> - ", "> > 2. "] {
+                let text = format!("## Attendees\n\n{marker}[{mark}] [[Jane]] (accepted)\n");
+                assert_eq!(run(&text, jane()), (text.replace("(accepted)", "(declined)"), 1), "{text:?}");
+            }
+        }
+        let block = "> [!group] [[Team]]\n> - [x] [[Jane]] (accepted)\n> - [ ] [[Jane]]\n";
+        assert_eq!(run(block, jane()), ("> [!group] [[Team]]\n> - [x] [[Jane]] (declined)\n> - [ ] [[Jane]] (declined)\n".to_string(), 1));
+        let stamped = "## Attendees\r\n\r\n- [-] [[Jane]] (accepted) ✅ 2026-12-14\r\n";
+        assert_eq!(run(stamped, jane()), (stamped.replace("(accepted)", "(declined)"), 1), "the stamp of a tick stays");
+        let own = "## Attendees\n\n- [x] [[Jane]] (accepted) brings cake\n- [x] [[Jane]] sick\n- [ ] Ask [[Jane]] (accepted)\n- [[Jane]] (accepted) ✅ 2026-12-14\n- [ ] ~~[[Jane]] (accepted)~~\n\n## Notes\n\n- [ ] [[Jane]] (accepted)\n";
+        assert_eq!(run(own, jane()), (own.to_string(), 0), "the person's own lines");
+    }
+
+    // spec: TPL-097
+    #[test]
+    fn tpl_097_two_devices_write_the_same_bytes_and_a_ticked_line_another_device_answered_stays() {
+        let jane = || moved("[[Jane]]", "accepted", "declined");
+        let note = "## Attendees\n\n- [x] [[Jane]] (accepted)\n- [ ] Bob\n";
+        let first = run(note, jane());
+        assert_eq!(first, ("## Attendees\n\n- [x] [[Jane]] (declined)\n- [ ] Bob\n".to_string(), 1));
+        assert_eq!(run(note, jane()), first, "the other device, from the same note and calendar: no conflict");
+        assert_eq!(run(&first.0, jane()), (first.0.clone(), 0), "the note synced from the first device is left as it is");
     }
 
     // spec: TPL-097, PPL-042

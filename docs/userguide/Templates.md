@@ -247,7 +247,9 @@ an address book has them, with their reply) or skipped; a person who is not invi
 through** (with "removed from the event"), **removed** or **kept**. This compares the event with what it said when the note
 was made, never with your text, so what you wrote or deleted in the attendee list is not a change; a line you wrote
 yourself is never touched (a person whose line cannot be found any more is not asked about; the line under the
-questions names them), and your own addresses count as one person. When someone who is still invited changes their
+questions names them), and your own addresses count as one person. The list may also be tick boxes
+(`- [ ] {{event:attendees}}`): your ticks stay, replies reach ticked and open lines, and a person who is added gets an
+open box. When someone who is still invited changes their
 reply, their line says so without a question. Apart from replies (below), nothing changes by itself, Esc writes nothing,
 and one undo takes it all back. The description in the text of the note is not changed.
 
