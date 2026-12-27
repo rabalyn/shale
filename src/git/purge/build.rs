@@ -202,9 +202,9 @@ pub(super) fn set_temp(repo: &Repo, tips: &[String]) -> Result<(), String> {
     Ok(())
 }
 
-/// The temporary refs that are there.
+/// The temporary refs that are there, and the one of a media push that was cut off: it may hold commits with the deleted text.
 pub(super) fn temp_refs(repo: &Repo) -> Result<Vec<String>, String> {
-    let o = repo.ok(&os(&["for-each-ref", "--format=%(refname)", TEMP]))?;
+    let o = repo.ok(&os(&["for-each-ref", "--format=%(refname)", TEMP, crate::git::lfs::PUSHING]))?;
     Ok(String::from_utf8_lossy(&o.stdout).lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect())
 }
 
@@ -256,7 +256,9 @@ mod tests {
         set_temp(&repo, &[b.clone(), c.clone()]).unwrap();
         assert_eq!(temp_refs(&repo).unwrap().len(), 2);
         assert!(env.git(&dir, &["for-each-ref", "refs/heads", "refs/tags", "refs/remotes"]).lines().all(|l| !l.contains("shale")));
+        repo.ok(&os(&["update-ref", crate::git::lfs::PUSHING, "HEAD"])).unwrap();
         clear_temp(&repo).unwrap();
+        assert!(repo.ok(&os(&["for-each-ref", "refs/shale"])).unwrap().stdout.is_empty());
         assert!(temp_refs(&repo).unwrap().is_empty());
         clear_temp(&repo).unwrap();
     }
