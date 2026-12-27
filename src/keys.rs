@@ -1188,7 +1188,7 @@ mod tests {
         // (+ Turn selection into note and Change type, EDIT-450, EDIT-460: a 2, no default)
         // (+ note.link_download, EXT-447: a 1)
         // (+ note.link_size and note.link_location, EXT-450: a 2)
-        // (+ the attendee list, EDIT-468: a 1, no default)
+        // (+ the attendee list, EDIT-467: a 1, no default)
         // (+ the differing private notes, SYNC-223: a 1, no default)
         // (+ the new diagram, EXT-513: the last 1, no default)
         assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1);

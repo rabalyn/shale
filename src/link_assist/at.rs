@@ -23,7 +23,7 @@ pub(super) struct At {
     download: bool,
     /// the rows of the list of notes or of people
     names: Names,
-    /// the person goes to the end of an attendee list, not to the caret (EDIT-470)
+    /// the person goes to the end of an attendee list, not to the caret (EDIT-468)
     attendee: Option<Attendee>,
 }
 
@@ -119,7 +119,7 @@ impl LinkAssist {
     }
 
     /// Asks for the list of people for the attendee list whose head line holds byte `head`: the pick is added at the end of that
-    /// box (EDIT-470), and nothing is written without one.
+    /// box (EDIT-468), and nothing is written without one.
     pub fn ask_attendee(&mut self, head: usize) {
         self.ask_at(PEOPLE);
         if let Some(at) = self.at.as_mut() {

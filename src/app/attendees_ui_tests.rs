@@ -86,9 +86,9 @@ fn plain(text: &str) -> String {
     body.and_then(|r| r.split_once("---\n").or_else(|| r.split_once("---\r\n"))).map_or(text.to_string(), |(_, b)| b.to_string())
 }
 
-// spec: EDIT-470
+// spec: EDIT-468
 #[test]
-fn edit_470_add_person_writes_one_line_at_the_end_of_its_box_and_one_undo_takes_it_back() {
+fn edit_468_add_person_writes_one_line_at_the_end_of_its_box_and_one_undo_takes_it_back() {
     // (the second box is the last thing of the note, without a newline; lines written by hand stay between)
     let note = "# M\n\n> [!note]\n> before\n\n> [!attendees]\n> - [x] [[Ben Roe]]\n> a word by hand";
     let mut w = W::new("add", note, &[]);
@@ -103,9 +103,9 @@ fn edit_470_add_person_writes_one_line_at_the_end_of_its_box_and_one_undo_takes_
     assert_eq!(plain(&w.text()), note, "one step of undo");
 }
 
-// spec: EDIT-470
+// spec: EDIT-468
 #[test]
-fn edit_470_add_person_keeps_crlf_and_fills_the_empty_line_of_the_box() {
+fn edit_468_add_person_keeps_crlf_and_fills_the_empty_line_of_the_box() {
     let note = "# M\r\n\r\n> [!attendees]\r\n> - [ ] \r\n\r\n> [!attendees] Guests\r\n> - [ ] [[Ben Roe]]\r\n\r\n```\r\n> [!attendees]\r\n```\r\n";
     let mut w = W::new("crlf", note, &[]);
     w.add_person();
@@ -114,9 +114,9 @@ fn edit_470_add_person_keeps_crlf_and_fills_the_empty_line_of_the_box() {
     assert_eq!(plain(&w.text()), note.replacen("> - [ ] \r\n", "> - [ ] [[Ada Roe]]\r\n", 1));
 }
 
-// spec: EDIT-470
+// spec: EDIT-468
 #[test]
-fn edit_470_add_person_from_the_reading_view_goes_to_the_editor_and_adds_there() {
+fn edit_468_add_person_from_the_reading_view_goes_to_the_editor_and_adds_there() {
     let note = "# M\n\n> [!attendees]\n> - [x] [[Ben Roe]]\n\nafter\n";
     let mut w = W::new("reading", note, &[]);
     w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
@@ -132,9 +132,9 @@ fn edit_470_add_person_from_the_reading_view_goes_to_the_editor_and_adds_there()
     assert_eq!(plain(&w.text()), note, "one step of undo");
 }
 
-// spec: EDIT-470
+// spec: EDIT-468
 #[test]
-fn edit_470_a_box_that_is_gone_while_the_list_is_open_gets_nothing_and_says_so() {
+fn edit_468_a_box_that_is_gone_while_the_list_is_open_gets_nothing_and_says_so() {
     let note = "# M\n\n> [!attendees] A title long enough that the head is far from the end of the box it starts\n> - [ ] [[Ben Roe]] and words to the end of this line, more than sixty four bytes of them here\n";
     let mut w = W::new("gone", note, &[]);
     w.add_person();
@@ -148,9 +148,9 @@ fn edit_470_a_box_that_is_gone_while_the_list_is_open_gets_nothing_and_says_so()
     assert!(w.toasted("link-at-changed"), "{:?}", w.app.toasts);
 }
 
-// spec: EDIT-470
+// spec: EDIT-468
 #[test]
-fn edit_470_a_place_that_is_no_box_opens_no_list_and_says_so() {
+fn edit_468_a_place_that_is_no_box_opens_no_list_and_says_so() {
     let note = "# M\n\nplain text\n";
     let mut w = W::new("nobox", note, &[]);
     // (the people are also listed in the file tree)
@@ -163,9 +163,9 @@ fn edit_470_a_place_that_is_no_box_opens_no_list_and_says_so() {
     assert_eq!(listed(&w), before, "no list of people is open");
 }
 
-// spec: EDIT-467, TPL-106
+// spec: EDIT-470, TPL-106
 #[test]
-fn edit_467_ticks_of_a_box_are_no_tasks_and_the_checkboxes_beside_it_are() {
+fn edit_470_ticks_of_a_box_are_no_tasks_and_the_checkboxes_beside_it_are() {
     let note = "## Attendees\n\n- [ ] a task under the heading\n\n> [!attendees]\n> - [ ] [[Ada Roe]]\n> - [x] [[Ben Roe]]\n\n> [!note]\n> - [ ] quoted as before\n\n- [ ] a task\n";
     let w = W::new("tasks", note, &[]);
     let vault = w.app.vault.as_ref().unwrap();

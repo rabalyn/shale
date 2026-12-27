@@ -62,7 +62,7 @@ fn paint_head(painter: &egui::Painter, (galley, pos): (&egui::Galley, Pos2), (of
     }
 }
 
-/// The right end of the title line of an attendee list (EDIT-468, EDIT-470): "2 of 4 present" and the "Add person" button.
+/// The right end of the title line of an attendee list (EDIT-468, EDIT-469): "2 of 4 present" and the "Add person" button.
 fn attendee_side(ui: &mut Ui, c: &Callout, (now, lang): (&str, Lang), row: Rect, (id, base): (egui::Id, f32)) -> egui::Response {
     let p = theme::palette();
     let painter = ui.painter().with_clip_rect(ui.clip_rect());

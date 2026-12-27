@@ -31,7 +31,7 @@ pub enum Cmd {
     Table,
     /// a carousel callout with an embed to fill: `> [!carousel]` and `> ![[]]` (EDIT-169)
     Carousel,
-    /// an attendee list with one empty tick box to fill: `> [!attendees]` and `> - [ ] ` (EDIT-469)
+    /// an attendee list with one empty tick box to fill: `> [!attendees]` and `> - [ ] ` (EDIT-467)
     Attendees,
     /// a callout of a built-in type as a block of its own; a selection becomes its body (EDIT-200)
     Callout(crate::callout::Kind),

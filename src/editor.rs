@@ -116,7 +116,7 @@ struct Fmt {
     dim: bool,
     tag: bool,
     strike: bool,
-    /// the name of a person who is not ticked in an attendee list: muted (EDIT-468)
+    /// the name of a person who is not ticked in an attendee list: muted (EDIT-469)
     absent: bool,
     quote: bool,
     marker: bool,
@@ -2360,7 +2360,7 @@ impl NoteEditor {
         self.assist.ask_at(owner);
     }
 
-    /// Opens the list of people for the attendee list whose head line holds byte `head` (EDIT-470).
+    /// Opens the list of people for the attendee list whose head line holds byte `head` (EDIT-468).
     pub fn open_attendee_list(&mut self, head: usize) {
         self.assist.ask_attendee(head);
     }
@@ -2609,7 +2609,7 @@ impl NoteEditor {
     }
 
     /// What the link lists do after the text box ran. A pick of a list at a place is one step of the note's history, also in a
-    /// note whose text box never had the keyboard (EDIT-470).
+    /// note whose text box never had the keyboard (EDIT-468).
     fn assist_after(&mut self, ui: &mut Ui, (rel, text): (&Path, &mut String), vault: &Vault, output: &egui::text_edit::TextEditOutput, (media_handled, undo): (bool, &mut crate::undo::Histories)) -> (bool, Option<EditorAction>) {
         let picking = self.assist.place_open();
         if picking {

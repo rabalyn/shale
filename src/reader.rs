@@ -67,7 +67,7 @@ pub enum ReaderAction {
         offset: usize,
         to: crate::callout::Fold,
     },
-    /// "Add person" at an attendee list (EDIT-470): the byte of its head line.
+    /// "Add person" at an attendee list (EDIT-468): the byte of its head line.
     AddAttendee {
         offset: usize,
     },

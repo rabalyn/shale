@@ -28,7 +28,7 @@ pub enum Kind {
     Box {
         done: bool,
     },
-    /// the box of a line of an attendee list, ticked for a person who is there (EDIT-468)
+    /// the box of a line of an attendee list, ticked for a person who is there (EDIT-469)
     Present {
         here: bool,
     },

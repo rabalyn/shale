@@ -26,7 +26,7 @@ impl ShaleApp {
         });
     }
 
-    /// "Add person" at the attendee list whose head line holds byte `offset` of `rel` (EDIT-470): the note goes to its editor, at
+    /// "Add person" at the attendee list whose head line holds byte `offset` of `rel` (EDIT-468): the note goes to its editor, at
     /// that line, and the list of people opens there; the pick is written by the editor, as one step of undo.
     pub fn add_attendee(&mut self, rel: &Path, offset: usize) {
         let Some(text) = self.notes.get(rel).map(|d| d.text.clone()) else { return };
