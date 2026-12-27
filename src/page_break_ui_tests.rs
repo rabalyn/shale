@@ -80,14 +80,14 @@ fn the_reading_view_draws_a_dashed_rule_with_its_label_instead_of_the_html() {
     assert!((label.center().x - 350.0).abs() < 20.0, "{label:?}");
 }
 
-struct W {
-    app: ShaleApp,
-    hl: Headless,
+pub(crate) struct W {
+    pub(crate) app: ShaleApp,
+    pub(crate) hl: Headless,
     _dir: test_dir::TestDir,
 }
 
 impl W {
-    fn new(tag: &str, note: &str) -> W {
+    pub(crate) fn new(tag: &str, note: &str) -> W {
         let dir = test_dir::TestDir::new(&format!("pagebreak-{tag}"));
         std::fs::write(dir.join("A.md"), note).unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
@@ -100,18 +100,18 @@ impl W {
     }
 
     /// One frame: the texts and dashes it painted.
-    fn look(&mut self) -> (Vec<(String, Rect)>, usize) {
+    pub(crate) fn look(&mut self) -> (Vec<(String, Rect)>, usize) {
         let out = self.hl.frame(&mut self.app, vec![]);
         (texts(&out.shapes), dashes(&out.shapes))
     }
 
     /// Whether the editor's layout holds the HTML as visible glyphs.
-    fn shows_html(&self) -> bool {
+    pub(crate) fn shows_html(&self) -> bool {
         let (galley, _) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout().expect("laid out");
         galley.rows.iter().any(|r| r.row.glyphs.iter().any(|g| g.chr == '<' && g.font_height > 2.0))
     }
 
-    fn cursor_in(&mut self, needle: &str) {
+    pub(crate) fn cursor_in(&mut self, needle: &str) {
         let text = self.app.notes.get(Path::new("A.md")).unwrap().text.clone();
         let at = text.find(needle).unwrap();
         self.app.focus_editor();

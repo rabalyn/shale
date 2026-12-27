@@ -581,6 +581,34 @@ pub(crate) fn cell_math_hit(galley: &Galley, pos: Pos2, p: Pos2) -> Option<crate
     crate::formula_menu::hit_at_byte(text, at, crate::math::svg::embedded)
 }
 
+/// What the preview paints over lines whose own text it hides and that keep their row: the rule of a page break (EDIT-065) and the label of Shale's check
+/// line (EDIT-466), neither on a line a fold hides.
+fn paint_line_marks(ui: &Ui, view: &View, right: f32, raw_lines: Option<&Range<usize>>, folded: &[Range<usize>]) {
+    paint_page_breaks(ui, view, right, raw_lines);
+    paint_check_labels(ui, view, raw_lines, folded);
+}
+
+fn paint_check_labels(ui: &Ui, view: &View, raw_lines: Option<&Range<usize>>, folded: &[Range<usize>]) {
+    let Some(raw) = raw_lines else { return };
+    let (galley, pos, text) = (view.galley(), view.pos(), view.text());
+    let checks = format::check_lines(text);
+    if checks.is_empty() {
+        return;
+    }
+    let painter = ui.painter().with_clip_rect(ui.clip_rect());
+    let lines = markdown::lines_with_offsets(text);
+    let visible = view.visible_lines(ui.clip_rect());
+    for li in checks.into_iter().filter(|li| !raw.contains(&view.to_note_line(*li)) && visible.contains(&view.to_note_line(*li))) {
+        let off = lines[li].0;
+        if folded.iter().any(|f| f.contains(&off)) {
+            continue;
+        }
+        let r = galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(text, off)));
+        let at = Pos2::new(pos.x + r.min.x, pos.y + r.center().y);
+        painter.text(at, egui::Align2::LEFT_CENTER, crate::i18n::tr("editor-check-line"), FontId::proportional(r.height() * 0.6), theme::palette().faint);
+    }
+}
+
 /// Draw the page-break markers of the preview (EDIT-065) as the dashed rule with its label in the
 /// row their hidden HTML leaves; a marker on a raw line is the HTML as written.
 fn paint_page_breaks(ui: &Ui, view: &View, right: f32, raw_lines: Option<&Range<usize>>) {
@@ -2855,7 +2883,7 @@ impl NoteEditor {
         if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks, &view, resp.rect.right(), p).map(|h| (p, h))) {
             crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
         }
-        paint_page_breaks(ui, &view, resp.rect.right(), preview.as_ref());
+        paint_line_marks(ui, &view, resp.rect.right(), preview.as_ref(), &hidden_bytes);
         // (the byte of each check is a byte of the note)
         let task_boxes: Vec<(Rect, usize)> = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (view.galley(), view.index()), view.pos()).into_iter().map(|(r, at)| (r, view.to_note_byte(at))).collect();
         if let Some(r) = cursor_range.filter(|_| resp.has_focus() && self.keep_selection.is_none() && !holding) {
