@@ -30,6 +30,7 @@ python3 "$HERE/make-vault.py" "$TMP/r" --notes 60 --links 50 --repo > /dev/null
 [ "$(git -C "$TMP/r" rev-list --count HEAD 2>/dev/null)" = 1 ] && [ -z "$(git -C "$TMP/r" status --porcelain)" ]; ok $? "with --repo: a repository with one commit and a clean tree"
 python3 "$HERE/make-vault.py" "$TMP/a" > /dev/null 2>&1; [ $? -ne 0 ]; ok $? "a folder that is not empty is refused"
 python3 "$HERE/measure.py" selftest | grep -q 'selftest ok'; ok $? "the rig's parts pass their self test"
+python3 "$HERE/baseline.py" run --out "$TMP/base" --binary none --check-only | grep -q '^216 runs to do' && [ ! -e "$TMP/base/vaults" ]; ok $? "the baseline lists its 216 runs and starts nothing"
 if [ -e /usr/include/X11/extensions/Xdamage.h ] && [ -e /usr/include/X11/extensions/XTest.h ]; then
   cc -O2 -Wall -Werror -o "$TMP/xrig" "$HERE/xrig.c" -lX11 -lXdamage -lXtst -lXfixes; ok $? "the X helper compiles without warnings"
 else
