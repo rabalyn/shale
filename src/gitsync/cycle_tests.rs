@@ -1614,3 +1614,18 @@ fn the_text_written_into_a_conflict_copy_is_kept_as_a_copy_of_it_and_never_taken
     assert_ne!(made[0].0, made[0].1, "the copy is another file than the original");
     assert_eq!(read(&v, &made[0].1.to_string_lossy()), "a copy that was made earlier\ntyped into the copy\n");
 }
+
+// spec: SYNC-235, SYNC-006
+#[test]
+fn sync_235_the_private_state_is_never_committed() {
+    let env = Env::new("state-private");
+    let v = env.folder("vault");
+    env.git(&v, &["init", "--quiet"]);
+    write(&v, "Note.md", "hello\n");
+    // no `.gitignore` names it
+    write(&v, ".shale/state-private.json", "{}\n");
+    write(&v, ".shale/state-private.json.broken-2026-01-01", "{}\n");
+    env.sync(&v);
+    assert_eq!(env.git(&v, &["ls-files"]), "Note.md");
+    assert!(crate::git::history::skipped(std::path::Path::new(".shale/state-private.json")));
+}

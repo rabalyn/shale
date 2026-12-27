@@ -1373,7 +1373,7 @@ mod tests {
         assert_eq!(app.current_path().as_deref(), Some(Path::new("One.md")));
         assert_eq!(app.vdata.state.last_import_folder, "Inbox");
         app.vdata.state.recent_tags = vec!["t".into()];
-        app.vdata.save().unwrap();
+        app.save_vault_state().unwrap();
         let text = crate::fsutil::read_to_string(root.join(".shale/state.json")).unwrap();
         assert!(text.contains("\"t\""), "{text}");
     }

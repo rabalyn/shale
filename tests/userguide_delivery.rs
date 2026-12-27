@@ -15,7 +15,7 @@ fn root() -> PathBuf {
 }
 
 /// The three things Shale writes into a vault it opens; left out of every copy of the guide.
-const NOT_DELIVERED: [&str; 3] = [".shale/state.json", ".shale/tag-words.json", ".trash"];
+const NOT_DELIVERED: [&str; 4] = [".shale/state.json", ".shale/state-private.json", ".shale/tag-words.json", ".trash"];
 
 // spec: DEV-020
 #[test]
@@ -52,7 +52,16 @@ fn files_below(base: &Path, dir: &Path, out: &mut Vec<String>) {
 fn dev_020_the_dist_script_copies_the_guide_without_what_shale_writes_and_refuses_no_guide() {
     let tmp = TestDir::new("dist-script");
     let src = tmp.join("docs/userguide");
-    for (f, text) in [("Start here.md", "# s"), ("People/a.md", "a"), ("z_media/screenshots/x.png", "png"), (".shale/settings.json", "{}"), (".shale/state.json", "{}"), (".shale/tag-words.json", "{}"), (".trash/old.md", "old")] {
+    for (f, text) in [
+        ("Start here.md", "# s"),
+        ("People/a.md", "a"),
+        ("z_media/screenshots/x.png", "png"),
+        (".shale/settings.json", "{}"),
+        (".shale/state.json", "{}"),
+        (".shale/state-private.json", "{}"),
+        (".shale/tag-words.json", "{}"),
+        (".trash/old.md", "old"),
+    ] {
         fs::create_dir_all(src.join(f).parent().unwrap()).unwrap();
         fs::write(src.join(f), text).unwrap();
     }

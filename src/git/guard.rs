@@ -117,7 +117,7 @@ pub fn approve(tree: &TreeGuard, vault: &Path, findings: &[Finding]) -> Result<(
 }
 
 /// Whether `path` lies in `folder` (a vault-relative folder without slashes at the ends).
-fn in_folder(path: &str, folder: &str) -> bool {
+pub(crate) fn in_folder(path: &str, folder: &str) -> bool {
     // (a folder of the private list may name one file: the record of the downloaded Paperless documents, DMS-063)
     path == folder || path.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/'))
 }
@@ -179,9 +179,21 @@ pub(crate) fn private_type(text: &str) -> Option<String> {
     crate::note_types::type_value(text).filter(|t| KINDS.contains(&t.as_str()))
 }
 
-/// The `chat-*` type of a saved chat that its text names (ADDON-039).
-fn chat_type(text: &str) -> Option<String> {
-    crate::note_types::type_value(text).filter(|t| t.starts_with("chat-"))
+/// The type `kind` (the `type:` value) of the note at `path` when the check holds such a note by its type: one of [`KINDS`], or a saved
+/// chat (`chat-*`, ADDON-039) that is not below the addons folder. The one rule of the push check and of the private part of the
+/// session state (SYNC-231).
+pub(crate) fn held_type(kind: Option<String>, path: &str, addons: &str) -> Option<String> {
+    kind.filter(|t| KINDS.contains(&t.as_str()) || (t.starts_with("chat-") && !in_folder(path, addons)))
+}
+
+/// The first thing that the check of #835 finds in the text of the file at `path` (SITE-090, ZAM-082, SYNC-102), with the known
+/// contacts; the folders and the note types are not looked at. Also the rule for a text of the session state (SYNC-231).
+pub(crate) fn text_finding(path: &str, text: String, contacts: &crate::personal_data::Known) -> Option<Why> {
+    crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true)
+        .unwrap_or_default()
+        .into_iter()
+        .find(|f| f.kind != crate::personal_data::Kind::ImportedNote)
+        .map(|f| Why::Found(f.kind, f.line))
 }
 
 /// What the link index says about the private notes, read once (ADDON-036, #1487).
@@ -252,20 +264,15 @@ fn classify(j: &Judge, addons: &str, path: &str, at: &Path, blob: &str, committe
     // the text as the vault reads it (UTF-8, Windows-1252 and the other single-byte sets, UTF-16 of a file that is no note); what it cannot read is not looked into
     let Ok(text) = crate::personal_data::file_text(path, &bytes) else { return unread() };
     if !is_md {
-        let found = crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true).unwrap_or_default();
-        return found.into_iter().find(|f| f.kind != crate::personal_data::Kind::ImportedNote).map(|f| Why::Found(f.kind, f.line));
+        return text_finding(path, text, contacts);
     }
     // (the folders were looked at first: a chat note that gets here lies outside them, in a vault not moved yet, ADDON-039; one below
     // the addons folder whose rule the person turned off is synced on purpose, CHAT-443, CHAT-448, so only the private types hold it there)
-    if let Some(t) = private_type(&text).or_else(|| chat_type(&text).filter(|_| !in_folder(path, addons))) {
+    if let Some(t) = held_type(crate::note_types::type_value(&text), path, addons) {
         return Some(Why::Kind(t));
     }
     // the check of #835 (SITE-090, ZAM-082): what the text says, locally; the first finding is named by kind and line
-    crate::personal_data::scan_files_with(&[crate::personal_data::ScanFile::text(path, text)], &[], contacts, &mut |_| true)
-        .unwrap_or_default()
-        .into_iter()
-        .find(|f| f.kind != crate::personal_data::Kind::ImportedNote)
-        .map(|f| Why::Found(f.kind, f.line))
+    text_finding(path, text, contacts)
 }
 
 /// A file the push would send: its path, the git blob id of the version, and whether the file is new in this push (the remote does not have it: status A, not M).
