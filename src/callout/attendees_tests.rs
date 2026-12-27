@@ -122,3 +122,14 @@ fn edit_472_an_own_word_makes_a_box_and_removing_it_makes_an_ordinary_callout() 
     attendees::set(&Value::Null, &Value::Null, &[]);
     assert!(boxes(text).is_empty() && attendees::is_word("ATTENDEES"));
 }
+
+// spec: EDIT-468, CFG-097
+#[test]
+fn edit_468_the_command_writes_the_vaults_word_with_an_empty_line_for_the_person() {
+    crate::callout::attendees::set(&serde_json::json!(["presence"]), &serde_json::json!("presence"), &[]);
+    let (out, sel) = crate::format::apply(crate::format::Cmd::Attendees, "text\n", 4..4).unwrap();
+    crate::callout::attendees::set(&serde_json::Value::Null, &serde_json::Value::Null, &[]);
+    assert_eq!(out, "text\n\n> [!presence]\n> - [ ] \n");
+    assert_eq!(&out[..sel.start], "text\n\n> [!presence]\n> - [ ] ");
+    assert_eq!(crate::format::apply(crate::format::Cmd::Attendees, "", 0..0).unwrap().0, "> [!attendees]\n> - [ ] \n");
+}

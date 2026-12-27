@@ -245,6 +245,8 @@ mod addons_tests;
 mod approve;
 #[cfg(test)]
 mod approve_tests;
+#[cfg(test)]
+mod attendees_ui_tests;
 pub(crate) mod bib;
 mod boards;
 mod buffers;

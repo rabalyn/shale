@@ -14,7 +14,7 @@ pub mod row;
 use row::Picture;
 
 /// The commands of the toolbar that have a definable key (KEY-015).
-pub const BUTTON_KEYS: [(Action, Cmd); 18] = [
+pub const BUTTON_KEYS: [(Action, Cmd); 19] = [
     (Action::NoteBold, Cmd::Bold),
     (Action::NoteItalic, Cmd::Italic),
     (Action::NoteStrike, Cmd::Strike),
@@ -172,7 +172,6 @@ pub fn of(cmd: Cmd) -> Item {
     };
     let (mark, said) = match cmd {
         Cmd::Callout(kind) => (Some(Picture::Callout(kind)), Some(format!("{}: {name}", tr("menu-callout")))),
-        Cmd::Attendees => (Some(Picture::Callout(Kind::Attendees)), None),
         Cmd::HighlightColour(c) | Cmd::FontColour(c) => (c.map(Picture::Swatch), Some(name.clone())),
         Cmd::Heading(_) => (None, Some(name.clone())),
         _ => (None, None),

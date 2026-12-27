@@ -71,6 +71,7 @@ fn attendee_side(ui: &mut Ui, c: &Callout, (now, lang): (&str, Lang), row: Rect,
     // takes drags too, so the text box under it does not get the press (EDIT-112)
     let resp = crate::clickable::pointer(ui.interact(rect, id.with(("callout-add", c.lines.start)), Sense::click_and_drag()));
     painter.galley(rect.min, label, p.link);
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::tr("attendees-add-person")));
     if let Some(count) = crate::callout::attendees::count_label(now, c, lang) {
         let g = painter.layout_no_wrap(count, FontId::proportional(base * 0.85), p.muted);
         painter.galley(Pos2::new(rect.min.x - g.size().x - base, row.center().y - g.size().y / 2.0), g, p.muted);

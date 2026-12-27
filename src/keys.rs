@@ -1179,7 +1179,7 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3 + 2);
+        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3 + 2 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
@@ -1188,9 +1188,10 @@ mod tests {
         // (+ Turn selection into note and Change type, EDIT-450, EDIT-460: a 2, no default)
         // (+ note.link_download, EXT-447: a 1)
         // (+ note.link_size and note.link_location, EXT-450: a 2)
+        // (+ the attendee list, EDIT-468: a 1, no default)
         // (+ the differing private notes, SYNC-223: a 1, no default)
         // (+ the new diagram, EXT-513: the last 1, no default)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1 + 1);
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009

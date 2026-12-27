@@ -23,3 +23,15 @@ fn own_020_the_built_in_pdf_draws_no_version_of_the_person_and_a_marker_without_
     let err = export_note(&v, Path::new("C.md"), &v.notes[Path::new("C.md")].text, &ExportOptions::for_note()).unwrap_err();
     assert!(err.contains("line 3"), "{err}");
 }
+
+// spec: EDIT-469, PDF-044
+#[test]
+fn edit_469_the_built_in_pdf_of_an_attendee_list_has_its_count() {
+    let dir = test_dir::TestDir::with_name("pdf-attendees", "vault");
+    let note = "> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n";
+    std::fs::write(dir.join("A.md"), note).unwrap();
+    let v = Vault::open(&dir).unwrap();
+    let bytes = export_note(&v, Path::new("A.md"), note, &ExportOptions::for_note()).unwrap();
+    let text = drawn(&bytes);
+    assert!(text.contains("1 of 2 present") && text.contains("Ada") && text.contains("Ben"), "{text}");
+}

@@ -91,7 +91,7 @@ impl Writer<'_> {
 
     /// A list line with a tick box: a task, struck through when done; in an attendee list (`attends`) the box says who is present
     /// (EDIT-469): a green tick, or the name in grey, never struck through.
-    pub(super) fn box_row(&mut self, vault: &Vault, rel: &Path, rest: &str, indent: usize, (x0, cw): (f32, f32), done: bool, attends: bool) {
+    pub(super) fn box_row(&mut self, vault: &Vault, rel: &Path, rest: &str, indent: usize, (x0, cw): (f32, f32), (done, attends): (bool, bool)) {
         let ind = indent as f32 * 4.0;
         let size = self.opts.font_pt;
         self.need(size * 1.45);

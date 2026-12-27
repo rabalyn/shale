@@ -615,8 +615,9 @@ fn tag(found: &[crate::callout::model::Callout], parsed: Vec<Block>) -> Vec<Node
         .into_iter()
         .map(|block| {
             let (word, title, open) = match &block {
-                Block::CalloutStart { kind, .. } => match next.next() {
-                    Some(c) if c.drawn_kind() == *kind => (c.word.clone(), c.title.clone(), c.fold.map(|f| f == crate::callout::Fold::Open)),
+                Block::CalloutStart { kind, title } => match next.next() {
+                    // (the title of an attendee list carries its count, EDIT-469)
+                    Some(c) if c.drawn_kind() == *kind => (c.word.clone(), if *kind == crate::callout::Kind::Attendees { Some(title.clone()) } else { c.title.clone() }, c.fold.map(|f| f == crate::callout::Fold::Open)),
                     _ => (String::new(), None, None),
                 },
                 _ => (String::new(), None, None),

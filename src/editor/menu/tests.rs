@@ -32,14 +32,15 @@ fn every_entry() -> Vec<Entry> {
 }
 
 /// Notes with every kind of place: plain, empty and long lines, hidden markup, links, characters of several code points,
-/// lists, quotes, a carousel, a picture, code, a formula, front matter, a table, and a last line without its end.
-const NOTES: [&str; 6] = [
+/// lists, quotes, a carousel, a list under an Attendees heading, a picture, code, a formula, front matter, a table, and a last line without its end.
+const NOTES: [&str; 7] = [
     "# Überschrift\n\nÄpfel und Birnen 👨‍👩‍👧 sind **gut** für [[Welcome|die Welt]].\n\nletzte Zeile ohne Ende",
     "---\ntitle: x\n---\n## A\n- eins 🇩🇪\n  - zwei\n> quote\n> [!note] t\n> body\n",
     "![[a.png]]\n\n> [!carousel]\n> ![[a.png|A]]\n\n```\ncode\n```\n$a+b$ and $$c$$\n",
     "| a | b |\n|---|---|\n| ü | 👍🏽 |\n\ntext\n",
     "",
     "1. one\n\n",
+    "## Attendees\n\n- [ ] [[Ada]]\n- [x] Ben\n\nafter\n",
 ];
 
 fn places(text: &str) -> Vec<usize> {

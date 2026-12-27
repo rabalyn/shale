@@ -1501,7 +1501,7 @@ impl<'a> Writer<'a> {
             } else if let Some((_, done, rest, indent)) = markdown::parse_task_line(line).filter(|_| in_box.get(&i) != Some(&None)) {
                 let (rest, n) = gather(i, rest, true);
                 extra = n;
-                self.box_row(vault, rel, &rest, indent, (x0, cw), done, in_box.contains_key(&i));
+                self.box_row(vault, rel, &rest, indent, (x0, cw), (done, in_box.contains_key(&i)));
             } else if let Some((marker, rest_off)) = list_marker(line) {
                 let ind = (line.len() - line.trim_start().len()) as f32 * 4.0;
                 self.need(base * 1.45);

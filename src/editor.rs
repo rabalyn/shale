@@ -2608,6 +2608,20 @@ impl NoteEditor {
         self.show_text(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre)
     }
 
+    /// What the link lists do after the text box ran. A pick of a list at a place is one step of the note's history, also in a
+    /// note whose text box never had the keyboard (EDIT-470).
+    fn assist_after(&mut self, ui: &mut Ui, (rel, text): (&Path, &mut String), vault: &Vault, output: &egui::text_edit::TextEditOutput, (media_handled, undo): (bool, &mut crate::undo::Histories)) -> (bool, Option<EditorAction>) {
+        let picking = self.assist.place_open();
+        if picking {
+            undo.of(rel).checkpoint(text);
+        }
+        let (changed, action) = self.assist.after_or_at(ui, (rel, text), vault, output, self.typing(), media_handled);
+        if picking && changed {
+            undo.of(rel).checkpoint(text);
+        }
+        (changed, action)
+    }
+
     /// Keeps the region of this call, which got the text of revision `from`, and says whether the call changed the text: the text box did
     /// (`boxed`), or something that wrote it after the box, past the table of blocks (`late`) (EDIT-283).
     fn keep_region(&mut self, rel: &Path, text: &str, from: u64, (boxed, late): (bool, bool)) -> bool {
@@ -3100,7 +3114,7 @@ impl NoteEditor {
             }
         }
 
-        let (c, a) = self.assist.after_or_at(ui, (rel, text), vault, &output, self.typing(), media_handled);
+        let (c, a) = self.assist_after(ui, (rel, text), vault, &output, (media_handled, undo));
         changed |= c;
         if a.is_some() {
             action = a;

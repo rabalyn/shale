@@ -1733,8 +1733,9 @@ fn task_row(
         let tick = ui.scope(|ui| {
             if attends {
                 let good = theme::palette().good;
-                for w in [&mut ui.visuals_mut().widgets.inactive, &mut ui.visuals_mut().widgets.hovered, &mut ui.visuals_mut().widgets.active] {
-                    w.fg_stroke.color = good;
+                let w = &mut ui.visuals_mut().widgets;
+                for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                    v.fg_stroke.color = good;
                 }
             }
             ui.checkbox(&mut d, "")

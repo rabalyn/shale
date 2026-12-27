@@ -2,7 +2,7 @@
 template:
   kind: insert
 ---
-## Attendees
+> [!attendees]
+> - [ ] {{people:Attendee}}
 
-- {{people:Attendee}}
 {{cursor}}

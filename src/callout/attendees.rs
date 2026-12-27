@@ -73,19 +73,20 @@ pub fn check(words: &[String], custom_types: &[CustomType]) -> Checked {
     let mut out = Checked { words: Vec::new(), problems: Vec::new() };
     for word in words {
         let low = word.trim().to_lowercase();
-        let reason = if low.is_empty() {
-            Some("attendee-words-empty")
+        let typed = [("word", word.trim())];
+        let problem = if low.is_empty() {
+            Some(tr("attendee-words-empty"))
         } else if low.chars().count() > MAX_WORD || !low.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
-            Some("attendee-words-characters")
+            Some(tr_args("attendee-words-characters", &typed))
         } else if low == WORD || out.words.contains(&low) {
-            Some("attendee-words-twice")
+            Some(tr_args("attendee-words-twice", &typed))
         } else if Kind::built_in_word(&low) || types.iter().any(|(_, r)| r.words.iter().any(|w| w.to_lowercase() == low)) {
-            Some("attendee-words-taken")
+            Some(tr_args("attendee-words-taken", &typed))
         } else {
             None
         };
-        match reason {
-            Some(key) => out.problems.push(if low.is_empty() { tr(key) } else { tr_args(key, &[("word", word.trim())]) }),
+        match problem {
+            Some(problem) => out.problems.push(problem),
             None => out.words.push(low),
         }
     }
