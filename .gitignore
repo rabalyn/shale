@@ -35,3 +35,5 @@ lcov.info
 # Python bytecode of the scripts (scripts/perf-window, scripts/perf-memory)
 __pycache__/
 *.pyc
+docs/screenshots/fixtures/video-meeting*-secrets
+docs/screenshots/fixtures/video-meeting*/vault/z_media/

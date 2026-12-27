@@ -281,7 +281,7 @@ fn dev_114_the_mail_stack_forwards_localhost_18080_to_its_provider_and_nothing_e
     // the mail stack: one port, to the name the stack has on the network; the other stacks add nothing
     assert_eq!(var(&["run", "--stacks", "mail", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
     assert_eq!(var(&["run", "--stacks", "mail caldav", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
-    assert_eq!(var(&["run", "--stacks", "caldav forgejo", "--", "x"]), None);
+    assert_eq!(var(&["run", "--stacks", "caldav forgejo", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=13000=forgejo:3000"));
     assert_eq!(var(&["run", "--", "x"]), None, "no stack, no forwarder");
     // the container starts the forwarder on its own loopback only, before the program, and stops if the tool is missing
     let out = dry(&dir, &shale, &["run", "--stacks", "mail", "--", "x"]);
@@ -814,9 +814,9 @@ fn dev_222_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port
     let dir = TestDir::new("ui-env-more-stacks");
     let shale = fake_binary(&dir);
     let listed = Command::new("bash").arg(ui_env_sh()).arg("stacks").output().expect("bash runs");
-    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix feeds");
+    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix feeds netbox");
     let refused = dry(&dir, &shale, &["run", "--stacks", "nonesuch", "--", "x"]);
-    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix feeds)"), "{}", stderr(&refused));
+    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix feeds netbox)"), "{}", stderr(&refused));
     let tests = root().join("tests");
     let text = |f: &str| std::fs::read_to_string(tests.join(f)).unwrap();
     // (stack, forward, what the stack's own files say: the compose project, the service, the port inside and the one on 127.0.0.1)
