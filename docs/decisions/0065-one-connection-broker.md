@@ -349,12 +349,15 @@ Shale therefore speaks the LFS batch API itself through its confined `curl`, whi
   way, and a background sync must not stop there. Uploads, verify and batch keep the rules of SEC-066. It is a property of
   the grant that only the LFS download sets (`Grant::public_downloads`).
 - **What git's configuration says about the server** is honoured where it is safe: the certificate authority and client
-  certificate of the person's and the system's configuration (#1034), and `http.extraheader`.
+  certificate of the person's and the system's configuration (#1034), and every line of
+  `http.extraheader`. An authority that is scoped to the server's address is not used for another host, one set for every
+  server is.
 - **Certificates are always checked** (decided by the owner, 2026-12-27): `http.sslVerify=false` and `GIT_SSL_NO_VERIFY`
   are not honoured. The way for a server with its own certificate is `http.sslCAInfo`.
 - **Only the LFS server itself may be local** (decided by the owner, 2026-12-27): a file address on another machine of the
   local network, or on this computer, than the server is refused. A server with object storage next to it has to deliver
-  the files itself.
+  the files itself. A server that calls itself by another name than the remote's address does is reached when that name is
+  used in the address.
 
 **Spike, TeX Live 2026.** `install-tl` and `tlmgr` download with perl's LWP, then curl, wget or aria2c. With
 `TEXLIVE_DOWNLOAD_PROGRAM` and `TEXLIVE_DOWNLOAD_ARGS` both set, they use that program alone for every file, LWP included.

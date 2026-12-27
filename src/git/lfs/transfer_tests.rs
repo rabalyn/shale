@@ -672,7 +672,7 @@ fn sec_105_a_file_address_elsewhere_on_the_local_network_is_refused() {
     for (href, host) in [("https://192.168.1.5/object", "192.168.1.5"), ("http://127.0.0.1:1/object", "127.0.0.1:1")] {
         let (base, handle) = answering("download", href);
         let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
-        assert!(error.contains("a.mp3") && error.contains(host) && error.contains("SERVE_DIRECT"), "{error}");
+        assert!(error.contains("a.mp3") && error.contains(host) && error.contains("SERVE_DIRECT") && error.contains("external_url"), "{error}");
         assert_eq!((f.stored(CONTENT), f.left_over()), (None, 0));
         handle.join().unwrap();
     }

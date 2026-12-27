@@ -62,7 +62,8 @@ fn sec_105_the_certificates_are_those_of_the_person_and_the_system_never_those_o
     s.set(&s.system, "http", "sslCAInfo", &theirs);
     s.set(&s.system, "http", "sslCAPath", &folder);
     s.set(&s.system, "http", "sslKey", &key);
-    assert_eq!(s.certificates().unwrap(), Tls { ca_info: Some(authority), ca_path: Some(folder), cert: Some(client), key: Some(key) });
+    let (ca_info_elsewhere, ca_path_elsewhere) = (Some(authority.clone()), Some(folder.clone()));
+    assert_eq!(s.certificates().unwrap(), Tls { ca_info: Some(authority), ca_path: Some(folder), cert: Some(client), key: Some(key), ca_info_elsewhere, ca_path_elsewhere });
 }
 
 // spec: SEC-105
@@ -75,7 +76,44 @@ fn sec_105_git_ssl_variables_win_over_the_configuration() {
     s.set(&s.person, "http", "sslCAInfo", &configured);
     s.env.git.env.push(("GIT_SSL_CAINFO".into(), authority.clone().into_os_string()));
     s.env.git.env.push(("GIT_SSL_CAPATH".into(), folder.clone().into_os_string()));
-    assert_eq!(s.certificates().unwrap(), Tls { ca_info: Some(authority), ca_path: Some(folder), cert: None, key: None });
+    let (ca_info_elsewhere, ca_path_elsewhere) = (Some(authority.clone()), Some(folder.clone()));
+    assert_eq!(s.certificates().unwrap(), Tls { ca_info: Some(authority), ca_path: Some(folder), ca_info_elsewhere, ca_path_elsewhere, ..Tls::default() });
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_an_authority_for_the_server_alone_does_not_replace_the_one_for_other_hosts() {
+    let s = setup("lfs-cert-scoped");
+    let (server, proxy) = (s.file("server.pem"), s.file("proxy.pem"));
+    s.set(&s.person, "http \"https://lfs.example.org/\"", "sslCAInfo", &server);
+    let tls = s.certificates().unwrap();
+    assert_eq!((tls.for_hop(true).ca_info, tls.for_hop(false).ca_info), (Some(server.clone()), None));
+    s.set(&s.person, "http", "sslCAInfo", &proxy);
+    let tls = s.certificates().unwrap();
+    assert_eq!((tls.for_hop(true).ca_info, tls.for_hop(false).ca_info), (Some(server), Some(proxy)));
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_every_extraheader_line_is_sent_and_an_empty_value_drops_those_before_it() {
+    let s = setup("lfs-extra-all");
+    let add = |key: &str, line: &str| s.env.git(&s.vault, &["config", "--add", key, line]);
+    let lines = || extra_headers(&s.env.git, &s.vault, BASE).unwrap();
+    let scoped = "http.https://lfs.example.org/.extraheader";
+    for line in ["X-One: a", "X-Two: b", "X-Two: c"] {
+        add("http.extraheader", line);
+    }
+    assert_eq!(lines(), ["X-One: a", "X-Two: b", "X-Two: c"]);
+    add(scoped, "X-Scoped: d");
+    assert_eq!(lines(), ["X-One: a", "X-Two: b", "X-Two: c", "X-Scoped: d"]);
+    add("http.extraheader", "");
+    add("http.extraheader", "X-After: e");
+    assert_eq!(lines(), ["X-After: e", "X-Scoped: d"]);
+    add(scoped, "");
+    assert!(lines().is_empty(), "{:?}", lines());
+    let mut headers = vec!["X-Had: answer".to_string()];
+    add_missing(&mut headers, &["X-Had: setting".to_string(), "X-Two: b".to_string(), "X-Two: c".to_string()]);
+    assert_eq!(headers, ["X-Had: answer", "X-Two: b", "X-Two: c"]);
 }
 
 // spec: SEC-105

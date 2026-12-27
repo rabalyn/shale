@@ -15,15 +15,19 @@ pub(crate) struct Tls {
     pub ca_path: Option<PathBuf>,
     pub cert: Option<PathBuf>,
     pub key: Option<PathBuf>,
+    /// The authority for any other host: what is set for every server, not for this one.
+    pub ca_info_elsewhere: Option<PathBuf>,
+    pub ca_path_elsewhere: Option<PathBuf>,
 }
 
 impl Tls {
-    /// What one hop gets: the authority always, as it only decides whom to trust; the client certificate and key only for the server's own host and port.
+    /// What one hop gets. The server's own host and port: all of its files. Another host: the authority that is set for every
+    /// server (a proxy that signs TLS anew), never one set for this server alone, and no client certificate or key.
     pub(crate) fn for_hop(&self, own: bool) -> Tls {
         if own {
             self.clone()
         } else {
-            Tls { ca_info: self.ca_info.clone(), ca_path: self.ca_path.clone(), cert: None, key: None }
+            Tls { ca_info: self.ca_info_elsewhere.clone(), ca_path: self.ca_path_elsewhere.clone(), ..Tls::default() }
         }
     }
 
@@ -105,7 +109,7 @@ mod tests {
 
     fn all() -> Tls {
         let named = |n: &str| Some(PathBuf::from("certs").join(n));
-        Tls { ca_info: named("ca.pem"), ca_path: named("dir"), cert: named("client.pem"), key: named("client.key") }
+        Tls { ca_info: named("ca.pem"), ca_path: named("dir"), cert: named("client.pem"), key: named("client.key"), ca_info_elsewhere: named("proxy.pem"), ca_path_elsewhere: named("proxy-dir") }
     }
 
     // spec: SEC-105
@@ -113,7 +117,7 @@ mod tests {
     fn sec_105_the_client_certificate_and_key_go_to_the_own_server_alone() {
         assert_eq!(all().for_hop(true), all());
         let other = all().for_hop(false);
-        assert_eq!(other, Tls { cert: None, key: None, ..all() });
+        assert_eq!(other, Tls { ca_info: all().ca_info_elsewhere, ca_path: all().ca_path_elsewhere, ..Tls::default() });
     }
 
     // spec: SEC-105

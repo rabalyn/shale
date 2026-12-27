@@ -15,7 +15,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 pub(super) type Wanted = (Pointer, String);
 
 /// What the person can do about a file address on the local network that is not the server's (SEC-105).
-const DELIVER_ITSELF: &str = "Let the Git LFS server deliver the files itself: switch off direct delivery from the storage (SERVE_DIRECT in Forgejo or Gitea), or switch on proxy_download in GitLab.";
+const DELIVER_ITSELF: &str = "Let the Git LFS server deliver the files itself: switch off direct delivery from the storage (SERVE_DIRECT in Forgejo or Gitea), or switch on proxy_download in GitLab. If the server calls itself by another name than the remote's address does (ROOT_URL in Forgejo or Gitea, external_url in GitLab), use that name in the remote's address.";
 
 /// The LFS server of one transfer, with the login as far as it is known.
 struct Session<'a> {
