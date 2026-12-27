@@ -79,6 +79,10 @@ pub fn find(git: &Git, vault: &Path, held: &[guard::Finding], private: &[String]
         a.extend(chunk.iter().map(OsString::as_os_str));
         ignored.extend(names::paths(&git.ok(vault, &a)?.stdout)?);
     }
+    // a removal of a file that is still in its place is no move: the person told git to stop tracking it (SYNC-093)
+    for (from, _) in &removed {
+        ignored.remove(*from);
+    }
     let kept_private = |p: &Path| {
         let shown = names::show(p).to_lowercase();
         private.iter().any(|f| guard::in_folder(&shown, &f.to_lowercase()))
