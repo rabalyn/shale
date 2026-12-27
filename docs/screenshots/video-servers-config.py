@@ -38,6 +38,15 @@ def mail():
 def zammad():
     tokens = open(os.path.join(ROOT, "tests", "zammad-env", ".work", "tokens.env")).read()
     token = re.search(r"^AGENT_TOKEN=(\S+)", tokens, re.M).group(1).strip("\"'")
+    auth = {"Authorization": f"Token token={token}"}
+    zammad_url = "http://127.0.0.1:18095/api/v1/tickets"
+    # the tickets of the clip: the seed of the stack has none about room panels
+    titles = {t["title"] for t in request(zammad_url + "?per_page=200", headers=auth)}
+    for title, body in (("Display flickers", "The panel in room A1|22/224 flickers since Monday."),
+                        ("Panel shows the wrong room name", "After the move the sign still names the old room.")):
+        if title not in titles:
+            request(zammad_url, {"title": title, "group": "2nd Level", "customer_id": "guess:alex.winter@example.org", "tags": "panel",
+                                 "article": {"body": body, "type": "note", "internal": False}}, auth)
     config = ('[[addons.zammad.accounts]]\nid = "desk"\nname = "Help desk"\nurl = "http://localhost:18095"\nfolder = "Zammad-Tickets"\nsync_on_start = true\nsync_hours = 1\n'
               'max_file_mb = 25\nask_above = 0\nmax_age_days = 0\nqueries = [{ name = "Room panels", text = "tags:panel", paused = false }]\n')
     return config, f"shale-addon/zammad|desk|token|{token}\n"
