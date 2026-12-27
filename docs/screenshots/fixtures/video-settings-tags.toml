@@ -1,4 +1,5 @@
 # As video-settings.toml, with more room for the sections and tags panel (the tags clip).
+keyboard_layout = "us"
 date_prefix_new_notes = false
 left_sidebar_width = 220
 right_sidebar_width = 330
