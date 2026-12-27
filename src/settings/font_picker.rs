@@ -12,7 +12,7 @@ use crate::fonts::{FontState, ListLook};
 use crate::keys::Keymap;
 use crate::markdown;
 use crate::picker::ListKeys;
-use eframe::egui::{self, text::LayoutJob, Popup, PopupCloseBehavior, TextFormat, Ui, WidgetText};
+use eframe::egui::{self, text::LayoutJob, Atom, AtomExt as _, Popup, PopupCloseBehavior, TextFormat, Ui, WidgetText};
 
 /// The name of the first entry, which picks Shale's own font.
 pub const DEFAULT_ENTRY: &str = "Default";
@@ -84,8 +84,9 @@ fn row_step(ui: &Ui) -> f32 {
 /// The button of the picker: the font's name and, as on the other pick lists, a painted arrow (a sign of a font shows as a box where
 /// no font has it).
 fn picker_button(ui: &mut Ui, shown: &str) -> egui::Response {
-    // the blanks keep the room of the arrow
-    let button = ui.add(egui::Button::new(shown).right_text("    ").min_size(egui::vec2(220.0, 0.0))).on_hover_text("Choose the font; type to search the installed fonts");
+    // an empty atom keeps the room of the arrow without adding to the button's label (blanks would be read out as part of it)
+    let room = Atom::default().atom_size(egui::vec2(12.0, 1.0));
+    let button = ui.add(egui::Button::new(shown).right_text(room).min_size(egui::vec2(220.0, 0.0))).on_hover_text("Choose the font; type to search the installed fonts");
     let colour = ui.style().interact(&button).fg_stroke.color;
     crate::format_bar::caret(ui.painter(), egui::pos2(button.rect.right() - 12.0, button.rect.center().y), colour, 1.2);
     button
