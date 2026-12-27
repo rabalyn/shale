@@ -41,6 +41,9 @@ pub struct Grant {
     /// set: only the account's own server may be on this computer or its network; the words say what the person can do
     #[serde(default)]
     local_refusal: Option<String>,
+    /// the request is for a file (an object of Git LFS), not for the API ([`Grant::file_address`])
+    #[serde(default)]
+    file_address: bool,
 }
 
 /// A host as the grant compares it; text that is no host (a number-like text such as `2130706433`, a zone id, a broken
@@ -86,6 +89,20 @@ impl Grant {
 
     pub fn local_refusal(&self) -> Option<&str> {
         self.local_refusal.as_deref()
+    }
+
+    /// The request is for a file. Under [`Grant::server_alone_is_local`] it may go to another port of the server's own
+    /// machine (SEC-105); no login and no client certificate go there, as it is not the server's port.
+    pub fn file_address(mut self) -> Grant {
+        self.file_address = true;
+        self
+    }
+
+    /// For a request of [`Grant::file_address`] to `host` under [`Grant::server_alone_is_local`]: the ports of the
+    /// account's own server of exactly that name. Empty for every other request.
+    pub fn server_ports_for_file(&self, host: &str) -> Vec<u16> {
+        let Some(bare) = plain(host).filter(|_| self.file_address && self.local_refusal.is_some()) else { return Vec::new() };
+        self.hosts.iter().filter(|g| g.own && !g.wild && g.host == bare).flat_map(|g| g.ports.iter().copied()).collect()
     }
 
     /// Name the connector or account (a display name for messages: "Zammad of the office").

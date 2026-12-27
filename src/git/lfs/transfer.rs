@@ -8,7 +8,7 @@ use super::login::{self, Login};
 use super::server::{self, Server, SshRemote};
 use super::*;
 use crate::grant::Grant;
-use crate::http_curl::{request_scoped, Account, BytesResponse, Payload, Tls};
+use crate::http_curl::{request_scoped, Account, BytesResponse, Origin, Payload, Tls};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One file to move: its pointer and the name a person knows it by.
@@ -131,13 +131,23 @@ impl<'a> Session<'a> {
         if self.grant.is_own(&origin.host, origin.port) {
             config::add_missing(&mut headers, &self.extra);
         }
-        let grant = self.grant.clone();
-        let grant = if matches!(payload, Payload::Get { .. }) { grant.extra(&origin.host, &[origin.port]).public_downloads() } else { grant.data_to(&origin.host, &[origin.port]) };
+        let grant = action_grant(&self.grant, &origin, payload);
         let answer = self.request(&action.href, &headers, payload, &grant)?;
         match answer.status {
             200..=299 => Ok(answer),
             status => Err(format!("the server answered {status}")),
         }
+    }
+}
+
+/// The grant of one request to an address that an answer named: the file itself (`GET`, `PUT`) may also be at another port
+/// of the server's machine, the confirmation of an upload may not (SEC-105).
+pub(super) fn action_grant(server: &Grant, origin: &Origin, payload: Payload) -> Grant {
+    let (grant, host, ports) = (server.clone(), origin.host.as_str(), [origin.port]);
+    match payload {
+        Payload::Get { .. } => grant.extra(host, &ports).public_downloads().file_address(),
+        Payload::Put { .. } => grant.data_to(host, &ports).file_address(),
+        Payload::Json(_) => grant.data_to(host, &ports),
     }
 }
 

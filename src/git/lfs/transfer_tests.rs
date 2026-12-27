@@ -555,11 +555,13 @@ fn sec_105_extraheader_goes_to_the_server_alone_and_yields_to_a_header_of_the_an
         }
     });
     *base.lock().unwrap() = url.clone();
-    f.fetch(server_at(&url), [wanted(CONTENT, "a.mp3"), wanted(second, "b.mp3")].concat()).unwrap();
+    f.fetch(signed_at(&url), [wanted(CONTENT, "a.mp3"), wanted(second, "b.mp3")].concat()).unwrap();
     let seen = seen.lock().unwrap();
     // batch, the storage, the server's own action
     assert!(seen[0].contains("x-gate: person"), "{}", seen[0]);
-    assert!(!seen[1].contains("x-gate"), "{}", seen[1]);
+    // the storage is the server's name at another port: neither the login nor the header of the setting
+    assert!(!seen[1].contains("x-gate") && !seen[1].contains("authorization"), "{}", seen[1]);
+    assert!(seen[0].contains("authorization") && seen[2].contains("authorization"), "{seen:?}");
     assert!(seen[2].contains("x-gate: answer") && !seen[2].contains("x-gate: person"), "{}", seen[2]);
     handle.join().unwrap();
     storage_handle.join().unwrap();
@@ -720,4 +722,17 @@ fn sec_105_expired_ssh_headers_are_asked_for_once_more() {
     assert_eq!(seen.len(), 4);
     assert!(seen[0] != seen[1] && seen[2] != seen[3], "ssh is asked again: {seen:?}");
     handle.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_only_the_files_themselves_may_be_at_another_port_of_the_servers_machine() {
+    use super::transfer::action_grant;
+    use crate::http_curl::{Origin, Payload};
+    let server = crate::grant::Grant::new().own("lfs.lan.example", &[443]).server_alone_is_local("x");
+    let storage = Origin::parse("https://lfs.lan.example:9000/o").unwrap();
+    let ports = |payload| action_grant(&server, &storage, payload).server_ports_for_file("lfs.lan.example");
+    let file = Path::new("object");
+    assert_eq!((ports(Payload::Get { to: file, max: 1 }), ports(Payload::Put { from: file }), ports(Payload::Json(""))), (vec![443], vec![443], vec![]));
+    assert!(!action_grant(&server, &storage, Payload::Put { from: file }).is_own("lfs.lan.example", 9000));
 }

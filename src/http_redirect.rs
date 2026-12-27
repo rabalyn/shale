@@ -137,6 +137,20 @@ pub(crate) fn same_host(a: &Origin, b: &Origin) -> bool {
     a.host == b.host && (a.port == b.port || (a.scheme == "http" && b.scheme == "https" && a.port == 80 && b.port == 443))
 }
 
+/// Whether `origin`, another port than the server's, is a file address on the machine of the server itself (SEC-105, a
+/// storage service next to it): the server's exact name over https, every address one that the server's name and port
+/// resolve to, and none of them this computer.
+fn on_server_machine(grant: &Grant, origin: &Origin, env: &Env) -> bool {
+    let ports = grant.server_ports_for_file(&origin.host);
+    if origin.scheme != "https" || ports.is_empty() {
+        return false;
+    }
+    let addresses = |port| netguard::own_addresses(&origin.host, port, env.resolve).unwrap_or_default();
+    let server: Vec<IpAddr> = ports.into_iter().flat_map(addresses).collect();
+    let there = addresses(origin.port);
+    !there.is_empty() && there.iter().all(|ip| server.contains(ip) && netguard::classify(*ip).is_ok_and(|kind| kind != Target::Loopback))
+}
+
 /// Under [`Grant::server_alone_is_local`] a host that is not the account's own server must be a public one (SEC-105).
 fn server_alone_local(grant: &Grant, origin: &Origin, env: &Env) -> Result<(), String> {
     let Some(what_to_do) = grant.local_refusal().filter(|_| netguard::enforced()) else { return Ok(()) };
@@ -148,11 +162,14 @@ fn server_alone_local(grant: &Grant, origin: &Origin, env: &Env) -> Result<(), S
 }
 
 /// Whether the redirect from `origin` to `to` is made. Where the person can allow it, the question is posted.
-fn may_go(grant: &Grant, who: &str, origin: &Origin, to: &Origin, resends: bool, download: bool) -> Result<(), HttpError> {
+fn may_go(grant: &Grant, who: &str, origin: &Origin, to: &Origin, resends: bool, download: bool, env: &Env) -> Result<(), HttpError> {
     if origin.scheme == "https" && to.scheme == "http" {
         return Err(refuse(who, to, HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into())));
     }
     if same_host(origin, to) || (!resends && grant.permits(&to.host, to.port)) {
+        return Ok(());
+    }
+    if download && !resends && on_server_machine(grant, to, env) {
         return Ok(());
     }
     if download && !resends && grant.follows_public_downloads() {
@@ -225,10 +242,12 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
     let mut first: Option<Target> = None;
     let mut hops = 0;
     loop {
-        if !own {
+        // the server's machine at another port is pinned like the server itself, but gets no login
+        let stranger = !own && !on_server_machine(grant, &origin, env);
+        if stranger {
             server_alone_local(grant, &origin, env).map_err(|e| refuse(&who, &origin, HttpError::Plain(e)))?;
         }
-        let pin = hop_pin(&origin, !own, env).map_err(|e| refuse(&who, &origin, e))?;
+        let pin = hop_pin(&origin, stranger, env).map_err(|e| refuse(&who, &origin, e))?;
         check_class(&mut first, pin.target, &origin).map_err(|e| refuse(&who, &origin, e))?;
         let started = std::time::Instant::now();
         let outcome = send(&Hop { method, url: &url, body, upload, credentials, pin: &pin });
@@ -248,7 +267,7 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         let to_get = r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST");
         let resends = !to_get && (!body.is_empty() || upload.is_some());
         let download = plan.method == "GET" && plan.body.is_empty() && plan.upload.is_none();
-        may_go(grant, &who, &origin, &to, resends, download)?;
+        may_go(grant, &who, &origin, &to, resends, download, env)?;
         let same = same_host(&origin, &to);
         if to_get {
             method = "GET";
@@ -273,7 +292,7 @@ mod tests {
             "b.example" => vec![ip("93.184.216.35")],
             "c.example" => vec![ip("93.184.216.36")],
             "two.example" => vec![ip("93.184.216.40"), ip("2606:4700:4700::1111"), ip("93.184.216.40")],
-            "lan.example" => vec![ip("192.168.1.5")],
+            "lan.example" | "alias.lan.example" | "box.localhost" => vec![ip("192.168.1.5")],
             "local.example" | "localhost" => vec![ip("127.0.0.1")],
             _ => vec![],
         }
@@ -294,6 +313,11 @@ mod tests {
 
     /// Run `plan` with a sender that answers from `script` (status and `Location` per hop; a 200 after the script).
     fn run(grant: &Grant, method: &str, url: &str, body: &str, script: &[(u16, &str)], follow_on: bool) -> (Result<Sent, HttpError>, Vec<Seen>) {
+        run_in(&ENV, grant, method, url, body, script, follow_on)
+    }
+
+    /// [`run`] with a resolver of the test's own.
+    fn run_in(env: &Env, grant: &Grant, method: &str, url: &str, body: &str, script: &[(u16, &str)], follow_on: bool) -> (Result<Sent, HttpError>, Vec<Seen>) {
         let plan = Plan { method, url, body, upload: None, grant, follow: follow_on };
         let mut seen: Vec<Seen> = Vec::new();
         let mut send = |h: &Hop| -> Result<Sent, HttpError> {
@@ -599,6 +623,98 @@ mod tests {
             assert!(matches!(r, Err(HttpError::NeedsApproval { .. })), "{method}: {r:?}");
             assert_eq!(seen.len(), 1);
         }
+        crate::connector_hosts::resolve_all();
+    }
+
+    /// The server `host` at port 443, and a file address of it (`method`) at `port`, as `Session::act` builds the grant.
+    fn file_at(host: &str, port: u16, method: &str) -> Grant {
+        let grant = Grant::new().keyed("redir-lfs-port.example").own(host, &[443]).server_alone_is_local("Use the server.");
+        match method {
+            "GET" => grant.extra(host, &[port]).public_downloads().file_address(),
+            "PUT" => grant.data_to(host, &[port]).file_address(),
+            _ => grant.data_to(host, &[port]),
+        }
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_a_file_address_at_another_port_of_the_servers_machine_is_reached_without_login() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        for (method, body) in [("GET", ""), ("PUT", "body")] {
+            let (r, seen) = run(&file_at("lan.example", 9000, method), method, "https://lan.example:9000/o", body, &[], true);
+            r.unwrap();
+            assert_eq!((seen.len(), seen[0].1), (1, false), "{seen:?}");
+        }
+        crate::netguard::ENFORCE.with(|e| e.set(false));
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_a_download_redirected_to_another_port_of_the_servers_machine_is_followed_without_a_question() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        // the port is named by the redirect alone: no entry of the grant for it; a private and a public server
+        for host in ["lan.example", "a.example"] {
+            let grant = Grant::new().keyed("redir-lfs-port.example").own(host, &[443]).public_downloads().server_alone_is_local("x").file_address();
+            let location = format!("https://{host}:9000/o");
+            let (r, seen) = run(&grant, "GET", &format!("https://{host}/x"), "", &[(302, &location)], true);
+            r.unwrap();
+            assert_eq!((seen.len(), seen[0].1, seen[1].1), (2, true, false), "{seen:?}");
+        }
+        crate::netguard::ENFORCE.with(|e| e.set(false));
+    }
+
+    /// `lan.example` has another address at port 9000 and one more than the server's at 9001.
+    fn by_port(h: &str, port: u16) -> Vec<IpAddr> {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        match (h, port) {
+            ("lan.example", 9000) => vec![ip("192.168.1.6")],
+            ("lan.example", 9001) => vec![ip("192.168.1.5"), ip("192.168.1.6")],
+            _ => names(h, port),
+        }
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_another_machine_plain_http_or_this_computer_at_another_port_is_refused() {
+        const PORTS: Env<'static> = Env { resolve: &by_port, proxy: &no_proxy };
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        let cases = [
+            ("lan.example", "https://lan.example:9000/o"),
+            ("lan.example", "https://lan.example:9001/o"),
+            ("lan.example", "http://lan.example:9000/o"),
+            // a name below `.localhost` is the one kind that may be plain http
+            ("box.localhost", "http://box.localhost:9000/o"),
+            ("lan.example", "https://alias.lan.example:9000/o"),
+            ("lan.example", "https://192.168.1.5:9000/o"),
+            ("local.example", "https://local.example:9000/o"),
+        ];
+        for (server, address) in cases {
+            let host = Origin::parse(address).unwrap().host;
+            let grant = file_at(server, 9000, "GET").extra(&host, &[9000, 9001]);
+            let (r, seen) = run_in(&PORTS, &grant, "GET", address, "", &[], true);
+            assert!(r.is_err() && seen.is_empty(), "{address}: {seen:?}");
+            // and as where the server sends the download on to
+            let first = format!("https://{server}/x");
+            let (r, seen) = run_in(&PORTS, &grant, "GET", &first, "", &[(302, address)], true);
+            assert!(r.is_err() && seen.len() == 1, "{address}: {seen:?}");
+        }
+        // a verify request is not one for a file
+        let (r, seen) = run(&file_at("lan.example", 9000, "POST"), "POST", "https://lan.example:9000/verify", "body", &[], true);
+        assert!(r.is_err() && seen.is_empty(), "{seen:?}");
+        // a body that is sent on keeps its question
+        let (r, seen) = run(&file_at("lan.example", 9000, "PUT"), "PUT", "https://lan.example/o", "body", &[(307, "https://lan.example:9002/o")], true);
+        assert!(matches!(r, Err(HttpError::NeedsApproval { .. })) && seen.len() == 1, "{r:?}");
+        crate::netguard::ENFORCE.with(|e| e.set(false));
+        crate::connector_hosts::resolve_all();
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_a_grant_that_does_not_keep_the_server_alone_local_asks_as_before() {
+        let grant = Grant::new().keyed("redir-lfs-port.example").own("lan.example", &[443]).file_address();
+        let (r, seen) = run(&grant, "GET", "https://lan.example/x", "", &[(302, "https://lan.example:9000/o")], true);
+        assert!(matches!(r, Err(HttpError::NeedsApproval { .. })) && seen.len() == 1, "{r:?}");
+        assert!(grant.server_ports_for_file("lan.example").is_empty());
         crate::connector_hosts::resolve_all();
     }
 
