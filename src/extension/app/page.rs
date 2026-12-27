@@ -23,7 +23,7 @@ pub const ENABLE: &str = "Enable";
 pub const RETRY: &str = "Retry";
 pub const SHOW_PANEL: &str = "Show panel";
 
-pub use crate::addon_settings::name_of;
+pub use crate::addon_settings::{name_of, title_of};
 
 /// Where an add-on comes from (EXT-083).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,7 +166,7 @@ impl Page {
                     enabled: on,
                     can_start: on && matches!(status, None | Some(Status::Stopped)),
                     can_stop: status.is_some(),
-                    views: view_keys.iter().map(|k| (k.to_string(), format!("{} {}", name_of(&s.id), crate::extension::services::panels::kind_named(k.name()).title()))).collect(),
+                    views: view_keys.iter().map(|k| (k.to_string(), format!("{} {}", title_of(&s.id), crate::extension::services::panels::kind_named(k.name()).title()))).collect(),
                     panel: panel.map(|k| k.to_string()),
                     state,
                 }

@@ -93,7 +93,7 @@ impl ShaleApp {
             if done.addon == crate::forge::ADDON && done.outcome == Outcome::Done {
                 self.forge.follow.run_ended();
             }
-            let name = crate::extension::app::page::name_of(&done.addon);
+            let name = crate::extension::app::page::title_of(&done.addon);
             // (a run that failed still says what it did, ZAM-035)
             let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
             match done.outcome {
@@ -155,7 +155,7 @@ impl ShaleApp {
                         }
                         self.forge.follow.refused(account, id);
                     }
-                    let name = crate::extension::app::page::name_of(addon);
+                    let name = crate::extension::app::page::title_of(addon);
                     self.toast(format!("A note of {name} was not written: {why}"));
                 }
             }
@@ -273,7 +273,7 @@ impl ShaleApp {
         let Some(page) = page else {
             self.open_settings(super::SettingsTab::Addons);
             if let Some(super::Modal::Settings { find, .. }) = &mut self.modal {
-                find.say(tr_args("addon-page-not-installed-line", &[("name", crate::extension::app::page::name_of(id).as_str())]));
+                find.say(tr_args("addon-page-not-installed-line", &[("name", crate::extension::app::page::title_of(id).as_str())]));
             }
             return;
         };

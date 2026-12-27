@@ -7,7 +7,7 @@
 //! A call knows two requests: [`RunCall::sync`], the add-on's `sync` of a collection with the `changes` it sent put together (EXT-011), and
 //! [`RunCall::invoke`]. What the items mean is the caller's; nothing here knows a calendar.
 
-use super::page::name_of;
+use super::page::title_of;
 use crate::busy::Cancel;
 use crate::extension::accounts::{self, credential, logins, model};
 use crate::extension::check::Incoming;
@@ -152,7 +152,7 @@ impl Runner {
     /// The add-on `addon`, as the table keeps it, with the settings' table of accounts and the logins; an error says why it cannot be used: it is not installed
     /// or it is switched off.
     fn look(&self, addon: &str) -> Result<Looked, String> {
-        let name = name_of(addon);
+        let name = title_of(addon);
         let t = lock(&self.table);
         match (t.installed.get(addon), t.enabled.contains(addon)) {
             (None, _) => Err(format!("{name} is not installed")),
@@ -171,7 +171,7 @@ impl Runner {
     /// no credential to make the connection from. Nothing is started yet.
     pub fn call(&self, addon: &str, account: &str, needs: &[&'static str]) -> Result<RunCall, String> {
         let (installed, accounts, registry) = self.look(addon)?;
-        let account = model::read(&accounts, addon).into_iter().find(|a| a.id == account).ok_or_else(|| format!("the {} account of this calendar is not there any more: add it again in Settings \u{2192} Add-ons", name_of(addon)))?;
+        let account = model::read(&accounts, addon).into_iter().find(|a| a.id == account).ok_or_else(|| format!("the {} account of this calendar is not there any more: add it again in Settings \u{2192} Add-ons", title_of(addon)))?;
         self.assemble(Parts { addon, installed, account, registry, secret: None, needs }, &*self.launch)
     }
 
@@ -187,7 +187,7 @@ impl Runner {
     /// answers.
     fn assemble(&self, parts: Parts<'_>, launch: LaunchNow<'_>) -> Result<RunCall, String> {
         let Parts { addon, installed, account, registry, secret, needs } = parts;
-        let name = name_of(addon);
+        let name = title_of(addon);
         let decl = installed.manifest.credential.as_ref().ok_or_else(|| format!("{name} has no credential to connect with"))?;
         // the account as the add-on is told of it, and its connection from the login it names (EXT-194)
         let login = logins::login_of(&account, &registry).cloned();

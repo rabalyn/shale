@@ -32,7 +32,7 @@ pub(crate) fn zammad_answer() -> Value {
 pub(crate) fn register(addon: &str, answer: &Value) -> Result<(), String> {
     let mut caches = Caches::new(addon);
     caches.update(answer)?;
-    let owner = crate::extension::app::page::name_of(addon);
+    let owner = crate::extension::app::page::title_of(addon);
     for c in caches.list() {
         let handle: &'static Fixed = Box::leak(Box::new(Fixed(c.bytes)));
         let desc = addon_cache(c.key.clone(), leak_str(&format!("{owner}: {}", c.label)), handle, c.retention);

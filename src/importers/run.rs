@@ -195,7 +195,7 @@ pub fn task_key(importer: &Importer) -> String {
 /// Run the importer: start the helper, make the handshake, ask for the proposals and check every page. `launcher` starts the helper in its
 /// sandbox (the caller made it with read access to `job.input`).
 pub fn run(job: &Job, launcher: &mut dyn Launcher, control: &mut dyn Control) -> Result<Collected, Stop> {
-    let link = launcher.launch().map_err(|e| failed(format!("{} could not be started: {e}", crate::addon_settings::name_of(&job.importer.addon))))?;
+    let link = launcher.launch().map_err(|e| failed(format!("{} could not be started: {e}", crate::addon_settings::title_of(&job.importer.addon))))?;
     let mut wire = Wire::open(link);
     wire.task = task_key(job.importer);
     handshake(&mut wire, &job.importer.addon, control)?;

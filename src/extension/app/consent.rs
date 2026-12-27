@@ -5,7 +5,7 @@
 //! proposals held and the question is not asked again in this run. What the grant covers is written meanwhile.
 
 use super::grant::WriteGrant;
-use super::page::name_of;
+use super::page::title_of;
 use super::services::Services;
 use super::AddonsApp;
 use crate::extension::accounts::model;
@@ -60,7 +60,7 @@ fn ask_of(id: &str, services: &Services, grant: Option<&WriteGrant>, accounts: &
     folders.retain(|f| !covered.covers(f));
     folders.sort();
     folders.dedup();
-    Some(Ask { id: id.to_string(), name: name_of(id), folders, again: !covered.folders.is_empty() })
+    Some(Ask { id: id.to_string(), name: title_of(id), folders, again: !covered.folders.is_empty() })
 }
 
 impl AddonsApp {

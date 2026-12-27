@@ -112,7 +112,7 @@ pub fn show_split(ui: &mut Ui, state: &mut PaneUi, saved_width: &mut Option<u32>
     let thread = open.and_then(|rel| thread_for(state, source, rel));
     let gone = open.is_some() && thread.is_none();
     let word = key.name().to_string();
-    let addon = crate::extension::app::page::name_of(key.addon());
+    let addon = crate::extension::app::page::title_of(key.addon());
     let (mut tree, mut pane) = (Some(tree), Some(pane));
     if avail < NARROW_BELOW {
         return match (open, &thread) {

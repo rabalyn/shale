@@ -10,7 +10,7 @@
 //! is by the `Arc` of the vault's index and by the add-ons that are on), never per frame.
 
 use crate::app::{Action, ShaleApp, View};
-use crate::extension::app::page::name_of;
+use crate::extension::app::page::title_of;
 use crate::extension::app::AddonsApp;
 use crate::markdown::front_matter_values;
 use crate::theme;
@@ -82,7 +82,7 @@ fn find(addons: &AddonsApp, wired: &[String], text: &str) -> Option<Link> {
     }
     wired.iter().find_map(|id| {
         let (families, _) = addons.note_families(id)?;
-        families.names().into_iter().filter_map(|n| families.get(Some(n)).ok()).find_map(|layout| of_values(layout, &values)).map(|url| Link { name: name_of(id), url })
+        families.names().into_iter().filter_map(|n| families.get(Some(n)).ok()).find_map(|layout| of_values(layout, &values)).map(|url| Link { name: title_of(id), url })
     })
 }
 

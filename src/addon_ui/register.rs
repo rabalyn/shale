@@ -6,7 +6,7 @@
 
 use super::{panel, sign_in, view};
 use crate::app::dialog_text::DialogText;
-use crate::extension::app::page::name_of;
+use crate::extension::app::page::title_of;
 use crate::layout::Icon;
 use crate::modal_sources::{self, ModalDesc};
 use crate::open_sources::{self, OpenDesc, OpenOp};
@@ -53,7 +53,7 @@ fn view_desc(key: Key) -> ViewSourceDesc {
 }
 
 fn panel_desc(key: Key, addon: &str) -> PanelDesc {
-    let name = name_of(addon);
+    let name = title_of(addon);
     PanelDesc::new(key, Icon::Outline, leak_str(&format!("{name} panel")), leak_str(&format!("{name}: its panel")), panel::body)
 }
 

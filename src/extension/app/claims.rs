@@ -6,7 +6,7 @@
 //! the folders of the others, [`super::services::Services::set_other_folders`]), against the configured values, not against fixed names.
 
 use super::matching::family_folders;
-use super::page::name_of;
+use super::page::{name_of, title_of};
 use super::AddonsApp;
 use crate::addons::layout_note::collide::{folder_overlap, setting_of, Claim};
 use crate::addons::path::check_addons_name;
@@ -65,7 +65,7 @@ impl Claims {
         for (other, folders) in self.by_addon.iter().filter(|(other, _)| other.as_str() != id) {
             let all = folders.accounts.iter().chain(folders.families.iter().map(|(_, folder)| folder));
             for folder in all {
-                let claim = Claim { owner: format!("the add-on {}", name_of(other)), folder: folder.clone() };
+                let claim = Claim { owner: format!("the add-on {}", title_of(other)), folder: folder.clone() };
                 if !out.contains(&claim) {
                     out.push(claim);
                 }
