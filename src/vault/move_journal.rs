@@ -152,8 +152,14 @@ fn hash(text: &str) -> u64 {
 }
 
 /// The folder of the journals of the vault at `root`: named after its path .
+/// The stored form of the path is what is named: the window, a command and a test may open one vault by different spellings (a link on the
+/// way, a short Windows name, `/var` on macOS), and every one of them has to find the same journals.
 fn folder_of(base: &Path, root: &Path) -> PathBuf {
-    base.join(format!("{:016x}", hash(&root.to_string_lossy())))
+    base.join(format!("{:016x}", hash(&stored_form(root).to_string_lossy())))
+}
+
+fn stored_form(root: &Path) -> PathBuf {
+    crate::known_vaults::canonical(root)
 }
 
 /// The journals of the vault at `root`, the oldest number first.
@@ -352,7 +358,7 @@ impl Vault {
         }
         let record: Record = serde_json::from_value(value).map_err(|_| Notice::Damaged(file()))?;
         let other_id = record.id.is_some() && record.id != crate::git::history::vault_id(&self.root);
-        if record.vault != self.root.to_string_lossy() || other_id {
+        if stored_form(Path::new(&record.vault)) != stored_form(&self.root) || other_id {
             return Err(Notice::OtherVault(file()));
         }
         let pairs = record.files.iter().flat_map(|(a, b)| [a, b]);
