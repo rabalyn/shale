@@ -224,7 +224,7 @@ mod tests {
     fn rendered_lines_drop_their_markup_and_style_what_is_left() {
         let job = rendered_job("**bold** and *it* and `code` and ~~gone~~ and ==lit==", &[], 12.5);
         assert_eq!(job.text, "bold and it and code and gone and lit");
-        assert_eq!(format_at(&job, "bold").color, theme::palette().text_strong);
+        assert!(crate::fonts::is_shale_bold(&format_at(&job, "bold").font_id.family));
         assert_eq!(format_at(&job, "code").font_id.family, eframe::egui::FontFamily::Monospace);
         assert_eq!(format_at(&job, "gone").strikethrough.width, 1.0);
         assert_eq!(format_at(&job, "lit").background, theme::palette().highlight_bg);
@@ -311,7 +311,7 @@ mod tests {
         let rendered = rendered_job(line, &one(at..at + 6), 12.5);
         assert_eq!(rendered.text, "a big banana here");
         assert_eq!(marked(&rendered), "banana");
-        assert_eq!(format_at(&rendered, "banana").color, theme::palette().text_strong, "the style stays under the mark");
+        assert!(crate::fonts::is_shale_bold(&format_at(&rendered, "banana").font_id.family), "the style stays under the mark");
         // a match that starts in the markup and ends in the text marks the visible part
         let at = line.find("**big").unwrap();
         let rendered = rendered_job(line, &one(at..at + 7), 12.5);
