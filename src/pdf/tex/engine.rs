@@ -5,6 +5,7 @@
 use super::tool_policy::{self, Tool};
 pub use crate::exe_paths::{exe_name, find_in_path, folder_bytes, path_with};
 use crate::proc_run as proc;
+use crate::program::Link;
 use crate::sandbox::Policy;
 use crate::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
@@ -115,10 +116,31 @@ impl Engine {
     }
 
     /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX: no shell, the engine's folder first in `PATH` so that programs find each
-    /// other, and in the sandbox of the system (SEC-060) that reads the system and the TeX trees, with the folders `tool` writes in and the ports it connects to.
+    /// other, and in the sandbox of the system (SEC-060) that reads the system and the TeX trees, with the folders `tool` writes in.
     pub fn tool(&self, program: &str, tool: &Tool) -> Command {
-        let policy = tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref());
-        let mut c = self.start(program, &policy);
+        let c = self.start(program, &self.policy_of(tool));
+        Self::with_tmp(c, tool)
+    }
+
+    /// [`Engine::tool`] for a program that downloads from the mirror of `tool` (`tlmgr`): it has no network and downloads
+    /// through the connection broker of this run, which reaches what `link` grants (SEC-106). An error when the broker
+    /// does not start: nothing runs then. On Windows the program connects itself ([`tool_policy::BROKERED`]).
+    pub fn downloading_tool(&self, program: &str, tool: &Tool, link: &Link) -> Result<Command, String> {
+        #[cfg(test)]
+        if !self.confine || !self.wrapper.is_empty() {
+            return Ok(self.tool(program, tool));
+        }
+        let Some(mirror) = tool.mirror.filter(|_| tool_policy::BROKERED) else { return Ok(self.tool(program, tool)) };
+        let mut c = through_broker(self.file_of(program).as_os_str(), &self.policy_of(tool), mirror, link)?;
+        self.set_path(&mut c);
+        Ok(Self::with_tmp(c, tool))
+    }
+
+    fn policy_of(&self, tool: &Tool) -> Policy {
+        tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref())
+    }
+
+    fn with_tmp(mut c: Command, tool: &Tool) -> Command {
         if let Some(tmp) = tool.tmp {
             c.env("TMPDIR", tmp).env("TEMP", tmp).env("TMP", tmp);
         }
@@ -132,20 +154,48 @@ impl Engine {
             c.args(rest).arg(program);
             return c;
         }
-        let file = if self.bin_dir.as_os_str().is_empty() { PathBuf::from(program) } else { self.bin_dir.join(program) };
+        let file = self.file_of(program);
         // a test engine runs stand-ins that keep their notes outside the work folder, so it is not confined unless a test says so
         #[cfg(test)]
         let mut c = if self.confine { crate::program::confined(file, policy) } else { crate::program::unconfined(file, crate::program::Why::TestOnly) };
         #[cfg(not(test))]
         let mut c = crate::program::confined(file, policy);
-        // SEC-083: no empty or relative entry in the `PATH` of a TeX run, whose folder is the document's
+        self.set_path(&mut c);
+        c
+    }
+
+    fn file_of(&self, program: &str) -> PathBuf {
+        if self.bin_dir.as_os_str().is_empty() {
+            PathBuf::from(program)
+        } else {
+            self.bin_dir.join(program)
+        }
+    }
+
+    /// SEC-083: no empty or relative entry in the `PATH` of a TeX run, whose folder is the document's.
+    fn set_path(&self, c: &mut Command) {
         if self.bin_dir.as_os_str().is_empty() {
             c.env("PATH", crate::program::clean_path(&std::env::var_os("PATH").unwrap_or_default()));
         } else {
             c.env("PATH", path_with(&self.bin_dir));
         }
-        c
     }
+}
+
+/// `program` in the sandbox of `policy` with no network of its own, downloading from `mirror` with the `curl` of
+/// this computer through the broker of this run (SEC-106). Keep the command until the program has ended: the broker
+/// ends with it. An error (the curl is too old, the broker does not start) means that nothing runs.
+pub(super) fn through_broker(program: &OsStr, policy: &Policy, mirror: &str, link: &Link) -> Result<Command, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("the connection broker cannot be started: Shale's own program is not found ({e})"))?;
+    through_broker_with(&exe, program, policy, mirror, link)
+}
+
+/// [`through_broker`] with the broker's program given (a test points at one that is not there).
+pub(super) fn through_broker_with(broker: &Path, program: &OsStr, policy: &Policy, mirror: &str, link: &Link) -> Result<Command, String> {
+    crate::sandbox::curl::installed_version_ok()?;
+    let (mut c, endpoint) = crate::program::confined_net_with(broker, program, policy, link)?;
+    tool_policy::download_env(&mut c, &endpoint, mirror);
+    Ok(c)
 }
 
 /// What is looked for, to see whether a TeX has what the templates need: the TeX Live package

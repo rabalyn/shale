@@ -2,11 +2,14 @@
 //! real `tar` against the kernel: an archive that names a file outside its folder cannot make one.
 
 use super::engine::{Engine, Kind};
+use super::install::mirror_link;
 use super::tool_policy::*;
 use crate::sandbox::Env;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use test_dir::TestDir;
+
+const MIRROR: &str = "https://mirror.example.org/tlnet";
 
 /// A TeX Live tree below `dir`: `bin/x/` and `texmf-dist/`, and the engine for its programs.
 fn tree(dir: &Path) -> Engine {
@@ -42,13 +45,77 @@ fn sec_060_tlmgr_writes_its_tree_and_a_private_folder_and_connects_to_the_mirror
     let dir = TestDir::new("tool-policy-tlmgr");
     let (root, tmp) = (dir.join("texlive"), dir.join("tmp"));
     let engine = tree(&root);
-    let ports = mirror_ports("https://mirror.example.org/tlnet");
-    let p = engine_tool(&engine, &Tool { write: std::slice::from_ref(&root), tmp: Some(&tmp), ports: &ports, timeout: Some(Duration::from_secs(60)) }, None);
+    let p = engine_tool(&engine, &Tool { write: std::slice::from_ref(&root), tmp: Some(&tmp), mirror: Some(MIRROR), timeout: Some(Duration::from_secs(60)) }, None);
     assert_eq!(p.write, [root, tmp, PathBuf::from("/dev/null")]);
-    assert!(p.network && p.ports == [443], "{:?}", p.ports);
     assert_eq!(p.budget.cpu_secs, Some(75));
     let Env::Clean(names) = &p.env else { panic!("a clean environment") };
-    assert!(names.iter().any(|n| n == "https_proxy") && names.iter().any(|n| n == "TMPDIR"));
+    assert!(names.iter().any(|n| n == "TMPDIR") && names.iter().any(|n| n == "SSL_CERT_FILE"));
+}
+
+// spec: SEC-106
+#[test]
+fn sec_106_the_tex_installer_tools_have_no_network_and_no_resolver_of_their_own() {
+    let dir = TestDir::new("tool-policy-broker");
+    let root = dir.join("texlive");
+    let engine = tree(&root);
+    let tlmgr = engine_tool(&engine, &Tool { write: std::slice::from_ref(&root), mirror: Some(MIRROR), ..Tool::default() }, None);
+    let install_tl = installer(Path::new("installer"), Path::new("p"), &root, &dir.join("tmp"), MIRROR, Duration::from_secs(5));
+    for p in [tlmgr, install_tl] {
+        let Env::Clean(names) = &p.env else { panic!("a clean environment") };
+        let proxy = names.iter().any(|n| n == "https_proxy" || n == "ALL_PROXY" || n == "no_proxy");
+        if BROKERED {
+            assert!(!p.network && p.ports.is_empty() && p.unix_sockets.is_empty(), "{:?} {:?}", p.ports, p.unix_sockets);
+            assert!(!proxy, "no proxy variable: the broker alone talks to the proxy: {names:?}");
+            assert!(!p.read.contains(&PathBuf::from("/run/systemd/resolve")), "no resolver folder: {:?}", p.read);
+        } else {
+            assert!(p.network && p.ports == [443] && proxy, "Windows keeps the network of the tools: {:?}", p.ports);
+        }
+    }
+}
+
+// spec: SEC-106
+#[test]
+fn sec_106_the_arguments_of_curl_hold_no_space_and_no_sign_of_a_shell_inside_a_word() {
+    let endpoint = Path::new("/run/user/me/a folder;$(x)'\"`&|<>*[]!#/broker.sock");
+    for (mirror, proto) in [(MIRROR, "=https"), ("http://127.0.0.1:3000/tlnet", "=http")] {
+        let args = download_args(endpoint, mirror);
+        let words: Vec<&str> = args.split(' ').collect();
+        for word in &words {
+            assert!(!word.is_empty() && !word.contains(['\'', '"', '$', '`', '\\', ';', '&', '|', '<', '>', '(', ')', '{', '}', '*', '?', '[', ']', '!', '#', '\n', '\t']), "{word:?} of {args}");
+        }
+        assert_eq!(words.first(), Some(&"--disable"), "no .curlrc: it must be the first word");
+        assert_eq!(words.last(), Some(&"--output"), "TeX Live puts the file after the words");
+        let after = |name: &str| words.iter().position(|w| *w == name).and_then(|i| words.get(i + 1)).copied();
+        assert_eq!((after("--proto"), after("--max-redirs")), (Some(proto), Some("0")), "{args}");
+        assert!(after("--proxy").is_some_and(|p| p.starts_with("socks5h://localhost/")), "{args}");
+    }
+}
+
+// spec: SEC-106
+#[test]
+fn sec_106_the_tools_get_curl_as_the_downloader_and_no_variable_that_would_win_over_it() {
+    let mut cmd = crate::program::unconfined("tlmgr", crate::program::Why::TestOnly);
+    cmd.env("TEXLIVE_DOWNLOADER", "lwp").env("TL_DOWNLOAD_PROGRAM", "wget");
+    download_env(&mut cmd, Path::new("/run/b/broker.sock"), MIRROR);
+    let of = |name: &str| cmd.get_envs().find(|(k, _)| *k == name).map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()));
+    assert_eq!(of("TEXLIVE_DOWNLOAD_PROGRAM"), Some(Some("curl".into())));
+    assert!(of("TEXLIVE_DOWNLOAD_ARGS").flatten().is_some_and(|a| a.starts_with("--disable --proxy ")));
+    for removed in ["TEXLIVE_DOWNLOADER", "TL_DOWNLOADER", "TL_DOWNLOAD_PROGRAM", "TL_DOWNLOAD_ARGS"] {
+        assert_eq!(of(removed), Some(None), "{removed} is removed");
+    }
+}
+
+// spec: SEC-106
+#[test]
+fn sec_106_the_grant_is_the_mirror_and_only_the_named_server_may_be_on_this_computer() {
+    let own = mirror_link("http://127.0.0.1:3000/tlnet", "http://127.0.0.1:3000/tlnet");
+    assert!(own.grant.is_own("127.0.0.1", 3000) && !own.grant.permits("127.0.0.1", 3001));
+    // another server than the one the person named is a stranger's: public addresses only
+    let other = mirror_link("https://mirror.ctan.org/tlnet", "http://127.0.0.1:3000/tlnet");
+    assert!(other.grant.permits("127.0.0.1", 3000) && !other.grant.is_own("127.0.0.1", 3000));
+    let public = mirror_link(MIRROR, MIRROR);
+    assert!(public.grant.permits("mirror.example.org", 443) && !public.grant.is_own("mirror.example.org", 443));
+    assert!(!public.grant.permits("example.org", 443) && !public.grant.permits("mirror.example.org", 80));
 }
 
 // spec: SEC-060
@@ -64,12 +131,11 @@ fn sec_060_the_ports_of_a_mirror_are_its_own_and_those_of_https() {
 #[test]
 fn sec_060_the_installer_writes_its_tree_its_folder_and_a_private_temporary_folder_and_reads_no_home() {
     let (inst, target, tmp) = (Path::new("/work/installer"), Path::new("/data/shale/texlive.partial"), Path::new("/work/tmp"));
-    let p = installer(inst, Path::new("/work/texlive.profile"), target, tmp, "https://mirror.example.org/tlnet", Duration::from_secs(60));
+    let p = installer(inst, Path::new("/work/texlive.profile"), target, tmp, MIRROR, Duration::from_secs(60));
     assert!(p.read.contains(&PathBuf::from("/work/texlive.profile")), "the profile is read");
     assert_eq!(p.write, [target.to_path_buf(), inst.to_path_buf(), tmp.to_path_buf(), PathBuf::from("/dev/null")]);
     assert!(p.read.contains(&inst.to_path_buf()) && p.read.contains(&PathBuf::from("/usr")));
     assert!(p.read.iter().all(|r| !r.starts_with("/home") && !r.starts_with("/Users")), "no home: {:?}", p.read);
-    assert!(p.network && p.ports == [443]);
     // a program that is only asked whether it works has nothing to write and no network
     let q = probe(Duration::from_secs(20));
     assert!(!q.network && q.write == [PathBuf::from("/dev/null")]);
@@ -253,7 +319,6 @@ fn sec_060_every_policy_with_network_may_open_unix_sockets_for_name_resolution()
     let dir = TestDir::new("tool-policy-sockets");
     let (root, tmp, vault) = (dir.join("texlive"), dir.join("tmp"), dir.join("vault"));
     let engine = tree(&root);
-    let ports = mirror_ports("https://mirror.example.org/tlnet");
     let env = |_: &str| -> Option<std::ffi::OsString> { None };
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &env };
     let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: Duration::from_secs(5), max_bytes: None, read_also: &[] };
@@ -261,9 +326,9 @@ fn sec_060_every_policy_with_network_may_open_unix_sockets_for_name_resolution()
     let all = [
         ("curl", curl::curl(&fetch)),
         ("curl to this computer", curl::curl(&Fetch { url: "http://127.0.0.1:3000/", ..fetch })),
-        ("tlmgr and other TeX tools with a mirror", engine_tool(&engine, &Tool { write: std::slice::from_ref(&root), tmp: Some(&tmp), ports: &ports, timeout: None }, None)),
-        ("the TeX Live installer", installer(Path::new("install-tl"), Path::new("p"), &root, &tmp, "https://mirror.example.org/tlnet", Duration::from_secs(5))),
-        ("a TeX tool with no ports", engine_tool(&engine, &Tool::default(), None)),
+        ("tlmgr and other TeX tools with a mirror", engine_tool(&engine, &Tool { write: std::slice::from_ref(&root), tmp: Some(&tmp), mirror: Some(MIRROR), timeout: None }, None)),
+        ("the TeX Live installer", installer(Path::new("install-tl"), Path::new("p"), &root, &tmp, MIRROR, Duration::from_secs(5))),
+        ("a TeX tool with no mirror", engine_tool(&engine, &Tool::default(), None)),
         ("tar", curl::tar(Path::new("a.tar"), &tmp, Duration::from_secs(5))),
         ("a probe", probe(Duration::from_secs(5))),
         ("git local", git::local(&run)),
@@ -284,8 +349,90 @@ fn sec_060_every_policy_with_network_may_open_unix_sockets_for_name_resolution()
             assert!(resolver.iter().all(|s| p.unix_sockets.contains(s)), "{name} has the network and so needs the resolver's socket: {:?} of {:?}", p.unix_sockets, resolver);
         }
     }
-    assert!(with_network >= 7, "the list holds the policies with a network: {with_network}");
+    // the TeX tools have no network of their own where they go through the broker (SEC-106)
+    assert!(with_network >= if BROKERED { 5 } else { 7 }, "the list holds the policies with a network: {with_network}");
     // the exception to "no network, no socket": the agent of gpg (a socket of the person's, not a name server)
     let sockets_without_network: Vec<&str> = all.iter().filter(|(_, p)| !p.network && !p.unix_sockets.is_empty()).map(|(n, _)| *n).collect();
     assert_eq!(sockets_without_network, ["gpg in a throw-away home", "gpg on the person's keys"], "only the agent of gpg needs a socket without a network");
+}
+
+// ---------------------------------------------------------------- a stand-in tlmgr through the real broker
+
+#[cfg(unix)]
+mod through_the_broker {
+    use super::*;
+    use crate::http_curl::tests::{closed_port, mock_http_with};
+    use crate::pdf::tex::engine::through_broker_with;
+    use crate::pdf::tex::install::is_unreachable;
+
+    /// What TeX Live does with the two variables: a download to a file (words split at spaces) and one into a pipe (a
+    /// shell), then a try without them. The addresses are the arguments.
+    const TLMGR: &str = r#"#!/bin/sh
+$TEXLIVE_DOWNLOAD_PROGRAM $TEXLIVE_DOWNLOAD_ARGS "$TMPDIR/file" "$1"; echo "file $?"; cat "$TMPDIR/file"; echo
+sh -c "$TEXLIVE_DOWNLOAD_PROGRAM $TEXLIVE_DOWNLOAD_ARGS - $1"
+echo
+$TEXLIVE_DOWNLOAD_PROGRAM $TEXLIVE_DOWNLOAD_ARGS "$TMPDIR/other" "$2"; echo "other $?"
+curl --disable --silent --noproxy '*' --max-time 10 --output /dev/null "$1" && echo DIRECT
+exit 0
+"#;
+
+    /// The stand-in run as `tlmgr` is, on the mirror `repo`, asked for `first` and then for `other`: what it printed.
+    fn run(repo: &str, first: &str, other: &str) -> String {
+        let dir = TestDir::new("tool-policy-stand-in");
+        let (root, tmp) = (dir.join("texlive"), dir.join("tmp"));
+        let engine = Engine { confine: true, ..tree(&root) };
+        std::fs::create_dir_all(&tmp).unwrap();
+        crate::test_exec::write_script(&engine.bin_dir.join("tlmgr"), TLMGR);
+        let tool = Tool { write: std::slice::from_ref(&root), tmp: Some(&tmp), mirror: Some(repo), timeout: Some(Duration::from_secs(120)) };
+        let mut cmd = engine.downloading_tool("tlmgr", &tool, &mirror_link(repo, repo)).unwrap();
+        cmd.args([first, other]);
+        let mut said = vec![];
+        let run = crate::proc_run::run(cmd, Duration::from_secs(120), None, |line| said.push(line.to_string())).unwrap();
+        assert!(run.success(), "{said:?}");
+        said.join("\n")
+    }
+
+    // spec: SEC-106
+    #[test]
+    fn sec_106_a_tool_downloads_from_the_mirror_through_the_broker_and_reaches_nothing_else() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        let (mirror, _serving) = mock_http_with(4, |_, path, _, _| (200, String::new(), format!("body of {path}")));
+        let (stranger, _other) = mock_http_with(1, |_, _, _, _| (200, String::new(), "secret".into()));
+        let said = run(&mirror, &format!("{mirror}/a"), &format!("{stranger}/b"));
+        assert!(said.contains("file 0\nbody of /a\nbody of /a"), "a file and a pipe: {said}");
+        assert!(said.contains("other 97") && !said.contains("secret"), "a port that is not the mirror's is refused: {said}");
+        if crate::sandbox::support().network {
+            assert!(!said.contains("DIRECT"), "the tool has no network of its own: {said}");
+        }
+    }
+
+    // spec: SEC-106
+    #[test]
+    fn sec_106_a_redirect_is_an_error_and_a_dead_mirror_reads_as_unreachable() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        let (mirror, _serving) = mock_http_with(3, |_, _, _, _| (302, "Location: /elsewhere\r\n".into(), String::new()));
+        let said = run(&mirror, &format!("{mirror}/a"), &format!("{mirror}/b"));
+        assert!(said.contains("file 47") && said.contains("other 47"), "{said}");
+        let closed = closed_port();
+        let dead = format!("http://127.0.0.1:{}", closed.port);
+        let said = run(&dead, &format!("{dead}/a"), &format!("{dead}/b"));
+        assert!(said.contains("curl: (97)") && is_unreachable(&said), "{said}");
+    }
+
+    // spec: SEC-106
+    #[test]
+    fn sec_106_without_its_broker_a_tool_does_not_run() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        let dir = TestDir::new("tool-policy-no-broker");
+        let policy = probe(Duration::from_secs(5));
+        let missing = dir.join("no-shale-here");
+        let e = through_broker_with(&missing, std::ffi::OsStr::new("perl"), &policy, MIRROR, &mirror_link(MIRROR, MIRROR)).unwrap_err();
+        assert!(e.contains("the connection broker"), "{e}");
+    }
 }

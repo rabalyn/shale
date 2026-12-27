@@ -4,8 +4,9 @@
 //!
 //! A probe or a font update reads the system and the TeX trees and writes only the folder it works in (and the
 //! trees it keeps its cache in); it has no network. The installer and `tlmgr` read the system, write the tree they
-//! install into and a private temporary folder, and connect only to the port of the mirror (and of https); the
-//! unpacking of the installer's archive writes only the folder it is unpacked into.
+//! install into and a private temporary folder, and have no network either (SEC-106): their downloads are a `curl`
+//! that goes through the connection broker of the run ([`download_env`]). On Windows they keep a network of their
+//! own ([`BROKERED`]). The unpacking of the installer's archive writes only the folder it is unpacked into.
 
 use super::confine::KEEP_ENV;
 use super::engine::Engine;
@@ -13,7 +14,16 @@ use crate::sandbox::curl;
 use crate::sandbox::{Budget, Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::Duration;
+
+/// Whether the TeX tools reach their mirror through the connection broker (SEC-106): everywhere but Windows. There they
+/// are scripts that run at the low integrity level, which does not close the network, so they connect themselves.
+pub const BROKERED: bool = cfg!(not(windows));
+
+/// The variables of TeX Live that would take the download from `curl` of the two that [`download_env`] sets: the
+/// first wins over them, and `TL_*` is the old name of each, which `tlmgr` renames.
+const OTHER_DOWNLOADERS: [&str; 4] = ["TEXLIVE_DOWNLOADER", "TL_DOWNLOADER", "TL_DOWNLOAD_PROGRAM", "TL_DOWNLOAD_ARGS"];
 
 /// What one run of a program of TeX needs besides reading the system and the trees of its TeX.
 #[derive(Clone, Copy, Debug, Default)]
@@ -22,8 +32,8 @@ pub struct Tool<'a> {
     pub write: &'a [PathBuf],
     /// a private temporary folder (`TMPDIR`, `TEMP` and `TMP` are set to it, and it is written in)
     pub tmp: Option<&'a Path>,
-    /// the TCP ports it connects to (the mirror); none means no network at all
-    pub ports: &'a [u16],
+    /// the address of the mirror it downloads from; none means no download and no network at all
+    pub mirror: Option<&'a str>,
     /// the run is stopped after this long; the policy's CPU limit is a little more
     pub timeout: Option<Duration>,
 }
@@ -40,20 +50,58 @@ fn home_trees(home: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// The variables a program of TeX gets: those of a compile and, where it has a network, the proxy and the certificates.
-fn tool_env(network: bool) -> Env {
+/// The variables a program of TeX gets: those of a compile and, where it downloads, the certificates of the person's
+/// own (and, where it connects itself, the proxy).
+fn tool_env(downloads: bool) -> Env {
     let mut names: Vec<OsString> = KEEP_ENV.iter().map(OsString::from).collect();
     names.push("TMPDIR".into());
-    if network {
-        for n in ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE", "windir", "SystemDrive"] {
-            names.push(n.into());
+    if downloads {
+        names.extend(curl::CA_VARS.iter().chain(["windir", "SystemDrive"].iter()).map(OsString::from));
+        if !BROKERED {
+            names.extend(curl::PROXY_VARS.iter().map(OsString::from));
         }
     }
     Env::Clean(names)
 }
 
+/// The certificate files and folders that the environment names, which a `curl` that downloads for a tool reads.
+fn own_certificates() -> impl Iterator<Item = PathBuf> {
+    curl::CA_VARS.iter().filter_map(std::env::var_os).filter(|v| !v.is_empty()).map(PathBuf::from)
+}
+
+/// What a tool that downloads from `mirror` has of the network (SEC-106): nothing where the broker connects for it
+/// (no port, no resolver; the broker's socket is added when the run starts), else the mirror's ports and the resolver.
+fn own_network(mirror: Option<&str>) -> (bool, Vec<u16>, Vec<PathBuf>) {
+    match mirror.filter(|_| !BROKERED) {
+        Some(m) => (true, mirror_ports(m), curl::resolver_sockets()),
+        None => (false, vec![], vec![]),
+    }
+}
+
+/// The value of `TEXLIVE_DOWNLOAD_ARGS` for the broker's socket `endpoint` and the mirror `mirror` (SEC-106). TeX Live
+/// splits it at spaces and runs a download into a pipe through a shell, so no word of it holds a space or a sign a
+/// shell reads (the path of the socket is percent-encoded). `--disable` must be first: `curl` reads no `.curlrc`. A
+/// redirect is an error (exit 47), so no answer of a redirect is taken for a file. The output file or `-` and the
+/// address follow.
+pub fn download_args(endpoint: &Path, mirror: &str) -> String {
+    let [proxy, address, ..] = curl::proxy_args(endpoint);
+    let proto = if mirror.starts_with("http://") { "=http" } else { "=https" };
+    let words =
+        ["--disable", &proxy, &address, "--proto", proto, "--location", "--max-redirs", "0", "--fail", "--silent", "--show-error", "--retry", "4", "--retry-delay", "4", "--connect-timeout", "30", "--user-agent", "texlive/curl", "--output"];
+    words.join(" ")
+}
+
+/// Tell the TeX Live tool `cmd` to download with `curl` through the broker's socket `endpoint` (SEC-106).
+pub fn download_env(cmd: &mut Command, endpoint: &Path, mirror: &str) {
+    for name in OTHER_DOWNLOADERS {
+        cmd.env_remove(name);
+    }
+    cmd.env("TEXLIVE_DOWNLOAD_PROGRAM", "curl").env("TEXLIVE_DOWNLOAD_ARGS", download_args(endpoint, mirror));
+}
+
 /// The policy of one run of a program of `engine` (SEC-060): the system, the folder of the TeX Live the programs are
-/// in (and its `texmf-local` next to it), the TeX trees and fonts of `home`, and what `tool` writes and connects to.
+/// in (and its `texmf-local` next to it), the TeX trees and fonts of `home`, what `tool` writes, and what it needs to
+/// download from its mirror.
 pub fn engine_tool(engine: &Engine, tool: &Tool, home: Option<&Path>) -> Policy {
     let mut read = crate::sandbox::policies::system_read();
     if let Some(root) = engine.root() {
@@ -69,10 +117,14 @@ pub fn engine_tool(engine: &Engine, tool: &Tool, home: Option<&Path>) -> Policy 
     }
     let mut write: Vec<PathBuf> = tool.write.iter().cloned().chain(tool.tmp.map(Path::to_path_buf)).collect();
     write.push(PathBuf::from("/dev/null"));
-    let network = !tool.ports.is_empty();
+    let downloads = tool.mirror.is_some();
+    if downloads {
+        read.extend(own_certificates());
+    }
+    let (network, ports, unix_sockets) = own_network(tool.mirror);
     let budget = Budget { cpu_secs: tool.timeout.map(|t| t.as_secs() + 15), ..Budget::default() };
-    // a tool with a network may resolve names over a unix socket (SEC-060); one without makes no socket
-    Policy { read, write, network, ports: tool.ports.to_vec(), unix_sockets: if network { curl::resolver_sockets() } else { vec![] }, budget, env: tool_env(network), desktop: false, ..Policy::default() }
+    // a tool with a network of its own may resolve names over a unix socket (SEC-060); one without makes no socket
+    Policy { read, write, network, ports, unix_sockets, budget, env: tool_env(downloads), desktop: false, ..Policy::default() }
 }
 
 /// The ports a run connects to for the mirror at `url`: its own and the one of https (and of http when the mirror is
@@ -95,10 +147,11 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
 }
 
 /// The policy of the installer (`perl install-tl`): it reads the system and its own folder `installer`, writes the
-/// tree `target` it installs into, its own folder (it keeps a log there) and the private folder `tmp`, and connects
-/// to the mirror only.
+/// tree `target` it installs into, its own folder (it keeps a log there) and the private folder `tmp`, and downloads
+/// from the mirror only (SEC-106).
 pub fn installer(installer: &Path, profile: &Path, target: &Path, tmp: &Path, mirror: &str, timeout: Duration) -> Policy {
-    let mut read = curl::system_read();
+    let mut read = if BROKERED { crate::sandbox::policies::system_read() } else { curl::system_read() };
+    read.extend(own_certificates());
     read.push(installer.to_path_buf());
     read.push(profile.to_path_buf());
     let write = vec![target.to_path_buf(), installer.to_path_buf(), tmp.to_path_buf(), PathBuf::from("/dev/null")];
@@ -106,8 +159,8 @@ pub fn installer(installer: &Path, profile: &Path, target: &Path, tmp: &Path, mi
     if let Env::Clean(n) = &mut names {
         n.extend(["TERM", "HOME", "USER", "LOGNAME"].iter().map(OsString::from));
     }
-    // names may be resolved over a unix socket (nss-resolve, nscd; SEC-060)
-    Policy { read, write, network: true, ports: mirror_ports(mirror), unix_sockets: curl::resolver_sockets(), budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: names, desktop: false, ..Policy::default() }
+    let (network, ports, unix_sockets) = own_network(Some(mirror));
+    Policy { read, write, network, ports, unix_sockets, budget: Budget { cpu_secs: Some(timeout.as_secs() + 15), ..Budget::default() }, env: names, desktop: false, ..Policy::default() }
 }
 
 /// The policy of a program that is only asked whether it works (`perl -e 1`): the system to read, nothing to write, no network.

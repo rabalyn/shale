@@ -60,6 +60,9 @@ fn only_the_default_repository_is_asked_again_and_only_a_failed_connection_count
         assert_eq!(resolve_tries(own), 1, "{own}: one server, asking again changes nothing");
     }
     for yes in [
+        // SEC-106: a curl of a TeX tool goes through the broker, whose failed connection is exit 97 with the SOCKS reply
+        "curl: (97) cannot complete SOCKS5 connection to a.example. (5)",
+        "curl: (97) cannot complete SOCKS5 connection to a.example. (4)",
         "the repository https://mirror.ctan.org/x could not be reached: curl: (7) Failed to connect to ctan.ebinger.cc port 443",
         "curl: (6) Could not resolve host: a.example",
         "curl: (28) Connection timed out",
@@ -69,7 +72,13 @@ fn only_the_default_repository_is_asked_again_and_only_a_failed_connection_count
     ] {
         assert!(is_unreachable(yes), "{yes}");
     }
-    for no in ["curl: (22) The requested URL returned error: 404", "tlmgr: package foo not present in repository", "tlmgr failed (exit code 1): no space left", "older than the local installation"] {
+    for no in [
+        "curl: (97) cannot complete SOCKS5 connection to a.example. (2)",
+        "curl: (22) The requested URL returned error: 404",
+        "tlmgr: package foo not present in repository",
+        "tlmgr failed (exit code 1): no space left",
+        "older than the local installation",
+    ] {
         assert!(!is_unreachable(no), "{no}");
     }
 }
