@@ -15,6 +15,8 @@ pub enum Item {
     Number(u64),
     /// A task and whether it is done.
     Task(bool),
+    /// A line of an attendee list and whether the person is present (EDIT-469): no task.
+    Present(bool),
 }
 
 /// One line of a list.
@@ -171,6 +173,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     // the callouts (TEX-068): their bodies are read as the blocks they hold, with the quote marks taken off (the lines stay where they were)
     let callouts = crate::callout::model::find(text);
     let unquoted = crate::callout::export::unquoted(text, &callouts);
+    let (in_box, source) = (crate::callout::attendees::box_lines(text, &callouts), text);
     let text = unquoted.as_str();
     let lang = crate::thesis::Lang::property(text).unwrap_or_default();
     let mut open_callouts: Vec<(usize, crate::callout::Kind)> = Vec::new();
@@ -220,7 +223,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
         }
         if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
             close!();
-            out.push(Block::CalloutStart { kind: c.drawn_kind(), title: c.shown_title(lang) });
+            out.push(Block::CalloutStart { kind: c.drawn_kind(), title: crate::callout::attendees::export_title(source, c, lang) });
             open_callouts.push((c.lines.end, c.drawn_kind()));
             i += 1;
             continue;
@@ -318,17 +321,11 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
         } else if let Some(level) = markdown::heading_level(line) {
             close!();
             out.push(Block::Heading { level, text: line[level..].trim().to_string(), line: i });
-        } else if let Some((_, done, rest, _)) = markdown::parse_task_line(line) {
+        } else if let Some(item) = list_line(line, in_box.get(&i).copied()) {
             if list.is_empty() {
                 close!();
             }
-            list.push(ListLine { indent: indent_of(line), item: Item::Task(done), text: rest.trim().to_string() });
-        } else if let Some((marker, rest)) = list_marker(line) {
-            if list.is_empty() {
-                close!();
-            }
-            let item = marker.trim_end_matches('.').parse::<u64>().map_or(Item::Bullet, Item::Number);
-            list.push(ListLine { indent: indent_of(line), item, text: line[rest..].trim().to_string() });
+            list.push(item);
         } else if trimmed.starts_with('>') {
             if quote.is_empty() {
                 close!();
@@ -345,6 +342,20 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     close!();
     out.extend(open_callouts.iter().rev().map(|(_, kind)| Block::CalloutEnd(*kind)));
     out
+}
+
+/// The list line that `line` is, if it is one. `in_box`: what an attendee list says of the line (`box_lines`): there a tick box
+/// says who is present and is never a task, and any other line is no task either.
+fn list_line(line: &str, in_box: Option<Option<bool>>) -> Option<ListLine> {
+    let task = markdown::parse_task_line(line).filter(|_| in_box != Some(None));
+    let (item, rest) = match task {
+        Some((_, done, rest, _)) => (if in_box.is_some() { Item::Present(done) } else { Item::Task(done) }, rest),
+        None => {
+            let (marker, rest) = list_marker(line)?;
+            (marker.trim_end_matches('.').parse::<u64>().map_or(Item::Bullet, Item::Number), &line[rest..])
+        }
+    };
+    Some(ListLine { indent: indent_of(line), item, text: rest.trim().to_string() })
 }
 
 /// The caption line below a table: `: The caption {#tbl:runs}` gives the caption and the id (ADR-0039 §2).

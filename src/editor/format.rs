@@ -452,6 +452,33 @@ fn hide_markup(fmts: &mut [Fmt], text: &str, raw_lines: Option<&Range<usize>>) {
     }
 }
 
+/// The tasks and bullets of the lines the preview draws: the marker is hidden, with room for the painted box or dot (EDIT-016).
+/// The tick boxes of an attendee list are quoted lines and have one too; a name that is not ticked is muted (EDIT-468).
+fn hide_list_markers(fmts: &mut [Fmt], text: &str, raw: &Range<usize>) {
+    let in_code = markdown::fenced_code_lines(text);
+    let front = markdown::front_matter_lines(text);
+    let presence = crate::callout::attendees::box_lines(text, &crate::callout::editor::find(text));
+    for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
+        if raw.contains(&li) || li < front || in_code.get(li).copied().unwrap_or(false) {
+            continue;
+        }
+        let here = presence.get(&li).copied().flatten();
+        let cut = here.map_or(0, |_| crate::quote_levels::split_marks(line).1);
+        if let Some(m) = crate::task_box::marker_range(&line[cut..]) {
+            set(fmts, off + cut + m.start..off + cut + m.end, |f| {
+                // (one format over the whole marker, so that it is one run: the room is before its second character)
+                f.marker = true;
+                f.painted = true;
+                f.hidden = true;
+                f.rendered = true
+            });
+            if here == Some(false) {
+                set(fmts, off + cut + m.end..off + line.len(), |f| f.absent = true);
+            }
+        }
+    }
+}
+
 /// The format of one block (EDIT-109): what [`highlight_with_math`] makes of a whole text, for the text of a block that starts where nothing is carried over.
 fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &EditorFonts, coloured: &mut Vec<Coloured>) -> Out {
     let raw_lines = input.raw.clone();
@@ -650,24 +677,8 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         });
     }
     hide_markup(&mut fmts, text, raw_lines.as_ref());
-    // the tasks and bullets of the lines the preview draws: the marker is hidden, with room for the painted box or dot (EDIT-016)
     if let Some(rl) = raw_lines.as_ref() {
-        let in_code = markdown::fenced_code_lines(text);
-        let front = markdown::front_matter_lines(text);
-        for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
-            if rl.contains(&li) || li < front || in_code.get(li).copied().unwrap_or(false) {
-                continue;
-            }
-            if let Some(m) = crate::task_box::marker_range(line) {
-                set(&mut fmts, off + m.start..off + m.end, |f| {
-                    // (one format over the whole marker, so that it is one run: the room is before its second character)
-                    f.marker = true;
-                    f.painted = true;
-                    f.hidden = true;
-                    f.rendered = true
-                });
-            }
-        }
+        hide_list_markers(&mut fmts, text, rl);
     }
     // the code blocks the preview draws as boxes (EDIT-080): the lines have no background of their own;
     // the fences are hidden, the closing one with its row, unless the cursor is in the block

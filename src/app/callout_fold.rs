@@ -25,4 +25,15 @@ impl ShaleApp {
             set_mark(&mut changed, offset, to).then_some(changed)
         });
     }
+
+    /// "Add person" at the attendee list whose head line holds byte `offset` of `rel` (EDIT-468): the note goes to its editor, at
+    /// that line, and the list of people opens there; the pick is written by the editor, as one step of undo.
+    pub fn add_attendee(&mut self, rel: &Path, offset: usize) {
+        let Some(text) = self.notes.get(rel).map(|d| d.text.clone()) else { return };
+        let line = text.as_bytes().iter().take(offset).filter(|b| **b == b'\n').count();
+        self.goto_line(rel, line);
+        if let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            tab.editor.open_attendee_list(offset);
+        }
+    }
 }

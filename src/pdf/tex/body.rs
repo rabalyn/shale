@@ -138,7 +138,7 @@ impl<'a> Body<'a> {
             let counts = match l.item {
                 Item::Number(_) => Some(true),
                 Item::Bullet => Some(false),
-                Item::Task(_) => None,
+                Item::Task(_) | Item::Present(_) => None,
             };
             if open.last().is_some_and(|(i, numbered)| *i == l.indent && counts.is_some_and(|c| c != *numbered)) {
                 let (_, numbered) = open.pop().unwrap_or_default();
@@ -159,6 +159,9 @@ impl<'a> Body<'a> {
             let text = lead(inline(&self.look, &l.text));
             match l.item {
                 Item::Task(done) => out.push_str(&format!("\\item[\\shaletask{{{}}}] {text}\n", if done { "×" } else { "" })),
+                // present: the green tick of the success callout; absent: the name in grey, never struck through (EDIT-469)
+                Item::Present(true) => out.push_str(&format!("\\item[\\shalecalliconsuccess] {text}\n")),
+                Item::Present(false) => out.push_str(&format!("\\item[\\shaletask{{}}] {{\\color{{gray}}{text}}}\n")),
                 _ => out.push_str(&format!("\\item {text}\n")),
             }
         }

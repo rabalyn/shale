@@ -426,6 +426,20 @@ fn quote_prefix(line: &str) -> String {
     }
 }
 
+/// A line `answer` of a group block (a group picked with all its people) for a tick line of an attendee list (`> - [ ]
+/// {{people:…}}`, the placeholder `toks[k]` alone behind its marker): it goes into the list as a quote inside it, and not behind
+/// the marker (PPL-042).
+fn group_on_box_line(toks: &[Token<'_>], k: usize, answer: &str) -> Option<String> {
+    let text_of = |t: &Token<'_>| match t {
+        Token::Text(s) => Some(s.to_string()),
+        Token::Ph(..) => None,
+    };
+    let before: String = toks[..k].iter().map(text_of).collect::<Option<_>>()?;
+    let marks = before.strip_suffix("- [ ] ").filter(|m| m.trim_end().ends_with('>'))?;
+    let alone = toks[k + 1..].iter().all(|t| text_of(t).is_some_and(|s| s.trim().is_empty()));
+    (alone && answer.starts_with("> ")).then(|| crate::callout::attendees::group_lines(answer, marks, "\n"))
+}
+
 /// A value of several lines in the body: in a callout or a quote every line gets the `> ` of the line it is in (TPL-081, TPL-104).
 fn quoted(value: &str, line: &str, out: &mut String) {
     if out.is_empty() && value.lines().next().is_some_and(|l| l.trim() == "---") {
@@ -637,7 +651,10 @@ impl Expander<'_> {
             Token::Text(_) => None,
         })?;
         for (j, l) in lines.iter().enumerate() {
-            self.body_tokens(line, &toks, Some((k, l)), out, cursor);
+            match group_on_box_line(&toks, k, l) {
+                Some(block) => out.push_str(&block),
+                None => self.body_tokens(line, &toks, Some((k, l)), out, cursor),
+            }
             if j + 1 < lines.len() {
                 out.push_str(if ending.is_empty() { "\n" } else { ending });
             }

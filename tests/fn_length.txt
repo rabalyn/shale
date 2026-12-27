@@ -39,7 +39,7 @@ src/drawing.rs | continue_drag | 176
 src/drawing.rs | ui | 202
 src/drawing/connect.rs | properties | 246
 src/editor.rs | show_text | 403
-src/editor/format.rs | format_chunk | 318
+src/editor/format.rs | format_chunk | 304
 src/editor/format.rs | highlight_marked | 117
 src/fold_ui.rs | paint | 131
 src/gitsync/wizard/ui.rs | body | 210
@@ -73,9 +73,9 @@ src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
 src/panels.rs | modals | 482
 src/panels.rs | tasks_view | 111
-src/pdf/blocks.rs | parse_anchored | 168
+src/pdf/blocks.rs | parse_anchored | 163
 src/pdf/book_export.rs | lay_out | 228
-src/pdf/export.rs | note_body | 343
+src/pdf/export.rs | note_body | 331
 src/pdf/export_dialog.rs | show | 174
 src/pdf/tex/book.rs | write_book_in_shale | 139
 src/pdf/tex/dialog.rs | show | 154
@@ -88,7 +88,7 @@ src/pdf/write.rs | finish | 147
 src/picker.rs | show | 124
 src/reader.rs | embed | 122
 src/reader.rs | painted | 207
-src/reader.rs | show_blocks | 485
+src/reader.rs | show_blocks | 478
 src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105
 src/social/accounts_ui.rs | show | 133

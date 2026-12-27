@@ -116,6 +116,8 @@ struct Fmt {
     dim: bool,
     tag: bool,
     strike: bool,
+    /// the name of a person who is not ticked in an attendee list: muted (EDIT-469)
+    absent: bool,
     quote: bool,
     marker: bool,
     /// the marker of a task or bullet the preview draws as a painted box or dot: hidden, with room for it (EDIT-016)
@@ -749,6 +751,15 @@ fn links_key(vault: &Vault, rel: &Path) -> u64 {
     h.finish()
 }
 
+/// The colour of a dimmed piece of the text that is a link of kind `link` (0 none) to `person`, or plain text.
+fn dim_colour(link: u8, person: Option<Color32>) -> Color32 {
+    match link {
+        1 | 3 => person.unwrap_or(theme::palette().link).gamma_multiply(0.45),
+        2 => theme::palette().link_missing.gamma_multiply(0.45),
+        _ => theme::palette().faint,
+    }
+}
+
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
     let (family, base) = (area.family.clone(), area.size);
@@ -803,13 +814,10 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
         _ => {}
     }
     if f.dim {
-        color = if f.link == 1 || f.link == 3 {
-            person.unwrap_or(theme::palette().link).gamma_multiply(0.45)
-        } else if f.link == 2 {
-            theme::palette().link_missing.gamma_multiply(0.45)
-        } else {
-            theme::palette().faint
-        };
+        color = dim_colour(f.link, person);
+    }
+    if f.absent {
+        color = theme::palette().muted;
     }
     let mut tf = TextFormat { font_id, color, italics: if mono { f.italic || f.quote } else { styled.fake_italic }, line_height: Some(size * 1.5 + f.math_extra as f32 / 4.0), ..Default::default() };
     if (f.fence && !f.boxed) || (f.code && !f.dim) {
@@ -2352,6 +2360,11 @@ impl NoteEditor {
         self.assist.ask_at(owner);
     }
 
+    /// Opens the list of people for the attendee list whose head line holds byte `head` (EDIT-468).
+    pub fn open_attendee_list(&mut self, head: usize) {
+        self.assist.ask_attendee(head);
+    }
+
     /// [`NoteEditor::open_link_list`] with Download chosen: "insert from" a source that offers it (`insert` of its entry, EXT-445).
     pub fn open_link_download(&mut self, owner: &str) {
         self.assist.ask_download_at(owner);
@@ -2593,6 +2606,20 @@ impl NoteEditor {
 
         let pre = Pre { changed, action, focused, media_handled, fold, had_cmd, note_top, base_size, from, probe: None };
         self.show_text(ui, text, vault, Note { rel, undo }, (fonts, ctrl_to_follow), pre)
+    }
+
+    /// What the link lists do after the text box ran. A pick of a list at a place is one step of the note's history, also in a
+    /// note whose text box never had the keyboard (EDIT-468).
+    fn assist_after(&mut self, ui: &mut Ui, (rel, text): (&Path, &mut String), vault: &Vault, output: &egui::text_edit::TextEditOutput, (media_handled, undo): (bool, &mut crate::undo::Histories)) -> (bool, Option<EditorAction>) {
+        let picking = self.assist.place_open();
+        if picking {
+            undo.of(rel).checkpoint(text);
+        }
+        let (changed, action) = self.assist.after_or_at(ui, (rel, text), vault, output, self.typing(), media_handled);
+        if picking && changed {
+            undo.of(rel).checkpoint(text);
+        }
+        (changed, action)
     }
 
     /// Keeps the region of this call, which got the text of revision `from`, and says whether the call changed the text: the text box did
@@ -3087,7 +3114,7 @@ impl NoteEditor {
             }
         }
 
-        let (c, a) = self.assist.after_or_at(ui, (rel, text), vault, &output, self.typing(), media_handled);
+        let (c, a) = self.assist_after(ui, (rel, text), vault, &output, (media_handled, undo));
         changed |= c;
         if a.is_some() {
             action = a;
