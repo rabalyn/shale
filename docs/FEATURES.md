@@ -2285,8 +2285,9 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 
   ![The settings file in a tab of its own](userguide/z_media/screenshots/settings-file.webp)
 - Each vault keeps its own settings in `.shale/settings.json` (people folder, bibliography, git sync) and its
-  session in `.shale/state.json` (open notes, last import folder, recent tags), so a vault
-  behaves the same on every computer. The undo histories of the notes (`u` in vim-style editing)
+  session in `.shale/state.json` (open notes, recent tags), so a vault
+  behaves the same on every computer. What the sync's privacy check would hold back (a contact's open note, its encoding, a tag or
+  filter with a name, the remembered import folder) is kept in `.shale/state-private.json` instead, which stays on this computer. The undo histories of the notes (`u` in vim-style editing)
   are kept for 30 days (a setting) in `.shale/undo/`, one file per note; that folder stays on the computer
   and is not committed by git sync. In a vault in a cloud-synced or network folder, `state.json` and the undo
   histories are kept outside the vault, in Shale's data folder, so two computers do not overwrite each other's

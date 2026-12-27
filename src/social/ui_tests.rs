@@ -630,8 +630,9 @@ fn open_feed_tabs_come_back_and_an_old_state_file_still_loads() {
     w.click_tab(0);
     w.click("feed-combo");
     w.click("feed-new-tab:list:1");
-    w.app.vdata.save().unwrap();
-    let saved = std::fs::read_to_string(w.dir.join(".shale/state.json")).unwrap();
+    w.app.save_vault_state().unwrap();
+    // (the account of a feed holds an address, so these tabs are kept on this device, SYNC-230)
+    let saved = std::fs::read_to_string(w.dir.join(".shale/state-private.json")).unwrap();
     assert!(saved.contains("\"tabs\"") && saved.contains("list:1"), "{saved}");
     // the next start: note tab first, then the feeds
     let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
@@ -640,6 +641,7 @@ fn open_feed_tabs_come_back_and_an_old_state_file_still_loads() {
     assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::social(Some(home())), View::Note(PathBuf::from("Welcome.md")), View::social(Some(list()))], "every tab comes back in its place");
     // an old state file (no open_feeds) and a feed of an account that is gone
     for (json, feeds) in [(r#"{"version": 1, "open_files": ["Welcome.md"]}"#, 0), (r#"{"version": 1, "open_files": ["Welcome.md"], "open_feeds": [{"account": "gone", "feed": "home"}]}"#, 0)] {
+        let _ = std::fs::remove_file(w.dir.join(".shale/state-private.json"));
         crate::fsutil::write_atomic(&w.dir.join(".shale/state.json"), json.as_bytes()).unwrap();
         let mut old = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
         old.cfg.social_accounts = vec![demo::account()];

@@ -356,6 +356,9 @@ mod sinks_rows_tests;
 mod sinks_ui;
 #[cfg(test)]
 mod stale_path_tests;
+mod state_privacy;
+#[cfg(test)]
+mod state_privacy_tests;
 mod trash_job;
 #[cfg(test)]
 mod unsaved_tests;
@@ -1087,6 +1090,8 @@ pub struct ShaleApp {
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
     /// wakes to look again only then (PERF-021).
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
+    /// What is needed to tell what of the state is private (SYNC-231).
+    pub(crate) state_privacy: state_privacy::StatePrivacy,
     /// How long a save at an exit or a leave waits for the vault's tree lock (30 seconds; a test makes it short).
     pub(crate) tree_wait: Duration,
     /// The end of the program, by a close or by the system (DATA-038).
@@ -1588,6 +1593,7 @@ impl ShaleApp {
             sweep_retry: Default::default(),
             wakes: crate::scheduler::Scheduler::default(),
             state_tick: (crate::scheduler::now(), None, false),
+            state_privacy: Default::default(),
             tree_wait: sync::TREE_WAIT,
             program_end: Default::default(),
             close_hold: Default::default(),
@@ -1869,7 +1875,7 @@ impl ShaleApp {
         if !self.persist_config || self.vdata.root.as_os_str().is_empty() {
             return;
         }
-        if let Err(e) = self.vdata.save_state() {
+        if let Err(e) = self.save_vault_state() {
             self.toast(e);
         }
         let dir = self.settings_rescue_dir();
@@ -1896,8 +1902,10 @@ impl ShaleApp {
             self.settings_file_written();
         }
         if self.persist_config {
-            if let Err(e) = self.vdata.save() {
-                self.toast(e);
+            for r in [self.vdata.save_settings(), self.save_vault_state()] {
+                if let Err(e) = r {
+                    self.toast(e);
+                }
             }
         }
     }
@@ -2524,8 +2532,8 @@ impl ShaleApp {
         self.state_tick.0 = crate::scheduler::now();
         self.remember_open_files();
         let changed = self.state_tick.1.as_ref() != Some(&self.vdata.state);
-        if changed {
-            let _ = self.vdata.save_state();
+        if changed || self.state_privacy_moved() {
+            let _ = self.save_vault_state();
             self.state_tick.1 = Some(self.vdata.state.clone());
         }
         // the settings are written only when one was changed here, merged with what the file holds now (CFG-094); while a sync holds

@@ -1284,6 +1284,33 @@ impl LegacyVaultFields {
 pub const SETTINGS_FILE: &str = "settings.json";
 pub const STATE_FILE: &str = "state.json";
 
+mod split_state;
+#[cfg(test)]
+pub use split_state::NothingPrivate;
+use split_state::{merge, split, DeviceState};
+pub use split_state::{Privacy, PRIVATE_STATE_FILE};
+
+fn state_error(e: std::io::Error) -> String {
+    format!("Could not save the vault state: {e}")
+}
+
+/// The session state from `state.json` and the file of this device (SYNC-234): what this device had when `state.json` is what it
+/// wrote (or was not replaced since, or cannot be used), else the two together.
+fn joined_state(shared: Loaded<VaultState>, device: Loaded<DeviceState>) -> VaultState {
+    // (a damaged file of this device was set aside: it reads as not there, and was told)
+    if !device.existed || (device.problem.is_some() && device.writable) {
+        return shared.value;
+    }
+    let d = device.value;
+    // (a `state.json` that was damaged and could not be moved aside reads as the defaults)
+    let unchanged = !shared.existed || (shared.problem.is_some() && shared.value == VaultState::default()) || shared.value == d.written || shared.bytes.as_deref().map(crate::digest::sha256_hex).as_deref() == Some(d.before.as_str());
+    if unchanged {
+        d.full
+    } else {
+        merge(&d.full, &d.written, &shared.value)
+    }
+}
+
 /// A vault's settings and session state, loaded from and saved to its `.shale/` folder.
 #[derive(Debug, Default)]
 pub struct VaultData {
@@ -1309,6 +1336,8 @@ pub struct VaultData {
     pub tree: TreeHandle,
     /// The file that keeps settings changed at an earlier exit, taken over by [`take_rescued`](VaultData::take_rescued): removed when they are saved.
     rescued: Option<PathBuf>,
+    /// The repository of the vault was told to ignore the file of this device (SYNC-235): once is enough while the vault is open.
+    excluded: bool,
 }
 
 /// The vault's [`TreeLock`](crate::git::TreeLock) in a [`VaultData`] (which is `Debug`, the lock is not).
@@ -1352,28 +1381,38 @@ impl VaultData {
         crate::device_local::local_dir(root).join(STATE_FILE)
     }
 
-    /// Load both files of the vault at `root`; problems are returned for the user.
+    /// The file of this device beside `state.json` (SYNC-230).
+    pub fn private_state_path(root: &Path) -> PathBuf {
+        crate::device_local::local_dir(root).join(PRIVATE_STATE_FILE)
+    }
+
+    /// Load the files of the vault at `root`; problems are returned for the user.
     pub fn load(root: &Path) -> (VaultData, Vec<String>) {
         let s = load::<VaultSettings>(&Self::settings_path(root));
         let t = load::<VaultState>(&Self::state_path(root));
-        let problems = s.problem.iter().chain(t.problem.iter()).cloned().collect();
+        let d = load::<DeviceState>(&Self::private_state_path(root));
+        let problems = s.problem.iter().chain(t.problem.iter()).chain(d.problem.iter()).cloned().collect();
+        let state_existed = t.existed || d.existed;
+        let state_writable = t.writable;
+        let state = joined_state(t, d);
         let mut settings = s.value;
         settings.sync_people_dir();
         let settings_base = serde_json::to_value(&settings).unwrap_or(Value::Null);
         let d = VaultData {
             root: root.to_path_buf(),
             settings,
-            state: t.value,
+            state,
             settings_writable: s.writable,
-            state_writable: t.writable,
+            state_writable,
             settings_existed: s.existed,
-            state_existed: t.existed,
+            state_existed,
             settings_stamp: s.bytes,
             settings_base,
             settings_told: None,
             notices: Vec::new(),
             tree: TreeHandle::default(),
             rescued: None,
+            excluded: false,
         };
         (d, problems)
     }
@@ -1476,18 +1515,68 @@ impl VaultData {
         }
     }
 
-    /// Write the session state only (the open files and the cursor change all the time, NAV-041); the settings file is not touched.
+    /// Keep the session state where no check can be made of what is private (no vault is open, or the caller has none): `state.json`
+    /// is not touched, and what differs from it is kept in the file of this device (SYNC-232).
     pub fn save_state(&mut self) -> Result<(), String> {
-        if self.root.as_os_str().is_empty() {
+        if self.root.as_os_str().is_empty() || !self.state_writable {
             return Ok(());
         }
-        match self.checked(Self::state_path(&self.root)).and_then(|p| save(&p, &self.state, self.state_writable)) {
-            Ok(w) => {
-                self.state_existed |= w;
-                Ok(())
-            }
-            Err(e) => Err(format!("Could not save the vault state: {e}")),
+        self.keep_state_here().map_err(state_error)
+    }
+
+    fn keep_state_here(&mut self) -> std::io::Result<()> {
+        let shared = load::<VaultState>(&self.checked(Self::state_path(&self.root))?);
+        let path = self.checked(Self::private_state_path(&self.root))?;
+        let device = load::<DeviceState>(&path);
+        let unchanged = if device.existed { device.value.full == self.state } else { shared.value == self.state };
+        if unchanged {
+            return Ok(());
         }
+        let before = shared.bytes.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
+        let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.value, before };
+        self.state_existed |= self.save_device(&path, &next, device.writable)?;
+        Ok(())
+    }
+
+    /// Write the file of this device. Git is told to ignore it first (SYNC-235); a repository that comes later is found at a later
+    /// write, or when a sync starts.
+    fn save_device(&mut self, path: &Path, next: &DeviceState, writable: bool) -> std::io::Result<bool> {
+        if !self.excluded && Self::private_state_path(&self.root).starts_with(&self.root) {
+            self.excluded = crate::git::exclude::private_state(&self.root);
+        }
+        save(path, next, writable)
+    }
+
+    /// Write the session state (the open files and the cursor change all the time, NAV-041); the settings file is not touched. What
+    /// `privacy` says is private goes to the file of this device only (SYNC-230). That file is written first: a cut between the two
+    /// writes loses nothing (SYNC-233).
+    pub fn save_state_checked(&mut self, privacy: &dyn Privacy) -> Result<(), String> {
+        if self.root.as_os_str().is_empty() || !self.state_writable {
+            return Ok(());
+        }
+        self.write_split(privacy).map_err(state_error)
+    }
+
+    fn write_split(&mut self, privacy: &dyn Privacy) -> std::io::Result<()> {
+        let state_path = self.checked(Self::state_path(&self.root))?;
+        let shared = split(&self.state, privacy);
+        let private = shared != self.state;
+        let path = self.checked(Self::private_state_path(&self.root))?;
+        let device = load::<DeviceState>(&path);
+        if private || device.existed {
+            let on_disk = crate::fsutil::read(&state_path).ok();
+            let same = device.existed && device.value.full == self.state && device.value.written == shared && on_disk.as_deref() == Some(to_bytes(&shared).as_slice());
+            if !same {
+                if !device.writable && private {
+                    return Err(std::io::Error::other(format!("{} cannot be written, so the synced state is left as it is", path.display())));
+                }
+                let before = on_disk.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
+                let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.clone(), before };
+                self.save_device(&path, &next, device.writable)?;
+            }
+        }
+        self.state_existed |= save(&state_path, &shared, self.state_writable)?;
+        Ok(())
     }
 
     /// The lock of the vault's files: the window's, or else the one of this vault in this process (SYNC-160).
@@ -2536,7 +2625,8 @@ mod tests {
         crate::fsutil::write_atomic(&p, br#"{"version": 2, "tabs": 5}"#).unwrap();
         let (_, problems) = VaultData::load(&root);
         assert_eq!(problems.len(), 1);
-        d.save().unwrap();
+        d.state.recent_tags = vec!["t".into()];
+        d.save_state_checked(&NothingPrivate).unwrap();
         assert!(p.exists());
     }
 
@@ -2945,7 +3035,7 @@ mod tests {
         crate::fsutil::write_atomic(&VaultData::settings_path(&root), br#"{"version": 1, "bibliography": "b.bib"}"#).unwrap();
         d.settings.bibliography = "c.bib".into();
         d.state.tabs = vec![file_tab("a.md", false)];
-        d.save_state().unwrap();
+        d.save_state_checked(&NothingPrivate).unwrap();
         assert_eq!(on_disk(&root)["bibliography"], "b.bib");
         assert!(crate::fsutil::read(VaultData::state_path(&root)).unwrap().len() > 2);
     }

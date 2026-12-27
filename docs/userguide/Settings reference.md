@@ -599,6 +599,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Add-ons → Publishing, "Never publish the notes in these folders" (**Choose…** adds a folder of the vault as a line) and "… with these tags" |
 | `publish.exclude_notes` | empty list (single notes, by their path in the vault, that are never published, not even with `publish: true`; added by "Exclude this note" in the personal-data check) | Settings → Add-ons → Publishing, the dialog "Check for personal data before publishing" |
 | (not a setting) `.shale/personal-data.json`, `.shale/personal-scan.json` | what you allowed in the personal-data check (hashes, no values) and the notes found clean (paths and hashes); local to this computer, never published or synced; delete them to be asked again | Settings → Add-ons → Publishing, the dialog "Check for personal data before publishing" |
+| (not a setting) `.shale/state-private.json` | the session of this computer, with what the sync's privacy check would hold back (an open note of a contact, its folds and encoding, filters with a name); never synced or published ([[Git sync]]) | no window |
 | (not a setting) `.shale/groups-seen.json` | what this computer last knew of each person and group note, for the markers in the group lists ([[Tags and people]]); local to this computer, never synced or published | no window |
 | `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Add-ons → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Add-ons → Publishing, "Address of the site" |
@@ -651,7 +652,7 @@ the links to media outside the vault ([[Vault settings]]).
 In a vault that Shale finds in a cloud-synced or network folder, this file (and the undo histories) is in
 Shale's data folder, under the vault's ID, so each computer keeps its own.
 
-Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]).
+Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]). What the sync's privacy check would hold back is not written here but to `.shale/state-private.json`, which stays on this computer ([[Git sync]]).
 
 | Key | Default | Meaning |
 |---|---|---|
