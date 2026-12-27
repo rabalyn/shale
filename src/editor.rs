@@ -4652,6 +4652,31 @@ mod tests {
         assert!(ed2.last_layout().as_ref().unwrap().0.size().y < 100.0);
     }
 
+    // spec: EDIT-473
+    #[test]
+    fn edit_473_a_picture_stays_text_while_its_label_is_written() {
+        let (v, d) = vault_for_tests("label-typing");
+        image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
+        let mut v = v;
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        for (n, typed) in ["{", "{#fi", "{#fig:pla", "{#fig:plane}"].into_iter().enumerate() {
+            let mut text = format!("intro\n![[pic.png]]{typed}");
+            let mut ed = NoteEditor::new(egui::Id::unique(("label-typing", n)));
+            ed.inline_images = true;
+            h.settle(&mut ed, &mut text, &v, rel);
+            let pictured = ed.last_layout().as_ref().unwrap().0.size().y;
+            assert!(pictured > 120.0, "{typed}: a picture while the cursor is elsewhere, height {pictured}");
+            ed.pending_cursor = Some(text.chars().count());
+            for _ in 0..3 {
+                h.frame(&mut ed, &mut text, &v, rel, vec![]);
+            }
+            let typing = ed.last_layout().as_ref().unwrap().0.size().y;
+            assert!(typing < 100.0, "{typed}: plain text with the cursor behind the label, height {typing}");
+        }
+    }
+
     /// The editor on `text` (the markdown preview) with `icon.png` (64 x 64) and `pic.png` (200 x 120)
     /// in its vault, run until the pictures are there: the editor, the height of its layout and the
     /// rectangles of the pictures that were painted in the last frame.
