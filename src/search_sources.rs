@@ -933,7 +933,7 @@ mod tests {
         };
         assert!(texts(None, &[], false).is_empty(), "nothing to say");
         let error = QueryError { span: 0..1, reason: "this ( is not closed".into() };
-        assert_eq!(texts(Some(&error), &["Mail: `status:` not supported".into()], true), ["this ( is not closed", "Mail: `status:` not supported", STOPPED_EARLY]);
+        assert_eq!(texts(Some(&error), &["Mail: not searched for `status:`".into()], true), ["this ( is not closed", "Mail: not searched for `status:`", STOPPED_EARLY]);
     }
 
     // spec: NAV-050
