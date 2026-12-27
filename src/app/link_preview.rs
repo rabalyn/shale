@@ -305,6 +305,7 @@ impl ShaleApp {
                 a,
                 crate::reader::ReaderAction::ToggleTask(_)
                     | crate::reader::ReaderAction::ToggleCallout { .. }
+                    | crate::reader::ReaderAction::AddAttendee { .. }
                     | crate::reader::ReaderAction::SetProperty { .. }
                     | crate::reader::ReaderAction::RemoveProperty(_)
                     | crate::reader::ReaderAction::AddProperty { .. }

@@ -185,7 +185,7 @@ fn tpl_072_the_examples_name_their_keys_and_the_capture_help_lists_them() {
     assert_eq!(find("Capture/Quick note").capture.get("target").map(String::as_str), Some("new-note"));
     assert_eq!(find("Capture/Quick note").folder.as_deref(), Some("Inbox"));
     let meeting = find("New notes/Meeting").text.clone();
-    assert!(meeting.contains("\n- {{event:attendees}}\n") && !meeting.contains("{{people:"), "the attendees come from the event (TPL-082)");
+    assert!(meeting.contains("\n> [!attendees]\n> - [ ] {{event:attendees}}\n") && !meeting.contains("{{people:"), "the attendees come from the event (TPL-082)");
     assert!(
         meeting.contains("title: {{event:title}}\nlocation: {{event:location}}\ndate: {{event:date}}\n") && meeting.contains("> [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}\n> {{event:location}}\n"),
         "TPL-085: properties and callout: {meeting}"

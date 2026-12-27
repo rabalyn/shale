@@ -1206,6 +1206,7 @@ impl<'a> Writer<'a> {
         // the callouts (PDF-044): a box each; their bodies are laid out as the text they hold, with the quote marks taken off
         let callouts = crate::callout::model::find(text);
         let unquoted = crate::callout::export::unquoted(text, &callouts);
+        let (in_box, source) = (crate::callout::attendees::box_lines(text, &callouts), text);
         let text = unquoted.as_str();
         let lang = crate::thesis::Lang::property(text).unwrap_or_default();
         let heads: HashMap<usize, &crate::callout::model::Callout> = callouts.iter().map(|c| (c.lines.start, c)).collect();
@@ -1296,7 +1297,7 @@ impl<'a> Writer<'a> {
                 }
             }
             if let Some(c) = heads.get(&i) {
-                open.push(self.open_callout(vault, rel, c, lang));
+                open.push(self.open_callout(vault, rel, (source, c), lang));
                 i += 1;
                 continue;
             }
@@ -1497,23 +1498,10 @@ impl<'a> Writer<'a> {
                 places.insert(i, Dest { page: self.page, y: self.y });
                 self.paragraph_in(&ps, x0, cw, false, markdown::align_at(&wrappers, i));
                 self.y += base * 0.2;
-            } else if let Some((_, done, rest, indent)) = markdown::parse_task_line(line) {
-                let ind = indent as f32 * 4.0;
-                let size = base;
-                self.need(size * 1.45);
-                let y = self.y;
-                let bx = x0 + ind;
-                let box_s = size * 0.8;
-                let by = y + size * 0.35;
-                self.p().rect(bx, by, box_s, box_s, None, Some((Rgba(90, 90, 90, 255), 0.8)));
-                if done {
-                    let tick = if opts.paper_look { PAPER_INK } else { Rgba(105, 65, 198, 255) };
-                    self.p().path(&[[bx + box_s * 0.2, by + box_s * 0.55], [bx + box_s * 0.42, by + box_s * 0.78], [bx + box_s * 0.82, by + box_s * 0.22]], false, None, Some((tick, 1.2)));
-                }
+            } else if let Some((_, done, rest, indent)) = markdown::parse_task_line(line).filter(|_| in_box.get(&i) != Some(&None)) {
                 let (rest, n) = gather(i, rest, true);
                 extra = n;
-                let ps = self.pieces(vault, rel, &rest, size, ink, done);
-                self.paragraph_aligned(&ps, bx + box_s + size * 0.5, cw - ind - box_s - size * 0.5, true);
+                self.box_row(vault, rel, &rest, indent, (x0, cw), done, in_box.contains_key(&i));
             } else if let Some((marker, rest_off)) = list_marker(line) {
                 let ind = (line.len() - line.trim_start().len()) as f32 * 4.0;
                 self.need(base * 1.45);

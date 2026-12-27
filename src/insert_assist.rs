@@ -150,7 +150,10 @@ impl Source for CalloutTypes {
         let built_in = BUILT_IN.iter().map(|w| Candidate { insert: w.join(" "), label: w[0].to_string(), detail: w[1..].join(", "), back: 0 });
         let own =
             custom::all().into_iter().map(|r| Candidate { insert: r.words.join(" "), label: r.words[0].clone(), detail: if r.words.len() > 1 { format!("{} (custom)", r.words[1..].join(", ")) } else { "custom".to_string() }, back: 0 });
-        built_in.chain(own).collect()
+        // the attendee list with the vault's words, the one Shale writes first (EDIT-472)
+        let words = crate::callout::attendees::words();
+        let attendees = Candidate { insert: words.join(" "), label: words[0].clone(), detail: words[1..].iter().cloned().chain(["attendee list".to_string()]).collect::<Vec<_>>().join(", "), back: 0 };
+        built_in.chain([attendees]).chain(own).collect()
     }
 
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
@@ -178,6 +181,7 @@ const ACTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("Image carousel", "a carousel callout with a picture", "> [!carousel]\n> ![[]]", 2, "carousel images pictures gallery slides"),
     ("Callout", "pick a type", "> [!", 0, "callout admonition note info warning tip quote"),
     ("Embed a file", "![[file]], opens the file picker", "[!", 0, "embed file picture image pdf media"),
+    ("Attendee list", "who is present", "> [!attendees]\n> - [ ] ", 0, "attendees presence attendance"),
 ];
 
 /// The `!` menu of insert actions (EDIT-170).
@@ -193,7 +197,8 @@ impl Source for Bang {
     }
 
     fn load(&self) -> Vec<Candidate> {
-        ACTIONS.iter().map(|(label, detail, insert, back, _)| Candidate { insert: (*insert).to_string(), label: (*label).to_string(), detail: (*detail).to_string(), back: *back }).collect()
+        let head = format!("[!{}]", crate::callout::attendees::write_word());
+        ACTIONS.iter().map(|(label, detail, insert, back, _)| Candidate { insert: insert.replacen("[!attendees]", &head, 1), label: (*label).to_string(), detail: (*detail).to_string(), back: *back }).collect()
     }
 
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {

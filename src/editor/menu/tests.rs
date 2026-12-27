@@ -27,7 +27,7 @@ fn every_entry() -> Vec<Entry> {
     all.extend(Marker::ALL.map(Entry::Marker));
     all.extend(Block::ALL.map(Entry::Block));
     all.extend([Entry::RowAbove, Entry::RowBelow, Entry::ColumnLeft, Entry::ColumnRight, Entry::AnotherItem, Entry::SubItem]);
-    all.extend([Entry::QuoteLine, Entry::NestedCallout, Entry::HeadingSame, Entry::HeadingDeeper, Entry::Caption, Entry::MakeCarousel, Entry::AnotherSlide]);
+    all.extend([Entry::QuoteLine, Entry::NestedCallout, Entry::HeadingSame, Entry::HeadingDeeper, Entry::Caption, Entry::MakeCarousel, Entry::MakeAttendees, Entry::AnotherSlide]);
     all
 }
 
@@ -121,12 +121,14 @@ fn entry_wraps(entry: Entry) -> bool {
                 | Cmd::PageBreak
                 | Cmd::Table
                 | Cmd::Carousel
+                | Cmd::Attendees
                 | Cmd::Callout(_)
                 | Cmd::CodeBlock
         ) | Entry::Marker(_)
             | Entry::Block(_)
             | Entry::Caption
             | Entry::MakeCarousel
+            | Entry::MakeAttendees
     )
 }
 

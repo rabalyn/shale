@@ -769,6 +769,11 @@ pub enum Action {
         offset: usize,
         to: crate::callout::Fold,
     },
+    /// "Add person" at an attendee list (EDIT-470): the note goes to its editor, and the list of people opens.
+    AddAttendee {
+        rel: PathBuf,
+        offset: usize,
+    },
     /// A property of the card was edited: write it into the note (EDIT-180).
     SetProperty {
         rel: PathBuf,
@@ -4486,6 +4491,7 @@ impl ShaleApp {
                 Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
+                Action::AddAttendee { rel, offset } => self.add_attendee(&rel, offset),
                 Action::SetProperty { rel, key, value } => self.set_property(&rel, &key, &value),
                 Action::MatchContact { rel, decision } => self.match_contact(&rel, &decision),
                 Action::Waiting(act) => self.waiting_act(*act),
@@ -5022,7 +5028,10 @@ impl ShaleApp {
     /// What the views below the window ask for in a frame without a way to the settings: set before anything is drawn.
     fn hand_settings_to_views(&mut self, ctx: &egui::Context) {
         // the open vault's own callout types are the ones every parse resolves a word through (EDIT-162)
-        crate::callout::custom::set(&self.vdata.settings.callout_types);
+        let settings = &self.vdata.settings;
+        crate::callout::custom::set(&settings.callout_types);
+        // and the vault's own words for attendee lists (CFG-097)
+        crate::callout::attendees::set(&settings.attendee_words, &settings.attendee_word, &settings.callout_types);
         // the colours of the people: counted in the background, and the snapshot the editor, the reader and the cards ask (PPL-008)
         self.person_colours_tick();
         crate::properties_ui::set_week_monday(ctx, self.cfg.calendar.week_starts_monday);
@@ -5317,6 +5326,7 @@ pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from
         ReaderAction::AddProperty { key, ty } => app_actions.push(Action::AddProperty { rel: from.to_path_buf(), key, ty }),
         ReaderAction::DeclareType { key, ty } => app_actions.push(Action::DeclareType { rel: from.to_path_buf(), key, ty }),
         ReaderAction::ToggleCallout { offset, to } => app_actions.push(Action::FoldCallout { rel: from.to_path_buf(), offset, to }),
+        ReaderAction::AddAttendee { offset } => app_actions.push(Action::AddAttendee { rel: from.to_path_buf(), offset }),
         ReaderAction::OpenFile(rel) => app_actions.push(Action::Open { rel, new_tab: false }),
         ReaderAction::OpenInProgram(rel) => app_actions.push(Action::OpenInProgram(rel)),
         ReaderAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),

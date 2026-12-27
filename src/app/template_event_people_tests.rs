@@ -126,3 +126,13 @@ fn tpl_088_a_changed_reply_of_update_from_event_reaches_a_ticked_line() {
     let stamped = "## Attendees\n\n- [-] [[Jane]] (accepted) ✅ 2026-12-14\n";
     assert_eq!(apply(stamped, &edits, WORD), stamped.replace("(accepted)", "(declined)"));
 }
+
+// spec: TPL-106
+#[test]
+fn tpl_106_a_person_added_goes_into_the_attendee_list_box() {
+    let new = &added(&["Carl (accepted)"]);
+    let note = "> [!attendees]\n> - [x] Jane (accepted)\n\n## Attendees\n\n- Old\n";
+    let want = "> [!attendees]\n> - [x] Jane (accepted)\n> - [ ] Carl (accepted)\n\n## Attendees\n\n- Old\n";
+    assert_eq!(apply(note, new, WORD), want);
+    assert_eq!(apply("> [!attendees]\n> - [ ] \n", new, WORD), "> [!attendees]\n> - [ ] Carl (accepted)\n");
+}

@@ -20,7 +20,7 @@ fn edit_328_what_is_shown_to_type_is_what_the_entry_inserts() {
         assert!(made(cmd, "line").starts_with(&syntax), "{cmd:?} {syntax:?} {:?}", made(cmd, "line"));
     }
     // blocks and the links that open a list: what is shown is in what they write
-    for cmd in [Cmd::CodeBlock, Cmd::Rule, Cmd::Table, Cmd::Carousel, Cmd::Embed, Cmd::WikiLink, Cmd::Align(Align::Center), Cmd::Align(Align::Right)].into_iter().chain(Kind::BUILTIN.map(Cmd::Callout)) {
+    for cmd in [Cmd::CodeBlock, Cmd::Rule, Cmd::Table, Cmd::Carousel, Cmd::Attendees, Cmd::Embed, Cmd::WikiLink, Cmd::Align(Align::Center), Cmd::Align(Align::Right)].into_iter().chain(Kind::BUILTIN.map(Cmd::Callout)) {
         let syntax = of(cmd).syntax;
         let inserted = apply(cmd, "", 0..0).map(|o| o.0).unwrap_or_else(|| made(cmd, "word"));
         assert!(!syntax.is_empty() && inserted.contains(&syntax), "{cmd:?} {syntax:?} {inserted:?}");

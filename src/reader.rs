@@ -67,6 +67,10 @@ pub enum ReaderAction {
         offset: usize,
         to: crate::callout::Fold,
     },
+    /// "Add person" at an attendee list (EDIT-470): the byte of its head line.
+    AddAttendee {
+        offset: usize,
+    },
     OpenFile(PathBuf),
     /// the file in the system's program (the Open button of an embedded text file, EDIT-205)
     OpenInProgram(PathBuf),
@@ -138,6 +142,8 @@ impl Extras<'_> {
 pub(crate) struct Nested {
     lang: crate::thesis::Lang,
     id: egui::Id,
+    /// the body of an attendee list (EDIT-469): its tick boxes say who is present and are no tasks
+    attends: bool,
 }
 
 impl Extras<'_> {
@@ -1174,6 +1180,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
 
 fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
     let nested = extras.nested;
+    let attends = nested.is_some_and(|n| n.attends);
     // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
     let masked = markdown::comments::mask(text);
     // the `^id` of a block is not shown either (LINK-009)
@@ -1366,7 +1373,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 // the body is a piece of the note: what it asks for is told in the offsets of the note
                 let from = lines[d.body.start].0;
                 let body = &text[from..lines[d.body.end].0.saturating_sub(1).max(from)];
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id }), ..Default::default() };
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends: nested.is_some_and(|n| n.attends) }), ..Default::default() };
                 let (mut from_title, mut from_body) = (None, None);
                 details::show(
                     ui,
@@ -1388,13 +1395,20 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
             if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
                 let id = nested.map_or_else(|| ui.scope_id(), |n| n.id).with(("callout", rel, i));
                 let body = crate::callout::model::body(text, c);
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id }), ..Default::default() };
+                let own = c.kind == crate::callout::Kind::Attendees;
+                // a group block inside an attendee list is part of it (PPL-042)
+                let attends = own || (c.word.eq_ignore_ascii_case("group") && nested.is_some_and(|n| n.attends));
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends }), ..Default::default() };
                 let mut from_body = None;
-                let flipped = crate::callout::view::show(ui, id, c, (lang, base), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
+                let mut attend = own.then(|| crate::callout::view::Attend { count: crate::callout::attendees::count_label(text, c, lang), button: extras.formula_menu, add: false });
+                let flipped = crate::callout::view::show(ui, id, c, (lang, base), attend.as_mut(), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
                 // what the body asks for is told in the offsets of the body: they are the note's again
                 out = from_body.map(|a| lifted(a, |o| body.original(o))).or(out.take());
                 if let (Some(to), Some(mark)) = (flipped, crate::callout::model::mark_in_line(lines[i].1)) {
                     out = Some(ReaderAction::ToggleCallout { offset: lines[i].0 + mark, to });
+                }
+                if attend.is_some_and(|a| a.add) {
+                    out = Some(ReaderAction::AddAttendee { offset: lines[i].0 });
                 }
                 i = c.lines.end;
                 break 'line;
@@ -1647,23 +1661,9 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                     }
                 }
                 ui.add_space(base * 0.2);
-            } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line) {
-                let rest_off = line.len() - rest.len();
-                let row = ui.horizontal_top(|ui| {
-                    ui.add_space(indent);
-                    let t = line.trim_start();
-                    let digits = t.bytes().take_while(|c| c.is_ascii_digit()).count();
-                    if digits > 0 {
-                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{}.", &t[..digits])).size(base).color(theme::palette().accent)));
-                    }
-                    let mut d = done;
-                    if crate::clickable::pointer(ui.checkbox(&mut d, "")).clicked() {
-                        out = Some(ReaderAction::ToggleTask(off + check));
-                    }
-                    let (job, spans, maths) = inline_job(rest, &shift(&line_links, rest_off), base, theme::palette().text, done);
-                    inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
-                });
-                if nested.is_none() && ui.rect_contains_pointer(row.response.rect) {
+            } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line).filter(|_| !attends || crate::callout::attendees::presence(line).is_some()) {
+                let row = task_row(ui, (line, rest, indent), (off + check, done, attends), base, (&line_links, &links, site.as_ref()), &mut out);
+                if nested.is_none() && ui.rect_contains_pointer(row.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
                 }
             } else if let Some((marker, rest_off)) = list_marker(line) {
@@ -1710,6 +1710,45 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
         thesis::bibliography(ui, t, base);
     }
     out
+}
+
+/// A list line with a tick box: a task, its box at byte `offset` of the text. In an attendee list (`attends`) the box says who
+/// is present (EDIT-469): a green tick, or the name in grey, never struck through.
+fn task_row(
+    ui: &mut Ui,
+    (line, rest, indent): (&str, &str, f32),
+    (offset, done, attends): (usize, bool, bool),
+    base: f32,
+    (line_links, links, site): (&[(LinkSpan, bool)], &Links, Option<&Site>),
+    out: &mut Option<ReaderAction>,
+) -> egui::Response {
+    let row = ui.horizontal_top(|ui| {
+        ui.add_space(indent);
+        let t = line.trim_start();
+        let digits = t.bytes().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{}.", &t[..digits])).size(base).color(theme::palette().accent)));
+        }
+        let mut d = done;
+        let tick = ui.scope(|ui| {
+            if attends {
+                let good = theme::palette().good;
+                for w in [&mut ui.visuals_mut().widgets.inactive, &mut ui.visuals_mut().widgets.hovered, &mut ui.visuals_mut().widgets.active] {
+                    w.fg_stroke.color = good;
+                }
+            }
+            ui.checkbox(&mut d, "")
+        });
+        if crate::clickable::pointer(tick.inner).clicked() {
+            *out = Some(ReaderAction::ToggleTask(offset));
+        }
+        let (mut job, spans, maths) = inline_job(rest, &shift(line_links, line.len() - rest.len()), base, theme::palette().text, done && !attends);
+        if attends && !done {
+            job.sections.iter_mut().for_each(|s| s.format.color = theme::palette().muted);
+        }
+        inline_block(ui, job, &spans, &maths, links, site, out);
+    });
+    row.response
 }
 
 /// The line under a Mermaid block that stays code, with the reason (MERM-003).
@@ -1874,6 +1913,7 @@ fn lifted(action: ReaderAction, to_note: impl Fn(usize) -> usize) -> ReaderActio
     match action {
         ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to_note(o)),
         ReaderAction::ToggleCallout { offset, to } => ReaderAction::ToggleCallout { offset: to_note(offset), to },
+        ReaderAction::AddAttendee { offset } => ReaderAction::AddAttendee { offset: to_note(offset) },
         ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: Some(to_note(o)) },
         other => other,
     }

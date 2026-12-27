@@ -160,7 +160,6 @@ person-move-taken = “{ $folder }” already has a “{ $name }”
 
 # templates #1206
 example-h-notes = Notes
-example-h-attendees = Attendees
 example-h-agenda = Agenda
 example-h-decisions = Decisions
 example-h-actions = Action items
@@ -1382,6 +1381,8 @@ sync-name-more =
 # Turn selection into note (EDIT-450), Change type to (EDIT-460)
 menu-turn-into-note = Turn selection into note
 menu-change-type = Change type to
+menu-attendees = Attendee list
+menu-make-attendees = Turn into attendee list
 palette-turn-into-note = Turn the selection into a note
 palette-change-type = Change the type of the note
 split-name = Name of the new note
@@ -1594,3 +1595,9 @@ panel-no-note-links = Open a note to see its links.
 panel-no-note-backlinks = Open a note to see what links to it.
 panel-no-note-sections = Open a note to see its sections.
 panel-no-note-graph = Open a note to see its graph.
+attendees-add-person = Add person
+attendees-box-gone = The attendee list is not there any more; nothing was changed.
+attendee-words-empty = An empty word cannot be used.
+attendee-words-characters = "{ $word }": only letters, digits, - and _, at most 32.
+attendee-words-twice = "{ $word }" is already a word for attendee lists.
+attendee-words-taken = "{ $word }" is already a kind of callout.

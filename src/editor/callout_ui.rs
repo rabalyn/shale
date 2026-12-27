@@ -41,6 +41,41 @@ pub(crate) struct Widget {
     pub dots: Option<Rect>,
     /// the box of the callout
     pub area: Rect,
+    /// "Add person" of an attendee list
+    pub add: Option<Rect>,
+}
+
+/// The icon (and the name of the type, with no title) in the room before the title of a line drawn rendered. `line` starts at
+/// byte `off` and character `first` of the text.
+fn paint_head(painter: &egui::Painter, (galley, pos): (&egui::Galley, Pos2), (off, line, first): (usize, &str, usize), c: &Callout, (lang, base): (Lang, f32)) {
+    let Some((_, at, empty)) = title_at(line) else { return };
+    let t = palette::tokens(&theme::palette(), c.drawn_kind());
+    let room = galley.job.sections.iter().find(|s| s.byte_range.start.0 == off + at).map_or(0.0, |s| s.leading_space);
+    let r = galley.pos_from_cursor(CCursor::new(first + line[..at].chars().count()));
+    let icon = base * ICON_EM;
+    let (left, centre) = (pos.x + r.min.x - room, pos.y + r.center().y);
+    paint_icon(painter, Rect::from_min_size(Pos2::new(left, centre - icon / 2.0), Vec2::splat(icon)), Icon::Callout(c.drawn_kind()), t.bar);
+    if empty {
+        let styled = crate::fonts::styled(true, false);
+        let g = painter.layout_no_wrap(c.shown_title(lang), FontId::new(base, styled.family), t.title);
+        painter.galley(Pos2::new(left + icon + base * GAP_EM, centre - g.size().y / 2.0), g, t.title);
+    }
+}
+
+/// The right end of the title line of an attendee list (EDIT-468, EDIT-470): "2 of 4 present" and the "Add person" button.
+fn attendee_side(ui: &mut Ui, c: &Callout, (now, lang): (&str, Lang), row: Rect, (id, base): (egui::Id, f32)) -> egui::Response {
+    let p = theme::palette();
+    let painter = ui.painter().with_clip_rect(ui.clip_rect());
+    let label = painter.layout_no_wrap(crate::i18n::tr("attendees-add-person"), FontId::proportional(base * 0.85), p.link);
+    let rect = Rect::from_min_size(Pos2::new(row.max.x - label.size().x - 8.0, row.center().y - label.size().y / 2.0), label.size());
+    // takes drags too, so the text box under it does not get the press (EDIT-112)
+    let resp = crate::clickable::pointer(ui.interact(rect, id.with(("callout-add", c.lines.start)), Sense::click_and_drag()));
+    painter.galley(rect.min, label, p.link);
+    if let Some(count) = crate::callout::attendees::count_label(now, c, lang) {
+        let g = painter.layout_no_wrap(count, FontId::proportional(base * 0.85), p.muted);
+        painter.galley(Pos2::new(rect.min.x - g.size().x - base, row.center().y - g.size().y / 2.0), g, p.muted);
+    }
+    resp
 }
 
 /// The room before the title of a callout drawn rendered: the icon and a gap, in text sizes.
@@ -251,6 +286,7 @@ impl NoteEditor {
             Some(Rect::from_min_size(pos + row.pos.to_vec2(), row.row.size))
         };
         let mut clicked: Option<(usize, Fold)> = None;
+        let mut asked: Option<usize> = None;
         for c in frame.callouts.iter() {
             let head = c.lines.start;
             if head >= index.lines.len() || frame.view.is_hidden(head) {
@@ -271,23 +307,11 @@ impl NoteEditor {
             shapes.push(Shape::rect_filled(area, 3.0, t.tint));
             shapes.push(Shape::rect_filled(Rect::from_min_size(area.min, Vec2::new(BAR_WIDTH, area.height())), CornerRadius { nw: 3, sw: 3, ne: 0, se: 0 }, t.bar));
             #[cfg(test)]
-            let mut w = Widget { head, chevron: None, dots: None, area };
+            let mut w = Widget { head, chevron: None, dots: None, area, add: None };
             // the icon (and the name of the type, with no title) in the room before the title of a line drawn rendered
             let rendered = raw.is_some_and(|r| !r.contains(&head));
             if let (true, Some(&(off, line))) = (rendered, lines.get(head)) {
-                if let Some((_, at, empty)) = title_at(line) {
-                    let room = galley.job.sections.iter().find(|s| s.byte_range.start.0 == off + at).map_or(0.0, |s| s.leading_space);
-                    let at_char = index.lines[head].0 + line[..at].chars().count();
-                    let r = galley.pos_from_cursor(CCursor::new(at_char));
-                    let icon = base * ICON_EM;
-                    let (left, centre) = (pos.x + r.min.x - room, pos.y + r.center().y);
-                    paint_icon(&painter, Rect::from_min_size(Pos2::new(left, centre - icon / 2.0), Vec2::splat(icon)), Icon::Callout(c.drawn_kind()), t.bar);
-                    if empty {
-                        let styled = crate::fonts::styled(true, false);
-                        let g = painter.layout_no_wrap(c.shown_title(lang), FontId::new(base, styled.family), t.title);
-                        painter.galley(Pos2::new(left + icon + base * GAP_EM, centre - g.size().y / 2.0), g, t.title);
-                    }
-                }
+                paint_head(&painter, (galley, pos), (off, line, index.lines[head].0), c, (lang, base));
             }
             if c.foldable() {
                 let rect = Rect::from_center_size(Pos2::new(pos.x - MARKER / 2.0 - 2.0, first_row.center().y), Vec2::splat(MARKER));
@@ -299,6 +323,14 @@ impl NoteEditor {
                 {
                     w.chevron = Some(rect);
                 }
+            }
+            let add = (rendered && c.kind == crate::callout::Kind::Attendees).then(|| attendee_side(ui, c, (now, lang), Rect::from_min_max(first_row.min, Pos2::new(right, first_row.max.y)), (id, base)));
+            if add.as_ref().is_some_and(egui::Response::clicked) {
+                asked = Some(head);
+            }
+            #[cfg(test)]
+            {
+                w.add = add.map(|a| a.rect);
             }
             if is_folded(c) && frame.view.veiled.contains(&c.body.start) {
                 if let Some(row) = row_rect(c.body.start, false) {
@@ -320,6 +352,9 @@ impl NoteEditor {
             }
             #[cfg(test)]
             self.callouts.widgets.push(w);
+        }
+        if let Some(head) = asked {
+            self.open_attendee_list(markdown::line_start_byte(text, view.to_note_line(head)));
         }
         let changed = clicked.is_some_and(|(head, to)| self.flip(ui, text, hist, view.to_note_line(head), to));
         (shapes, changed)

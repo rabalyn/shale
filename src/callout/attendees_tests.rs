@@ -1,0 +1,124 @@
+//! The attendee list (EDIT-467 to EDIT-472): which callouts are boxes, which lines count, where a person or a group goes and
+//! what "Turn into attendee list" writes, all without a window.
+
+use super::attendees::{self, presence};
+use super::{custom, model, Kind};
+use serde_json::{json, Value};
+
+fn boxes(text: &str) -> Vec<model::Callout> {
+    model::find(text).into_iter().filter(|c| c.kind == Kind::Attendees).collect()
+}
+
+fn counts(text: &str) -> Vec<(usize, usize)> {
+    boxes(text).iter().map(|c| attendees::count(text, c)).collect()
+}
+
+/// `text` with `link` added to the box whose head is line `head`.
+fn added(text: &str, head: usize, link: &str) -> Option<String> {
+    let (at, lead) = attendees::person_place(text, head)?;
+    Some(format!("{}{lead}{link}{}", &text[..at], &text[at..]))
+}
+
+// spec: EDIT-467
+#[test]
+fn edit_467_a_presence_line_is_an_open_or_ticked_box_of_a_bullet_and_nothing_else() {
+    for (line, want) in [("- [ ] a", Some(false)), ("* [x] a", Some(true)), ("  + [X]", Some(true)), ("- [-] a", None), ("1. [x] a", None), ("- a", None), ("[x] a", None), ("- [x]a", None)] {
+        assert_eq!(presence(line).map(|p| p.1), want, "{line}");
+    }
+}
+
+// spec: EDIT-467, EDIT-470
+#[test]
+fn edit_470_two_boxes_count_their_own_lines_and_a_box_in_a_code_block_is_none() {
+    let text = "> [!attendees]\n> - [x] [[A]]\n> - [ ] [[B]]\n\n> [!attendees] Guests\n> - [x] [[C]]\n\n```\n> [!attendees]\n> - [x] no\n```\n";
+    assert_eq!(counts(text), [(1, 2), (1, 1)]);
+    assert_eq!(counts("> [!attendees] Only a title\n"), [(0, 0)]);
+}
+
+// spec: EDIT-470
+#[test]
+fn edit_470_a_quote_or_callout_inside_a_box_does_not_count_and_a_group_inside_does() {
+    let text = "> [!attendees]\n> - [ ] [[A]]\n> > - [x] quoted\n> > [!note]\n> > - [x] in a note\n> > [!group] [[T]]\n> > - [x] [[B]]\n> - [x] [[C]]\n";
+    assert_eq!(counts(text), [(2, 3)], "A, B of the group, C");
+    let nested = "> [!note]\n> > [!attendees]\n> > - [x] [[A]]\n> - [x] a task of the note callout\n";
+    assert_eq!(counts(nested), [(1, 1)]);
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_a_person_goes_to_the_end_of_the_box_and_into_an_empty_line_of_it() {
+    let at_end = "Text\n> [!attendees]\n> - [x] [[A]]";
+    assert_eq!(added(at_end, 1, "[[B]]").unwrap(), format!("{at_end}\n> - [ ] [[B]]"), "no line break at the end");
+    assert_eq!(added("> [!attendees]\r\n> - [ ] \r\n\r\nx\r\n", 0, "[[B]]").unwrap(), "> [!attendees]\r\n> - [ ] [[B]]\r\n\r\nx\r\n");
+    assert_eq!(added("> [!attendees]\n", 0, "[[B]]").unwrap(), "> [!attendees]\n> - [ ] [[B]]\n", "a title alone");
+    assert_eq!(added("> [!note]\n> > [!attendees]\n> > - [ ] [[A]]\n", 1, "[[B]]").unwrap(), "> [!note]\n> > [!attendees]\n> > - [ ] [[A]]\n> > - [ ] [[B]]\n");
+    assert_eq!(added("> [!note]\n> - [ ] [[A]]\n", 0, "[[B]]"), None, "not an attendee list");
+    assert_eq!(added("> [!attendees]\n> ```\n> open\n", 0, "[[B]]"), None, "the line would be code");
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_a_place_that_moved_takes_no_person() {
+    let text = "> [!attendees]\n> - [ ] [[A]]\n";
+    let (at, lead) = attendees::person_place(text, 0).unwrap();
+    assert!(attendees::takes_person(text, at, &lead));
+    assert!(!attendees::takes_person(&format!("new line\n{text}"), at, &lead));
+    assert!(!attendees::takes_person("> [!note]\n> - [ ] [[A]]\n", at, &lead));
+}
+
+// spec: PPL-042, EDIT-469
+#[test]
+fn edit_469_a_group_goes_into_the_box_as_a_quote_with_open_ticks_and_leaves_the_lines_written_by_hand() {
+    let block = "> [!group] [[T]]\n> - [[A]]\n> - [[B]]";
+    let text = "> [!attendees]\n> - [x] [[Hand]]\n> - [ ] \n\nafter\n";
+    let head = attendees::box_at(text, text.find("Hand").unwrap()).unwrap();
+    let (range, new) = attendees::group_place(text, head, block).unwrap();
+    let mut out = text.to_string();
+    out.replace_range(range, &new);
+    assert_eq!(out, "> [!attendees]\n> - [x] [[Hand]]\n> > [!group] [[T]]\n> > - [ ] [[A]]\n> > - [ ] [[B]]\n\nafter\n");
+    assert_eq!(counts(&out), [(1, 3)]);
+    assert_eq!(attendees::box_at("plain\n", 2), None);
+}
+
+// spec: EDIT-471
+#[test]
+fn edit_471_turning_a_list_into_a_box_keeps_every_byte_of_its_lines() {
+    let names = vec!["attendees".to_string()];
+    let text = "## Attendees\r\n\r\n- [x] [[A|Al]]  \r\n  - brings cake\r\n- [ ] Bo\r\n\r\nNotes\r\n";
+    let (range, new) = attendees::wrap(text, 2, &names, "attendees").unwrap();
+    let mut out = text.to_string();
+    out.replace_range(range, &new);
+    assert_eq!(out, "## Attendees\r\n\r\n> [!attendees]\r\n> - [x] [[A|Al]]  \r\n>   - brings cake\r\n> - [ ] Bo\r\n\r\nNotes\r\n");
+    assert_eq!(attendees::wrap(&out, 3, &names, "attendees"), None, "it is in a box already");
+    assert_eq!(attendees::wrap("## Tasks\n\n- [ ] [[A]]\n", 2, &names, "attendees"), None, "another heading");
+    assert_eq!(attendees::wrap("## Attendees\n\n- [ ] no link\n", 2, &names, "attendees"), None);
+}
+
+// spec: CFG-097, EDIT-472
+#[test]
+fn cfg_097_the_words_are_checked_and_a_damaged_setting_gives_none() {
+    let own = |v: Value| attendees::words_of(&v);
+    for damaged in [json!("presence"), json!(3), json!({"a": "b"}), Value::Null] {
+        assert!(own(damaged).is_empty());
+    }
+    let words = own(json!(["Presence", 7, " anwesend ", "note", "presence", "two words", "carousel", "attendees", "idea"]));
+    let custom_types = [custom::CustomType { name: "idea".into(), colour: "#ff8800".into(), icon: "tip".into(), aliases: vec![] }];
+    let checked = attendees::check(&words, &custom_types);
+    assert_eq!(checked.words, ["presence", "anwesend"]);
+    assert_eq!(checked.problems.len(), 6, "{:?}", checked.problems);
+}
+
+// spec: CFG-097, EDIT-472
+#[test]
+fn edit_472_an_own_word_makes_a_box_and_removing_it_makes_an_ordinary_callout() {
+    let text = "> [!Presence]\n> - [x] [[A]]\n";
+    assert!(boxes(text).is_empty());
+    attendees::set(&json!(["presence"]), &json!("Presence"), &[]);
+    assert_eq!(counts(text), [(1, 1)]);
+    assert_eq!(attendees::write_word(), "presence");
+    assert_eq!(attendees::words(), ["presence", "attendees"]);
+    attendees::set(&json!(["presence"]), &json!("gone"), &[]);
+    assert_eq!(attendees::write_word(), "attendees", "a word to write that is not there goes back");
+    attendees::set(&Value::Null, &Value::Null, &[]);
+    assert!(boxes(text).is_empty() && attendees::is_word("ATTENDEES"));
+}

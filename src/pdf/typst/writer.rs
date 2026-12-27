@@ -376,6 +376,8 @@ impl<'a> Writer<'a> {
                 Item::Bullet => format!("{pad}- {text}"),
                 Item::Number(n) => format!("{pad}{n}. {text}"),
                 Item::Task(done) => format!("{pad}- {} {text}", if done { "☒" } else { "☐" }),
+                Item::Present(true) => format!("{pad}- #text(fill: rgb(\"{}\"))[☒] {text}", crate::callout::palette::hex(crate::callout::palette::print(crate::callout::Kind::Success).bar)),
+                Item::Present(false) => format!("{pad}- ☐ #text(fill: luma(110))[{text}]"),
             };
             out.push_str(&line);
             out.push('\n');

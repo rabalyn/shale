@@ -463,7 +463,12 @@ impl Ctx<'_> {
                     continue;
                 }
                 let checked = if let Item::Task(done) = lines[i].item { Some(done) } else { None };
-                items.push(ListItem { checked, blocks: vec![B::Paragraph { content: self.inlines(&lines[i].text) }] });
+                // an attendee list's line is no checkbox: a mark says whether the person is present (EDIT-469)
+                let text = match lines[i].item {
+                    Item::Present(present) => format!("{} {}", if present { '\u{2713}' } else { '\u{25cb}' }, lines[i].text),
+                    _ => lines[i].text.clone(),
+                };
+                items.push(ListItem { checked, blocks: vec![B::Paragraph { content: self.inlines(&text) }] });
                 i += 1;
             }
             out.push(B::List { ordered, start, items });

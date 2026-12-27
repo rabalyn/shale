@@ -389,6 +389,7 @@ actions! {
     NoteWebLink => "note.web_link", "Note: Web link button", NoteView, ["Alt+W"];
     NoteEmbed => "note.embed", "Note: Embed button (opens the file picker)", NoteView, ["Alt+M"];
     NoteCarousel => "note.carousel", "Note: Image carousel button (a carousel callout with a picture)", NoteView, ["Alt+Shift+M"];
+    NoteAttendees => "note.attendees", "Note: Attendee list (a box of the people who are present)", NoteView, [];
     NoteTurnIntoNote => "note.turn_into_note", "Note: turn the selection into a note", NoteView, [];
     NoteChangeType => "note.change_type", "Note: change the type", NoteView, [];
     NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
@@ -1132,6 +1133,7 @@ mod tests {
                     || matches!(
                         d.action,
                         Action::NoteCarousel
+                            | Action::NoteAttendees
                             | Action::NewDiagram
                             | Action::NoteTurnIntoNote
                             | Action::NoteChangeType

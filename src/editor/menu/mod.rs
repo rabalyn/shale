@@ -33,6 +33,8 @@ pub enum Entry {
     HeadingDeeper,
     Caption,
     MakeCarousel,
+    /// "Turn into attendee list" for a tick box list of people under an `Attendees` heading (EDIT-471)
+    MakeAttendees,
     AnotherSlide,
 }
 
@@ -212,6 +214,13 @@ fn apply_lf(entry: Entry, text: &str, sel: Range<usize>) -> Option<Out> {
             let gap = gap_before(&text[..start]);
             placed(text, start..end, gap, &body, body.len()..body.len())
         }
+        Entry::MakeAttendees => {
+            use crate::callout::attendees;
+            let line = text[..at].matches('\n').count();
+            let (range, new) = attendees::wrap(text, line, &attendees::heading_names(), &attendees::write_word())?;
+            let cursor = range.start + new.len();
+            (format!("{}{new}{}", &text[..range.start], &text[range.end..]), cursor..cursor)
+        }
         Entry::AnotherSlide => {
             let (_, end) = line(text, at);
             let (new, cursor) = crate::carousel::continue_slide(text, end).filter(|(new, _)| new.len() > text.len())?;
@@ -224,7 +233,7 @@ fn apply_lf(entry: Entry, text: &str, sel: Range<usize>) -> Option<Out> {
 /// A toolbar command at the selection. A command that makes a block, given a cursor, makes it at the cursor.
 fn command(cmd: Cmd, text: &str, sel: Range<usize>) -> Option<Out> {
     let insert = matches!(cmd, Cmd::WikiLink | Cmd::WebLink | Cmd::Embed);
-    let is_block = matches!(cmd, Cmd::Table | Cmd::Rule | Cmd::PageBreak | Cmd::Carousel | Cmd::Callout(_) | Cmd::CodeBlock);
+    let is_block = matches!(cmd, Cmd::Table | Cmd::Rule | Cmd::PageBreak | Cmd::Carousel | Cmd::Attendees | Cmd::Callout(_) | Cmd::CodeBlock);
     if sel.is_empty() && is_block {
         return block(text, outside_links(text, sel.start), |t, s| format::apply(cmd, t, s));
     }
@@ -400,7 +409,7 @@ pub fn context(text: &str, at: usize) -> Vec<Entry> {
     } else {
         vec![Entry::HeadingSame, Entry::HeadingDeeper]
     };
-    wanted.extend([Entry::Caption, Entry::MakeCarousel]);
+    wanted.extend([Entry::Caption, Entry::MakeCarousel, Entry::MakeAttendees]);
     wanted.retain(|e| off(*e, text, at..at).is_none());
     wanted
 }
