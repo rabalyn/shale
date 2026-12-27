@@ -63,6 +63,8 @@ impl VaultTree {
 #[derive(Default)]
 pub struct SyncState {
     pub git: Git,
+    /// What is needed to tell what of the session state is private (SYNC-231).
+    pub(crate) privacy: super::state_privacy::StatePrivacy,
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.

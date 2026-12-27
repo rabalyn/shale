@@ -1533,7 +1533,7 @@ impl VaultData {
             return Ok(());
         }
         let before = shared.bytes.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
-        let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.value, before };
+        let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.value, before, held: device.value.held };
         self.state_existed |= self.save_device(&path, &next, device.writable)?;
         Ok(())
     }
@@ -1559,19 +1559,19 @@ impl VaultData {
 
     fn write_split(&mut self, privacy: &dyn Privacy) -> std::io::Result<()> {
         let state_path = self.checked(Self::state_path(&self.root))?;
-        let shared = split(&self.state, privacy);
-        let private = shared != self.state;
         let path = self.checked(Self::private_state_path(&self.root))?;
         let device = load::<DeviceState>(&path);
+        let (shared, held) = split(&self.state, privacy, &device.value.held);
+        let private = shared != self.state;
         if private || device.existed {
             let on_disk = crate::fsutil::read(&state_path).ok();
-            let same = device.existed && device.value.full == self.state && device.value.written == shared && on_disk.as_deref() == Some(to_bytes(&shared).as_slice());
+            let same = device.existed && device.value.full == self.state && device.value.written == shared && device.value.held == held && on_disk.as_deref() == Some(to_bytes(&shared).as_slice());
             if !same {
                 if !device.writable && private {
                     return Err(std::io::Error::other(format!("{} cannot be written, so the synced state is left as it is", path.display())));
                 }
                 let before = on_disk.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
-                let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.clone(), before };
+                let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.clone(), before, held };
                 self.save_device(&path, &next, device.writable)?;
             }
         }
