@@ -209,6 +209,56 @@ fn sync_245_a_snapshot_of_the_old_name_alone_does_not_send_the_removal_of_a_note
     assert!(!listed(&t).lines().any(|l| l == "Note.md"), "{}", listed(&t));
 }
 
+/// A held note and, elsewhere, a plain note of the same name, which is committed.
+fn twins(tag: &str) -> V {
+    let t = setup(tag);
+    write(&t.vault, "Adressbuch/Note.md", PERSON);
+    t.snap(Reason::Save, &["Adressbuch/Note.md"]);
+    t
+}
+
+/// `Note.md` is out of the pushed branch, listed as deleted and can be brought back.
+fn assert_deleted(t: &V) {
+    assert!(!t.env.git(&t.vault, &["ls-tree", "-r", "--name-only", "HEAD"]).lines().any(|l| l == "Note.md"));
+    let gone = deleted(&t.repo, 20).unwrap();
+    let entry = gone.iter().find(|d| d.path == Path::new("Note.md")).expect("the deletion is listed");
+    assert_eq!(deleted_content(&t.repo, entry).unwrap(), b"one\n");
+    assert!(!t.pushed().contains("Adressbuch"));
+}
+
+// spec: SYNC-245
+#[test]
+fn sync_245_a_note_trashed_in_shale_is_committed_as_deleted_though_a_held_note_has_its_name() {
+    let t = twins("held-trashed");
+    write(&t.vault, ".trash/Note.md", "one\n");
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Delete, &["Note.md"]);
+    assert_deleted(&t);
+}
+
+// spec: SYNC-245
+#[test]
+fn sync_245_without_a_remote_a_deletion_made_outside_shale_does_not_wait() {
+    let t = twins("held-no-remote");
+    t.env.git(&t.vault, &["remote", "remove", "origin"]);
+    known::trust(&t.vault).unwrap();
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Save, &["Note.md"]);
+    assert_deleted(&t);
+}
+
+// spec: SYNC-245
+#[test]
+fn sync_245_with_a_remote_of_any_name_a_deletion_made_outside_shale_waits() {
+    let t = twins("held-outside");
+    t.env.git(&t.vault, &["remote", "rename", "origin", "backup"]);
+    known::trust(&t.vault).unwrap();
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Save, &["Note.md"]);
+    assert!(t.env.git(&t.vault, &["ls-tree", "-r", "--name-only", "HEAD"]).lines().any(|l| l == "Note.md"));
+    assert!(deleted(&t.repo, 20).unwrap().is_empty());
+}
+
 // spec: SYNC-249
 #[test]
 fn sync_249_a_purge_takes_a_file_out_of_the_store_too() {
