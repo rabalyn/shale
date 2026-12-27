@@ -209,6 +209,56 @@ fn sync_245_a_snapshot_of_the_old_name_alone_does_not_send_the_removal_of_a_note
     assert!(!listed(&t).lines().any(|l| l == "Note.md"), "{}", listed(&t));
 }
 
+/// A held note and, elsewhere, a plain note of the same name, which is committed.
+fn twins(tag: &str) -> V {
+    let t = setup(tag);
+    write(&t.vault, "Adressbuch/Note.md", PERSON);
+    t.snap(Reason::Save, &["Adressbuch/Note.md"]);
+    t
+}
+
+/// `Note.md` is out of the pushed branch, listed as deleted and can be brought back.
+fn assert_deleted(t: &V) {
+    assert!(!t.env.git(&t.vault, &["ls-tree", "-r", "--name-only", "HEAD"]).lines().any(|l| l == "Note.md"));
+    let gone = deleted(&t.repo, 20).unwrap();
+    let entry = gone.iter().find(|d| d.path == Path::new("Note.md")).expect("the deletion is listed");
+    assert_eq!(deleted_content(&t.repo, entry).unwrap(), b"one\n");
+    assert!(!t.pushed().contains("Adressbuch"));
+}
+
+// spec: SYNC-245
+#[test]
+fn sync_245_a_note_trashed_in_shale_is_committed_as_deleted_though_a_held_note_has_its_name() {
+    let t = twins("held-trashed");
+    write(&t.vault, ".trash/Note.md", "one\n");
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Delete, &["Note.md"]);
+    assert_deleted(&t);
+}
+
+// spec: SYNC-245
+#[test]
+fn sync_245_without_a_remote_a_deletion_made_outside_shale_does_not_wait() {
+    let t = twins("held-no-remote");
+    t.env.git(&t.vault, &["remote", "remove", "origin"]);
+    known::trust(&t.vault).unwrap();
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Save, &["Note.md"]);
+    assert_deleted(&t);
+}
+
+// spec: SYNC-245
+#[test]
+fn sync_245_with_a_remote_of_any_name_a_deletion_made_outside_shale_waits() {
+    let t = twins("held-outside");
+    t.env.git(&t.vault, &["remote", "rename", "origin", "backup"]);
+    known::trust(&t.vault).unwrap();
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Save, &["Note.md"]);
+    assert!(t.env.git(&t.vault, &["ls-tree", "-r", "--name-only", "HEAD"]).lines().any(|l| l == "Note.md"));
+    assert!(deleted(&t.repo, 20).unwrap().is_empty());
+}
+
 // spec: SYNC-249
 #[test]
 fn sync_249_a_purge_takes_a_file_out_of_the_store_too() {
@@ -252,6 +302,9 @@ fn sync_249_a_stop_while_the_store_is_purged_comes_out_as_stopped() {
 #[test]
 fn sync_249_a_purge_of_the_store_that_was_cut_off_is_finished_by_the_next_run() {
     let (t, held, red) = purge_setup("held-purge-cut");
+    let blob = held.ok(&osv!["log", "--all", "--format=", "--raw", "--no-abbrev", "--diff-filter=A"]).unwrap().text();
+    let blob = blob.split_whitespace().nth(3).unwrap().to_string();
+    let kept = || held.ok(&osv!["cat-file", "-e", blob.as_str()]).is_ok();
     {
         // (the vault's own history has nothing to move: only the store reaches this point)
         let _hook = purge::on_point(|p| if matches!(p, purge::Point::Moved) { Err(purge::CRASH.into()) } else { Ok(()) });
@@ -259,9 +312,11 @@ fn sync_249_a_purge_of_the_store_that_was_cut_off_is_finished_by_the_next_run() 
         assert!(matches!(out, purge::Outcome::HeldLeft { .. }), "{out:?}");
     }
     assert!(purge::note_pending(&t.repo));
+    assert!(kept(), "the cut-off run left the text in the store");
     assert!(purge::finish_stopped(&t.repo, &TreeLock::default()).unwrap().is_empty());
     purge::release_note(&t.repo).unwrap();
     assert!(!purge::note_pending(&t.repo));
+    assert!(!kept(), "the next run took the text out of the store");
     assert!(!objects(&held).contains("export.txt"));
 }
 
@@ -291,7 +346,10 @@ fn sync_247_when_the_check_fails_every_file_stays_on_this_computer() {
     FAIL_CHECK.set(false);
     assert_eq!(t.env.git(&t.vault, &["rev-parse", "HEAD"]), head);
     assert_eq!(t.env.git(&t.vault, &["diff", "--cached", "--name-only"]).trim(), "");
-    assert_eq!(t.texts("Note.md"), ["two\n", "one\n"]);
+    // (both can be of the same second, so no order is asked)
+    let mut texts = t.texts("Note.md");
+    texts.sort();
+    assert_eq!(texts, ["one\n", "two\n"]);
     assert_eq!(t.texts("New.md"), ["new\n"]);
 }
 
