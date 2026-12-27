@@ -37,6 +37,10 @@ pub struct IgnoreState {
     /// The files that are tracked and ignored; None: not looked up yet.
     tracked: Option<Vec<PathBuf>>,
     confirm_untrack: bool,
+    /// The switch "this server is mine" as read from disk; None: read it at the next frame.
+    pub(crate) own_server: Option<bool>,
+    /// The question of that switch is open: whether Shale's rules are to be turned off too.
+    pub(crate) confirm_own: Option<bool>,
     job: Option<busy::Job<Done>>,
 }
 
@@ -91,7 +95,7 @@ impl ShaleApp {
         match ignore::apply_defaults(&tree, &root, &self.ignore_sources().rules()) {
             Ok(true) => {
                 self.sync.ignore.forget();
-                self.toast("Shale added its rules for personal data to .gitignore (Settings → Add-ons → Sync shows them)");
+                self.toast_setting("Shale added its rules for personal data to .gitignore (Settings → Add-ons → Sync shows them)", "sync.ignore");
             }
             Ok(false) => {}
             Err(e) => self.toast(e),
@@ -149,7 +153,7 @@ impl ShaleApp {
     /// Change the file: read it fresh (an edit by hand in between is kept), let `f` change it, replace it only if it still holds what was read (`f` runs
     /// again on a version that another program saved meanwhile, #1433). It is written under the lock on the vault's files, tried once (the window never waits
     /// for it, SYNC-146): false when another job has it, and then nothing was changed and the message says so.
-    fn try_ignore_edit(&mut self, f: impl FnMut(&mut Doc) -> Result<Option<String>, String>) -> bool {
+    pub(crate) fn try_ignore_edit(&mut self, f: impl FnMut(&mut Doc) -> Result<Option<String>, String>) -> bool {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return true };
         let Some(tree) = self.try_hold_sync_tree() else {
             self.sync.ignore.message = Some((BUSY.to_string(), false));
@@ -335,7 +339,15 @@ impl ShaleApp {
         let Some(report) = self.sync.last_report.as_ref().filter(|r| !r.blocked.is_empty()) else { return };
         let blocked = report.blocked.clone();
         theme::section(ui, "Waiting for your check before the push");
-        theme::problem(ui, format!("The last sync did not push: {} file(s) may hold personal data, and nothing has checked them yet.", blocked.len()));
+        let n = blocked.len();
+        theme::problem(
+            ui,
+            if blocked.iter().any(|f| f.committed) {
+                format!("The last sync did not push: {n} file(s) may hold personal data, and nothing has checked them yet.")
+            } else {
+                format!("{n} file(s) may hold personal data and stay on this computer until you check them. Everything else was sent.")
+            },
+        );
         if let Some(w) = self.sync.remote.as_deref().map(ignore::exposure).and_then(|e| e.warning()) {
             theme::problem(ui, w);
         }

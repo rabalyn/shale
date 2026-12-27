@@ -63,6 +63,8 @@ impl VaultTree {
 #[derive(Default)]
 pub struct SyncState {
     pub git: Git,
+    /// What is needed to tell what of the session state is private (SYNC-231).
+    pub(crate) privacy: super::state_privacy::StatePrivacy,
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
@@ -96,6 +98,9 @@ pub struct SyncState {
     pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
     /// The report of the last sync that worked (the wizard's test sync tells it in words, SYNC-058).
     pub last_report: Option<Report>,
+    /// The vault that report belongs to, and (held file, note that links to it) of it (NOTIF-184).
+    pub(crate) report_root: Option<PathBuf>,
+    pub(crate) held_links: Vec<(PathBuf, PathBuf)>,
     /// The vault and the commit its files were last scanned for after a sync that left them alone; None: the next sync scans (PERF-086).
     pub(crate) scanned: Option<(PathBuf, Option<String>)>,
     /// The "Turn on sync" wizard, the detection of shared folders and the move out (SYNC-047…SYNC-063).
@@ -157,6 +162,8 @@ impl SyncState {
         self.last_start = None;
         self.last = None;
         self.last_report = None;
+        self.report_root = None;
+        self.held_links.clear();
         self.facts = Default::default();
         self.lfs = lfs::Status::default();
         self.setup.forget_vault();
@@ -1373,7 +1380,7 @@ mod tests {
         assert_eq!(app.current_path().as_deref(), Some(Path::new("One.md")));
         assert_eq!(app.vdata.state.last_import_folder, "Inbox");
         app.vdata.state.recent_tags = vec!["t".into()];
-        app.vdata.save().unwrap();
+        app.save_vault_state().unwrap();
         let text = crate::fsutil::read_to_string(root.join(".shale/state.json")).unwrap();
         assert!(text.contains("\"t\""), "{text}");
     }

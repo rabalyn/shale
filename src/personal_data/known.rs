@@ -256,6 +256,12 @@ impl KnownSource {
         KnownSource { notes, books: settings.book_folders(), max: default_limit() }
     }
 
+    /// Only the notes that `keep` accepts (the contact notes, when the caller knows which they are).
+    pub fn only(mut self, keep: impl Fn(&std::path::Path) -> bool) -> KnownSource {
+        self.notes.retain(|(p, _)| keep(p));
+        self
+    }
+
     /// For the tests of a caller that builds the list itself (the push check of git sync): until the guard is dropped, a source made on this thread by
     /// [`KnownSource::of_vault`] has this limit, so a few notes cut the list.
     #[cfg(test)]

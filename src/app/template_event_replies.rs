@@ -217,7 +217,7 @@ impl ShaleApp {
                 }
                 self.history.note_saved(rel);
             }
-            Err(why) => self.toast(crate::i18n::tr_args("tpl-event-reply-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())])),
+            Err(why) => self.toast_note(crate::i18n::tr_args("tpl-event-reply-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]), rel.to_path_buf()),
         }
     }
 }

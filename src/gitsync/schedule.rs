@@ -164,20 +164,19 @@ impl ShaleApp {
             }
         };
         self.sync.last = Some((when, Ok(report.summary())));
-        let newly_blocked = !report.blocked.is_empty() && self.sync.last_report.as_ref().is_none_or(|r| r.blocked != report.blocked);
         if let Some(warning) = super::names::warning(&report.unportable).filter(|_| self.sync.last_report.as_ref().is_none_or(|r| r.unportable != report.unportable)) {
             self.toast(warning);
         }
         self.sync.last_report = Some(report.clone());
         self.sync.trail.forget();
-        if newly_blocked {
-            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len()));
-        }
+        self.sync.report_root = Some(root.to_path_buf());
         self.refresh_lfs();
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {
             self.sync.pulls.push_back(None);
         }
         self.take_in(root, &report);
+        // after the files of the sync are in the window: the links are looked up in the vault as it is now
+        self.tell_held(root, &report);
     }
 
     /// The files a sync changed, in the window: buffers reloaded, edits made meanwhile kept as copies, the settings read
@@ -217,7 +216,11 @@ impl ShaleApp {
         }
         msg.extend(report.differing_notes());
         if !msg.is_empty() {
-            self.toast(format!("Git sync: {}", msg.join("; ")));
+            let mut message = crate::messages::Message::new(format!("Git sync: {}", msg.join("; ")));
+            for copy in all_copies {
+                message = message.link(copy.clone(), crate::messages::Target::Note(copy.into()));
+            }
+            self.say(message);
         }
         for f in failures {
             self.toast(f);

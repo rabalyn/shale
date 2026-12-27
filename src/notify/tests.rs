@@ -470,7 +470,7 @@ fn notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_
     assert_eq!((app.notify.banners.len(), app.notify.unread()), (0, 1));
     // the rest of the cards go by themselves after 8 seconds
     app.notify_post(inc("Plan", "banner three", "b3"));
-    clock.fetch_add(BANNER_SECS - 1, Ordering::SeqCst);
+    clock.fetch_add(i64::from(crate::messages::DEFAULT_SECS) - 1, Ordering::SeqCst);
     hl.frames(&mut app, 1);
     assert_eq!(app.notify.banners.len(), 1);
     clock.fetch_add(2, Ordering::SeqCst);
@@ -516,4 +516,16 @@ fn notif_demo_views_list_every_source_and_keep_one_banner() {
         let e = app.notify.entry(app.notify.banners[0].id).expect("the banner's entry");
         assert_eq!((e.source, e.headline().as_str()), (source, headline), "{view}");
     }
+}
+
+// spec: NOTIF-032, NOTIF-177
+#[test]
+fn notif_177_a_card_stays_until_it_is_closed_when_the_setting_says_so() {
+    let (mut app, mut hl, _d, clock) = window("card-stays", &[]);
+    app.cfg.notifications.message_seconds = 0;
+    hl.frames(&mut app, 1);
+    app.notify_post(inc("Plan", "stays", "s1"));
+    clock.fetch_add(100_000, Ordering::SeqCst);
+    hl.frames(&mut app, 2);
+    assert_eq!(app.notify.banners.len(), 1);
 }

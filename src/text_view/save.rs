@@ -31,7 +31,7 @@ impl ShaleApp {
                 (doc.blocked, doc.save_error) = (Some((c, line)), Some(m.clone()));
                 doc.retry.failed(doc.last_edit, crate::scheduler::now());
                 if first {
-                    self.toast(m);
+                    self.toast_note(m, rel.to_path_buf());
                 }
                 return;
             }
@@ -55,7 +55,7 @@ impl ShaleApp {
                 let first = doc.save_error.as_deref() != Some(m.as_str());
                 doc.save_error = Some(m.clone());
                 doc.retry.failed(doc.last_edit, crate::scheduler::now());
-                first.then_some(m)
+                first.then_some(m).map(crate::messages::Message::new)
             }
         };
         if let Some(abs) = reload {
@@ -68,10 +68,10 @@ impl ShaleApp {
             self.history.note_saved(rel);
         }
         if let Some(m) = msg {
-            self.toast(m);
+            self.say(m);
         }
         if let Some(original) = kept {
-            self.toast(format!("“{name}” is saved as UTF-8. The original is kept as “{}” in the trash", rel_to_string(&original)));
+            self.toast_note(format!("“{name}” is saved as UTF-8. The original is kept as “{}” in the trash", rel_to_string(&original)), rel.to_path_buf());
         }
     }
 
@@ -83,7 +83,7 @@ impl ShaleApp {
             return;
         }
         if let Err(why) = self.keep_original(tree, rel, true) {
-            self.toast(format!("{why}; it is saved all the same"));
+            self.toast_note(format!("{why}; it is saved all the same"), rel.to_path_buf());
         }
         if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
             doc.original_kept = true;
@@ -110,7 +110,7 @@ impl ShaleApp {
         };
         match v.trash_bytes(tree, rel, "original", &bytes) {
             Ok(kept) => {
-                self.toast(format!("{why} “{name}” as it was, so the file is in the trash as “{}”", rel_to_string(&kept)));
+                self.toast_note(format!("{why} “{name}” as it was, so the file is in the trash as “{}”", rel_to_string(&kept)), rel.to_path_buf());
                 Ok(())
             }
             Err(e) => Err(format!("“{name}” as it was could not be kept in the history or in the trash ({e})")),

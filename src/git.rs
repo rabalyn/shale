@@ -588,10 +588,18 @@ pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
 }
 
 /// The pathspecs of `git add -A --` for the whole vault without what belongs to one device only: the undo histories, what the
-/// personal-data check remembers, and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
+/// personal-data check remembers, the private part of the session state (SYNC-235) and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
 /// (the `*` of the person colours: also a copy that the sweep makes of a save that a crash interrupted, `person-colours (conflict …).json`)
-pub(crate) const WHOLE_VAULT: &[&str] =
-    &[".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json", ":(exclude).shale/person-colours*", ":(exclude).shale/groups-seen*"];
+pub(crate) const WHOLE_VAULT: &[&str] = &[
+    ".",
+    ":(exclude).shale/undo",
+    ":(exclude).shale/personal-data.json",
+    ":(exclude).shale/personal-scan.json",
+    ":(exclude).shale/media-hashes.json",
+    ":(exclude).shale/person-colours*",
+    ":(exclude).shale/groups-seen*",
+    ":(exclude).shale/state-private*",
+];
 
 /// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
 pub(crate) fn temp_excludes() -> Vec<String> {
@@ -832,7 +840,9 @@ pub mod askpass_channel;
 mod confine;
 pub mod credentials;
 pub mod detect;
+pub mod exclude;
 pub mod guard;
+pub mod held_moves;
 pub mod history;
 pub mod holding;
 pub mod host;
@@ -845,6 +855,7 @@ pub mod known;
 pub mod lfs;
 pub mod managed;
 pub mod names;
+pub mod own_server;
 pub(crate) mod partial;
 pub mod purge;
 pub mod same_name;

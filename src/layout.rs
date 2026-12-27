@@ -1554,6 +1554,7 @@ impl ShaleApp {
                 ui.label(egui::RichText::new("● recording keys").size(11.5).color(theme::palette().link_missing)).on_hover_text(crate::config::input_log_path().to_string_lossy());
             }
             ui.label(small(format!("Shale {} · build {}", env!("CARGO_PKG_VERSION"), crate::config::build_stamp())));
+            self.held_sign(ui);
             self.notify_bell(ui);
         });
     }
@@ -1568,7 +1569,7 @@ impl ShaleApp {
             ui.horizontal(|ui| {
                 if ui.link("Open the folder").clicked() {
                     if let Err(e) = crate::opener::open_recovery_folder(&first, &self.recovery.root) {
-                        self.toasts.push((e, std::time::Instant::now()));
+                        self.toast(e);
                     }
                 }
                 if ui.link("Dismiss").clicked() {
@@ -1579,30 +1580,6 @@ impl ShaleApp {
         if dismissed {
             crate::recovery::dismiss(&self.recovery.notice);
             self.recovery.notice.clear();
-        }
-    }
-
-    pub fn paint_toasts(&mut self, ui: &mut Ui) {
-        let life = crate::app::toast_life();
-        let now = crate::scheduler::now();
-        self.toasts.retain(|(_, t)| now.saturating_duration_since(*t) < life);
-        if self.toasts.is_empty() {
-            return;
-        }
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(200));
-        let screen = ui.ctx().content_rect();
-        let mut y = screen.max.y - 40.0;
-        for (i, (msg, _)) in self.toasts.iter().enumerate().rev() {
-            egui::Area::new(egui::Id::unique(("toast", i))).order(egui::Order::Tooltip).fixed_pos(Pos2::new(screen.max.x - 340.0, y - 34.0)).show(ui.ctx(), |ui| {
-                egui::Frame::new().fill(theme::palette().banner_notice_bg).stroke(Stroke::new(1.0, theme::palette().accent.gamma_multiply(0.6))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
-                    ui,
-                    |ui| {
-                        ui.set_width(300.0);
-                        ui.label(egui::RichText::new(msg).color(theme::palette().text));
-                    },
-                );
-            });
-            y -= 46.0;
         }
     }
 }

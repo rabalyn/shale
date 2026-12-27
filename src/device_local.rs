@@ -101,7 +101,7 @@ pub fn place(tree: Option<&crate::git::TreeGuard>, root: &Path, synced: bool, ba
 /// The record of the contact groups (PPL-048), a file of this folder.
 pub const GROUPS_SEEN_FILE: &str = "groups-seen.json";
 
-/// Move `state.json`, the record of the contact groups and the undo histories from `from` (`<vault>/.shale`) to `to`. A file that
+/// Move `state.json`, `state-private.json`, the record of the contact groups and the undo histories from `from` (`<vault>/.shale`) to `to`. A file that
 /// `to` has already stays, and the copy in the vault is dropped; nothing else is touched.
 fn migrate(tree: &crate::git::TreeGuard, root: &Path, to: &Path) -> Result<(), String> {
     tree.covers(root).map_err(|e| e.to_string())?;
@@ -113,9 +113,11 @@ fn migrate(tree: &crate::git::TreeGuard, root: &Path, to: &Path) -> Result<(), S
             first_error.get_or_insert_with(|| format!("could not move {}: {e}", src.display()));
         }
     };
-    let state = from.join(crate::vault_state::STATE_FILE);
-    if state.is_file() {
-        one(&state, &to.join(crate::vault_state::STATE_FILE));
+    for name in [crate::vault_state::STATE_FILE, crate::vault_state::PRIVATE_STATE_FILE] {
+        let state = from.join(name);
+        if state.is_file() {
+            one(&state, &to.join(name));
+        }
     }
     let seen = from.join(GROUPS_SEEN_FILE);
     if seen.is_file() {
@@ -242,7 +244,7 @@ pub fn take_notices() -> Vec<String> {
 /// Remove what crashes and sync clients left (NET-016), best effort. Only these are touched:
 /// - a `.shale-tmp-*` file (NET-001) anywhere in the vault (`.git` excepted) that is older than a
 ///   day at `now`;
-/// - a `*.sync-conflict-*` copy of `state.json`, and any conflict copy in the undo folder, in the
+/// - a `*.sync-conflict-*` copy of `state.json` or `state-private.json`, and any conflict copy in the undo folder, in the
 ///   local state folder of the vault (in `.shale/` or outside, see [`local_dir`]).
 ///
 /// A file or folder that a crash left under a hidden `.shale-case-*` name (a rename that only changed the letter case) gets its old name
@@ -272,7 +274,7 @@ pub fn sweep(root: &Path, now: SystemTime, tree: &crate::git::TreeLock) -> Swept
                 dirs.push(local);
             }
             for dir in dirs {
-                remove_conflicts(&dir, |stem| stem == "state", &mut out);
+                remove_conflicts(&dir, |stem| stem == "state" || stem == "state-private", &mut out);
                 remove_conflicts(&dir.join("undo"), |_| true, &mut out);
             }
         }
@@ -332,7 +334,7 @@ mod tests {
         worker.schedule(now + later);
         assert_eq!(retry.due(now + later), Due::Nothing);
     }
-    use crate::vault_state::VaultData;
+    use crate::vault_state::{NothingPrivate, VaultData};
 
     fn tmp(tag: &str) -> test_dir::TestDir {
         test_dir::TestDir::new(&format!("devlocal-{tag}"))
@@ -437,6 +439,7 @@ mod tests {
         assert!(problems.is_empty());
         d.state.recent_tags = vec!["t".into()];
         d.settings.people_dir = "People".into();
+        d.save_state_checked(&NothingPrivate).unwrap();
         d.save().unwrap();
         assert!(base.join(&id).join("state.json").is_file());
         assert!(!root.join(".shale").join("state.json").exists(), "the state is not in the vault");

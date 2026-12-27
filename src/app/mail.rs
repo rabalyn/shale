@@ -24,7 +24,12 @@ impl ShaleApp {
         }
         self.tell_mail_unsaved();
         for n in std::mem::take(&mut self.mail.notices) {
-            self.toast(n);
+            // Shale's own sentence (never text of a server): it sends the person to the accounts
+            if n == crate::mail::ui::SIGN_IN_AGAIN {
+                self.toast_setting(n, "mail.accounts");
+            } else {
+                self.toast(n);
+            }
         }
     }
 
@@ -275,7 +280,7 @@ impl ShaleApp {
                     Ok(rel) => {
                         // marked as coming from outside, so the system asks before it runs anything (SEC-035)
                         let _ = crate::opener::mark_downloaded(&v.root.join(&rel), None);
-                        self.toast(format!("Saved as {}", rel_to_string(&rel)));
+                        self.toast_note(format!("Saved as {}", rel_to_string(&rel)), rel.to_path_buf());
                         self.actions.push(super::Action::Rescan);
                     }
                     Err(e) => self.toast(format!("Could not save the attachment: {e}")),

@@ -120,6 +120,7 @@ pub const ENTRIES: &[Entry] = &[
     e("sync.lfs", Addon(SYNC), "Store pictures, PDFs and media with Git LFS", &[], "audio video pictures pdf large files").or("sync.turn_on"),
     e("sync.lfs_download", Addon(SYNC), "Download Git LFS files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
     e("sync.ignore", Addon(SYNC), "What is not synced (.gitignore)", &[], "ignore rules personal data address book push check exclude tracked").or("sync.turn_on"),
+    e("sync.own_server", Addon(SYNC), "This server is mine: sync private notes too", &[], "personal data contacts private server own push check held").or("sync.turn_on"),
     e("sync.trail", Addon(SYNC), "List of private notes", &[], "trail devices changed private contacts key encrypted differing").or("sync.turn_on"),
     e("sync.now", Addon(SYNC), "Sync now", &[], "git").or("sync.turn_on"),
     e("history.enabled", Addon(SYNC), "Keep earlier versions of my notes (file history)", &["history.enabled"], "snapshots go back undo"),
@@ -206,6 +207,7 @@ pub const ENTRIES: &[Entry] = &[
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
     e("notifications.timer", Notifications, "Notifications of the focus timer", &["notifications.timer.enabled", "notifications.timer.min_minutes"], "focus timer pomodoro phase end break bell banner how often quiet minutes"),
     e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),
+    e("notifications.message_seconds", Notifications, "How long messages stay", &["notifications.message_seconds"], "messages toast popup corner card banner seconds duration time until closed disappear read again"),
     e("notifications.system", Notifications, "System notifications", &["notifications.system"], "system desktop operating system notification center toast banner background focus window click off always macos windows linux freedesktop"),
     e(
         "notifications.sound_tasks",

@@ -413,6 +413,8 @@ fn dialogs_export_writes_the_pdf_where_asked_and_says_when_it_cannot() {
     let pdf = std::fs::read(&target).unwrap();
     assert!(pdf.starts_with(b"%PDF"), "a PDF file");
     assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Start here.pdf")), "{:?}", p.app.toasts);
+    // spec: NOTIF-182 (the file is named, not the folders of this computer)
+    assert!(p.app.toasts.iter().filter(|(t, _)| t.starts_with("Exported to")).all(|(t, _)| !t.contains(&std::env::temp_dir().display().to_string())), "{:?}", p.app.toasts);
     // a place that can't be written: the dialog stays with the reason
     std::fs::write(p.dir.join("in-the-way"), "a file").unwrap();
     p.app.open_export_dialog(Path::new("Notes and links.md"));
@@ -1061,6 +1063,8 @@ fn book_010_export_runs_as_a_job_and_saves_the_book_where_asked() {
     let bytes = std::fs::read(&target).unwrap();
     assert!(bytes.starts_with(b"%PDF") && String::from_utf8_lossy(&bytes).contains("/Type /Outlines"), "a PDF with bookmarks");
     assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Handbook.pdf")), "{:?}", p.app.toasts);
+    // spec: NOTIF-182 (the file is named, not the folders of this computer)
+    assert!(p.app.toasts.iter().filter(|(t, _)| t.starts_with("Exported to")).all(|(t, _)| !t.contains(&std::env::temp_dir().display().to_string())), "{:?}", p.app.toasts);
     assert!(p.app.vault.as_ref().unwrap().exists("exports/Handbook.pdf", None), "the export shows up in the vault");
     // a place that cannot be written: the dialog stays with the reason
     std::fs::write(p.dir.join("in-the-way"), "a file").unwrap();
@@ -1214,6 +1218,8 @@ fn docx_002_export_runs_as_a_job_saves_the_file_where_asked_scans_the_vault_and_
     let doc = String::from_utf8(files.into_iter().find(|(n, _)| n == "word/document.xml").unwrap().1).unwrap();
     assert!(doc.contains("Hello") && doc.contains("unsaved typing") && doc.contains("<w:pgSz w:w=\"12240\" w:h=\"15840\"/>"), "{doc}");
     assert!(p.app.toasts.iter().any(|(t, _)| t.starts_with("Exported to") && t.contains("Report.docx")), "{:?}", p.app.toasts);
+    // spec: NOTIF-182 (the file is named, not the folders of this computer)
+    assert!(p.app.toasts.iter().filter(|(t, _)| t.starts_with("Exported to")).all(|(t, _)| !t.contains(&std::env::temp_dir().display().to_string())), "{:?}", p.app.toasts);
     assert!(p.app.vault.as_ref().unwrap().exists("exports/Report.docx", None), "the vault is scanned again: the file shows up");
     // the box Open the file afterwards opens it with the system's program
     let opener = crate::opener::FakeXdgOpen::install();

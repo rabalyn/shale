@@ -148,11 +148,11 @@ fn sync_226_a_text_file_below_the_trail_is_held_and_cannot_be_approved() {
     write(&v, ".shale/trail/readme.md", "text\n");
     let tree = TreeLock::for_vault(&v);
     let r = sync(&env.git, &v, &env.opts("one"), &tree).unwrap();
-    assert!(!r.pushed);
+    assert!(r.pushed);
     assert_eq!(r.blocked.len(), 2);
     assert!(r.blocked.iter().all(|f| f.why == crate::git::guard::Why::NotATrail && !crate::git::guard::excludable(f)));
     crate::git::guard::approve(&tree.hold(), &v, &r.blocked).unwrap();
-    assert!(!sync(&env.git, &v, &env.opts("one"), &tree).unwrap().pushed);
+    assert_eq!(sync(&env.git, &v, &env.opts("one"), &tree).unwrap().blocked.len(), 2, "it cannot be approved");
 }
 
 // spec: SYNC-226

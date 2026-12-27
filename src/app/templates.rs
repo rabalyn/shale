@@ -439,7 +439,7 @@ impl ShaleApp {
         let rel = tpl::copy_rel(id);
         // typing that could not be saved must not go away with the buffer (#1372, DATA-009): the copy stays where it is
         if let Some(bad) = self.first_dirty_buffer(&rel).map(|k| rel_to_string(&k)) {
-            self.toast(format!("“{bad}” has changes that could not be saved, so the original is not restored over it"));
+            self.toast_note(format!("“{bad}” has changes that could not be saved, so the original is not restored over it"), std::path::PathBuf::from(&bad));
             return;
         }
         match source.restore(&tree, &root, id) {

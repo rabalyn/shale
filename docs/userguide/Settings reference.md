@@ -437,6 +437,7 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.chat.enabled` | `true` | Settings → Notifications, the box of "Chat messages" |
 | `notifications.chat.min_minutes` | `5` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
 | `notifications.system` | `background` (`off`; `background` = only while Shale's window does not have the focus; `always`) | Settings → Notifications → System notifications |
+| `notifications.message_seconds` | `8` (2 to 60; `0` = until I close them) | Settings → Notifications → How long messages stay |
 | `notifications.sounds.tasks` | the group of the three keys below | Settings → Notifications → Sounds, "Tasks due" |
 | `notifications.sounds.tasks.sound` | `none` (`none`, `chime` or `file`) | the list of "Tasks due" |
 | `notifications.sounds.tasks.sound_file` | none (the audio file of `file`; without it the chime plays) | Browse… of "Tasks due" |
@@ -599,6 +600,7 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `publish.exclude_folders`, `publish.exclude_tags` | empty lists (never published, they win over the include rules) | Settings → Add-ons → Publishing, "Never publish the notes in these folders" (**Choose…** adds a folder of the vault as a line) and "… with these tags" |
 | `publish.exclude_notes` | empty list (single notes, by their path in the vault, that are never published, not even with `publish: true`; added by "Exclude this note" in the personal-data check) | Settings → Add-ons → Publishing, the dialog "Check for personal data before publishing" |
 | (not a setting) `.shale/personal-data.json`, `.shale/personal-scan.json` | what you allowed in the personal-data check (hashes, no values) and the notes found clean (paths and hashes); local to this computer, never published or synced; delete them to be asked again | Settings → Add-ons → Publishing, the dialog "Check for personal data before publishing" |
+| (not a setting) `.shale/state-private.json` | the session of this computer, with what the sync's privacy check would hold back (an open note of a contact, its folds and encoding, filters with a name); never synced or published ([[Git sync]]) | no window |
 | (not a setting) `.shale/groups-seen.json` | what this computer last knew of each person and group note, for the markers in the group lists ([[Tags and people]]); local to this computer, never synced or published | no window |
 | `publish.private_types` | empty (private notes (`email`, `event`, `post`, chats, `person`, `zammad-ticket`, and the people folder) are chosen by no rule unless their kind is named here; a note's own `publish: true` still publishes it) | Settings → Add-ons → Publishing, "Also publish" |
 | `publish.site_address` | empty (the public address of the built site, for the `sitemap.xml`, the `robots.txt` and links below a path; only `http://` or `https://`, no password) | Settings → Add-ons → Publishing, "Address of the site" |
@@ -614,6 +616,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sinks.xwiki.push.login` | `basic` (a user name and password); `cookie` is the cookies of a browser session, for a wiki behind a company sign-in page; the cookie is in the keyring, put there by "Save the cookie", by "Update cookie" (one paste of the JSESSIONID, which also checks the connection) or `shale publish xwiki --cookie-stdin`, and the page says to paste it again when the session has ended ([[Publishing a vault#Signing in with a browser session]]) | Settings → Add-ons → XWiki, "Login": "User name and password" or "Browser session cookie" |
 | `sinks.xwiki.push.user` | empty (the user name of the password login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Add-ons → XWiki, "User name" |
 | `sinks.xwiki.push.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Add-ons → XWiki, "Notes to push" (the lists, "All notes" and the private kinds) |
+
+**This server is mine: sync private notes too** (Settings → Add-ons → Sync, off) is no key of the settings file: it is kept on this device for the vault and the address of its server, and is never synced ([[Git sync#A server of your own]]).
 
 Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Add-ons → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
 
@@ -651,7 +655,7 @@ the links to media outside the vault ([[Vault settings]]).
 In a vault that Shale finds in a cloud-synced or network folder, this file (and the undo histories) is in
 Shale's data folder, under the vault's ID, so each computer keeps its own.
 
-Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]).
+Kept by Shale as you work, so a vault opens as you left it ([[Tabs]], [[Import]]). What the sync's privacy check would hold back is not written here but to `.shale/state-private.json`, which stays on this computer ([[Git sync]]).
 
 | Key | Default | Meaning |
 |---|---|---|

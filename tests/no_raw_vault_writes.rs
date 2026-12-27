@@ -46,6 +46,7 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
         "std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;",
         "the folder of a file that comes back after a pull that did not finish, whose path went through `vault::write_path` just before; the file itself is made with `create_new`",
     ),
+    ("src/git/exclude.rs", "std::fs::create_dir_all(&info)?;", "`info` in the git folder, not a file of the vault, after `ensure_no_links`"),
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 
@@ -58,6 +59,7 @@ const ALLOWED_FILES: &[(&str, &str)] = &[
     ("src/git/install.rs", "the download of git-lfs into Shale's own data folder"),
     ("src/gitsync/moveout.rs", "the folder the history store moves to, never the vault"),
     ("src/git/known.rs", "Shale's own list of trusted repositories"),
+    ("src/git/own_server.rs", "the switch \"this server is mine\" of this device, in Shale's data folder"),
     ("src/git/purge.rs", "the pending purge, in the history store (outside the vault)"),
     ("src/git/history.rs", "the history store, and the id file, whose path went through `write_path`"),
     ("src/import/docx.rs", "`prepare` checks the month folder with `vault::write_path` before `create_dir_all`; the temp folder is below it"),
@@ -228,6 +230,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/vault/move_journal.rs", "write_record", "writes the journal of a move into the data folder of the computer, never into a vault (VAULT-075)"),
     ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
     ("src/extension/launch.rs", "retire_old_places", "moves and removes the core's own files in the data folder of the computer, never a vault"),
+    ("src/git/exclude.rs", "add_line", "writes `info/exclude` in the git folder, not a file of the working tree; written only while it is unchanged"),
     ("src/git/staged.rs", "drop", "removes the temporary index in the git folder, not a file of the working tree"),
     ("src/addons/layout_note/files.rs", "keep", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/addons/layout_note/files.rs", "put_picked", "only reached from functions that hold the guard: `files::place`"),
@@ -320,6 +323,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/git/interrupted.rs", "end", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/git/interrupted.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/git/known.rs", "record", "the target is in no vault: Shale's data folder"),
+    ("src/git/own_server.rs", "write", "the target is in no vault: Shale's data folder"),
     ("src/git/purge.rs", "read_queue_to_write", "the target is in no vault: Shale's data folder or the git folder (the queue of a chat purge)"),
     ("src/git/purge.rs", "recover_synced", "only reached from functions that hold the guard: the cycle of the sync"),
     ("src/git/purge.rs", "synced", "only reached from functions that hold the guard: the cycle of the sync"),

@@ -69,6 +69,8 @@ mod foreign_tests;
 #[cfg(test)]
 mod guard_tests;
 #[cfg(test)]
+mod held_files_tests;
+#[cfg(test)]
 mod history_sync_tests;
 #[cfg(test)]
 mod holding_tests;
