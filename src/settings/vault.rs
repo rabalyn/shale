@@ -25,7 +25,7 @@ impl ShaleApp {
                         self.actions.push(Action::OpenVault(p));
                         asks.close = true;
                     } else {
-                        self.toasts.push(("That folder doesn't exist".into(), std::time::Instant::now()));
+                        self.toast("That folder doesn't exist");
                     }
                 }
             });
@@ -42,7 +42,7 @@ impl ShaleApp {
             if crate::clickable::pointer(r).on_hover_text(hover).changed() {
                 match crate::autostart::set(on) {
                     Ok(()) => self.autostart = Some(on),
-                    Err(e) => self.toasts.push((e, std::time::Instant::now())),
+                    Err(e) => self.toast(e),
                 }
             }
             if let Some(why) = unavailable {

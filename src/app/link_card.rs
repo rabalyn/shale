@@ -85,7 +85,7 @@ impl ShaleApp {
         let c = ctx.clone();
         let clashes = self.addons_app.follow_link_searches(&self.cfg.addons, &self.cfg.logins, &self.cfg.enabled_addons, move || c.request_repaint());
         for (name, prefix) in clashes {
-            self.toast(tr_args("link-search-clash", &[("prefix", prefix.as_str()), ("name", name.as_str())]));
+            self.toast_setting(tr_args("link-search-clash", &[("prefix", prefix.as_str()), ("name", name.as_str())]), "addons.list");
         }
     }
 

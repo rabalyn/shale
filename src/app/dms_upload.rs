@@ -29,7 +29,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let settings = &self.vdata.settings.paperless;
         if !settings.is_configured() {
-            self.toast("Paperless: there is no server for this vault yet (Settings → Add-ons → Paperless)");
+            self.toast_setting("Paperless: there is no server for this vault yet (Settings → Add-ons → Paperless)", "paperless.server");
             return;
         }
         let base = settings.url.clone();
@@ -41,7 +41,7 @@ impl ShaleApp {
             }
         };
         if crate::secrets::paperless_secret(&base).is_none() {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent");
+            self.toast_setting("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent", "paperless.server");
             return;
         }
         let request = Request { rel: rel.to_path_buf(), abs, local };
@@ -95,7 +95,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent");
+            self.toast_setting("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent", "paperless.server");
             return;
         };
         // text of the file that is only in memory is saved first, else nothing is sent (DATA-039)
@@ -126,7 +126,7 @@ impl ShaleApp {
                 Err(TryRecvError::Empty) => waiting.push(r),
                 Err(TryRecvError::Disconnected) => self.toast("Paperless: the upload stopped without an answer"),
                 Ok(Err(panic)) => self.toast(format!("Paperless: {panic}")),
-                Ok(Ok(Err(e))) => self.toast(format!("Paperless: “{}” was not uploaded: {e}", r.title)),
+                Ok(Ok(Err(e))) => self.toast_note(format!("Paperless: “{}” was not uploaded: {e}", r.title), r.request.rel.clone()),
                 Ok(Ok(Ok((Uploaded::Duplicate { id, title }, _)))) => {
                     let meta = r.meta.clone();
                     self.dms.asks.push(Ask { request: r.request, stage: Stage::Duplicate { id, title, meta } });
@@ -153,7 +153,8 @@ impl ShaleApp {
         let url = pick::document_url(&r.base, id);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()).filter(|root| *root == r.vault) else {
             // the vault was closed or changed: nothing is written into the one that is open now
-            self.toast(format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title));
+            let text = format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title);
+            self.say(crate::messages::Message::new(text).link(crate::i18n::tr("message-open-paperless"), crate::messages::Target::Web(url.to_string())));
             return;
         };
         let Some(tree) = self.try_hold_sync_tree() else {
@@ -184,7 +185,7 @@ impl ShaleApp {
         if let Err(e) = recorded {
             said.push_str(&format!(" (its origin could not be recorded: {e})"));
         }
-        self.toast(said);
+        self.say(crate::messages::Message::new(said).link(crate::i18n::tr("message-open-paperless"), crate::messages::Target::Web(url.to_string())));
     }
 
     /// The dialog of an upload (DMS-049, DMS-050, DMS-054). True while it stays open.

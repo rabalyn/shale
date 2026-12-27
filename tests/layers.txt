@@ -149,6 +149,7 @@ math shared
 media shared
 media_download base
 mermaid feature
+messages shared
 modal_sources shell
 name_match shared
 netguard base

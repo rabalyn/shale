@@ -321,7 +321,13 @@ impl ShaleApp {
         }
         match r {
             Ok(done) => {
-                self.toast(done.summary.line());
+                // the address of the site as the person set it: it is checked like a link of a note when it opens
+                let address = self.vdata.settings.publish.site_address.trim().to_string();
+                let mut message = crate::messages::Message::new(done.summary.line());
+                if !address.is_empty() {
+                    message = message.link(crate::i18n::tr("message-open-site"), crate::messages::Target::Web(address));
+                }
+                self.say(message);
                 if let Some(key) = self.publish_key() {
                     self.publishing.target = Some((key, Ok(Some(Last { meta: done.meta.clone(), this_vault: true }))));
                 }

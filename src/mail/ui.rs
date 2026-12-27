@@ -36,6 +36,9 @@ use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+/// Said when an account has to sign in again; the message leads to the accounts (NOTIF-178).
+pub(crate) const SIGN_IN_AGAIN: &str = "A mail account needs you to sign in again: open the account settings.";
+
 /// Messages read from the index at a time (MAIL-052).
 pub const PAGE: usize = 200;
 /// How many headers of the newest mail a listing of Trash or Junk fetches.
@@ -1254,7 +1257,7 @@ impl MailView {
                             Some(o) => {
                                 if crate::mail::oauth::needs_sign_in(o) {
                                     self.signed_in.insert(account.clone(), false);
-                                    self.notices.push("A mail account needs you to sign in again: open the account settings.".into());
+                                    self.notices.push(SIGN_IN_AGAIN.into());
                                 }
                                 self.offline.insert(account.clone(), o.clone());
                             }
@@ -1378,7 +1381,7 @@ impl MailView {
             let signin_needed = self.syncs.get(&id).is_some_and(|r| r.errors.iter().any(|e| crate::mail::oauth::needs_sign_in(e)) || r.finished.as_ref().is_some_and(|s| s.errors.iter().any(|e| crate::mail::oauth::needs_sign_in(e))));
             if signin_needed {
                 self.signed_in.insert(id.clone(), false);
-                self.notices.push("A mail account needs you to sign in again: open the account settings.".into());
+                self.notices.push(SIGN_IN_AGAIN.into());
             }
             self.refresh();
         }

@@ -68,7 +68,7 @@ impl ShaleApp {
     /// needs aliases: the old address of a moved server is kept as one.
     pub(crate) fn dms_rewrite_open(&mut self) {
         let Some(rec) = Recogniser::of(&self.vdata.settings.paperless).filter(|r| !r.aliases().is_empty()) else {
-            self.toast("Add the old address of the server as an alias first (Settings → Add-ons → Paperless)".to_string());
+            self.say(crate::messages::Message::new("Add the old address of the server as an alias first (Settings → Add-ons → Paperless)").open(crate::messages::Target::Setting("paperless.server")));
             return;
         };
         let note = self.tabbar.tabs.get(self.tabbar.active).and_then(|t| if let View::Note(rel) = &t.view { Some(rel.clone()) } else { None });

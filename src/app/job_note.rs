@@ -58,7 +58,10 @@ impl ShaleApp {
             [one] => tr_args("note-read-failed-one", &[("name", one)]),
             many => tr_args("note-read-failed-many", &[("count", &many.len().to_string()), ("names", &many.iter().take(3).map(|n| format!("“{n}”")).collect::<Vec<_>>().join(", "))]),
         };
-        self.toast(told);
+        match failed.first().filter(|_| names.len() == 1) {
+            Some(rel) => self.toast_note(told, rel.clone()),
+            None => self.toast(told),
+        }
     }
 
     /// Draw the notice of each failed job (stacked with the other notices of the window, `notice_stack`): its sentence, how often it happened when that was more than

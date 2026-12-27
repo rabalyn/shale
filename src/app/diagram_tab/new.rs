@@ -180,7 +180,7 @@ impl ShaleApp {
             }
         };
         let link = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| f.link_name.clone()).unwrap_or_default();
-        self.toast(format!("Created “{link}”"));
+        self.say(crate::messages::Message::new(format!("Created “{link}”")).open(crate::messages::Target::Note(rel.clone())));
         if let Some(note) = &making.embed_into {
             self.embed_new_diagram(&tree, note, &link);
         }
@@ -204,7 +204,7 @@ impl ShaleApp {
                 true
             });
         if !added {
-            self.toast(format!("The diagram was made, but its link was not put into “{}”.", rel_to_string(note)));
+            self.toast_note(format!("The diagram was made, but its link was not put into “{}”.", rel_to_string(note)), note.to_path_buf());
         } else if let Some(after) = self.notes.get(note).map(|d| d.text.clone()) {
             self.undo.of(note).checkpoint(&after);
         }

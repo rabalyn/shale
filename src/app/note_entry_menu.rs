@@ -298,7 +298,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_ref() else { return };
         if std::fs::symlink_metadata(v.abs(&to)).is_ok() {
             let file = rel_to_string(&to);
-            self.toast(tr_args("split-exists", &[("name", file.as_str())]));
+            self.toast_note(tr_args("split-exists", &[("name", file.as_str())]), to.to_path_buf());
             return;
         }
         let Some(made) = self.make_note_held(&tree, folder, name, &named, Some(&content)) else { return };
@@ -307,7 +307,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_ref() else { return };
         let core = moved_links(v, &split.seen[split.sel.clone()], &split.rel, &made);
         if !crate::vault::read_note_file(&v.abs(&made)).is_ok_and(|(on_disk, _)| on_disk.contains(core.trim_end())) {
-            self.toast(tr_args("split-kept", &[("name", title.as_str())]));
+            self.toast_note(tr_args("split-kept", &[("name", title.as_str())]), made.to_path_buf());
             return;
         }
         let by_name = v.resolve(&title, Some(&split.rel)).as_ref() == Some(&made);
@@ -331,7 +331,7 @@ impl ShaleApp {
             written.then_some(())
         });
         if replaced.is_none() {
-            self.toast(tr_args("split-kept", &[("name", title.as_str())]));
+            self.toast_note(tr_args("split-kept", &[("name", title.as_str())]), made.to_path_buf());
         }
     }
 

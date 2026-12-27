@@ -313,7 +313,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         let p = crate::import::people::Person { name: name.trim().to_string(), email: String::new(), role: crate::import::people::Role::From, existing: None, on: true };
         match crate::import::people::ensure_note(&tree, v, &dir, &other, &p) {
-            Ok(rel) => self.toast(format!("Contact note “{}” made", rel_to_string(&rel))),
+            Ok(rel) => self.toast_note(format!("Contact note “{}” made", rel_to_string(&rel)), rel.clone()),
             Err(e) => self.toast(e),
         }
     }
@@ -524,7 +524,11 @@ impl ShaleApp {
             1 => "Linked 1 file the vault has already".to_string(),
             n => format!("Linked {n} files the vault has already"),
         };
-        self.toast([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
+        let mut message = crate::messages::Message::new([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
+        if let Some(first) = made.first() {
+            message = message.open(crate::messages::Target::Note(first.clone()));
+        }
+        self.say(message);
         // two or more results: a window says what was made (IMP-056); else the one is opened
         let summary = made.len() + files.len() + linked.len() + reused.len() >= 2;
         let mut errors = errors;
@@ -629,7 +633,8 @@ impl ShaleApp {
 
     /// Say that the links were not put into `note`. The imported files are in the vault, so the person must not import again.
     fn links_not_added(&mut self, note: &Path, why: &str) {
-        self.toast(format!("The links were NOT added to “{}” ({why}). The imported notes and files are in the vault: add the links by hand, and do not import again", rel_to_string(note)));
+        let text = format!("The links were NOT added to “{}” ({why}). The imported notes and files are in the vault: add the links by hand, and do not import again", rel_to_string(note));
+        self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(note.to_path_buf())));
     }
 
     /// Take drops (files from the window system, data from Wayland, events dragged out of the
