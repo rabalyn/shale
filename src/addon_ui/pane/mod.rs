@@ -100,6 +100,8 @@ impl ShaleApp {
 pub struct Shown<'a> {
     pub source: &'a Source<'a>,
     pub key: &'a Key,
+    /// the name the add-on writes itself with (EXT-232)
+    pub addon: &'a str,
     pub open: Option<&'a Path>,
 }
 
@@ -107,18 +109,17 @@ pub struct Shown<'a> {
 /// one of them when the view is narrow. The item that was chosen in the tree. `saved_width` is the width of the tree that is kept
 /// (`addon_tree_width`). The caller hands over the pieces it draws from and keeps; nothing here takes the window (DEV-126).
 pub fn show_split(ui: &mut Ui, state: &mut PaneUi, saved_width: &mut Option<u32>, shown: Shown, tree: impl FnOnce(&mut Ui) -> Option<Choice>, pane: impl FnOnce(&mut Ui, &mut PaneUi, &draw::Place)) -> Option<Choice> {
-    let Shown { source, key, open } = shown;
+    let Shown { source, key, addon, open } = shown;
     let avail = ui.available_width();
     let thread = open.and_then(|rel| thread_for(state, source, rel));
     let gone = open.is_some() && thread.is_none();
     let word = key.name().to_string();
-    let addon = crate::extension::app::page::name_of(key.addon());
     let (mut tree, mut pane) = (Some(tree), Some(pane));
     if avail < NARROW_BELOW {
         return match (open, &thread) {
             (Some(rel), Some(thread)) if !state.tree_shown => {
                 if let Some(draw_pane) = pane.take() {
-                    draw_pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: true });
+                    draw_pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon, rel, thread, narrow: true });
                 }
                 None
             }
@@ -137,7 +138,7 @@ pub fn show_split(ui: &mut Ui, state: &mut PaneUi, saved_width: &mut Option<u32>
         match (open, &thread) {
             (Some(rel), Some(thread)) => {
                 if let Some(draw_pane) = pane.take() {
-                    draw_pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon: &addon, rel, thread, narrow: false });
+                    draw_pane(ui, state, &draw::Place { key: key.as_str(), family: &word, addon, rel, thread, narrow: false });
                 }
             }
             _ => {

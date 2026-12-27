@@ -290,3 +290,16 @@ fn ext_417_a_stored_key_that_nothing_registers_survives_a_save() {
     assert!(cfg.sidebars.hidden.contains(&"other/view".to_string()));
     assert!(!cfg.sidebars.ribbon.iter().any(|i| i == "bogus" || i == "shale/nothing"), "what is no add-on's key is repaired away as before");
 }
+
+// spec: EXT-232
+#[test]
+fn ext_232_a_tab_title_and_an_open_button_write_the_name_the_manifest_writes() {
+    let mut h = H::new("written", "iconwritten");
+    h.account("one");
+    assert_eq!(&*h.app.addons_app.written_name(h.id), "Help desk", "not the name made from the id");
+    let View::Source(shown) = h.view() else { panic!("the view of a source") };
+    assert_eq!(super::view::title(&h.app, &shown), "Help desk Tickets");
+    let page = crate::extension::app::page::Page::build(&h.app.addons_app, &h.app.cfg.enabled_addons, None);
+    let row = page.rows.iter().find(|r| r.id == h.id).expect("the row of the add-on");
+    assert_eq!(row.views.iter().map(|(_, title)| title.as_str()).collect::<Vec<_>>(), vec!["Help desk Tickets"]);
+}
