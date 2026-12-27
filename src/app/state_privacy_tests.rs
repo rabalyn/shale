@@ -128,7 +128,7 @@ fn sync_234_a_damaged_or_missing_file_of_this_device_leaves_the_synced_state() {
     let (data, problems) = VaultData::load(&root);
     assert_eq!(problems.len(), 1, "told: {problems:?}");
     assert_eq!(data.state.keep_encoding, [HARMLESS]);
-    assert!(data.state_writable);
+    assert!(data.writable());
     let kept: Vec<String> = std::fs::read_dir(root.join(".shale")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("state-private") && n.contains(".broken-")).collect();
     assert_eq!(kept.len(), 1, "the damaged file is kept: {kept:?}");
     // none at all: the same, without a word
