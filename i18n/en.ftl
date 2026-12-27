@@ -1601,3 +1601,5 @@ attendee-words-empty = An empty word cannot be used.
 attendee-words-characters = "{ $word }": only letters, digits, - and _, at most 32.
 attendee-words-twice = "{ $word }" is already a word for attendee lists.
 attendee-words-taken = "{ $word }" is already a kind of callout.
+# a link to a page of a file, as the Links panel and a caption name it (LINK-088)
+link-file-page = { $name }, page { $page }

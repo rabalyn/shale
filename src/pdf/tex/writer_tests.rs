@@ -1518,3 +1518,10 @@ fn edit_319_the_latex_export_names_a_definition_that_nothing_uses_and_the_built_
     assert!(out.warnings.contains(&"“Plan.md”: footnote “9” (line 5) is not used and is left out".to_string()), "{:?}", out.warnings);
     assert!(!out.tex.contains("SECRETWORDS") && out.warnings.iter().all(|w| !w.contains("SECRETWORDS")), "{}", out.tex);
 }
+
+// spec: TEX-115
+#[test]
+fn tex_115_links_have_no_boxes_where_the_writer_loads_hyperref() {
+    let tex = document(String::new(), false, false, None, &[], &Setup { fonts: &[], thesis: String::new() }, "");
+    assert!(tex.contains("\\IfPackageLoadedTF{hyperref}{}{\\usepackage{hyperref}\\hypersetup{hidelinks}}\n"), "{tex}");
+}

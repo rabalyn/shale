@@ -118,6 +118,23 @@ pub(crate) fn with_label(text: &str, range: Range<usize>) -> Range<usize> {
     }
 }
 
+/// Where the embed `range` ends for the cursor: behind the figure label after it, also one that is still being written (`{`,
+/// `{#fi`, `{#fig:pla`), so that the line stays text while it is typed (EDIT-473): a picture would take the label into its row.
+pub(crate) fn caret_end(text: &str, range: Range<usize>) -> usize {
+    let labelled = with_label(text, range.clone()).end;
+    if labelled > range.end {
+        return labelled;
+    }
+    let Some(rest) = text.get(range.end..).and_then(|rest| rest.split('\n').next()) else { return range.end };
+    let typed = rest.strip_prefix(' ').unwrap_or(rest);
+    let id = |id: &str| id.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
+    if "{#fig:".starts_with(typed) || typed.strip_prefix("{#fig:").is_some_and(id) {
+        range.end + rest.len()
+    } else {
+        range.end
+    }
+}
+
 /// The mark under byte `at` of the text.
 pub(crate) fn at(marks: &[CiteMark], at: usize) -> Option<&CiteMark> {
     marks.iter().find(|m| m.range.contains(&at))

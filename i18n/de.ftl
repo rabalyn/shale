@@ -1599,3 +1599,5 @@ attendee-words-empty = Ein leeres Wort geht nicht.
 attendee-words-characters = „{ $word }“: nur Buchstaben, Ziffern, - und _, höchstens 32.
 attendee-words-twice = „{ $word }“ ist schon ein Wort für Teilnehmerlisten.
 attendee-words-taken = „{ $word }“ ist schon eine Art von Hinweiskasten.
+# a link to a page of a file, as the Links panel and a caption name it (LINK-088)
+link-file-page = { $name }, Seite { $page }

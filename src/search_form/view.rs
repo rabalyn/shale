@@ -255,6 +255,46 @@ fn sort_rows(ui: &mut Ui, st: &mut sort::State) -> bool {
     edited
 }
 
+/// The row above the filters: All of and Any of, and Advanced at its right end, on a line of its own where the row is too
+/// narrow (LAY-041). Gives the Advanced button and whether All of or Any of was chosen anew.
+fn head_row(ui: &mut Ui, st: &mut State, (fits, as_text): (bool, bool), first: &mut Option<egui::Response>) -> (Option<egui::Response>, bool) {
+    let one_row = as_text || fits_one_row(ui, &["All of", "Any of", "Advanced"]);
+    let (mut switch, mut mode_clicked) = (None, false);
+    ui.horizontal(|ui| {
+        if !as_text {
+            for (mode, label) in [(Mode::All, "All of"), (Mode::Any, "Any of")] {
+                let r = ui.selectable_label(st.mode == mode, label).on_hover_text(if mode == Mode::All { "A note must match all the filters" } else { "A note must match one of the filters" });
+                if r.clicked() && st.mode != mode {
+                    st.mode = mode;
+                    mode_clicked = true;
+                }
+                first.get_or_insert(r);
+            }
+        }
+        if one_row {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| switch = Some(advanced_switch(ui, fits, as_text)));
+        }
+    });
+    if !one_row {
+        ui.horizontal(|ui| switch = Some(advanced_switch(ui, fits, as_text)));
+    }
+    (switch, mode_clicked)
+}
+
+/// The Advanced switch (QUERY-026).
+fn advanced_switch(ui: &mut Ui, fits: bool, as_text: bool) -> egui::Response {
+    let tip = if fits { "Edit the query as text" } else { "A query that does not fit the form is edited as text" };
+    ui.add_enabled(fits, egui::Button::new("Advanced").selected(as_text)).on_hover_text(tip).on_disabled_hover_text(tip)
+}
+
+/// Do buttons with these labels stand side by side in this row (LAY-041)?
+fn fits_one_row(ui: &Ui, labels: &[&str]) -> bool {
+    let padding = ui.spacing().button_padding.x * 2.0;
+    let width = |label: &str| egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x + padding;
+    let gaps = ui.spacing().item_spacing.x * labels.len().saturating_sub(1) as f32;
+    labels.iter().map(|l| width(l)).sum::<f32>() + gaps <= ui.available_width()
+}
+
 /// Draw the form of the query `text`, and of the sort text `sort` when the host has one (a lane).
 /// It edits the text it is given, and says what it changed. `cache` checks the text (QUERY-013);
 /// `advanced` is the remembered Advanced switch (QUERY-026), which the form turns on by itself
@@ -270,30 +310,16 @@ pub fn show(ui: &mut Ui, st: &mut State, text: &mut String, cache: &mut Cache, a
     let as_text = *advanced || !fits;
     let focus = std::mem::take(&mut st.focus);
     let mut first = None;
-    let mut mode_clicked = false;
-    ui.horizontal(|ui| {
-        if !as_text {
-            for (mode, label) in [(Mode::All, "All of"), (Mode::Any, "Any of")] {
-                let r = ui.selectable_label(st.mode == mode, label).on_hover_text(if mode == Mode::All { "A note must match all the filters" } else { "A note must match one of the filters" });
-                if r.clicked() && st.mode != mode {
-                    st.mode = mode;
-                    mode_clicked = true;
-                }
-                first.get_or_insert(r);
-            }
+    let (switch, mode_clicked) = head_row(ui, st, (fits, as_text), &mut first);
+    if let Some(r) = switch {
+        if r.clicked() {
+            *advanced = !*advanced;
+            changed.advanced = true;
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let tip = if fits { "Edit the query as text" } else { "A query that does not fit the form is edited as text" };
-            let r = ui.add_enabled(fits, egui::Button::new("Advanced").selected(as_text)).on_hover_text(tip).on_disabled_hover_text(tip);
-            if r.clicked() {
-                *advanced = !*advanced;
-                changed.advanced = true;
-            }
-            if as_text && opts.host_box {
-                first.get_or_insert(r);
-            }
-        });
-    });
+        if as_text && opts.host_box {
+            first.get_or_insert(r);
+        }
+    }
     if as_text {
         match &st.fit {
             Fit::Complex => {
@@ -397,6 +423,8 @@ mod tests {
         nodes: Vec<(Role, Option<String>, Rect, bool)>,
         /// the vault's folder, removed after the vault is gone
         _dir: test_dir::TestDir,
+        /// how wide the window is
+        width: f32,
     }
 
     impl Host {
@@ -420,6 +448,7 @@ mod tests {
                 host_box: false,
                 with_sort: false,
                 count: None,
+                width: 520.0,
                 changed: Changed::default(),
                 nodes: vec![],
                 _dir: dir,
@@ -437,7 +466,7 @@ mod tests {
 
         fn frame(&mut self, events: Vec<Event>) {
             self.t += 0.05;
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(520.0, 700.0))), time: Some(self.t), events, ..Default::default() };
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 700.0))), time: Some(self.t), events, ..Default::default() };
             let Host { ctx, st, text, sort, cache, advanced, host_box, with_sort, count, changed, vault, worker, wait, .. } = self;
             while *wait && worker.busy() {
                 worker.begin_frame(ctx);
@@ -563,6 +592,18 @@ mod tests {
         fn take_changed(&mut self) -> Changed {
             std::mem::take(&mut self.changed)
         }
+    }
+
+    // spec: LAY-041
+    #[test]
+    fn lay_041_advanced_takes_a_line_of_its_own_when_the_row_is_too_narrow() {
+        let mut h = Host::new("");
+        assert!((h.find("Advanced").center().y - h.find("Any of").center().y).abs() < 2.0, "one row where there is room");
+        h.width = 150.0;
+        h.frames(3);
+        let (any, advanced) = (h.find("Any of"), h.find("Advanced"));
+        assert!(advanced.min.y >= any.max.y, "Advanced is below: {any:?} {advanced:?}");
+        assert!(any.max.x <= h.width && advanced.max.x <= h.width, "no button is cut: {any:?} {advanced:?}");
     }
 
     // spec: QUERY-021, QUERY-031

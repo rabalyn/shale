@@ -114,9 +114,10 @@ pub fn find(git: &Git, vault: &Path, held: &[guard::Finding], private: &[String]
 /// The staged removals of which a file that is in no commit yet looks like the other half: the same name, or the same content. For a commit of named paths only (a
 /// snapshot, SYNC-245): the new place may be outside that commit, so [`find`] does not see it, and the removal alone must not reach the server. Call it when the new
 /// files of the commit are in the index. Hidden files (the trash) are no new place. Reads only the files that are as long as a removed one.
+/// Nothing waits in a repository without a remote: there is no server or other device that could lose the file, and no sync that would settle the removal later.
 pub fn outside_the_commit(git: &Git, vault: &Path) -> Result<Vec<HeldRemoval>, String> {
     let removed: Vec<(PathBuf, String)> = staged_raw(git, vault)?.into_iter().filter(|c| c.0 == 'D').map(|c| (c.3, c.1)).collect();
-    if removed.is_empty() {
+    if removed.is_empty() || !has_remote(git, vault) {
         return Ok(vec![]);
     }
     let out = git.ok(vault, args!["ls-files", "-z", "--others", "--exclude-standard"])?;
@@ -141,6 +142,11 @@ pub fn outside_the_commit(git: &Git, vault: &Path) -> Result<Vec<HeldRemoval>, S
         }
     }
     Ok(found)
+}
+
+/// Any remote, of any name; also when git cannot say.
+fn has_remote(git: &Git, vault: &Path) -> bool {
+    git.run(vault, args!["remote"]).map_or(true, |o| !o.ok || !o.text().is_empty())
 }
 
 /// Take the waiting removals out of the next commit (the files stay removed here).

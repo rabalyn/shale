@@ -17,7 +17,8 @@ pub enum PageSel {
 impl PageSel {
     /// The page the part after `#` of an embed names (none, or only spaces: the first page).
     pub fn of(heading: Option<&str>) -> PageSel {
-        match heading.map(str::trim).filter(|h| !h.is_empty()) {
+        // `#height=300` asks for a size (LINK-088), it names no page of the diagram
+        match heading.map(str::trim).filter(|h| !h.is_empty() && !h.to_ascii_lowercase().starts_with("height=")) {
             Some(name) => PageSel::Named(name.to_string()),
             None => PageSel::First,
         }
@@ -67,4 +68,16 @@ pub trait PageSource: Send + Sync {
     /// Opens a session on `ask.bytes`, reads the page `ask.page` and its pictures and closes the session at once. `cancelled` is looked at between the calls and ends them (EXT-225). The
     /// error is a sentence for the person. **Blocks:** never on the window's thread.
     fn fetch(&self, ask: &Ask, cancelled: &dyn Fn() -> bool) -> Result<Fetched, String>;
+}
+
+#[cfg(test)]
+mod view_option_tests {
+    use super::PageSel;
+
+    // spec: LINK-088
+    #[test]
+    fn link_088_a_height_names_no_page_of_a_diagram() {
+        assert_eq!(PageSel::of(Some("height=300")), PageSel::First);
+        assert_eq!(PageSel::of(Some("Page-2")), PageSel::Named("Page-2".into()));
+    }
 }
