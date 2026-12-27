@@ -53,8 +53,17 @@ def zammad():
 
 
 def feeds():
-    text = open(os.path.join(ROOT, "tests", "feeds-env", "out", "accounts.toml"), encoding="utf-8").read()
-    return text, ""
+    out = os.path.join(ROOT, "tests", "feeds-env", "data", "out")
+    text = open(os.path.join(out, "accounts.toml"), encoding="utf-8").read()
+    secrets = ""
+    # feeds-env.sh names each secret file by the checksum of the attributes it belongs to (put_account)
+    for server, handle in re.findall(r'^server = "([^"]+)"\nhandle = "([^"]+)"', text, re.M):
+        user = f"social:{len(server)}:{server}:{handle}"
+        attributes = f"application\nshale-addon/shale\nserver\n{user}\nuser\nsecret\n"
+        key = subprocess.run(["cksum"], input=attributes, capture_output=True, text=True, check=True).stdout.split()[0]
+        with open(os.path.join(out, "fake-secrets", key), encoding="utf-8") as f:
+            secrets += f"shale-addon/shale|{user}|secret|{f.read()}\n"
+    return text, secrets
 
 
 def request(url, data=None, headers=None, user=None):
