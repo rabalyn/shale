@@ -136,7 +136,7 @@ fn sync_250_a_download_that_fails_does_not_keep_the_others_back() {
     let second = "the second file";
     let base = Arc::new(Mutex::new(String::new()));
     let own = base.clone();
-    let (url, handle) = mock_http_with(3, move |_, path, _, _| {
+    let (url, handle) = mock_http_with(2, move |_, path, _, _| {
         if path.ends_with("/objects/batch") {
             let base = own.lock().unwrap().clone();
             let (a, b) = (pointer(CONTENT), pointer(second));

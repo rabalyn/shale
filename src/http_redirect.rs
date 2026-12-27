@@ -595,7 +595,9 @@ mod tests {
     #[test]
     fn sec_105_a_download_is_not_followed_to_a_private_address_plain_http_or_another_port() {
         crate::netguard::ENFORCE.with(|e| e.set(true));
-        for (location, words) in [("https://lan.example/z", "lan.example is an address on this computer or its network"), ("http://c.example/z", "plain http"), ("https://c.example:8443/z", "only to https at port 443")] {
+        for (location, words) in
+            [("https://lan.example/z", "lan.example is an address on this computer or its network"), ("http://c.example/z", "only https:// addresses are allowed"), ("https://c.example:8443/z", "only to https at port 443")]
+        {
             let (r, seen) = run(&downloads(), "GET", "https://a.example/x", "", &[(302, location)], true);
             let said = r.unwrap_err().to_string();
             assert!(said.contains(words), "{location}: {said}");
