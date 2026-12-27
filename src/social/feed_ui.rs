@@ -403,6 +403,46 @@ fn counts(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool, width
     .inner
 }
 
+/// The last row of a post: save, open, copy, the conversation, and the counts. Returns whether to save, and whether to open the
+/// conversation (in a new tab).
+fn links_row(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool, show_thread: bool) -> (bool, Option<bool>) {
+    let key = post_key(p);
+    let (mut save, mut thread) = (false, None);
+    // the buttons, and the counts beside them, or on a row of their own where they do not fit, so that neither is drawn over the other (SOC-087)
+    let beside = ui.horizontal_wrapped(|ui| {
+        let busy = cx.saving.contains(&key);
+        let fill = theme::palette().accent.gamma_multiply(0.55);
+        let (b, spinner) = spinner_button(ui, RichText::new("Save to vault").strong().color(theme::palette().text_strong), Some(fill), true, busy);
+        if let Some(at) = spinner {
+            cx.rects.push((format!("save-spinner:{idx}"), at));
+        }
+        if cx.rec(format!("save:{idx}"), b).on_hover_text("Copy this post (the whole thread of its author, with pictures and a link back) into your vault").clicked() {
+            save = true;
+        }
+        if cx.rec(format!("open:{idx}"), ui.button("Open in browser")).clicked() {
+            open_web(&p.url);
+        }
+        if cx.rec(format!("copy:{idx}"), ui.button("Copy link")).clicked() {
+            ui.ctx().copy_text(p.url.clone());
+        }
+        if show_thread && (p.reply_count > 0 || p.reply_to.is_some()) {
+            let b = cx.rec(format!("thread:{idx}"), ui.button("Show thread")).on_hover_text("Read what this post replies to and the replies to it (Shift+click: in a new tab)");
+            thread = thread.or(opens(ui, &b));
+        }
+        let room = ui.available_size_before_wrap().x;
+        let fits = room >= counts_width(ui, p);
+        if fits {
+            thread = thread.or(counts(ui, cx, p, idx, highlight, room));
+        }
+        fits
+    });
+    if !beside.inner {
+        let width = ui.available_width();
+        thread = thread.or(counts(ui, cx, p, idx, highlight, width));
+    }
+    (save, thread)
+}
+
 /// One post. Returns what was clicked, and where the card is.
 pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardOut {
     let Look { idx, width, highlight, show_thread, .. } = look;
@@ -530,38 +570,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         });
         ui.add_space(2.0);
-        // the buttons, and the counts beside them, or on a row of their own where they do not fit, so that neither is drawn over the other (SOC-087)
-        let beside = ui.horizontal_wrapped(|ui| {
-            let busy = cx.saving.contains(&key);
-            let fill = theme::palette().accent.gamma_multiply(0.55);
-            let (b, spinner) = spinner_button(ui, RichText::new("Save to vault").strong().color(theme::palette().text_strong), Some(fill), true, busy);
-            if let Some(at) = spinner {
-                cx.rects.push((format!("save-spinner:{idx}"), at));
-            }
-            if cx.rec(format!("save:{idx}"), b).on_hover_text("Copy this post (the whole thread of its author, with pictures and a link back) into your vault").clicked() {
-                save = true;
-            }
-            if cx.rec(format!("open:{idx}"), ui.button("Open in browser")).clicked() {
-                open_web(&p.url);
-            }
-            if cx.rec(format!("copy:{idx}"), ui.button("Copy link")).clicked() {
-                ui.ctx().copy_text(p.url.clone());
-            }
-            if show_thread && (p.reply_count > 0 || p.reply_to.is_some()) {
-                let b = cx.rec(format!("thread:{idx}"), ui.button("Show thread")).on_hover_text("Read what this post replies to and the replies to it (Shift+click: in a new tab)");
-                thread = thread.or(opens(ui, &b));
-            }
-            let room = ui.available_size_before_wrap().x;
-            let fits = room >= counts_width(ui, p);
-            if fits {
-                thread = thread.or(counts(ui, cx, p, idx, highlight, room));
-            }
-            fits
-        });
-        if !beside.inner {
-            let width = ui.available_width();
-            thread = thread.or(counts(ui, cx, p, idx, highlight, width));
-        }
+        (save, thread) = links_row(ui, cx, p, idx, highlight, show_thread);
     });
     CardOut { save, thread, act, on_quote, rect: card.response.rect }
 }
