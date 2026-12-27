@@ -297,6 +297,92 @@ fn a_version_is_shown_read_only_and_its_text_is_copied() {
     assert!(copied, "the text of the version is copied");
 }
 
+// spec: PPL-067, SYNC-046, VAULT-073
+#[test]
+fn ppl_067_a_trash_that_the_end_of_the_program_leaves_running_removes_the_named_values_and_records_the_deletion() {
+    use crate::people::waiting::store;
+    const ANNA: &str = "Adressbuch/Anna.md";
+    let mut t = setup("trash-at-end", false);
+    write(&t.vault, ANNA, "Anna\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    let kind = store::Kind::Field { value: "Bonn".into(), against: "x".into() };
+    let record = store::Record { note: PathBuf::from(ANNA), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind };
+    let file = t.vault.join(store::add(crate::git::TreeGuard::shared_test(), &t.vault, Path::new("Adressbuch"), &record).unwrap().0);
+    t.app.waiting_read();
+    let named = t.app.waiting_of(Path::new(ANNA));
+    assert_eq!(named.len(), 1);
+    let (open, gate) = std::sync::mpsc::channel::<()>();
+    t.app.move_job.hook = Some(Box::new(move || {
+        let _ = gate.recv_timeout(Duration::from_secs(60));
+    }));
+    t.app.start_trash(Path::new(ANNA), named);
+    t.app.move_job_poll(0.0);
+    t.app.move_job_at_end();
+    assert!(t.vault.join(ANNA).exists() && file.exists(), "the job has not gone on yet");
+    open.send(()).unwrap();
+    // the window is not asked again: the files are free once the job has ended
+    let start = Instant::now();
+    while t.app.sync.tree.try_hold().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "the job did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!t.vault.join(ANNA).exists() && !file.exists());
+    assert_eq!(t.reasons()[0], Some(Reason::Delete));
+}
+
+// spec: SYNC-046, VAULT-073
+#[test]
+fn sync_046_a_trash_that_cannot_start_leaves_the_saved_text_waiting_for_its_snapshot() {
+    let mut t = setup("trash-no-thread", false);
+    t.start();
+    t.app.open(Path::new("Note.md"), false);
+    t.at(1_010);
+    t.type_into("Note.md", "last text\n");
+    t.app.move_job.no_thread = true;
+    t.app.trash(Path::new("Note.md"));
+    assert!(t.vault.join("Note.md").exists());
+    t.at(1_200);
+    t.settle();
+    assert_eq!(t.messages().len(), 2, "{:?}", t.messages());
+    assert_eq!(t.messages()[0].paths, ["Note.md"]);
+}
+
+// spec: VAULT-073, VAULT-072, PPL-067, SYNC-046
+#[test]
+fn vault_073_a_file_that_is_gone_but_not_in_the_trash_is_not_followed_as_trashed() {
+    use crate::people::waiting::store;
+    const ANNA: &str = "Adressbuch/Anna.md";
+    let mut t = setup("trash-gone", false);
+    write(&t.vault, ANNA, "Anna\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new(ANNA), false);
+    let kind = store::Kind::Field { value: "Bonn".into(), against: "x".into() };
+    let record = store::Record { note: PathBuf::from(ANNA), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind };
+    let file = t.vault.join(store::add(crate::git::TreeGuard::shared_test(), &t.vault, Path::new("Adressbuch"), &record).unwrap().0);
+    t.app.waiting_read();
+    let named = t.app.waiting_of(Path::new(ANNA));
+    assert_eq!(named.len(), 1);
+    // the file is away when the job gets to it, as when a drive drops out
+    let note = t.vault.join(ANNA);
+    let away = note.clone();
+    t.app.move_job.hook = Some(Box::new(move || std::fs::remove_file(away).unwrap()));
+    t.app.start_trash(Path::new(ANNA), named);
+    t.app.finish_move_job();
+    t.settle();
+    assert!(t.toasted("Could not move to trash"), "{:?}", t.app.toasts);
+    assert!(!t.toasted("to the vault's .trash folder"), "{:?}", t.app.toasts);
+    assert!(file.exists() && !t.app.can_restore_trashed());
+    assert_ne!(t.reasons()[0], Some(Reason::Delete));
+    assert_eq!(t.app.current_path(), Some(PathBuf::from(ANNA)));
+    let doc = t.app.notes.get_mut(Path::new(ANNA)).unwrap();
+    doc.text = "typed\n".into();
+    doc.dirty = true;
+    assert!(t.app.flush_all().is_err());
+    assert!(!note.exists());
+}
+
 // spec: SYNC-040, SYNC-046
 #[test]
 fn a_trashed_note_is_listed_as_deleted_with_its_last_text_and_comes_back_at_its_path_or_a_free_name() {

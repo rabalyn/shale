@@ -1,12 +1,14 @@
 //! The trash and a restore as jobs off the window's thread (VAULT-073, #1429): what is asked for, and what the window does once the job has
 //! ended. The job itself is the one of a move ([`super::move_job`]): the same hold of the files, the same frame, the same ends.
 
-use super::move_job::{Ask, Extra};
+use super::history::{BeforeTrash, RecordDelete};
+use super::move_job::Ask;
 use super::{ShaleApp, View};
 use crate::git::TreeGuard;
 use crate::people::waiting::Entry;
-use crate::vault::{rel_to_string, trash_origin, LinkUpdate};
+use crate::vault::{rel_to_string, trash_origin, LinkUpdate, Vault};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 /// Whether something is at `path`; None: that cannot be told.
 fn there(path: &Path) -> Option<bool> {
@@ -17,7 +19,69 @@ fn there(path: &Path) -> Option<bool> {
     }
 }
 
+/// What a job of the trash brings back besides, written as its steps are done: also a job that is lost says what it did.
+#[derive(Default)]
+pub(super) struct Extra {
+    /// where the file is now in the trash
+    went: Option<PathBuf>,
+    /// what could not be done beside it
+    note: Option<String>,
+    /// the deletion is in the history (SYNC-046)
+    recorded: bool,
+    /// the job removed the waiting values it was given (PPL-067): what could not be removed
+    waiting: Option<Vec<String>>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Brought(Arc<Mutex<Extra>>);
+
+impl Brought {
+    fn lock(&self) -> MutexGuard<'_, Extra> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn take(&self) -> Extra {
+        std::mem::take(&mut *self.lock())
+    }
+}
+
+/// The work of the trash on the job's thread. All that follows from the file being gone and writes something is done here: the window
+/// may be closing and never take the job's answer (VAULT-073).
+pub(super) struct TrashWork {
+    keep: Option<BeforeTrash>,
+    record: Option<RecordDelete>,
+    named: Vec<Entry>,
+    out: Brought,
+}
+
+impl TrashWork {
+    pub(super) fn run(self, vault: &mut Vault, tree: &TreeGuard, rel: &Path) -> std::io::Result<()> {
+        let note = self.keep.and_then(|keep| keep(tree));
+        self.out.lock().note = note;
+        let went = vault.trash(tree, rel)?;
+        self.out.lock().went = Some(went);
+        if there(&vault.abs(rel)) != Some(false) {
+            return Ok(());
+        }
+        if !self.named.is_empty() {
+            let failed = crate::app::approve::remove_waiting(tree, &vault.root, rel, &self.named);
+            self.out.lock().waiting = Some(failed);
+        }
+        let recorded = self.record.is_some_and(|record| record(tree));
+        self.out.lock().recorded = recorded;
+        Ok(())
+    }
+}
+
 impl ShaleApp {
+    /// What the job of the trash of `rel` is given, asked when it starts, and the paths whose snapshot it took over: when no thread
+    /// can be started the job is gone, and they are given back.
+    pub(super) fn trash_work(&mut self, rel: &Path, named: &[Entry]) -> (TrashWork, Vec<PathBuf>) {
+        let (taken, keep) = self.history_before_trash_later(rel).map_or((Vec::new(), None), |(taken, keep)| (taken, Some(keep)));
+        let work = TrashWork { keep, record: self.history_delete_later(rel), named: named.to_vec(), out: self.move_job.brought() };
+        (work, taken)
+    }
+
     /// Move the file or folder `rel` to the trash. `named`: the waiting values the question before it named (PPL-067).
     pub(crate) fn start_trash(&mut self, rel: &Path, named: Vec<Entry>) {
         self.start_trash_job(Ask::Trash { rel: rel.to_path_buf(), named, said: None }, None);
@@ -68,21 +132,33 @@ impl ShaleApp {
         self.trash_view.loaded = false;
     }
 
-    /// The job of the trash has ended. What is on disk decides: only when the file is in the trash do its buffers and tabs go. They were saved
-    /// before the job and could not be edited during it, so nothing typed is lost, and none of them can make the file again.
+    /// The job of the trash has ended. Only when the file is gone and the job says where it is in the trash do its buffers and tabs go.
+    /// They were saved before the job and could not be edited during it, so nothing typed is lost, and none of them can make the file
+    /// again. A file that is gone and not known to be in the trash (a drive that dropped out reads so) counts as not moved: buffers, tabs,
+    /// waiting values and history stay.
     pub(super) fn trash_done(&mut self, tree: &TreeGuard, rel: &Path, result: Result<LinkUpdate, String>, extra: Extra, named: &[Entry], said: Option<String>) {
         let gone = self.vault.as_ref().and_then(|v| there(&v.abs(rel))).map(|there| !there);
+        let removed = extra.waiting.is_some();
+        if let Some(failed) = extra.waiting {
+            self.waiting_removed(rel, failed);
+        }
+        if extra.recorded {
+            self.history_refresh();
+        }
         if let Some(note) = extra.note {
             self.toast(note);
         }
-        if let Err(why) = &result {
+        let moved = gone == Some(true) && extra.went.is_some();
+        if let Some(why) = result.as_ref().err().filter(|_| !moved) {
             self.toast(format!("Could not move to trash: {why}"));
         }
         // a scan that began before brings the file back
         self.rescan.drop_flight();
         match gone {
-            Some(true) => {
-                self.history_trashed(rel);
+            Some(true) if moved => {
+                if !extra.recorded {
+                    self.history_trashed(rel);
+                }
                 let first = extra.went.clone();
                 self.trashed.extend(extra.went);
                 self.drop_buffers_below(rel);
@@ -104,11 +180,13 @@ impl ShaleApp {
                     self.toast(said);
                 }
                 self.remember_open_files();
-                self.waiting_deleted(tree, rel, named);
+                if !removed {
+                    self.waiting_deleted(tree, rel, named);
+                }
             }
             Some(false) => {}
             // where the file is cannot be told: the buffers stay, and no save makes a file for them
-            None => {
+            _ => {
                 let below: Vec<PathBuf> = self.buffer_paths().into_iter().filter(|p| p.starts_with(rel)).collect();
                 if let Some(v) = self.vault.as_mut() {
                     v.unplaced.extend(below);

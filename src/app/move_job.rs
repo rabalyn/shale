@@ -6,9 +6,9 @@
 //! rename routine (`Vault::rename_journaled`, VAULT-075); take the copy over as the window's index and follow the moved files. If the window's
 //! index changed meanwhile, the folder is read again off the window's thread first. No elapsed time decides anything but the wait for the lock.
 
-use super::history::BeforeTrash;
 use super::person_note::PersonMove;
 use super::rename_all_job::Batch;
+use super::trash_job::{Brought, TrashWork};
 use super::{diagram_index, formula_problems, links_message, moved_path, rewrite_problems, ShaleApp};
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
@@ -103,17 +103,8 @@ pub(super) enum Tell {
 /// What a job does on its thread.
 enum Work {
     Rename,
-    Trash(Option<BeforeTrash>),
+    Trash(TrashWork),
     Restore,
-}
-
-/// What a job of the trash brings back besides.
-#[derive(Default)]
-pub(super) struct Extra {
-    /// where the file is now in the trash
-    pub(super) went: Option<PathBuf>,
-    /// what could not be done beside it
-    pub(super) note: Option<String>,
 }
 
 /// What a job brings back: the changed index and how the move ended.
@@ -121,7 +112,6 @@ pub(super) struct Done {
     vault: Box<Vault>,
     result: Result<LinkUpdate, String>,
     failed: Vec<(PathBuf, String)>,
-    extra: Extra,
 }
 
 pub(super) enum Stage {
@@ -142,6 +132,8 @@ pub(crate) struct MoveJob {
     /// the moves (from, to, a folder) that the waiting updates of the group lists have not followed yet: the move ended without the lock (VAULT-077)
     unfollowed: Vec<(PathBuf, PathBuf, bool)>,
     stage: Option<Stage>,
+    /// what the running or last job of the trash has done so far
+    brought: Brought,
     /// The safety copies of the buffers that could not be saved while the move held the files (DATA-042).
     pub(super) copies: super::move_frame::SafetyCopies,
     /// The end of the program left the running job to itself: nothing is written from the buffers any more.
@@ -169,6 +161,11 @@ impl MoveJob {
     /// The updates of the group lists that were to follow these moves are finished or named as left: the vault is let go of (VAULT-077).
     pub(super) fn forget_unfollowed(&mut self) {
         self.unfollowed.clear();
+    }
+
+    /// Where the job of the trash writes what it has done.
+    pub(super) fn brought(&self) -> Brought {
+        self.brought.clone()
     }
 
     /// A move was asked for and has not ended.
@@ -409,8 +406,14 @@ impl ShaleApp {
         let (rel, to, update_links) = (plan.rel.clone(), plan.to.clone(), plan.update_links);
         let base = move_journal::default_base();
         let books = self.vdata.settings.book_folders();
+        self.move_job.brought = Brought::default();
+        let mut taken = Vec::new();
         let work = match &plan.tell {
-            Tell::Trashed { .. } => Work::Trash(self.history_before_trash_later(&rel)),
+            Tell::Trashed { named, .. } => {
+                let (work, paths) = self.trash_work(&rel, named);
+                taken = paths;
+                Work::Trash(work)
+            }
             Tell::Restored { .. } => Work::Restore,
             _ => Work::Rename,
         };
@@ -419,7 +422,6 @@ impl ShaleApp {
         #[cfg(test)]
         let fail = std::mem::take(&mut self.move_job.fail);
         let done = self.move_thread((vault, tree.clone()), move |(mut vault, tree)| {
-            let mut extra = Extra::default();
             // the one routine of the work (for a rename: with its journal); a panic in it gives the window back and leaves the journal
             let run = catch_unwind(AssertUnwindSafe(|| {
                 #[cfg(test)]
@@ -431,13 +433,7 @@ impl ShaleApp {
                 }
                 match work {
                     Work::Rename => vault.rename_journaled(&tree, &base, &books, &rel, &to, update_links),
-                    Work::Trash(keep) => {
-                        extra.note = keep.and_then(|keep| keep(&tree));
-                        vault.trash(&tree, &rel).map(|went| {
-                            extra.went = Some(went);
-                            LinkUpdate::default()
-                        })
-                    }
+                    Work::Trash(trash) => trash.run(&mut vault, &tree, &rel).map(|()| LinkUpdate::default()),
                     Work::Restore => vault.restore_to(&tree, &rel, &to).map(|_| LinkUpdate::default()),
                 }
                 .map_err(|e| e.to_string())
@@ -456,11 +452,12 @@ impl ShaleApp {
             if let Some(after) = after {
                 after();
             }
-            Done { vault: Box::new(vault), result, failed, extra }
+            Done { vault: Box::new(vault), result, failed }
         });
         match done {
             Ok(done) => Some(Stage::Running { plan, tree, seen, tries: 0, done }),
             Err((why, _)) => {
+                self.history_ask_again(&taken);
                 self.toast_note(tr_args("move-job-failed", &[("name", rel_to_string(&plan.rel).as_str()), ("why", why.as_str())]), plan.rel.to_path_buf());
                 None
             }
@@ -500,7 +497,7 @@ impl ShaleApp {
         if self.vault.as_ref().is_none_or(|v| v.uid != done.vault.uid) {
             return None;
         }
-        let Done { vault, mut result, mut failed, mut extra } = done;
+        let Done { vault, mut result, mut failed } = done;
         let now = self.vault.changes();
         // (asked of the index from before the move: it is taken over or read again below)
         let open = if now == seen {
@@ -516,20 +513,20 @@ impl ShaleApp {
                     self.move_job.rereads = tries + 1;
                 }
                 let fresh = self.vault.as_ref()?.detached();
-                let started = self.move_thread((fresh, result, failed, extra), |(mut fresh, result, failed, extra)| {
+                let started = self.move_thread((fresh, result, failed), |(mut fresh, result, failed)| {
                     fresh.rescan();
-                    Done { vault: Box::new(fresh), result, failed, extra }
+                    Done { vault: Box::new(fresh), result, failed }
                 });
                 match started {
                     Ok(done) => return Some(Stage::Running { plan, tree, seen: now, tries: tries + 1, done }),
-                    Err((_, (_, kept_result, kept_failed, kept_extra))) => (result, failed, extra) = (kept_result, kept_failed, kept_extra),
+                    Err((_, (_, kept_result, kept_failed))) => (result, failed) = (kept_result, kept_failed),
                 }
             }
             let open = self.open_note_links(&plan);
             self.vault.as_mut()?.rescan();
             open
         };
-        self.move_finish(plan, &tree, result, failed, extra, open)
+        self.move_finish(plan, &tree, result, failed, open)
     }
 
     /// The job is gone without a word: the window reads the folder itself and follows what the disk says moved, under its own hold of the lock.
@@ -539,7 +536,7 @@ impl ShaleApp {
         if let Some(v) = self.vault.as_mut() {
             v.rescan();
         }
-        self.move_finish(plan, tree, Err(tr("move-job-panicked")), Vec::new(), Extra::default(), open)
+        self.move_finish(plan, tree, Err(tr("move-job-panicked")), Vec::new(), open)
     }
 
     fn forget_typed_titles(&mut self) {
@@ -650,11 +647,12 @@ impl ShaleApp {
         }
     }
 
-    fn move_finish(&mut self, plan: Plan, tree: &Arc<TreeGuard>, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>, extra: Extra, open: OpenLinks) -> Option<Stage> {
+    fn move_finish(&mut self, plan: Plan, tree: &Arc<TreeGuard>, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>, open: OpenLinks) -> Option<Stage> {
         let Plan { rel, to, is_dir, tell, claims, .. } = plan;
         match tell {
             Tell::Trashed { named, said } => {
-                self.trash_done(tree, &rel, result, extra, &named, said);
+                let brought = self.move_job.brought().take();
+                self.trash_done(tree, &rel, result, brought, &named, said);
                 return None;
             }
             Tell::Restored { from_view } => {
