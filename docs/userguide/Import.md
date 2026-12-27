@@ -177,6 +177,8 @@ shale import dokuwiki wiki.tar.gz --folder "Old wiki"
   and alignment, links to pages or files that are not in the data, and names that had to change. **HTML in a page is written as text**
   (the angle brackets are escaped) as in every note an add-on writes, except `<u>`, `<sub>`, `<sup>`, `<details>` and `<summary>`
   without attributes and the tags of a table (`<table>`, `<tr>`, `<td>`, `<th>`) with only `colspan` and `rowspan`, which stay. A link to a page that is not in the data is written as its words, not as a link.
+  For a large wiki the message after the import names only the most frequent things and says how many more there are; the
+  report note lists them.
 - The source may be a stranger's file: a tar with a path that climbs out of its folder, a device file or a very big
   file is refused as a whole before the add-on is started and before anything is written ([[Command line]], limits as in the size
   limits above). The add-on runs in a sandbox that lets it read only that folder, and it has no network.
