@@ -40,3 +40,4 @@ docs/screenshots/fixtures/video-meeting*-secrets
 docs/screenshots/fixtures/video-meeting*/vault/z_media/
 docs/screenshots/fixtures/video-servers/*.toml
 docs/screenshots/fixtures/video-servers/*-secrets
+docs/screenshots/fixtures/video-servers/sync-vault/
