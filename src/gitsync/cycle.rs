@@ -87,9 +87,32 @@ pub struct Report {
     pub trail_stale: bool,
     /// Private notes the trail does not list because they are too big or too many (SYNC-220).
     pub trail_left_out: usize,
+    /// Whether the sync wrote files of the vault: the app scans the vault after it unless this is [`Files::Untouched`] (PERF-086).
+    pub files: Files,
+    /// The commit `HEAD` named when the sync started (None: no commit yet). Another computer, a command or a snapshot moved it when it is not the one the sync before ended on.
+    pub head_before: Option<String>,
+    /// The commit `HEAD` names at the end of a sync that worked.
+    pub head_after: Option<String>,
+}
+
+/// What a sync did to the files of the vault (PERF-086).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Files {
+    /// Nothing is proven: a sync that failed, or a report made by hand.
+    #[default]
+    Unknown,
+    /// A file was, or may have been, written.
+    Written,
+    /// The sync ran to its end and no step of it wrote a file of the vault.
+    Untouched,
 }
 
 impl Report {
+    /// A file of the vault was, or may have been, written by this sync.
+    fn wrote(&mut self) {
+        self.files = Files::Written;
+    }
+
     /// What to tell about each note of [`Report::differing`].
     pub fn differing_notes(&self) -> impl Iterator<Item = String> + '_ {
         let copies = self.differing.iter().map(|(note, keys)| format!("“{}”: {} differ between your devices, compare it with its conflict copy", names::show(note), keys.join(", ")));
@@ -194,8 +217,24 @@ pub fn sync(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<
 pub fn sync_report(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock) -> Result<Report, SyncFailure> {
     let mut report = Report::default();
     match cycle(git, vault, opts, tree, &mut report) {
-        Ok(()) => Ok(report),
+        Ok(()) => {
+            prove_untouched(git, vault, &mut report);
+            Ok(report)
+        }
         Err(error) => Err(SyncFailure { error, report: Box::new(report) }),
+    }
+}
+
+/// PERF-086: after a sync that worked, `Untouched` when no step marked a write, the report names no file, and the lock of the vault's git folder was held (without it
+/// another computer may have synced at the same time). Anything else, a `HEAD` that cannot be read included, stays unproven or counts as written.
+fn prove_untouched(git: &Git, vault: &Path, report: &mut Report) {
+    let Ok(head) = rev(git, vault, "HEAD") else { return };
+    report.head_after = head;
+    let named = !report.changed.is_empty() || !report.conflicts.is_empty() || !report.differing.is_empty() || !report.waiting.is_empty() || !report.shelved.is_empty() || !report.brought_back.is_empty();
+    if named || report.no_lock.is_some() {
+        report.wrote();
+    } else if report.files == Files::Unknown {
+        report.files = Files::Untouched;
     }
 }
 
@@ -210,13 +249,19 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     let inspect = tracing::info_span!("flow.git_sync.inspect", peer = "git").entered();
     // SYNC-126: the lock of the vault's git folder, so a second computer that syncs the same shared folder waits for this sync
     let _lock = take_repo_lock(git, vault, report)?;
+    report.head_before = rev(git, vault, "HEAD")?;
+    // PERF-086: a note that a cut-off call left means its recovery below may write files, whatever it reports
+    let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
+    if interrupted::pending(git, vault)? || purge::left_over(&repo)? {
+        report.wrote();
+    }
     // SYNC-124: a merge of ours that was cut off is undone first, what changed meanwhile kept as copies
     absorb(report, interrupted::recover(git, vault, opts, tree)?);
-    absorb(report, purge::recover_rebase(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None }, &opts.stamp, tree)?);
+    absorb(report, purge::recover_rebase(&repo, &opts.stamp, tree)?);
     let mut branch = ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
     // a purge of the synced history that was interrupted is rolled back first (CHAT-448)
-    purge::recover(&history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None }, tree)?;
+    purge::recover(&repo, tree)?;
     drop(inspect);
 
     // 0. media in LFS: set up, or stop before a media file lands in the history (SYNC-019); a block of an older Shale gets the pictures and PDFs (SYNC-098)
@@ -224,7 +269,9 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     if lfs::in_use(vault) {
         // the block of `.gitattributes` is a write in the vault: under the lock for this step only, not over the add, the merge or the network (SYNC-146)
         let held = tree.hold();
-        lfs::refresh_block(&held, vault)?;
+        if lfs::refresh_block(&held, vault)? {
+            report.wrote();
+        }
     }
 
     // 1. commit everything (SYNC-006)
@@ -239,7 +286,6 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     let current = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))?;
     // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
     let mut before = taken_in::before(git, vault, &branch, current.as_deref())?;
-    let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
     for attempt in 0..3 {
         tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
         if attempt == 0 {
@@ -313,6 +359,9 @@ fn take_in_rewrite(repo: &history::Repo, opts: &Options, tree: &TreeLock, before
     if rev(git, vault, "HEAD")?.as_deref() != Some(theirs) {
         let mut adopted = purge::Adopted::default();
         rewrote = tracing::info_span!("flow.git_sync.adopt", peer = "git").in_scope(|| purge::adopt(repo, opts, tree, before.as_deref(), theirs, &mut adopted))?;
+        if rewrote {
+            report.wrote();
+        }
         absorb(report, Saved { copies: std::mem::take(&mut adopted.kept), shelved: std::mem::take(&mut adopted.shelved) });
         report.stashes_with_deleted_text = report.stashes_with_deleted_text.max(adopted.stashes);
         if !adopted.remains.is_empty() || !adopted.refused.is_empty() {
@@ -331,7 +380,9 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     {
         // giving a note its name back is a write in the vault: the lock is held for this step only (SYNC-146)
         let held = tree.hold();
-        git::settle_hidden_names(&held, vault, &|rel| git::tracks_below(git, vault, rel))?;
+        if git::settle_hidden_names(&held, vault, &|rel| git::tracks_below(git, vault, rel))? {
+            report.wrote();
+        }
     }
     // SYNC-143: the names of a pair that this disk takes as one (a clone, an older Shale, a vault moved here) are in no commit: what was staged for them goes back to `HEAD`, and the add leaves them out
     let pair_names = same_name::head_pair_names(git, vault)?;
@@ -373,12 +424,17 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
 fn record_trail(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut Report) {
     match super::trail::record(git, vault, &opts.host, tree) {
         Ok(done) => {
+            if done.wrote {
+                report.wrote();
+            }
             report.trail_stale = done.stale;
             report.trail_left_out = done.left_out;
         }
         Err(e) => {
             tracing::warn!("the trail of private notes was not written: {e}");
             report.trail_problem = Some(e);
+            // how far the write got is not known
+            report.wrote();
         }
     }
 }
@@ -462,6 +518,8 @@ fn integrate(git: &Git, vault: &Path, opts: &Options, ident: &[String], heads: H
             return Ok(()); // the remote is behind: just push
         }
     }
+    // from here on git writes the files of the remote's commit
+    report.wrote();
     let held = tree.hold();
     let done = integrate_held(&held, git, vault, opts, ident, heads, report);
     // the files may have changed, also when it ended with an error: a path that a writer worked out before this hold is worked out again (SYNC-145)

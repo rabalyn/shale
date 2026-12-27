@@ -8,7 +8,7 @@ macro_rules! args {
 }
 
 use crate::git::*;
-use crate::gitsync::{connect, sync, Report};
+use crate::gitsync::{connect, sync, sync_report, Files, Report};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -520,9 +520,34 @@ fn an_empty_vault_and_an_empty_remote_sync_without_errors() {
     let remote = env.bare();
     let v = env.vault("v", &remote);
     let r = env.sync(&v);
-    assert_eq!(r, Report { remote: true, ..Report::default() });
+    // nothing came in and no file was written (PERF-086)
+    assert_eq!(r, Report { remote: true, files: Files::Untouched, ..Report::default() });
     write(&v, "First.md", "x\n");
     assert!(env.sync(&v).pushed);
+}
+
+// spec: PERF-086
+#[test]
+fn perf_086_the_report_says_untouched_only_when_no_file_was_written() {
+    let env = Env::new("untouched");
+    let remote = env.bare();
+    let (a, b) = (env.vault("a", &remote), env.vault("b", &remote));
+    write(&a, "N.md", "one\n");
+    env.sync(&a);
+    assert_eq!(env.sync(&b).files, Files::Written, "a note came in");
+    assert_eq!(env.sync(&b).files, Files::Untouched, "nothing came in");
+    write(&b, "Own.md", "b\n");
+    let own = env.sync(&b);
+    assert_eq!((own.committed, own.files), (1, Files::Untouched), "its own file only goes out");
+    assert_ne!(own.head_before, own.head_after, "the commit of this sync");
+    assert_eq!(env.sync(&b).head_before, own.head_after);
+    // the note of a merge that was cut off: what putting it right writes is not all in the report
+    fs::write(b.join(".git").join(MERGE_NOTE), "x").unwrap();
+    assert_eq!(env.sync(&b).files, Files::Written);
+    // a failed sync proves nothing
+    env.git(&b, &["remote", "set-url", "origin", b.join("gone.git").to_str().unwrap()]);
+    let failed = sync_report(&env.git, &b, &Options::default(), &TreeLock::default()).expect_err("there is no remote");
+    assert_ne!(failed.report.files, Files::Untouched);
 }
 
 // spec: SYNC-004

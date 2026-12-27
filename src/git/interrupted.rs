@@ -69,6 +69,11 @@ fn write(path: &Path, note: &Note) -> Result<(), String> {
     crate::fsutil::write_atomic(path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
+/// A merge of the sync left its note: [`recover`] may write files (PERF-086). A note that cannot be looked for counts as there.
+pub(crate) fn pending(git: &Git, vault: &Path) -> Result<bool, String> {
+    Ok(note_path(git, vault)?.try_exists().unwrap_or(true))
+}
+
 /// Before the sync's merge or fast-forward of `theirs` into `ours`. `released` are the names of the files the sync is about to remove for the merge (SYNC-143): written down first, so a cut-off puts them back.
 pub(crate) fn begin(git: &Git, vault: &Path, ours: &str, theirs: &str, kept: &[(PathBuf, PathBuf)], released: &[PathBuf]) -> Result<(), String> {
     note_call(git, vault, (ours, theirs), Call::Merge, kept, released)

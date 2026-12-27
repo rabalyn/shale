@@ -285,6 +285,7 @@ pub(super) fn before_push(git: &Git, vault: &Path, opts: &Options, ident: &[Stri
         return Ok(());
     }
     let held = tree.hold();
+    report.files = super::Files::Written;
     bring_back(&held, (git, vault), opts, ident, &missing, base, report)?;
     match left_over(git, vault, base)?.first() {
         Some(m) => Err(stuck(missing.len(), 1, m, &Cant::other("it is still missing after it was written", false), base)),

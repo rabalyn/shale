@@ -371,15 +371,19 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
 /// block that is already current, is left alone. Needs the filter (the guard sets it up first). The caller holds the lock on the vault's files (SYNC-146).
-pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<(), String> {
+/// True when the block was out of date, so the file was written (PERF-086).
+pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<bool, String> {
     tree.covers(vault).map_err(|e| e.to_string())?;
+    let mut out_of_date = false;
     edit_attributes(tree, vault, |current| {
         if !has_block(current) {
             return Ok(None);
         }
         let new = with_block(current, Routes::Vault)?;
+        out_of_date |= new != current;
         Ok((new != current).then_some(new))
-    })
+    })?;
+    Ok(out_of_date)
 }
 
 /// This repository sends files to LFS, so the sync uploads them before it pushes (SYNC-021).
