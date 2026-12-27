@@ -111,7 +111,8 @@ fn perf_083_work_that_starts_anew_waits_its_second_again() {
 
 #[test]
 fn perf_082_a_window_that_is_not_focused_minimized_or_hidden_is_not_asked_to_draw() {
-    let cases: [(&str, fn(&mut RawInput)); 3] =
+    type Case = (&'static str, fn(&mut RawInput));
+    let cases: [Case; 3] =
         [("unfocused", |raw| raw.focused = false), ("minimized", |raw| raw.viewports.entry(ViewportId::ROOT).or_default().minimized = Some(true)), ("hidden", |raw| raw.viewports.entry(ViewportId::ROOT).or_default().occluded = Some(true))];
     for (name, adjust) in cases {
         let pictures = run(60.0, adjust, spinners(10));
