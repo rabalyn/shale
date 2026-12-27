@@ -1,4 +1,5 @@
 # The settings of the guide videos: large text, the graph, the sections, the links and the backlinks of the note under each other on the right (RECORDING-PLAN.md, "Rules for the picture").
+keyboard_layout = "us"
 date_prefix_new_notes = false
 left_sidebar_width = 220
 right_sidebar_width = 330

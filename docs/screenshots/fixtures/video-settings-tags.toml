@@ -1,0 +1,31 @@
+# As video-settings.toml, with more room for the sections and tags panel (the tags clip).
+keyboard_layout = "us"
+date_prefix_new_notes = false
+left_sidebar_width = 220
+right_sidebar_width = 330
+
+[fonts]
+same_everywhere = true
+
+[fonts.all]
+size = 18.0
+
+[[sidebars.right]]
+icons = ["panel:graph", "panel:calendar"]
+active = "panel:graph"
+weight = 300
+
+[[sidebars.right]]
+icons = ["panel:outline", "tags"]
+active = "panel:outline"
+weight = 340
+
+[[sidebars.right]]
+icons = ["panel:outgoing"]
+active = "panel:outgoing"
+weight = 170
+
+[[sidebars.right]]
+icons = ["panel:backlinks"]
+active = "panel:backlinks"
+weight = 190
