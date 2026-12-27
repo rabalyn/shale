@@ -358,6 +358,4 @@ Clip names are recipe names. "Story" marks a long video meant for publishing. Th
 
 Guide videos (#1351), 2026-12-27: the "project meeting" video (`videos-meeting.conf`, three parts and one joined file, with
 the Matrix room) is recorded. The single-feature recipes are recorded up to `carousel`, media-in-notes again with the new
-build (no play click: the picture did not move). exports has no LaTeX run, which needs a download. Next: record again the
-clips that show bugs fixed since ("No linked notes yet" under the graph dot, `360` links, `Posts: #`), then the clips that
-need test servers. The thesis take is last.
+build (no play click: the picture did not move). exports has no LaTeX run, which needs a download. The clips that showed bugs fixed since are recorded again. Next: the clips that need test servers. The thesis take is last.
