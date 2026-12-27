@@ -177,7 +177,8 @@ impl ShaleApp {
     /// or closes the popup.
     pub(crate) fn notify_bell(&mut self, ui: &mut Ui) {
         let unread = self.notify.unread();
-        let colour = if unread > 0 { theme::palette().accent } else { theme::palette().muted };
+        let held = self.held_count();
+        let colour = if unread > 0 || held > 0 { theme::palette().accent } else { theme::palette().muted };
         let text = if unread > 0 { unread.to_string() } else { String::new() };
         let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), colour);
         let size = Vec2::new(16.0 + if galley.size().x > 0.0 { 4.0 + galley.size().x } else { 0.0 }, 18.0);
@@ -192,6 +193,9 @@ impl ShaleApp {
             ui.painter().galley(Pos2::new(rect.min.x + 20.0, rect.center().y - galley.size().y / 2.0), galley, colour);
         }
         let mut tip = if unread > 0 { format!("{unread} unread notification{}", if unread == 1 { "" } else { "s" }) } else { "Notifications".to_string() };
+        if held > 0 {
+            tip.push_str(&format!("; {}", crate::i18n::tr_args("held-tip", &[("count", &held.to_string())])));
+        }
         if dnd {
             tip.push_str(" (do not disturb)");
         }
@@ -228,6 +232,7 @@ impl ShaleApp {
                     theme::hint(ui, "On now: the do-not-disturb time of Settings → Notifications.");
                 }
                 ui.separator();
+                let held = self.held_section(ui);
                 if entries.is_empty() {
                     theme::hint(ui, "Nothing yet.");
                 }
@@ -249,7 +254,7 @@ impl ShaleApp {
                     }
                 });
                 ui.separator();
-                followed = self.messages_section(ui);
+                followed = self.messages_section(ui).or(held);
             });
         });
         if dnd != dnd_before {

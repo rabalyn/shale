@@ -2698,8 +2698,11 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   of their own that is **on from the start** when sync is turned on and has a tick box each, your own rules with **Add** and
   **Remove**, a list of the vault's folders to add one, **Show files** (the files a rule matches, asked of `git check-ignore`
   itself, so the list is what git does), and **Edit .gitignore as text…**. Shale changes only its own block and the lines you
-  add. **A push that would send personal data is blocked until you check it:** a file in those folders, or a note of the type
-  `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
+  add. **A file that may hold personal data is not sent until you check it:** a file in those folders, or a note of the type
+  `email`, `event`, `post` or `person`, is not committed, stays on this computer and is listed with the reason, while
+  everything else is pushed (the push stops only when such a file is in a commit already; a move into a held place does not
+  remove the old file from the server). For a server of your own, **This server is mine: sync private notes too** turns the
+  check off for that address on this device. A message, the bell and a sign at the open note say what stays. **Exclude them** adds a rule,
   **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`). While a contact note in an address book cannot be read (or the list of contacts is too long), the sync cannot tell whether another file holds that person's name or address, so it holds the files nothing else holds, with the note named; the sync's own files (`.shale/…`, `.gitignore`, `.gitattributes`) are not held for that (SYNC-102, #1544); make the note readable (convert it to UTF-8), or check the files.
   Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
   they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning

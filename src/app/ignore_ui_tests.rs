@@ -138,11 +138,11 @@ fn a_blocked_push_is_listed_and_push_anyway_lets_it_go() {
     wait(&mut app);
     let blocked = app.sync.last_report.clone().unwrap().blocked;
     assert_eq!(blocked.len(), 1, "{blocked:?}");
-    assert!(app.toasts.iter().any(|(t, _)| t.contains("wait for your check")), "{:?}", app.toasts);
-    assert!(matches!(&app.sync.last, Some((_, Ok(s))) if s.contains("push held back")), "{:?}", app.sync.last);
+    assert!(app.toasts.iter().any(|(t, _)| t.contains("stay on this computer")), "{:?}", app.toasts);
+    assert!(matches!(&app.sync.last, Some((_, Ok(s))) if s.contains("stay on this computer")), "{:?}", app.sync.last);
     let texts = page(&mut app);
     assert!(has(&texts, "Waiting for your check") && has(&texts, "Adressbuch/Max.md") && has(&texts, "Push anyway (I checked)") && has(&texts, "Exclude them"), "{texts:?}");
-    assert!(run(&git, &remote, &["for-each-ref", "refs/heads"]).is_empty(), "nothing was pushed");
+    assert!(!run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]).contains("Adressbuch"), "the held file was not sent");
 
     let rules = app.ignore_sources().rules();
     app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
@@ -193,7 +193,7 @@ fn sync_140_exclude_writes_no_rule_for_a_file_whose_name_is_not_text_and_it_stay
     let raw = ignore::read_raw(&v).unwrap();
     assert!(raw.contains("\n/Adressbuch/\n") && !raw.contains("Pers"), "{raw}");
     let r = app.sync.last_report.clone().unwrap();
-    assert!(!r.pushed && r.blocked.len() == 1 && r.blocked[0].at == odd, "{r:?}");
+    assert!(r.blocked.len() == 1 && r.blocked[0].at == odd, "{r:?}");
     assert!(app.sync.ignore.message.as_ref().is_some_and(|(m, _)| m.contains("not text") && m.contains("Push anyway")), "{:?}", app.sync.ignore.message);
 }
 
@@ -354,4 +354,67 @@ fn sync_161_the_default_ignore_rules_are_not_written_while_the_files_are_busy() 
     drop(lock);
     app.apply_default_ignore_rules();
     assert!(std::fs::read_to_string(&file).unwrap().contains(crate::git::ignore::BEGIN));
+}
+
+fn sign(app: &mut ShaleApp) -> Vec<String> {
+    let ctx = egui::Context::default();
+    let mut texts = vec![];
+    let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(900.0, 200.0))), ..Default::default() };
+    let mut out = ctx.run_ui(raw, |ui| {
+        egui::CentralPanel::default().show(ui, |ui| app.held_sign(ui));
+    });
+    out.textures_delta.clear();
+    for s in &out.shapes {
+        if let egui::Shape::Text(t) = &s.shape {
+            texts.push(t.galley.text().to_string());
+        }
+    }
+    texts
+}
+
+fn told(app: &ShaleApp) -> usize {
+    app.toasts.iter().filter(|(t, _)| t.contains("stay on this computer")).count()
+}
+
+// spec: NOTIF-184, NOTIF-185
+#[test]
+fn notif_184_a_held_file_is_told_once_and_the_part_of_the_bell_and_the_sign_go_when_it_is_sent() {
+    let (mut app, _root, v, _remote, _git) = app_with_remote("held-told");
+    crate::fsutil::write_atomic(&v.join("Note.md"), b"see [[Max]]\n").unwrap();
+    app.rescan();
+    app.start_sync();
+    wait(&mut app);
+    assert_eq!(app.held_count(), 1, "{:?}", app.sync.last_report);
+    assert_eq!(told(&app), 1, "{:?}", app.toasts);
+    assert_eq!(app.sync.held_links, vec![(std::path::PathBuf::from("Adressbuch/Max.md"), std::path::PathBuf::from("Note.md"))]);
+    app.start_sync();
+    wait(&mut app);
+    assert_eq!(told(&app), 1, "not at every sync: {:?}", app.toasts);
+    app.open(std::path::Path::new("Note.md"), false);
+    assert!(!has(&sign(&mut app), "stays on this computer"));
+    app.open(std::path::Path::new("Adressbuch/Max.md"), false);
+    assert!(has(&sign(&mut app), "stays on this computer"));
+    let rules = app.ignore_sources().rules();
+    app.ignore_apply(vec![Act::PushAnyway], &v, &rules);
+    wait(&mut app);
+    assert_eq!(app.held_count(), 0);
+    assert!(!has(&sign(&mut app), "stays on this computer"));
+}
+
+// spec: SYNC-240, SYNC-241
+#[test]
+fn sync_240_the_switch_sends_the_private_notes_and_turns_off_the_rules_only_when_ticked() {
+    let (mut app, _root, v, remote, git) = app_with_remote("held-switch");
+    let mut d = ignore::Doc::default();
+    d.ensure_block(&app.ignore_sources().rules());
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &d).unwrap();
+    app.own_server_on(&v, false);
+    wait(&mut app);
+    let files = run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]);
+    assert!(crate::git::own_server::is_on(&v) && !files.contains("Adressbuch"), "the rules stay unless ticked: {files}");
+    app.own_server_on(&v, true);
+    wait(&mut app);
+    assert!(run(&git, &remote, &["ls-tree", "-r", "--name-only", "main"]).contains("Adressbuch/Max.md"));
+    app.own_server_off(&v);
+    assert!(!crate::git::own_server::is_on(&v));
 }

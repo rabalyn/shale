@@ -12,7 +12,7 @@ use super::own_merge;
 use super::people_merge::{self, Outcome};
 use super::people_step::{Change, People};
 use crate::git::incoming::Saved;
-use crate::git::{self, commit, ensure_idle, guard, history, holding, identity, interrupted, known, lfs, literal_exclude, names, purge, rev, same_name, staged, taken_in, Git, Options, TreeGuard, TreeLock, REMOTE};
+use crate::git::{self, commit, ensure_idle, guard, held_moves, history, holding, identity, interrupted, known, lfs, literal_exclude, names, own_server, purge, rev, same_name, staged, taken_in, Git, Options, TreeGuard, TreeLock, REMOTE};
 use crate::people::waiting::store;
 use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
@@ -64,8 +64,13 @@ pub struct Report {
     pub remote: bool,
     /// The local branch is now on the remote.
     pub pushed: bool,
-    /// Files that may hold personal data and wait for the person's check: the push did not happen (SYNC-092).
+    /// Files that may hold personal data and wait for the person's check (SYNC-092): those not committed stay on this computer and the rest is sent (SYNC-236);
+    /// one that is committed already stops the push.
     pub blocked: Vec<guard::Finding>,
+    /// Removals that wait because the file that stands for them stays here (SYNC-237).
+    pub held_moves: Vec<held_moves::HeldRemoval>,
+    /// The switch "this server is mine" at this sync: on (nothing was checked), or switched off just now because the address changed (SYNC-242).
+    pub own_server: own_server::Standing,
     /// Stashes of the repository that still hold text a chat purge took out of the history (SYNC-125).
     pub stashes_with_deleted_text: usize,
     /// What a rewrite that this sync took in could not clean of a deleted chat message, and where it is told (CHAT-571); None: nothing.
@@ -139,10 +144,21 @@ impl Report {
         }
         if !self.remote {
             parts.push("no remote (local history only)".into());
-        } else if !self.blocked.is_empty() {
+        } else if self.blocked.iter().any(|f| f.committed) {
             parts.push(guard::summary(&self.blocked));
-        } else if self.pushed {
-            parts.push("up to date with the remote".into());
+        } else {
+            if self.pushed {
+                parts.push("up to date with the remote".into());
+            }
+            if !self.blocked.is_empty() {
+                parts.push(guard::kept_here(self.blocked.len()));
+            }
+        }
+        if let Some(first) = self.held_moves.first() {
+            parts.push(format!("{} removal(s) were not sent because the file that replaces them stays here (for example “{}”, now “{}”)", self.held_moves.len(), names::show(&first.from), names::show(&first.to)));
+        }
+        if self.own_server == own_server::Standing::Changed {
+            parts.push("the address of the server changed, so the check for personal data is on again".into());
         }
         if let Some(warning) = super::names::warning(&self.unportable) {
             parts.push(warning);
@@ -291,13 +307,13 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
     // CHAT-449, SEC-033: the tip this device last finished taking in, which a try that failed after its fetch must not lose (a note in the git folder)
     let mut before = taken_in::before(git, vault, &branch, current.as_deref())?;
     for attempt in 0..3 {
-        tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", REMOTE]))?;
+        tracing::info_span!("flow.git_sync.fetch", peer = "remote").in_scope(|| git.ok(vault, args!["fetch", "--quiet", "--no-tags", "--prune", REMOTE]))?;
         if attempt == 0 {
             branch = align_branch(git, vault, &branch)?;
         }
         let remote_ref = format!("refs/remotes/{REMOTE}/{branch}");
         let remote_tip = rev(git, vault, &remote_ref)?;
-        let push_base = remote_tip.clone();
+        let tracked = remote_tip.clone();
         take_in_rewrite(&repo, opts, tree, &mut before, &branch, remote_tip.as_deref(), report)?;
         let local = rev(git, vault, "HEAD")?;
         // SYNC-143: before anything is touched (no fast-forward, merge, rebase or reset yet, and no push after it): two names of the result that this disk takes as one stop the sync, also
@@ -305,6 +321,8 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         same_name::refuse_result(git, vault, local.as_deref(), remote_tip.as_deref())?;
         if let Some(theirs) = remote_tip {
             if local.as_deref() != Some(theirs.as_str()) {
+                // SYNC-238: before anything commits or writes a file
+                stop_at_kept_files(git, vault, Heads { local: local.as_deref(), theirs: &theirs }, report)?;
                 commit_clashes(git, vault, opts, tree, &ident, &held, Heads { local: local.as_deref(), theirs: &theirs })?;
                 let local = rev(git, vault, "HEAD")?;
                 tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, report))?;
@@ -317,40 +335,63 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
             return Ok(());
         }
         // SYNC-120, #1465: a bad merge that an older Shale or a crash left is repaired here, before anything is checked or sent
-        foreign::before_push(git, vault, opts, &ident, tree, push_base.as_deref(), report)?;
-        // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
-        let unpushed = guard::unpushed(git, vault, push_base.as_deref())?;
-        report.unportable = super::names::unportable(vault, &unpushed);
-        for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
-            if !report.blocked.iter().any(|b| b.at == f.at) {
-                report.blocked.push(f);
-            }
-        }
-        if !report.blocked.is_empty() {
+        foreign::before_push(git, vault, opts, &ident, tree, tracked.as_deref(), report)?;
+        if push_checked(git, vault, opts, (&branch, tracked), attempt == 2, report)? {
             return Ok(());
-        }
-        // SYNC-021: the files first, so the pointers never reach the remote without them
-        if lfs::in_use(vault) {
-            tracing::info_span!("flow.git_sync.lfs_push", peer = "remote").in_scope(|| lfs::push(git, vault, &branch))?;
-        }
-        let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-        // SYNC-012: never forced
-        let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", "--set-upstream", REMOTE, spec]))?;
-        if push.ok {
-            report.pushed = true;
-            // what is on the remote now is this device's: the note moves on to it (it would say "none" after a first push to an empty remote)
-            // (the tip the push moved, not HEAD: a snapshot may have committed since)
-            if let Some(tip) = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))? {
-                taken_in::moved_on(git, vault, &branch, &tip, false)?;
-            }
-            return Ok(());
-        }
-        let rejected = ["rejected", "fetch first", "non-fast-forward"].iter().any(|w| push.stderr.contains(w));
-        if !rejected || attempt == 2 {
-            return Err(format!("git push: {}", push.stderr));
         }
     }
     Ok(())
+}
+
+/// Check what a push would send and push it (SYNC-092, SYNC-236). False: the remote moved on, try again.
+fn push_checked(git: &Git, vault: &Path, opts: &Options, (branch, tracked): (&str, Option<String>), last_try: bool, report: &mut Report) -> Result<bool, String> {
+    // SYNC-236: what is checked is the very commit that is pushed: its name is taken here and the push sends that name
+    let Some(tip) = rev(git, vault, "HEAD")? else { return Ok(true) };
+    let push_base = known_to_the_push_address(git, vault, branch, tracked)?;
+    let unpushed = guard::unpushed(git, vault, push_base.as_deref(), &tip)?;
+    report.unportable = super::names::unportable(vault, &unpushed);
+    // SYNC-241: with the switch on the check does not run; SYNC-242: the address is looked at again right before the push
+    if report.own_server == own_server::Standing::On {
+        if own_server::check(git, vault) != own_server::Standing::On {
+            return Err("the address of the server changed while the sync ran: nothing was sent".into());
+        }
+    } else {
+        // SYNC-092: what the push would send, checked for personal data; the files already committed are found here
+        for f in guard::findings(git, vault, &opts.private_folders, &unpushed, true) {
+            if !report.blocked.iter().any(|b| b.committed && b.at == f.at) {
+                report.blocked.push(f);
+            }
+        }
+        if report.blocked.iter().any(|f| f.committed) {
+            return Ok(true);
+        }
+    }
+    // SYNC-021: the files first, so the pointers never reach the remote without them
+    if lfs::in_use(vault) {
+        tracing::info_span!("flow.git_sync.lfs_push", peer = "remote").in_scope(|| lfs::push(git, vault, &tip))?;
+    }
+    let spec = format!("{tip}:refs/heads/{branch}");
+    // SYNC-012: never forced
+    let push = tracing::info_span!("flow.git_sync.push", peer = "remote").in_scope(|| git.run(vault, args!["push", "--quiet", REMOTE, spec]))?;
+    if push.ok {
+        report.pushed = true;
+        // (a push of a commit by its name does not set the branch to follow the remote's by itself)
+        let follow = format!("--set-upstream-to={REMOTE}/{branch}");
+        if let Err(e) = git.ok(vault, args!["branch", "--quiet", follow, branch]) {
+            tracing::warn!("the branch could not be set to follow the remote: {e}");
+        }
+        // what is on the remote now is this device's: the note moves on to it (it would say "none" after a first push to an empty remote)
+        // (the tip the push moved, not HEAD: a snapshot may have committed since)
+        if let Some(tip) = rev(git, vault, &format!("refs/remotes/{REMOTE}/{branch}"))? {
+            taken_in::moved_on(git, vault, branch, &tip, false)?;
+        }
+        return Ok(true);
+    }
+    let rejected = ["rejected", "fetch first", "non-fast-forward"].iter().any(|w| push.stderr.contains(w));
+    if !rejected || last_try {
+        return Err(format!("git push: {}", push.stderr));
+    }
+    Ok(false)
 }
 
 /// CHAT-449: the rewrite of another device, if there is one, is taken in; then the note of the tip taken in moves on to the remote's (SEC-033, SYNC-128), and so does
@@ -400,18 +441,27 @@ fn commit_local(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, ident:
     let has_remote = git.run(vault, args!["remote", "get-url", REMOTE])?.ok;
     if has_remote {
         record_trail(git, vault, opts, tree, report);
+        report.own_server = own_server::check(git, vault);
     }
     let mut add: Vec<OsString> = ["add", "-A", "--"].iter().chain(git::WHOLE_VAULT).map(OsString::from).collect();
     add.extend(git::temp_excludes().into_iter().map(OsString::from));
     add.extend(held.iter().map(|p| literal_exclude(p)));
     add.extend(pair_names.iter().map(|p| literal_exclude(p)));
+    // SYNC-243: the switch went off and `state.json` was not written again yet: the file as it is does not go into a commit
+    if own_server::needs_resave(vault) {
+        add.push(literal_exclude(&Path::new(".shale").join(crate::vault_state::STATE_FILE)));
+    }
     let add: Vec<&OsStr> = add.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &add)?;
     // SYNC-092: with a remote, a file that may hold personal data and was not checked is not committed
-    if has_remote {
+    if has_remote && report.own_server != own_server::Standing::On {
         let held_back = guard::findings(git, vault, &opts.private_folders, &guard::staged(git, vault)?, false);
+        // SYNC-237: looked for while the held files are still staged
+        let moves = held_moves::find(git, vault, &held_back, &opts.private_folders)?;
         guard::hold_back(git, vault, &held_back)?;
+        held_moves::hold_back(git, vault, &moves)?;
         report.blocked = held_back;
+        report.held_moves = moves;
     }
     let staged = git.ok(vault, args!["diff", "--cached", "--name-only", "-z"])?;
     report.committed = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).count();
@@ -485,6 +535,54 @@ fn commit_clashes(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, iden
     let msg = opts.message(&format!("Sync from {}: {} held file(s) the remote changed too", opts.host, clash.len()), history::Reason::Sync);
     commit(git, vault, ident, &["commit", "--quiet", "-m", &msg])?;
     Ok(())
+}
+
+/// A file that stays here (SYNC-236, SYNC-237) and that the other side changed too is never overwritten, never sent and never turned into a copy: the sync
+/// stops before anything is touched and says which file (SYNC-238).
+fn stop_at_kept_files(git: &Git, vault: &Path, heads: Heads, report: &Report) -> Result<(), String> {
+    let kept: Vec<&PathBuf> = report.blocked.iter().filter(|f| !f.committed).map(|f| &f.at).chain(report.held_moves.iter().map(|m| &m.to)).collect();
+    if kept.is_empty() {
+        return Ok(());
+    }
+    let Heads { local, theirs } = heads;
+    let changed = match local {
+        // what the other side changed since the two parted; without a common commit: all that differs
+        Some(l) => {
+            let since = format!("{l}...{theirs}");
+            git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", since]).or_else(|_| git.ok(vault, args!["diff", "--name-only", "-z", "--no-renames", l, theirs]))?
+        }
+        None => git.ok(vault, args!["ls-tree", "-r", "--name-only", "-z", theirs])?,
+    };
+    // (names compared without case, and a file against a folder of the same name)
+    let lower = |p: &Path| PathBuf::from(p.to_string_lossy().to_lowercase());
+    let changed: Vec<PathBuf> = names::paths(&changed.stdout)?.iter().map(|p| lower(p)).collect();
+    let clash = kept.iter().find(|k| {
+        let k = lower(k);
+        changed.iter().any(|c| c.starts_with(&k) || k.starts_with(c))
+    });
+    match clash {
+        Some(path) => Err(format!(
+            "“{}” stays on this computer until you check it, and the other side changed it too: nothing was merged. Rename it (the server's version then comes in and yours stays beside it), or check it and choose “Push anyway” (Settings → Add-ons → Sync)",
+            names::show(path)
+        )),
+        None => Ok(()),
+    }
+}
+
+/// The commit the server that is pushed to is known to hold (SYNC-236): what git tracks of the remote, when it pushes where it fetches from. With another push address the
+/// server there is asked; when that cannot tell (several addresses, a commit this device does not have) it is `None`, and everything that would be sent is checked.
+fn known_to_the_push_address(git: &Git, vault: &Path, branch: &str, tracked: Option<String>) -> Result<Option<String>, String> {
+    let fetched = git.ok(vault, args!["remote", "get-url", "--all", REMOTE])?.text();
+    let pushed = git.ok(vault, args!["remote", "get-url", "--push", "--all", REMOTE])?.text();
+    if fetched == pushed {
+        return Ok(tracked);
+    }
+    let [address] = pushed.lines().collect::<Vec<_>>()[..] else { return Ok(None) };
+    let listed = git.ok(vault, args!["ls-remote", address, format!("refs/heads/{branch}")])?.text();
+    match listed.split_whitespace().next() {
+        Some(id) => rev(git, vault, &format!("{id}^{{commit}}")),
+        None => Ok(None),
+    }
 }
 
 /// A fresh repository connected to a remote whose branch has another name (`master` here,

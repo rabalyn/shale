@@ -28,7 +28,7 @@ fn notif_180_no_code_adds_a_message_past_the_one_function() {
         if MAY.iter().any(|m| rel.starts_with(m)) {
             continue;
         }
-        for (i, line) in std::fs::read_to_string(&file).unwrap().lines().enumerate() {
+        for (i, line) in crate::fsutil::read_to_string(&file).unwrap().lines().enumerate() {
             let direct = ["self.toasts.push(", "app.toasts.push(", "self.toasts.add(", "app.toasts.add("];
             if direct.iter().any(|d| line.contains(d)) {
                 bad.push(format!("{}:{}", rel.display(), i + 1));

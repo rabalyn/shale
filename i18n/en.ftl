@@ -1557,3 +1557,27 @@ message-open-paperless = Open in Paperless
 settings-message-stay = How long messages stay
 settings-message-until-closed = until I close them
 message-open-site = Open the website
+
+## Files the git sync keeps on this computer (NOTIF-184, NOTIF-185, SYNC-240)
+held-heading = Stays on this computer
+held-stopped = The push is held back: one of these files is in a commit already, and a push sends every commit.
+held-why-moved = moved or renamed; its old place stays on the server until this file may go
+held-message-kept = { $count } file(s) may hold personal data and were not sent; everything else was. They stay on this computer: { $names }. What was sent before stays on the server as it was.
+held-message-stopped = The push is held back: { $count } file(s) may hold personal data: { $names }.
+held-more = and { $count } more
+held-move = “{ $from }” was moved to “{ $to }”, which stays here: its removal was not sent.
+held-linked = “{ $note }” links to “{ $file }”: the link is broken on your other devices until that file is sent.
+held-link-list = Show the waiting files
+held-link-own-server = This server is mine…
+held-sign = stays on this computer
+held-tip = { $count } file(s) stay on this computer
+held-address-changed = The address of the server changed: the check for personal data is on again.
+own-server-switch = This server is mine: sync private notes too
+own-server-hint = Only for the git sync of this vault, on this device, for the address the server has now.
+own-server-confirm = Contacts, mails, tickets and chats will be uploaded to this server and stay in its history. Everyone with access to the server can read them.
+own-server-remove-rules = Also turn off Shale's default ignore rules (your own rules stay)
+own-server-yes = Sync private notes to this server
+own-server-cancel = Cancel
+own-server-rules-off = Shale's rules in .gitignore are off.
+own-server-rules-busy = The files are busy: Shale's ignore rules were not changed. Turn them off below.
+own-server-off = The check is on again. What was uploaded stays on the server and in its history. Ignore rules that are off stay off.
