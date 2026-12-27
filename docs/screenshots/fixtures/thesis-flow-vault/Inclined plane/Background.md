@@ -2,6 +2,6 @@ A body of mass $m$ on a plane tilted by $\alpha$ feels the downhill force $F_H =
 
 $$ a = g \left( \sin\alpha - \mu \cos\alpha \right) $$ {#eq:theory}
 
-## Friction
+# Friction
 
 On an aluminium track with ball bearings $\mu$ is small [@demtroeder2018].
