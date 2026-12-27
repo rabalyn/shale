@@ -212,3 +212,47 @@ fn edit_469_all_people_of_a_group_go_into_the_box_of_the_cursor() {
     w.key(Key::Z, Modifiers::COMMAND);
     assert_eq!(plain(&w.text()), note, "one step of undo");
 }
+
+/// Every painted rectangle below `shape`: where it is, its fill and its outline.
+fn rectangles(shape: &eframe::egui::Shape, out: &mut Vec<(eframe::egui::Rect, eframe::egui::Color32, eframe::egui::Stroke)>) {
+    match shape {
+        eframe::egui::Shape::Rect(r) => out.push((r.rect, r.fill, r.stroke)),
+        eframe::egui::Shape::Vec(v) => v.iter().for_each(|s| rectangles(s, out)),
+        _ => {}
+    }
+}
+
+// spec: EDIT-469
+#[test]
+fn edit_469_the_tick_boxes_of_a_callout_have_an_outline_that_stands_out_from_its_tint() {
+    use crate::callout::{palette::tokens, Kind};
+    use crate::theme::Palette;
+    let note = "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n> - [ ] [[Ben Roe]]\n\n> [!note]\n> - [ ] quoted\n\n- [ ] outside\n";
+    let light = crate::themes::Themes::load(None).get("Catppuccin Latte").expect("a built-in light theme").palette;
+    let mut w = W::new("outline", note, &[]);
+    for palette in [Palette::shale(), light] {
+        for reading in [false, true] {
+            let what = format!("dark: {}, reading view: {reading}", palette.dark);
+            let tab = w.app.tabbar.active;
+            w.app.tabbar.tabs[tab].reading = reading;
+            crate::theme::switch_palette(w.hl.ctx(), palette);
+            w.hl.frames(&mut w.app, 4);
+            let mut painted = Vec::new();
+            w.hl.frame(&mut w.app, vec![]).shapes.iter().for_each(|c| rectangles(&c.shape, &mut painted));
+            let square = |r: &eframe::egui::Rect| (r.width() - r.height()).abs() < 0.5 && (6.0..=24.0).contains(&r.width());
+            // (in the editor a task of another callout stays text: no box is painted for it)
+            for (kind, boxes) in [(Kind::Attendees, 2), (Kind::Note, usize::from(reading))] {
+                let tint = tokens(&palette, kind).tint;
+                let areas: Vec<_> = painted.iter().filter(|(_, fill, _)| *fill == tint).map(|(r, _, _)| *r).collect();
+                let inside: Vec<_> = painted.iter().filter(|(r, _, _)| square(r) && areas.iter().any(|a| a.contains_rect(*r))).collect();
+                assert_eq!(inside.len(), boxes, "{what}, {kind:?}: {inside:?}");
+                for (_, _, stroke) in inside {
+                    assert!(stroke.width >= 1.0, "{what}, {kind:?}: no outline");
+                    let ratio = crate::themes::contrast(stroke.color, tint);
+                    assert!(ratio >= 3.0, "{what}, {kind:?}: the outline has {ratio} to 1 against the tint");
+                }
+            }
+        }
+    }
+    crate::theme::switch_palette(w.hl.ctx(), Palette::shale());
+}
