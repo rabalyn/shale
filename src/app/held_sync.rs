@@ -85,7 +85,10 @@ impl ShaleApp {
         let mut keys: Vec<String> = report.blocked.iter().map(|f| told_key(root, &f.at, &reason_of(f))).collect();
         keys.extend(report.held_moves.iter().map(|m| told_key(root, &m.from, "moved")));
         // every key is remembered, also when one new one is enough to speak
-        let new = keys.into_iter().fold(false, |any, k| self.notify.remember(k) || any);
+        let mut new = false;
+        for k in keys {
+            new |= self.notify.remember(k);
+        }
         if !new {
             return;
         }
