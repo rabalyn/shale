@@ -763,6 +763,7 @@ fn vault_072_the_mark_of_an_unplaced_buffer_goes_once_it_protects_nothing() {
 fn vault_072_the_mark_of_a_path_without_a_buffer_goes() {
     let mut w = with_open_folder("unplaced-closed");
     fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    assert!(!w.app.vault.as_ref().unwrap().unplaced.is_empty());
     w.app.drop_buffers_below(Path::new("W"));
     w.app.rescan();
     assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
