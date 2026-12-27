@@ -165,6 +165,12 @@ impl Toasts {
     }
 
     /// What the corner paints, newest first: each different message once.
+    /// The newest message is in the list only: it does not show in the corner (NOTIF-186).
+    pub(crate) fn list_only(&mut self) {
+        let newest = self.next;
+        self.shown.retain(|(_, e)| e.id != newest);
+    }
+
     pub(crate) fn groups(&self) -> Vec<Group<'_>> {
         let mut groups: Vec<Group<'_>> = Vec::new();
         for (text, entry) in self.shown.iter().rev() {

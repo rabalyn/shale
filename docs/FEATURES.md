@@ -2466,7 +2466,7 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
   this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
   A **banner** in the bottom right corner shows a new notification for the time messages stay; a click opens the item, the × dismisses
-  the banner only (NOTIF-031 to NOTIF-034). While the list of the bell is open no banner is drawn over it (NOTIF-186).
+  the banner only (NOTIF-031 to NOTIF-034). While the list of the bell is open no banner or message is drawn over it (NOTIF-186).
 - **Messages**: the short messages in the bottom right corner stay for 8 seconds ("How long messages stay": 2 to 60
   seconds, or until you close them), the pointer holds them and × closes them. One that names a note, file or setting
   can be clicked, "Moved to trash" offers Restore, and the bell's window lists them all until Shale closes, never on
