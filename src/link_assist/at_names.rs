@@ -18,15 +18,15 @@ pub(super) struct Names {
 }
 
 impl LinkAssist {
-    /// Puts the rows for `query` into the list, when the query or the vault changed.
-    pub(super) fn fill_names(&mut self, vault: &Vault, people: bool, query: &str, names: &mut Names) {
+    /// The rows for `query`, when the query or the vault changed since `names` was filled.
+    pub(super) fn fill_names(&mut self, vault: &Vault, people: bool, query: &str, names: &mut Names) -> Option<Listing> {
         // a name with one of these would end the link or point into the note: none is searched for or made
         let query = query.split(['[', ']', '|', '#', '^', '\\']).collect::<Vec<_>>().join(" ");
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         let query = query.as_str();
         let key = (query.to_string(), crate::name_match::stamp(vault));
         if names.made.as_ref() == Some(&key) {
-            return;
+            return None;
         }
         let (mut list, mut labels) = if people { self.people_list(vault, query) } else { self.notes_list(vault, query, false) };
         if self.links_only {
@@ -36,10 +36,9 @@ impl LinkAssist {
         }
         let header = if people { crate::i18n::tr("menu-link-person") } else { crate::i18n::tr("menu-link-note") };
         let rows = list.iter().zip(labels).map(|((name, _), label)| Row { label, detail: String::new(), link: name.clone(), download: None }).collect();
-        self.ext.listing = Listing { header, rows, hint: None };
-        self.ext.sel = 0;
         names.rows = list;
         names.made = Some(key);
+        Some(Listing { header, rows, hint: None })
     }
 }
 

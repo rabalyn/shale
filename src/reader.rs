@@ -148,6 +148,13 @@ pub(crate) struct Nested {
     boxed: bool,
 }
 
+impl Nested {
+    /// A block inside the body that `outer` is: what was said of the callout around it stays.
+    fn within(outer: Option<Nested>, lang: crate::thesis::Lang, id: egui::Id) -> Self {
+        Self { lang, id, attends: outer.is_some_and(|n| n.attends), boxed: outer.is_some_and(|n| n.boxed) }
+    }
+}
+
 impl Extras<'_> {
     /// The numbers of the headings of `text` by line; none when numbering is off for the note
     /// (`vault_default` is the setting, the front matter can override it, CFG-040).
@@ -1375,8 +1382,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 // the body is a piece of the note: what it asks for is told in the offsets of the note
                 let from = lines[d.body.start].0;
                 let body = &text[from..lines[d.body.end].0.saturating_sub(1).max(from)];
-                let inner =
-                    Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends: nested.is_some_and(|n| n.attends), boxed: nested.is_some_and(|n| n.boxed) }), ..Default::default() };
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested::within(nested, lang, id)), ..Default::default() };
                 let (mut from_title, mut from_body) = (None, None);
                 details::show(
                     ui,

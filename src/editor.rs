@@ -2616,6 +2616,10 @@ impl NoteEditor {
             undo.of(rel).checkpoint(text);
         }
         let (changed, action) = self.assist.after_or_at(ui, (rel, text), vault, output, self.typing(), media_handled);
+        if let Some(before) = self.assist.tick_written.take() {
+            undo.of(rel).checkpoint(&before);
+            undo.of(rel).checkpoint(text);
+        }
         if picking && changed {
             undo.of(rel).checkpoint(text);
         }

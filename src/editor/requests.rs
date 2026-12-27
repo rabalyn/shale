@@ -122,8 +122,11 @@ impl NoteEditor {
             let b = markdown::char_to_byte(text, range.secondary.index.0);
             let sel = a.min(b)..a.max(b);
             let (alt_up, alt_down) = ui.input_mut(|i| (i.consume_key(Modifiers::ALT, Key::ArrowUp), i.consume_key(Modifiers::ALT, Key::ArrowDown)));
-            let result: Option<(String, std::ops::Range<usize>)> =
-                if alt_up || alt_down { crate::lists::move_lines(text, sel.clone(), alt_up) } else { ui.input_mut(|i| crate::lists::take_key_edit(i, text, sel.clone(), crate::carousel::continue_slide)) };
+            let result: Option<(String, std::ops::Range<usize>)> = if alt_up || alt_down {
+                crate::lists::move_lines(text, sel.clone(), alt_up)
+            } else {
+                ui.input_mut(|i| crate::lists::take_key_edit(i, text, sel.clone(), |t, c| crate::carousel::continue_slide(t, c).or_else(|| crate::callout::attendees::enter(t, c))))
+            };
             if let Some((t, r)) = result {
                 undo.of(rel).checkpoint(text);
                 let before = std::mem::replace(text, t);

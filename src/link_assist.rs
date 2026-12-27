@@ -9,6 +9,7 @@
 
 mod at;
 mod at_names;
+mod tick;
 pub use at_names::{NOTES, PEOPLE};
 
 use crate::editor::EditorAction;
@@ -130,6 +131,10 @@ pub struct LinkAssist {
     ext_pick: Option<String>,
     /// a list opened at a place (EXT-444)
     at: Option<at::At>,
+    /// the list of people on a presence line of an attendee list (EDIT-475)
+    tick: tick::Tick,
+    /// this frame: the text before that list wrote a pick into it, for the step of undo
+    pub(crate) tick_written: Option<String>,
     /// the tag list for `#ta` and `tags:` (EDIT-120)
     pub(crate) tags: crate::tag_assist::ListAssist,
     /// the list of citation keys and labels after `@` (EDIT-124)
@@ -225,6 +230,8 @@ impl LinkAssist {
             ext: Default::default(),
             ext_pick: None,
             at: None,
+            tick: Default::default(),
+            tick_written: None,
             tags: Default::default(),
             cites: Default::default(),
             callouts: Default::default(),
@@ -246,6 +253,7 @@ impl LinkAssist {
     /// Is a suggestion list or the file picker open?
     pub fn is_open(&self) -> bool {
         self.at.is_some()
+            || self.tick.list.open
             || self.media.active
             || self.ac_active
             || self.dms.open
@@ -290,6 +298,7 @@ impl LinkAssist {
 
     fn picking(&self) -> bool {
         self.ac_pick.is_some()
+            || self.tick.pick.is_some()
             || self.dms_pick.is_some()
             || self.ext_pick.is_some()
             || self.tags.pick.is_some()
@@ -304,6 +313,7 @@ impl LinkAssist {
     pub fn takes_keys(&self) -> bool {
         let lists = [&self.tags, &self.cites, &self.callouts, &self.bang];
         self.ac_active && !self.ac_items.is_empty()
+            || self.tick.list.open
             || self.media.active && !self.media.items.is_empty()
             || self.media.asking.is_some()
             || self.dms.open && (!self.dms.rows.is_empty() || self.dms.rest().can_ask())
@@ -369,7 +379,7 @@ impl LinkAssist {
         self.dms_pick = None;
         let switch = crate::keys::link_switch(ui.ctx());
         self.take_dms_keys(ui, &switch);
-        self.take_list_keys(ui);
+        self.take_list_keys(ui, text);
         out.picking = self.picking();
 
         // `[!path` file picker: Tab completes, arrows choose, Enter picks, Esc closes.
@@ -803,7 +813,8 @@ impl LinkAssist {
 
     /// The keys of the open list of tags, citations, callout types, the `!` menu and, in a template note, the placeholders and keys:
     /// each takes its keys before the text box sees them.
-    fn take_list_keys(&mut self, ui: &mut Ui) {
+    fn take_list_keys(&mut self, ui: &mut Ui, text: &str) {
+        self.take_tick_keys(ui, text);
         self.take_ext_keys(ui);
         self.tags.take_keys(ui, self.id.with("tags"));
         self.cites.take_keys(ui, self.id.with("cites"));
@@ -822,7 +833,11 @@ impl LinkAssist {
             return (false, false);
         }
         let mut changed = self.cites.after_in(ui, self.id, text, &crate::cite_assist::Cites(&self.thesis), out, typing);
-        changed |= self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing);
+        if self.callouts.after_in(ui, self.id, text, &crate::insert_assist::CalloutTypes, out, typing) {
+            // an attendee list picked here gets its first line at once (EDIT-474)
+            self.start_box(ui, text);
+            changed = true;
+        }
         changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
         changed |= self.template.after_in(ui, self.id, text, out, typing);
         changed |= self.front.after_in(ui, self.id, text, out, typing);
