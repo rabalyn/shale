@@ -50,6 +50,7 @@ fn edit_468_a_person_goes_to_the_end_of_the_box_and_into_an_empty_line_of_it() {
     let at_end = "Text\n> [!attendees]\n> - [x] [[A]]";
     assert_eq!(added(at_end, 1, "[[B]]").unwrap(), format!("{at_end}\n> - [ ] [[B]]"), "no line break at the end");
     assert_eq!(added("> [!attendees]\r\n> - [ ] \r\n\r\nx\r\n", 0, "[[B]]").unwrap(), "> [!attendees]\r\n> - [ ] [[B]]\r\n\r\nx\r\n");
+    assert_eq!(added("> [!attendees]\r\n> - [ ] [[A]]\r\n\r\nx\r\n", 0, "[[B]]").unwrap(), "> [!attendees]\r\n> - [ ] [[A]]\r\n> - [ ] [[B]]\r\n\r\nx\r\n", "a new line ends as the note's lines do");
     assert_eq!(added("> [!attendees]\n", 0, "[[B]]").unwrap(), "> [!attendees]\n> - [ ] [[B]]\n", "a title alone");
     assert_eq!(added("> [!note]\n> > [!attendees]\n> > - [ ] [[A]]\n", 1, "[[B]]").unwrap(), "> [!note]\n> > [!attendees]\n> > - [ ] [[A]]\n> > - [ ] [[B]]\n");
     assert_eq!(added("> [!note]\n> - [ ] [[A]]\n", 0, "[[B]]"), None, "not an attendee list");
