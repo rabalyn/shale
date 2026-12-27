@@ -373,6 +373,26 @@ fn quote_actions(ui: &mut Ui, cx: &mut Cx, q: &Post, idx: usize, show_thread: bo
     (hit.act.is_some() || hit.save || hit.thread.is_some()).then_some(hit)
 }
 
+/// The counts of a post, at the right of their row. The reply count opens the conversation (SOC-045); in the thread view the opened post
+/// is the one shown.
+fn counts_row(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool) -> Option<bool> {
+    let mut thread = None;
+    ui.horizontal(|ui| {
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
+            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("· {} {a} · {} {b}", p.boost_count, p.like_count)).size(crate::fonts::px(11.5)).color(theme::palette().faint)));
+            let count = RichText::new(format!("{} replies", p.reply_count)).size(crate::fonts::px(11.5)).color(if highlight { theme::palette().faint } else { theme::palette().link });
+            if highlight {
+                crate::text_select::label(ui, egui::Label::new(count));
+            } else {
+                let r = cx.rec(format!("replies:{idx}"), crate::clickable::clickable(ui, egui::Label::new(count))).on_hover_text("Show the conversation (Shift+click: in a new tab)");
+                thread = opens(ui, &r);
+            }
+        });
+    });
+    thread
+}
+
 /// One post. Returns what was clicked, and where the card is.
 pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardOut {
     let Look { idx, width, highlight, show_thread, .. } = look;
@@ -486,7 +506,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         }
         // reply, boost, like, quote (SOC-050, SOC-051): one size whatever the state, so nothing moves
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if cx.rec(format!("reply:{idx}"), ui.button("Reply")).on_hover_text("Write a reply to this post").clicked() {
                 act = Some(CardAct::Reply);
             }
@@ -500,8 +520,8 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         });
         ui.add_space(2.0);
-        // counts and buttons
-        ui.horizontal(|ui| {
+        // the buttons, and the counts on a row of their own, so that neither is drawn over the other (SOC-087)
+        ui.horizontal_wrapped(|ui| {
             let busy = cx.saving.contains(&key);
             let fill = theme::palette().accent.gamma_multiply(0.55);
             let (b, spinner) = spinner_button(ui, RichText::new("Save to vault").strong().color(theme::palette().text_strong), Some(fill), true, busy);
@@ -521,19 +541,8 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
                 let b = cx.rec(format!("thread:{idx}"), ui.button("Show thread")).on_hover_text("Read what this post replies to and the replies to it (Shift+click: in a new tab)");
                 thread = thread.or(opens(ui, &b));
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
-                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("· {} {a} · {} {b}", p.boost_count, p.like_count)).size(crate::fonts::px(11.5)).color(theme::palette().faint)));
-                // the reply count opens the conversation (SOC-045); in the thread view the opened post is the one shown
-                let count = RichText::new(format!("{} replies", p.reply_count)).size(crate::fonts::px(11.5)).color(if highlight { theme::palette().faint } else { theme::palette().link });
-                if highlight {
-                    crate::text_select::label(ui, egui::Label::new(count));
-                } else {
-                    let r = cx.rec(format!("replies:{idx}"), crate::clickable::clickable(ui, egui::Label::new(count))).on_hover_text("Show the conversation (Shift+click: in a new tab)");
-                    thread = thread.or(opens(ui, &r));
-                }
-            });
         });
+        thread = thread.or(counts_row(ui, cx, p, idx, highlight));
     });
     CardOut { save, thread, act, on_quote, rect: card.response.rect }
 }

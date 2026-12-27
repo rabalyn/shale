@@ -1113,3 +1113,14 @@ fn soc_086_a_narrow_feed_keeps_every_button_of_its_toolbar_in_the_window() {
         }
     }
 }
+
+// spec: SOC-087
+#[test]
+fn soc_087_the_counts_of_a_post_have_a_row_of_their_own() {
+    let mut w = W::new("counts-row");
+    let account = demo::account().account.id;
+    w.app.social.timelines.get_mut(&(account, "home".into())).expect("the home feed").posts[0].reply_count = 1;
+    w.frames(4);
+    let (thread, replies) = (w.rect("thread:0"), w.rect("replies:0"));
+    assert!(replies.top() >= thread.bottom(), "{thread:?} {replies:?}");
+}
