@@ -81,12 +81,22 @@ fn row_step(ui: &Ui) -> f32 {
     crate::link_pages::row_height(ui) + ui.spacing().item_spacing.y
 }
 
+/// The button of the picker: the font's name and, as on the other pick lists, a painted arrow (a sign of a font shows as a box where
+/// no font has it).
+fn picker_button(ui: &mut Ui, shown: &str) -> egui::Response {
+    // the blanks keep the room of the arrow
+    let button = ui.add(egui::Button::new(shown).right_text("    ").min_size(egui::vec2(220.0, 0.0))).on_hover_text("Choose the font; type to search the installed fonts");
+    let colour = ui.style().interact(&button).fg_stroke.color;
+    crate::format_bar::caret(ui.painter(), egui::pos2(button.rect.right() - 12.0, button.rect.center().y), colour, 1.2);
+    button
+}
+
 /// The picker for `current` (`None`: Shale's own font). `families` is the list of installed
 /// fonts; `searching` says it is not complete yet.
 pub fn show(ui: &mut Ui, salt: &str, current: &mut Option<String>, families: &[String], searching: bool, keymap: &Keymap, fonts: &mut FontState) -> Outcome {
     let id = ui.make_persistent_id(("font-picker", salt));
     let shown = current.as_deref().unwrap_or(DEFAULT_ENTRY);
-    let button = ui.add(egui::Button::new(format!("{shown}  ⏷")).min_size(egui::vec2(220.0, 0.0))).on_hover_text("Choose the font; type to search the installed fonts");
+    let button = picker_button(ui, shown);
     if button.clicked() {
         // the list opens on the chosen font
         let sel = entries(families, "").iter().position(|e| e.map(str::to_string) == *current).unwrap_or(0);
