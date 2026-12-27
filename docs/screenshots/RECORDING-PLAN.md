@@ -357,6 +357,8 @@ Clip names are recipe names. "Story" marks a long video meant for publishing. Th
 | 16 Sweep | | | | | |
 
 Guide videos (#1351), 2026-12-27: the "project meeting" video (`videos-meeting.conf`, three parts and one joined file, with
-the Matrix room) is recorded. The single-feature recipes are recorded up to `code-blocks`. Still without a recipe: keyboard-only
-sidebar, vim editing, focus timer, year rings, unlinked notes, drawings (Excalidraw), exports, languages, fonts, keymap,
-settings search, notifications, ribbon and sidebars, text files, add-ons. The thesis take is last.
+the Matrix room) is recorded. The single-feature recipes are recorded up to `code-blocks`. Written and checked with stills,
+not recorded yet: keyboard-sidebar, vim-editing, focus-timer, year-rings, unlinked-notes, drawings (Excalidraw), exports
+(without a LaTeX run, which needs a download), languages, fonts, keymap, settings-search, notifications,
+ribbon-and-sidebars, text-files, add-ons, carousel; media-in-notes has a new playback step (stills cannot show that it
+plays). The thesis take is last.
