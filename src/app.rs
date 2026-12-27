@@ -2054,7 +2054,7 @@ impl ShaleApp {
         self.history_flush_now();
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
             let bad = rel_to_string(&bad);
-            self.toast(format!("“{bad}” has changes that could not be saved, so the vault is not switched"));
+            self.toast_note(format!("“{bad}” has changes that could not be saved, so the vault is not switched"), PathBuf::from(&bad));
             self.ask_about_unsaved_diagrams();
             return false;
         }
@@ -2456,7 +2456,7 @@ impl ShaleApp {
         drop(tree);
         match made {
             Ok(to) => {
-                self.toast(format!("Converted to “{}” (the canvas is unchanged)", rel_to_string(&to)));
+                self.toast_note(format!("Converted to “{}” (the canvas is unchanged)", rel_to_string(&to)), to.to_path_buf());
                 // the canvas's read-only tab (if open) shows the new drawing instead
                 if let Some(i) = self.tabbar.tabs.iter().position(|t| t.view.path() == Some(rel)) {
                     self.tabbar.active = i;
@@ -2573,7 +2573,7 @@ impl ShaleApp {
                     None => {
                         let name = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| f.display_name()).unwrap_or_default();
                         let what = if h.trim_start().starts_with('^') { "block" } else { "heading" };
-                        self.toast(format!("No {what} “{}” in {name}", h.trim()));
+                        self.toast_note(format!("No {what} “{}” in {name}", h.trim()), rel.to_path_buf());
                     }
                 }
             }
@@ -2925,7 +2925,7 @@ impl ShaleApp {
     pub(crate) fn change_note_held(&mut self, tree: &TreeGuard, rel: &Path, f: &dyn Fn(&mut String) -> bool) -> bool {
         if let Some(doc) = self.notes.get_mut(rel) {
             if doc.unreadable.is_some() {
-                self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
+                self.toast_note(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)), rel.to_path_buf());
             } else if f(&mut doc.text) {
                 doc.dirty = true;
                 doc.last_edit = crate::scheduler::now();
@@ -2948,7 +2948,7 @@ impl ShaleApp {
             });
             match r {
                 Ok(changed) => return changed,
-                Err(e) => self.toast(format!("Could not change “{}”: {e}", rel_to_string(rel))),
+                Err(e) => self.toast_note(format!("Could not change “{}”: {e}", rel_to_string(rel)), rel.to_path_buf()),
             }
         }
         false
@@ -2973,7 +2973,7 @@ impl ShaleApp {
             self.undo.of(&rel).checkpoint(&after);
         }
         if !done {
-            self.toast(format!("“{note}” changed: the block got no ID"));
+            self.toast_note(format!("“{note}” changed: the block got no ID"), rel.to_path_buf());
         }
     }
 
@@ -3242,7 +3242,7 @@ impl ShaleApp {
             tree.moved();
         }
         for notice in done.notices {
-            self.toast(notice.message());
+            self.say(notice.said());
         }
     }
 
@@ -3278,7 +3278,7 @@ impl ShaleApp {
             Ok(n) => {
                 self.reload_buffer(note);
                 let shown = markdown::strip_md_ext(&rel_to_string(to)).to_string();
-                self.toast(if n > 0 { format!("The link now points to “{shown}”") } else { "Nothing to fix".to_string() });
+                self.toast_note(if n > 0 { format!("The link now points to “{shown}”") } else { "Nothing to fix".to_string() }, to.to_path_buf());
             }
             Err(e) => self.toast(format!("Could not fix the link: {e}")),
         }
@@ -4150,7 +4150,8 @@ impl ShaleApp {
             if !made.warnings.is_empty() {
                 notes.push(format!("{} warning(s): {}", made.warnings.len(), made.warnings.join(", ")));
             }
-            self.toast(if notes.is_empty() { "Exported through LaTeX".to_string() } else { format!("Exported through LaTeX ({})", notes.join("; ")) });
+            let text = if notes.is_empty() { "Exported through LaTeX".to_string() } else { format!("Exported through LaTeX ({})", notes.join("; ")) };
+            self.say(crate::messages::Message::new(text).open(crate::messages::Target::Exported(PathBuf::from(&d.path))));
         }
         Some(saved)
     }
@@ -4248,7 +4249,11 @@ impl ShaleApp {
         }
         let saved = crate::vault::ExportPlace::of(&root, &target, tree.as_ref()).map_err(|e| e.to_string()).and_then(|place| crate::pdf::tex::dialog::save_tex(f, place));
         match saved {
-            Ok(dir) => self.toast(format!("Saved main.tex and its files in {}", dir.display())),
+            Ok(dir) => {
+                // the folder is named, not the folders of this computer above it (#1679)
+                let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.toast(format!("Saved main.tex and its files in {name}"));
+            }
             Err(e) => d.error = Some(e),
         }
     }

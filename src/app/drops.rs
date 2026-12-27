@@ -313,7 +313,7 @@ impl ShaleApp {
         let Some(v) = self.vault.as_mut() else { return };
         let p = crate::import::people::Person { name: name.trim().to_string(), email: String::new(), role: crate::import::people::Role::From, existing: None, on: true };
         match crate::import::people::ensure_note(&tree, v, &dir, &other, &p) {
-            Ok(rel) => self.toast(format!("Contact note “{}” made", rel_to_string(&rel))),
+            Ok(rel) => self.toast_note(format!("Contact note “{}” made", rel_to_string(&rel)), rel.clone()),
             Err(e) => self.toast(e),
         }
     }

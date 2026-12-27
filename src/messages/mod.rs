@@ -93,6 +93,16 @@ pub(crate) struct Entry {
     held: Option<Duration>,
 }
 
+/// One message of the corner with its repeats.
+pub(crate) struct Group<'a> {
+    pub text: &'a str,
+    /// The newest of them.
+    pub entry: &'a Entry,
+    /// The id of the oldest, which stays while the message is repeated.
+    pub first: u64,
+    pub count: u32,
+}
+
 /// A message of the bell's list.
 #[derive(Clone, Debug)]
 pub(crate) struct Kept {
@@ -141,10 +151,35 @@ impl Toasts {
                 }
             }
         }
-        self.shown.push((text, Entry { id, links, vault, until: stay.map(|s| start + s), held: None }));
+        // the same one still showing is painted once with a count (NOTIF-174): all of it goes together, at the new time
+        let until = stay.map(|s| start + s);
+        for (t, e) in &mut self.shown {
+            if *t == text && e.links == links && e.vault == vault && (e.held.is_some() || e.until.is_none_or(|u| start < u)) {
+                (e.until, e.held) = (until, None);
+            }
+        }
+        self.shown.push((text, Entry { id, links, vault, until, held: None }));
         if self.shown.len() > MAX_SHOWN {
             self.shown.remove(0);
         }
+    }
+
+    /// What the corner paints, newest first: each different message once.
+    pub(crate) fn groups(&self) -> Vec<Group<'_>> {
+        let mut groups: Vec<Group<'_>> = Vec::new();
+        for (text, entry) in self.shown.iter().rev() {
+            match groups.iter_mut().find(|g| g.text == text && g.entry.links == entry.links && g.entry.vault == entry.vault) {
+                Some(g) => (g.count, g.first) = (g.count + 1, entry.id),
+                None => groups.push(Group { text, entry, first: entry.id, count: 1 }),
+            }
+        }
+        groups
+    }
+
+    /// The ids of the message `id` and of every showing message that is the same.
+    fn same_as(&self, id: u64) -> Vec<u64> {
+        let Some((text, one)) = self.shown.iter().find(|(_, e)| e.id == id) else { return Vec::new() };
+        self.shown.iter().filter(|(t, e)| t == text && e.links == one.links && e.vault == one.vault).map(|(_, e)| e.id).collect()
     }
 
     /// The bell's list, newest first.
@@ -157,8 +192,10 @@ impl Toasts {
         self.shown.retain(|(_, e)| e.held.is_some() || e.until.is_none_or(|until| now < until));
     }
 
+    /// Closes the message `id`, with its repeats.
     pub(crate) fn close(&mut self, id: u64) {
-        self.shown.retain(|(_, e)| e.id != id);
+        let same = self.same_as(id);
+        self.shown.retain(|(_, e)| !same.contains(&e.id));
     }
 
     /// Nothing is showing any more.
@@ -169,7 +206,13 @@ impl Toasts {
 
     /// The pointer is on the message `id` or not: its time stands while it is (NOTIF-177).
     pub(crate) fn hold(&mut self, id: u64, on: bool, now: Instant) {
-        let Some((_, e)) = self.shown.iter_mut().find(|(_, e)| e.id == id) else { return };
+        let same = self.same_as(id);
+        for (_, e) in self.shown.iter_mut().filter(|(_, e)| same.contains(&e.id)) {
+            Self::hold_one(e, on, now);
+        }
+    }
+
+    fn hold_one(e: &mut Entry, on: bool, now: Instant) {
         if on {
             if e.held.is_none() {
                 e.held = e.until.map(|until| until.saturating_duration_since(now));

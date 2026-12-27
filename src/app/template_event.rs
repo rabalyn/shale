@@ -280,7 +280,7 @@ impl ShaleApp {
         let end = (0..=same_end).rev().find(|n| old_body.is_char_boundary(old_body.len() - n) && new_body.is_char_boundary(new_body.len() - n)).unwrap_or(0);
         let inserted = new_body[start..new_body.len() - end].to_string();
         let replace = old_front + start..old_front + old_body.len() - end;
-        let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else { return self.toast(tr("tpl-merge-closed")) };
+        let Some(tab) = self.tabbar.tabs.iter_mut().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading) else { return self.toast_note(tr("tpl-merge-closed"), note.to_path_buf()) };
         let cursor = inserted.len();
         tab.editor.insert_template_merged(note, replace, inserted, cursor, (old_front, new_front));
         if let Some(c) = &self.ctx {

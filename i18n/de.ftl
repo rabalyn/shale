@@ -1554,3 +1554,4 @@ message-restore = Wiederherstellen
 message-open-paperless = In Paperless öffnen
 settings-message-stay = Wie lange Meldungen bleiben
 settings-message-until-closed = bis ich sie schließe
+message-open-site = Website öffnen

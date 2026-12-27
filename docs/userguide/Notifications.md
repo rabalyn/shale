@@ -35,6 +35,8 @@ Shale answers what you do with a short message in the bottom right corner: a not
 file exported, something that did not work. It stays for 8 seconds; "How long messages stay" in Settings →
 Notifications sets 2 to 60 seconds or "until I close them". The pointer on a message holds it, **×** closes it.
 
+A message said again while it still shows is shown once, with a count ("×3").
+
 A message that names a note, a file or a setting can be clicked: the whole message, or the underlined names in it
 (Ctrl+click opens in a new tab). "Moved to trash" offers **Restore**. A note that was renamed meanwhile still opens;
 one that is gone says so, and nothing is made.

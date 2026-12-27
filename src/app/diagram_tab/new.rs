@@ -204,7 +204,7 @@ impl ShaleApp {
                 true
             });
         if !added {
-            self.toast(format!("The diagram was made, but its link was not put into “{}”.", rel_to_string(note)));
+            self.toast_note(format!("The diagram was made, but its link was not put into “{}”.", rel_to_string(note)), note.to_path_buf());
         } else if let Some(after) = self.notes.get(note).map(|d| d.text.clone()) {
             self.undo.of(note).checkpoint(&after);
         }

@@ -32,6 +32,16 @@ impl ShaleApp {
         self.say_from(message, crate::scheduler::now());
     }
 
+    /// A message about the note, file or folder at `rel`: a click opens it.
+    pub(crate) fn toast_note(&mut self, text: impl Into<String>, rel: PathBuf) {
+        self.say(Message::new(text).open(Target::Note(rel)));
+    }
+
+    /// A message that sends the person to the settings entry `id`.
+    pub(crate) fn toast_setting(&mut self, text: impl Into<String>, id: &'static str) {
+        self.say(Message::new(text).open(Target::Setting(id)));
+    }
+
     /// [`ShaleApp::say`] with the time of the message counted from `start`.
     pub(super) fn say_from(&mut self, message: Message, start: Instant) {
         let vault = self.vault.as_ref().map(|v| v.root.clone());
@@ -97,19 +107,23 @@ impl ShaleApp {
         let (mut closed, mut followed) = (None, None);
         let mut hovered = vec![];
         let mut top = None;
-        for (text, entry) in self.toasts.iter().rev() {
+        for group in self.toasts.groups() {
+            let (text, entry) = (group.text, group.entry);
             // the oldest wait until there is room: together they never take the whole window
             if bottom < screen.min.y + screen.height() * 0.3 {
                 break;
             }
-            let area = egui::Area::new(egui::Id::unique(("toast", entry.id))).order(egui::Order::Tooltip).pivot(Align2::RIGHT_BOTTOM).fixed_pos(Pos2::new(screen.max.x - 16.0, bottom)).show(&ctx, |ui| {
+            let area = egui::Area::new(egui::Id::unique(("toast", group.first))).order(egui::Order::Tooltip).pivot(Align2::RIGHT_BOTTOM).fixed_pos(Pos2::new(screen.max.x - 16.0, bottom)).show(&ctx, |ui| {
                 egui::Frame::new().fill(theme::palette().banner_notice_bg).stroke(Stroke::new(1.0, theme::palette().accent.gamma_multiply(0.6))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
                     ui,
                     |ui| {
                         ui.horizontal_top(|ui| {
                             ui.vertical(|ui| {
                                 ui.set_width(280.0);
-                                egui::ScrollArea::vertical().id_salt(("toast-text", entry.id)).max_height(screen.height() * 0.25).show(ui, |ui| {
+                                if group.count > 1 {
+                                    ui.label(format!("×{}", group.count));
+                                }
+                                egui::ScrollArea::vertical().id_salt(("toast-text", group.first)).max_height(screen.height() * 0.25).show(ui, |ui| {
                                     if let Some(i) = body(ui, text, &entry.links, false) {
                                         followed = entry.links.get(i).map(|l| (l.clone(), entry.vault.clone()));
                                         closed = Some(entry.id);

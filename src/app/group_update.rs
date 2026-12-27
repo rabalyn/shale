@@ -205,8 +205,10 @@ fn run_batch(tree: &TreeLock, wait: Duration, batch: &Batch, gate: &Gate, until:
 }
 
 /// The first notes named in a message, and how many more there are (#1431): `“A.md”, “B.md” and 3 more`.
+/// How many notes a message names.
+const SHOWN: usize = 5;
+
 fn names(left: &[Left]) -> String {
-    const SHOWN: usize = 5;
     let mut list: Vec<String> = left.iter().take(SHOWN).map(|l| format!("“{}”", rel_to_string(&l.rel))).collect();
     if left.len() > SHOWN {
         list.push(crate::i18n::tr_args("group-update-more", &[("n", (left.len() - SHOWN).to_string().as_str())]));
@@ -346,7 +348,10 @@ impl ShaleApp {
             Ok(done) if self.vault.as_ref().is_some_and(|v| v.root == running.root) => self.groups_finish(done),
             Ok(_) => {}
             // told, so not tried again (PPL-050)
-            Err(e) => self.toast(crate::i18n::tr_args("group-update-failed", &[("why", e.as_str()), ("notes", names(&running.notes).as_str())])),
+            Err(e) => {
+                let text = crate::i18n::tr_args("group-update-failed", &[("why", e.as_str()), ("notes", names(&running.notes).as_str())]);
+                self.say_left(text, &running.notes);
+            }
         }
         if self.vault.as_ref().is_some_and(|v| v.root == running.root) {
             self.groups_commit(running.run);
@@ -357,7 +362,7 @@ impl ShaleApp {
     /// What the job wrote goes into the vault's index and the file history; a buffer opened meanwhile takes the new text.
     fn groups_finish(&mut self, done: update::Done) {
         for (rel, why) in self.groups_apply(done) {
-            self.toast(crate::i18n::tr_args("group-update-note-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]));
+            self.toast_note(crate::i18n::tr_args("group-update-note-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]), rel.to_path_buf());
         }
     }
 
@@ -380,11 +385,22 @@ impl ShaleApp {
         done.failed
     }
 
+    /// Say `text`, which names the notes of `left`: each name is a link when they are notes of the open vault.
+    fn say_left(&mut self, text: String, left: &[Left]) {
+        let mut message = crate::messages::Message::new(text);
+        let here = self.vault.as_ref().map(|v| v.root.as_path());
+        for l in left.iter().take(SHOWN).filter(|l| here == Some(l.root.as_path())) {
+            message = message.link(rel_to_string(&l.rel), crate::messages::Target::Note(l.rel.clone()));
+        }
+        self.say(message);
+    }
+
     /// Tell that these notes did not get their markers (the vault name, the first notes, and what to do).
     pub(crate) fn groups_tell_left(&mut self, left: &[Left]) {
         let Some(first) = left.first() else { return };
         let vault = self.cfg.vaults.label_of(&first.root);
-        self.toast(crate::i18n::tr_args("group-update-left", &[("vault", vault.as_str()), ("notes", names(left).as_str())]));
+        let text = crate::i18n::tr_args("group-update-left", &[("vault", vault.as_str()), ("notes", names(left).as_str())]);
+        self.say_left(text, left);
     }
 
     /// Whether the vault may not be left yet: a job runs or a batch waits (#1431).

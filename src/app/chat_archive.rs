@@ -290,7 +290,10 @@ impl ShaleApp {
         for problem in &p.problems {
             msg.push_str(&format!(". {problem}"));
         }
-        self.toast(msg.clone());
+        match &o.note {
+            Some(note) => self.toast_note(msg.clone(), note.clone()),
+            None => self.toast(msg.clone()),
+        }
         if let Some(note) = o.note {
             self.chat.archive.saved = Some((note, msg));
         }

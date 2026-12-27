@@ -129,7 +129,7 @@ impl ShaleApp {
         }
         if let Some(original) = kept {
             self.history.note_saved(rel);
-            self.toast(tr_args("diagram-original-kept", &[("name", name.as_str()), ("copy", rel_to_string(&original).as_str())]));
+            self.toast_note(tr_args("diagram-original-kept", &[("name", name.as_str()), ("copy", rel_to_string(&original).as_str())]), rel.to_path_buf());
         }
         if let Some(m) = message {
             self.toast(m);
@@ -148,7 +148,7 @@ impl ShaleApp {
         }
         let built = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_ref()).and_then(|d| d.built().cloned());
         let Some(built) = built else {
-            self.toast(tr_args("diagram-not-checked", &[("name", rel_to_string(rel).as_str())]));
+            self.toast_note(tr_args("diagram-not-checked", &[("name", rel_to_string(rel).as_str())]), rel.to_path_buf());
             return;
         };
         let (Some(tree), Some(v)) = (tree, self.vault.as_ref()) else {
@@ -161,11 +161,11 @@ impl ShaleApp {
                     tab.copied(&built);
                 }
                 self.let_go_of_diagram(rel);
-                self.toast(tr_args("diagram-saved-separately", &[("copy", rel_to_string(&copy).as_str())]));
+                self.toast_note(tr_args("diagram-saved-separately", &[("copy", rel_to_string(&copy).as_str())]), copy.to_path_buf());
             }
             Err(e) => {
                 let why = e.to_string();
-                self.toast(tr_args("diagram-save-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]));
+                self.toast_note(tr_args("diagram-save-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]), rel.to_path_buf());
             }
         }
     }
@@ -188,7 +188,7 @@ impl ShaleApp {
             let mut kept = rel.as_os_str().to_os_string();
             kept.push(suffix);
             if let Err(why) = self.place_text(&format!("diagram-rest{suffix}-{name}"), Path::new(&kept), &bytes) {
-                self.toast(tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]));
+                self.toast_note(tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]), rel.to_path_buf());
                 if let Some(doc) = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_mut()) {
                     doc.recovered = Some(json);
                 }
@@ -213,7 +213,7 @@ impl ShaleApp {
                     if let Some(doc) = self.diagram_tabs.tab_mut(rel).and_then(|t| t.doc.as_mut()) {
                         doc.failed(message.clone());
                     }
-                    self.toast(message);
+                    self.toast_note(message, rel.to_path_buf());
                     return;
                 }
             }
@@ -242,11 +242,14 @@ impl ShaleApp {
             }
         }
         for (name, notice) in notices {
-            self.toast(match notice {
-                Notice::Told(why) => why,
-                Notice::Failed(why) => tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]),
-                Notice::Dropped(count, why) => tr_args("diagram-dropped", &[("name", name.as_str()), ("count", count.to_string().as_str()), ("why", why.as_str())]),
-            });
+            self.toast_note(
+                match notice {
+                    Notice::Told(why) => why,
+                    Notice::Failed(why) => tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]),
+                    Notice::Dropped(count, why) => tr_args("diagram-dropped", &[("name", name.as_str()), ("count", count.to_string().as_str()), ("why", why.as_str())]),
+                },
+                std::path::PathBuf::from(&name),
+            );
         }
         self.ask_about_closed_diagrams();
     }

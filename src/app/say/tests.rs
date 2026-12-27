@@ -173,3 +173,55 @@ fn notif_177_until_i_close_them_keeps_a_message() {
     // spec: PERF-092
     assert_eq!(app.toasts.next_end(crate::scheduler::now()), None, "nothing to wake up for");
 }
+
+// spec: NOTIF-174
+#[test]
+fn notif_174_a_message_said_again_while_it_shows_is_counted_on_it() {
+    let (mut app, mut hl, _d) = window("repeat");
+    app.toast("Again");
+    crate::scheduler::advance(Duration::from_secs(5));
+    app.toast("Again");
+    app.toast("Again");
+    hl.frames(&mut app, 3);
+    assert_eq!(hl.text.iter().filter(|(t, _)| t == "Again").count(), 1, "painted once: {:?}", hl.text);
+    at(&hl, "×3");
+    assert_eq!(app.toasts.kept().next().map(|k| k.count), Some(3));
+    // past the time of the first one: all of them stay, by the time of the last
+    crate::scheduler::advance(Duration::from_secs(5));
+    hl.frames(&mut app, 2);
+    at(&hl, "×3");
+    click(&mut hl, &mut app, "×");
+    assert!(app.toasts.is_empty(), "the cross closes them all: {:?}", app.toasts);
+}
+
+// spec: NOTIF-178
+#[test]
+fn notif_178_ctrl_click_on_a_message_opens_its_note_in_a_new_tab() {
+    let (mut app, mut hl, d) = window("new-tab");
+    std::fs::write(d.join("Other.md"), "text\n").unwrap();
+    say_captured(&mut app, &d);
+    app.open(Path::new("Other.md"), false);
+    hl.frames(&mut app, 3);
+    let tabs = app.tabbar.tabs.len();
+    let pos = at(&hl, "Captured just now") + egui::vec2(4.0, 5.0);
+    hl.frame(&mut app, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        let event = Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::COMMAND };
+        hl.frame_with(&mut app, vec![event], |_, raw| raw.modifiers = egui::Modifiers::COMMAND);
+    }
+    hl.frames(&mut app, 3);
+    assert_eq!(app.current_path(), Some(note()));
+    assert_eq!(app.tabbar.tabs.len(), tabs + 1, "the other note keeps its tab");
+}
+
+// spec: NOTIF-183
+#[test]
+fn notif_183_a_message_about_a_note_or_a_setting_carries_it() {
+    let (mut app, _hl, d) = window("targets");
+    std::fs::write(d.join(note()), "text\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    app.block(&note(), &note());
+    assert_eq!(app.toasts.last().map(|(_, e)| e.links.iter().map(|l| l.target.clone()).collect::<Vec<_>>()), Some(vec![Target::Note(note())]), "{:?}", app.toasts);
+    app.toast_setting("Set it up", "mail.accounts");
+    assert_eq!(app.toasts.last().map(|(_, e)| e.links[0].target.clone()), Some(Target::Setting("mail.accounts")));
+}

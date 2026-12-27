@@ -33,13 +33,13 @@ impl ShaleApp {
         let mut targets = match (self.notes.get(rel), drawing) {
             (Some(doc), _) => {
                 if doc.unreadable.is_some() {
-                    self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
+                    self.toast_note(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)), rel.to_path_buf());
                     return;
                 }
                 v.outside_targets(&doc.text, rel)
             }
             (None, Some(d)) if d.error.is_some() || d.read_only.is_some() => {
-                self.toast(format!("“{}” could not be read or is read-only, so it is not changed", rel_to_string(rel)));
+                self.toast_note(format!("“{}” could not be read or is read-only, so it is not changed", rel_to_string(rel)), rel.to_path_buf());
                 return;
             }
             (None, Some(d)) => crate::drawing::pictures::outside_targets(&d.scene, v, rel),

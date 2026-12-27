@@ -203,7 +203,7 @@ impl ShaleApp {
                     Some(file)
                 }
                 Err(why) => {
-                    self.toast(tr_args("move-job-copy-failed", &[("name", crate::vault::rel_to_string(&rel).as_str()), ("why", why.as_str())]));
+                    self.toast_note(tr_args("move-job-copy-failed", &[("name", crate::vault::rel_to_string(&rel).as_str()), ("why", why.as_str())]), rel.to_path_buf());
                     old
                 }
             };

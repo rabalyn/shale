@@ -411,7 +411,7 @@ impl crate::app::ShaleApp {
             Act::Reopen(set) => {
                 // the menu offers it only without unsaved edits; the act checks too, since reading the file again drops the buffer (DATA-009)
                 if self.is_dirty_at(rel) {
-                    return self.toast(format!("“{}” has changes that are not saved: save them first, then read the file again", crate::vault::rel_to_string(rel)));
+                    return self.toast_note(format!("“{}” has changes that are not saved: save them first, then read the file again", crate::vault::rel_to_string(rel)), rel.to_path_buf());
                 }
                 self.remember_charset(rel, set);
                 self.text_tabs.entry(rel.to_path_buf()).or_default().reopen(abs, set);

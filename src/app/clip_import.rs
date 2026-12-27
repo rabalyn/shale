@@ -153,7 +153,15 @@ impl ShaleApp {
         match report.imported.as_slice() {
             [] => {}
             [one] => self.say(crate::messages::Message::new(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))).open(crate::messages::Target::Note(one.note.clone()))),
-            many => self.toast(format!("Saved {} web pages", many.len())),
+            many => {
+                let text = format!("Saved {} web pages", many.len());
+                // their folder, when they are all in one
+                let folder = many.first().and_then(|n| n.note.parent()).filter(|f| many.iter().all(|n| n.note.parent() == Some(*f)));
+                match folder {
+                    Some(folder) => self.toast_note(text, folder.to_path_buf()),
+                    None => self.toast(text),
+                }
+            }
         }
         for (file, request) in &report.requests {
             self.clip_apply_request(file, request);

@@ -49,11 +49,13 @@ impl ShaleApp {
         }
         let keys = self.capture_keys();
         if keys.is_empty() {
-            self.toast(if keys.problems.is_empty() {
-                "No capture templates yet: a template with kind: capture and a key: is one".to_string()
-            } else {
-                format!("{} capture template key(s) clash: see the template problems", keys.problems.len())
-            });
+            let problems = !keys.problems.is_empty();
+            let told =
+                if keys.problems.is_empty() { "No capture templates yet: a template with kind: capture and a key: is one".to_string() } else { format!("{} capture template key(s) clash: see the template problems", keys.problems.len()) };
+            match problems {
+                true => self.toast_setting(told, "templates.problems"),
+                false => self.toast(told),
+            }
             return;
         }
         let blocked = self.insert_note().err();
@@ -141,7 +143,14 @@ impl ShaleApp {
         let handed = (given && self.palette.flow.is_none()).then(|| flow.ctx.selection.clone());
         let goal = match target::parse(&flow.template) {
             Ok(g) => g,
-            Err(why) => return self.toast(format!("The capture template “{}” cannot be used: {why}", flow.template.name)),
+            Err(why) => {
+                let text = format!("The capture template “{}” cannot be used: {why}", flow.template.name);
+                let mut message = crate::messages::Message::new(text);
+                if let Some(rel) = self.vault.as_ref().and_then(|v| crate::templates::own_file(&v.root, &flow.template.id)) {
+                    message = message.open(crate::messages::Target::Note(rel));
+                }
+                return self.say(message);
+            }
         };
         let dest = match (goal, &flow.target) {
             (Goal::NewNote, Target::Capture { new_note_in }) => Dest::NewNote { folder: new_note_in.clone().unwrap_or_default(), name: made.file_name.clone(), prefix: !flow.template.own_filename },

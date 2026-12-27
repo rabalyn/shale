@@ -353,7 +353,7 @@ impl ShaleApp {
         if let Err(e) = self.addons_move_keep_yes(root) {
             let line = format!("Nothing was moved: the answer could not be saved ({e}). The source folders stay as they are; try Move now again in Settings → Vault.");
             self.addons_move.last = Some(line.clone());
-            self.toast(line);
+            self.toast_setting(line, "vault.addons_folder");
             if self.addons_move.phase == Phase::Unlooked {
                 self.addons_move.phase = Phase::Declined;
             }
@@ -747,7 +747,7 @@ impl ShaleApp {
                 if let Err(e) = self.vdata.save() {
                     self.toast(e);
                 }
-                self.toast(format!("Moved the addons folder to “{to}”"));
+                self.toast_note(format!("Moved the addons folder to “{to}”"), std::path::PathBuf::from(&to));
             }
             Err(e) => self.addons_field.declined(Some(format!("The addons folder could not be moved: {e}. “{from}” stays."))),
         }

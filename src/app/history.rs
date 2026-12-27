@@ -734,12 +734,12 @@ impl ShaleApp {
         let name = rel_to_string(rel);
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is, as for a text file (#1372, DATA-009)
         if self.is_dirty_at(rel) {
-            return self.toast(format!("“{name}” has changes that are not saved, so it is not restored to the version"));
+            return self.toast_note(format!("“{name}” has changes that are not saved, so it is not restored to the version"), rel.to_path_buf());
         }
         let saved = if self.notes.contains_key(rel) {
             if let Some(doc) = self.notes.get_mut(rel) {
                 if doc.unreadable.is_some() {
-                    self.toast(format!("“{name}” could not be read, so it is not changed"));
+                    self.toast_note(format!("“{name}” could not be read, so it is not changed"), rel.to_path_buf());
                     return;
                 }
                 self.undo.of(rel).checkpoint(&doc.text);
@@ -766,7 +766,7 @@ impl ShaleApp {
             // what is on disk now stays in the history first (or goes to the trash: a program may have written it after the last snapshot, or the history
             // leaves the path out); when it cannot be kept, nothing is replaced (#1372)
             if let Err(why) = self.keep_original(&tree, rel, false) {
-                return self.toast(format!("{why}, so it is not restored to the version"));
+                return self.toast_note(format!("{why}, so it is not restored to the version"), rel.to_path_buf());
             }
             let Some(v) = self.vault.as_mut() else { return };
             // the stamp of a note is over its text, in whatever encoding the file is
@@ -779,13 +779,13 @@ impl ShaleApp {
                 Ok(crate::vault::Saved::Written(_)) => true,
                 Ok(crate::vault::Saved::Conflict { .. }) => false,
                 Err(e) => {
-                    self.toast(format!("Could not restore “{name}”: {e}"));
+                    self.toast_note(format!("Could not restore “{name}”: {e}"), rel.to_path_buf());
                     return;
                 }
             }
         };
         if !saved {
-            self.toast(format!("“{name}” could not be saved yet; the old text stays in it until it is"));
+            self.toast_note(format!("“{name}” could not be saved yet; the old text stays in it until it is"), rel.to_path_buf());
             return;
         }
         let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
@@ -814,7 +814,7 @@ impl ShaleApp {
         let name = rel_to_string(rel);
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is (DATA-009)
         if self.is_dirty_at(rel) {
-            return self.toast(format!("“{name}” has changes that are not saved, so it is not restored to the version"));
+            return self.toast_note(format!("“{name}” has changes that are not saved, so it is not restored to the version"), rel.to_path_buf());
         }
         if !self.text_tabs.contains_key(rel) && self.restore_target_gone(rel) {
             return;
@@ -822,15 +822,15 @@ impl ShaleApp {
         // what is on disk now stays in the history first, or goes to the trash when the history leaves the file out, so that the restore loses nothing
         // (SYNC-038, #1403); when it cannot be kept, nothing is replaced
         if let Err(why) = self.keep_original(&tree, rel, false) {
-            return self.toast(format!("{why}, so it is not restored to the version"));
+            return self.toast_note(format!("{why}, so it is not restored to the version"), rel.to_path_buf());
         }
         let Some(v) = self.vault.as_mut() else { return };
         let abs = v.abs(rel);
         let base = crate::fsutil::read(&abs).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
         match v.save_bytes_checked(&tree, rel, bytes, base) {
             Ok(crate::vault::Saved::Written(_)) => {}
-            Ok(crate::vault::Saved::Conflict { .. }) => return self.toast(format!("“{name}” could not be saved yet; the old text stays in it until it is")),
-            Err(e) => return self.toast(format!("Could not restore “{name}”: {e}")),
+            Ok(crate::vault::Saved::Conflict { .. }) => return self.toast_note(format!("“{name}” could not be saved yet; the old text stays in it until it is"), rel.to_path_buf()),
+            Err(e) => return self.toast_note(format!("Could not restore “{name}”: {e}"), rel.to_path_buf()),
         }
         if let Some(tab) = self.text_tabs.get_mut(rel) {
             tab.take_disk(&abs);

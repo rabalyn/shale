@@ -91,7 +91,7 @@ impl ShaleApp {
         match ignore::apply_defaults(&tree, &root, &self.ignore_sources().rules()) {
             Ok(true) => {
                 self.sync.ignore.forget();
-                self.toast("Shale added its rules for personal data to .gitignore (Settings → Add-ons → Sync shows them)");
+                self.toast_setting("Shale added its rules for personal data to .gitignore (Settings → Add-ons → Sync shows them)", "sync.ignore");
             }
             Ok(false) => {}
             Err(e) => self.toast(e),

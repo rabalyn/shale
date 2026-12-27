@@ -120,7 +120,7 @@ impl ShaleApp {
             found.retain(|f| !inside(&f.path));
             if found.is_empty() {
                 self.publishing.personal = None;
-                self.toast(format!("{what} is left out of publishing. Publish again."));
+                self.toast_note(format!("{what} is left out of publishing. Publish again."), std::path::PathBuf::from(&what));
             }
         }
     }
