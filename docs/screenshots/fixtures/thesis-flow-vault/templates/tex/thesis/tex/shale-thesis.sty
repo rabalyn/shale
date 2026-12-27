@@ -1,0 +1,17 @@
+% shale-thesis.sty: the title page fields of Shale's "Thesis (KOMA-Script)" template set.
+% Both kinds (scrbook and scrreprt) load it after babel. It adds \supervisor and \institution to
+% the commands KOMA-Script has (\title, \subtitle, \author, \date) and puts them on the title page:
+% the institution above the title (\titlehead), the supervisor below the author (\publishers).
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{shale-thesis}[2026/11/26 Title page fields of Shale's thesis set]
+\newcommand*{\shale@supervisor}{}
+\newcommand*{\shale@institution}{}
+\newcommand*{\supervisor}[1]{\gdef\shale@supervisor{#1}}
+\newcommand*{\institution}[1]{\gdef\shale@institution{#1}}
+% the word in front of the supervisor, by the language of the document (evaluated by \maketitle)
+\newcommand*{\shale@supervisorname}{%
+  \iflanguage{ngerman}{Betreuer}{\iflanguage{german}{Betreuer}{Supervisor}}}
+\AtBeginDocument{%
+  \ifx\shale@institution\@empty\else\titlehead{\centering\large\shale@institution}\fi
+  \ifx\shale@supervisor\@empty\else\publishers{\shale@supervisorname: \shale@supervisor}\fi}
+\endinput
