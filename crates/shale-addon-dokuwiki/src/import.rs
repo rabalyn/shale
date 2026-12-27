@@ -53,13 +53,14 @@ pub fn convert(input: &Path, output: &Path, folder_name: &str, source_name: &str
         let (text, text_blob) = text_or_blob(converted.body.as_str(), output, entries.len())?;
         entries.push(Proposal::Note { name_hint: pages[&page.id].rsplit('/').next().unwrap_or("").to_string(), properties: properties(&page.id, loaded.changes.get(&page.id), &converted), text, text_blob, path });
     }
-    // the report is a note of the folder too
+    // the report is a note of the folder too; a long one is a file of the output folder like every long note (IMP-109)
+    let (text, text_blob) = text_or_blob(&report_note(&report, &pages, source_name), output, entries.len())?;
     entries.push(Proposal::Note {
         path: REPORT_PATH.to_string(),
         name_hint: REPORT_PATH.trim_end_matches(".md").to_string(),
-        text: report_note(&report, &pages, source_name),
+        text,
         properties: vec![Property { key: "type".into(), value: PropertyValue::Text("import-report".into()) }],
-        text_blob: None,
+        text_blob,
     });
     run.progress(&format!("copying {} media files", loaded.media.len()));
     let media_dir = output.join("media");

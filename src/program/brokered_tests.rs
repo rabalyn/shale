@@ -197,3 +197,35 @@ fn sec_067_on_windows_the_endpoint_goes_in_the_temp_folder_on_its_drive() {
     assert_eq!(bases(), vec![crate::userdirs::temp_dir(), std::env::temp_dir()]);
     assert!(bases().iter().all(|b| b.is_absolute() && b.components().next().is_some_and(|c| matches!(c, std::path::Component::Prefix(_)))), "on a drive: {:?}", bases());
 }
+
+// spec: SEC-104
+#[test]
+fn sec_104_a_leftover_folder_with_this_process_number_is_passed_over_and_left_as_it_is() {
+    let dir = test_dir::TestDir::new("broker-leftover");
+    let pid = std::process::id();
+    for n in 0..3 {
+        let old = dir.join(format!("{pid}-{n}"));
+        crate::fsutil::create_private_dir_new(&old).unwrap();
+        crate::fsutil::create_new(&old.join("kept"), b"leftover").unwrap();
+    }
+    let next = AtomicU64::new(0);
+    let made = create_numbered(&dir, &next, usize::MAX).unwrap();
+    assert_eq!(made, Numbered::Made(dir.join(format!("{pid}-3"))));
+    assert_eq!(std::fs::read_dir(dir.join(format!("{pid}-3"))).unwrap().count(), 0, "a new folder");
+    for n in 0..3 {
+        assert_eq!(crate::fsutil::read(dir.join(format!("{pid}-{n}")).join("kept")).unwrap(), b"leftover", "{n} is untouched");
+    }
+}
+
+// spec: SEC-104
+#[test]
+fn sec_104_when_every_name_is_taken_the_error_says_so_and_nothing_is_touched() {
+    let dir = test_dir::TestDir::new("broker-all-taken");
+    let pid = std::process::id();
+    for n in 0..u64::from(MAX_NAMES) {
+        crate::fsutil::create_private_dir_new(&dir.join(format!("{pid}-{n}"))).unwrap();
+    }
+    let err = create_numbered(&dir, &AtomicU64::new(0), usize::MAX).unwrap_err();
+    assert!(err.contains("names in") && err.contains("are taken"), "{err}");
+    assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), MAX_NAMES as usize, "nothing was made or removed");
+}

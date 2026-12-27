@@ -1584,3 +1584,7 @@ own-server-off = The check is on again. What was uploaded stays on the server an
 
 # The label over Shale's check line in the editor (EDIT-466).
 editor-check-line = Shale's check line
+text-charset-unused = This file was read as { $remembered } before, but its bytes do not fit it. It is shown as { $found }, and nothing is written until you choose.
+text-charset-unused-keep = Read as { $found }
+text-charset-unused-again = Read as { $remembered } again
+text-charset-unused-why = not read as { $remembered }, which was chosen before: { $why }
