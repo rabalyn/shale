@@ -7,7 +7,7 @@
 use super::*;
 use crate::config::testing::TestConfig;
 use crate::config::{Config, SaveOutcome};
-use crate::vault_state::{to_bytes, VaultData};
+use crate::vault_state::{to_bytes, NothingPrivate, VaultData};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -128,7 +128,7 @@ fn make_state() -> Sv {
     let root = dir.to_path_buf();
     let (mut data, _) = VaultData::load(&root);
     data.state.last_import_folder = "first".into();
-    data.save_state().unwrap();
+    data.save_state_checked(&NothingPrivate).unwrap();
     let file = VaultData::state_path(&root);
     let old = crate::fsutil::read(&file).unwrap();
     data.state.last_import_folder = "second".into();
@@ -144,7 +144,7 @@ fn make_state() -> Sv {
         }),
         old,
         new,
-        save: Box::new(move || d1.borrow_mut().save_state()),
+        save: Box::new(move || d1.borrow_mut().save_state_checked(&NothingPrivate)),
         pending: Box::new(move || crate::fsutil::read(&file2).unwrap_or_default() != new2),
         starts: Box::new(move || {
             let (loaded, problems) = VaultData::load(&r2);

@@ -161,7 +161,7 @@ fn month_folder_root(dir: &str) -> Option<&str> {
 }
 
 /// Whether `path` is the folder `dir` or below it (compared as the vault does, SITE-053).
-fn below(path: &str, dir: &str) -> bool {
+pub(crate) fn below(path: &str, dir: &str) -> bool {
     let parts = |s: &str| s.split('/').filter(|p| !p.is_empty() && *p != ".").map(name_key).collect::<Vec<_>>();
     let want = parts(dir);
     !want.is_empty() && parts(path).starts_with(&want)

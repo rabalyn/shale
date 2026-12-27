@@ -19,7 +19,7 @@ pub static EMBEDDED: Files = include!(concat!(env!("OUT_DIR"), "/userguide_files
 /// What of the guide is never bundled: what Shale writes into a vault it opens (`build.rs` leaves
 /// the same names out of the table, and `scripts/userguide-dist.sh` out of the zip of the
 /// release; tests check the three agree). Paths are relative to the guide, with `/`.
-pub const NOT_COPIED: [&str; 3] = [".shale/state.json", ".shale/tag-words.json", ".trash"];
+pub const NOT_COPIED: [&str; 4] = [".shale/state.json", ".shale/state-private.json", ".shale/tag-words.json", ".trash"];
 
 /// Which guide to unpack and where its copy goes.
 #[derive(Clone, Debug, PartialEq)]

@@ -4260,6 +4260,11 @@ impl Vault {
         self.types_epoch += 1;
     }
 
+    /// The kept `type:` value of the note `rel` ([`Vault::refresh_type`]); nothing is read.
+    pub fn kept_type(&self, rel: &Path) -> Option<&str> {
+        self.type_of.get(rel).map(String::as_str)
+    }
+
     /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
     pub fn type_value_of(&self, rel: &Path) -> Option<String> {
         self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text))

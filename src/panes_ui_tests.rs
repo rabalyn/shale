@@ -600,7 +600,7 @@ fn the_state_is_written_every_few_seconds_only_when_it_changed_and_not_at_every_
     let path = crate::vault_state::VaultData::state_path(&w.dir);
     // (only the state is written here, never the global config: that is what `save_config` does too)
     w.app.persist_config = true;
-    w.app.vdata.save().unwrap();
+    w.app.save_vault_state().unwrap();
     w.app.state_tick.0 = crate::scheduler::now();
     w.select_in(0, 12, 12);
     let on_disk = || crate::fsutil::read_to_string(&path).unwrap();
