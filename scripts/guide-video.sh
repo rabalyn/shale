@@ -46,12 +46,12 @@ recipes="$shots/videos.conf"
 # the two reports need no program, ffmpeg or display (DEV-175, DEV-176)
 case "${1:-}" in --coverage | --stale) exec "$here/guide-video-report.sh" "$@" ;; esac
 
-# prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit^Aoverlay^Afence^Astacks^Aconfig^Asecrets^Aaddons
+# prints one recipe per line as: name^Asize^Aview^Asteps^Avault^Aenv^Atitle^Afeature^Aspec^Alimit^Aoverlay^Afence^Astacks^Aconfig^Asecrets^Aaddons^Amount
 read_recipes() {
     awk '
-        function flush() { if (name != "") print name "\001" size "\001" view "\001" steps "\001" vault "\001" env "\001" title "\001" feature "\001" spec "\001" limit "\001" overlay "\001" fence "\001" stacks "\001" config "\001" secrets "\001" addons }
+        function flush() { if (name != "") print name "\001" size "\001" view "\001" steps "\001" vault "\001" env "\001" title "\001" feature "\001" spec "\001" limit "\001" overlay "\001" fence "\001" stacks "\001" config "\001" secrets "\001" addons "\001" mount }
         /^[ \t]*(#|$)/ { next }
-        /^\[.*\]$/ { flush(); name = substr($0, 2, length($0) - 2); size = "1920x1080"; view = ""; steps = ""; vault = ""; env = ""; title = ""; feature = ""; spec = ""; limit = ""; overlay = ""; fence = ""; stacks = ""; config = ""; secrets = ""; addons = ""; next }
+        /^\[.*\]$/ { flush(); name = substr($0, 2, length($0) - 2); size = "1920x1080"; view = ""; steps = ""; vault = ""; env = ""; title = ""; feature = ""; spec = ""; limit = ""; overlay = ""; fence = ""; stacks = ""; config = ""; secrets = ""; addons = ""; mount = ""; next }
         {
             i = index($0, "=")
             k = substr($0, 1, i - 1); v = substr($0, i + 1)
@@ -71,6 +71,7 @@ read_recipes() {
             else if (k == "config") config = v
             else if (k == "secrets") secrets = v
             else if (k == "addons") addons = v
+            else if (k == "mount") mount = v
         }
         END { flush() }
     ' "$recipes"
@@ -199,7 +200,7 @@ check_addons() {
 # error, and no take is made.
 host_needed=no
 fence_needed=no
-while IFS=$'\001' read -r name _ _ _ _ _ _ _ _ _ overlay fence stacks config secrets addons; do
+while IFS=$'\001' read -r name _ _ _ _ _ _ _ _ _ overlay fence stacks config secrets addons mount; do
     case $overlay in
         "" | keys) ;;
         *) echo "guide-video: [$name]: overlay = $overlay is not known (the only overlay is keys); no take is made" >&2; exit 1 ;;
@@ -210,6 +211,14 @@ while IFS=$'\001' read -r name _ _ _ _ _ _ _ _ _ overlay fence stacks config sec
     esac
     read -ra stack_words <<< "${stacks//,/ }"
     read -ra addon_words <<< "${addons//,/ }"
+    for w in $mount; do
+        case $w in
+            /* | *..* | *:*:* | *:) refuse "$name" "mount: $w is not <file in the checkout>:<absolute path in the fence>" ;;
+            *:/*) [ -f "$root/${w%%:*}" ] || refuse "$name" "mount: ${w%%:*} is not a file of the checkout" ;;
+            *) refuse "$name" "mount: $w is not <file in the checkout>:<absolute path in the fence>" ;;
+        esac
+    done
+    [ -z "$mount" ] || [ "$fence" = yes ] || [ ${#stack_words[@]} -gt 0 ] || refuse "$name" "mount needs the fence (fence = yes, or stacks)"
     for id in "${addon_words[@]}"; do
         case $id in
             "" | -* | *[!a-z0-9_-]*) refuse "$name" "addons: $id is no add-on id (a-z, 0-9, - and _)" ;;
@@ -329,6 +338,7 @@ launch_fence() {
     if [ "$uses_fixtures" = yes ]; then fargs+=(--mount "$fixtures:/fixtures"); fi
     if [ -n "$cfgfile" ]; then fargs+=(--config "$cfgfile"); fi
     if [ -n "$secrets" ]; then fargs+=(--secrets "$shots/fixtures/$secrets"); fi
+    for w in $mount; do fargs+=(--mount "$root/${w%%:*}:${w#*:}:ro"); done
     # the add-ons beside the program in the image, read-only (EXT-083)
     for id in "${addon_words[@]}"; do
         while IFS= read -r f; do fargs+=(--mount "$f:/usr/local/bin/$(basename "$f"):ro"); done < <(addon_files "$id")
@@ -346,7 +356,7 @@ launch_fence() {
 failed=()
 made=0
 stamp=$(date -u +%Y%m%d-%H%M%S)
-while IFS=$'\001' read -r name size view steps vault env title feature spec limit overlay fence stacks config secrets addons; do
+while IFS=$'\001' read -r name size view steps vault env title feature spec limit overlay fence stacks config secrets addons mount; do
     is_wanted "$name" || continue
     take="$review/$name-$stamp"
     n=1
@@ -405,6 +415,8 @@ while IFS=$'\001' read -r name size view steps vault env title feature spec limi
     status=0
     # no standard input: the list of the recipes is the one of this loop, and a program that reads it would end the loop
     "${launch[@]}" </dev/null >"$take/run.log" 2>&1 || status=$?
+    # SHALE_GUIDE_VIDEO_KEEP_VAULT=yes keeps the take's copy of the vault as <take>/vault: a next recipe can go on from it
+    if [ "${SHALE_GUIDE_VIDEO_KEEP_VAULT:-}" = yes ] && [ -n "$vault_copy" ]; then cp -a "$vault_copy" "$take/vault"; fi
     rm -rf "$profile" "$tmp/program-$name" "$tmp/config-$name.toml"
     if [ "$status" -eq 0 ] && [ -s "$take/video.webm" ]; then
         frames=$(sed -n 's/^record: \([0-9][0-9]*\) frames.*/\1/p' "$take/run.log" | tail -n 1)

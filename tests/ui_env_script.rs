@@ -814,9 +814,9 @@ fn dev_222_paperless_zammad_and_xwiki_have_a_host_name_and_a_forward_to_the_port
     let dir = TestDir::new("ui-env-more-stacks");
     let shale = fake_binary(&dir);
     let listed = Command::new("bash").arg(ui_env_sh()).arg("stacks").output().expect("bash runs");
-    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix feeds");
+    assert_eq!(String::from_utf8_lossy(&listed.stdout).trim(), "mail caldav forgejo paperless zammad xwiki matrix feeds netbox");
     let refused = dry(&dir, &shale, &["run", "--stacks", "nonesuch", "--", "x"]);
-    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix feeds)"), "{}", stderr(&refused));
+    assert!(stderr(&refused).contains("(known: mail caldav forgejo paperless zammad xwiki matrix feeds netbox)"), "{}", stderr(&refused));
     let tests = root().join("tests");
     let text = |f: &str| std::fs::read_to_string(tests.join(f)).unwrap();
     // (stack, forward, what the stack's own files say: the compose project, the service, the port inside and the one on 127.0.0.1)
