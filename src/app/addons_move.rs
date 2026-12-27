@@ -741,6 +741,10 @@ impl ShaleApp {
 
     /// The person agreed to move the addons folder `from` to `to` (ADDON-008): the folder is renamed with every link to what is in it, and the
     /// setting is the new name. A refusal keeps the setting.
+    ///
+    /// It runs on the window's thread, unlike a rename the person asks for (VAULT-072): the folder and the setting have to change
+    /// together. A job is left to itself when the program ends, and then the setting would still name the old folder, which the next
+    /// import would make again. To move it off the thread, the journal of VAULT-075 would have to carry the new setting too.
     pub(crate) fn addons_folder_move(&mut self, from: &str, to: &str) {
         match self.rename_path(Path::new(from), Path::new(to)) {
             Ok((changed, _)) => {

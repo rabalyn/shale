@@ -286,7 +286,7 @@ pub fn aside_name(path: &Path, what: &str) -> PathBuf {
 }
 
 /// Keep `bytes`, a version of the file `path` that is not replaced but must not be lost, as `<name>.conflict-<date>` beside it, **once per version**
-/// (CFG-094, CFG-095, #1534): a file beside `path` whose name starts with `<name>.conflict-`, a regular file (no link) of the same length with the same
+/// (CFG-094, CFG-097, #1534): a file beside `path` whose name starts with `<name>.conflict-`, a regular file (no link) of the same length with the same
 /// bytes is that copy already, and its path is returned and none is made. A save that fails after the copy was made, and is tried again, so makes no
 /// second copy; the helper keeps no state, so it holds across a restart too. A candidate that cannot be read only means "not this one". `private`: a copy that
 /// may hold secrets (the settings file `config.toml`) is owner-only. Never over a file (`aside_name` picks a free name).
@@ -547,6 +547,13 @@ pub struct VaultSettings {
     /// out of the file while the list is empty.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub callout_types: Vec<crate::callout::custom::CustomType>,
+    /// The vault's own words for attendee lists beside `attendees` (CFG-097), a list of texts; kept as it is written so that a
+    /// hand-edited value neither stops the settings from loading nor is written over. Left out of the file while unset.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub attendee_words: serde_json::Value,
+    /// The word Shale writes for a new attendee list; unset: `attendees`.
+    #[serde(skip_serializing_if = "serde_json::Value::is_null")]
+    pub attendee_word: serde_json::Value,
     /// Whether people have colours (PPL-011, ADR-0070): `auto` (the default: own, group and automatic colours), `set` (own and group
     /// colours only) or `off`; left out of the file while it is the default.
     #[serde(skip_serializing_if = "crate::people::colour::Mode::is_default")]
@@ -711,6 +718,8 @@ impl Default for VaultSettings {
             addon_grants: Default::default(),
             sync: SyncSettings::default(),
             callout_types: Vec::new(),
+            attendee_words: serde_json::Value::Null,
+            attendee_word: serde_json::Value::Null,
             person_colours: Default::default(),
             property_types: Default::default(),
             publish: PublishSettings::default(),
@@ -1855,7 +1864,7 @@ impl VaultData {
         let mut merged_settings: VaultSettings = serde_json::from_value(Value::Object(merged)).map_err(|e| format!("The vault settings could not be merged with the file: {e}"))?;
         merged_settings.sync_people_dir();
         if !clash.is_empty() {
-            // one copy for each version of the other file: a save that failed after this and is tried again finds its copy (CFG-095, #1534)
+            // one copy for each version of the other file: a save that failed after this and is tried again finds its copy (CFG-097, #1534)
             let copy = keep_copy(&path, &disk_bytes, false).map_err(|e| format!("The vault settings were changed elsewhere and their copy could not be kept ({}); this change is kept and the file is left alone.", e.kind()))?;
             if !copies.iter().any(|(c, _)| *c == copy) {
                 copies.push((copy, clash));
@@ -2898,9 +2907,9 @@ mod tests {
         assert!(d.notices[0].contains("bibliography") && d.notices[0].contains("settings.json.conflict-"), "{:?}", d.notices);
     }
 
-    // spec: CFG-095, CFG-094
+    // spec: CFG-097, CFG-094
     #[test]
-    fn cfg_095_a_clash_whose_write_fails_several_times_leaves_one_copy_and_the_notice_comes_once_when_a_save_goes_through() {
+    fn cfg_097_a_clash_whose_write_fails_several_times_leaves_one_copy_and_the_notice_comes_once_when_a_save_goes_through() {
         use shale_fsio::fault::{self, Fault, Step};
         let theirs = r#"{"version": 1, "bibliography": "theirs.bib"}"#;
         let (root, mut d) = vault_with("copy-once", r#"{"version": 1, "bibliography": "old.bib"}"#);
@@ -2928,9 +2937,9 @@ mod tests {
         assert!(d.notices[0].contains("settings.json.conflict-"), "{:?}", d.notices);
     }
 
-    // spec: CFG-095, CFG-094
+    // spec: CFG-097, CFG-094
     #[test]
-    fn cfg_095_a_second_and_different_version_of_the_other_file_gets_its_own_copy() {
+    fn cfg_097_a_second_and_different_version_of_the_other_file_gets_its_own_copy() {
         use shale_fsio::fault::{self, Fault, Step};
         let (t1, t2) = (r#"{"version": 1, "bibliography": "theirs1.bib"}"#, r#"{"version": 1, "bibliography": "theirs2.bib"}"#);
         let (root, mut d) = vault_with("copy-two", r#"{"version": 1, "bibliography": "old.bib"}"#);
@@ -2951,9 +2960,9 @@ mod tests {
         assert_eq!(settings_copies(&root), want, "each version of the other file is kept once");
     }
 
-    // spec: CFG-095
+    // spec: CFG-097
     #[test]
-    fn cfg_095_keep_copy_uses_a_copy_of_the_same_bytes_and_ignores_what_is_no_regular_file_of_those_bytes() {
+    fn cfg_097_keep_copy_uses_a_copy_of_the_same_bytes_and_ignores_what_is_no_regular_file_of_those_bytes() {
         let dir = tmp("keep-copy");
         let file = dir.join("settings.json");
         std::fs::write(&file, b"current").unwrap();
@@ -2979,10 +2988,10 @@ mod tests {
         assert!(third.file_name().unwrap().to_string_lossy().starts_with("settings.json.conflict-"));
     }
 
-    // spec: CFG-095
+    // spec: CFG-097
     #[cfg(unix)]
     #[test]
-    fn cfg_095_keep_copy_does_not_take_a_link_for_the_copy_and_a_private_copy_is_owner_only() {
+    fn cfg_097_keep_copy_does_not_take_a_link_for_the_copy_and_a_private_copy_is_owner_only() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tmp("keep-copy-link");
         let file = dir.join("settings.json");
@@ -2997,10 +3006,10 @@ mod tests {
         assert_eq!(std::fs::metadata(&copy).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
-    // spec: CFG-094, CFG-095
+    // spec: CFG-094, CFG-097
     #[test]
     fn cfg_094_a_list_changed_on_both_sides_is_one_value_and_takes_ours_as_before() {
-        // the lists of entries with an identity are merged entry by entry for `config.toml` only (`config/merge.rs`, CFG-095): `merge_value` and the vault settings stay as they were
+        // the lists of entries with an identity are merged entry by entry for `config.toml` only (`config/merge.rs`, CFG-097): `merge_value` and the vault settings stay as they were
         let (base, ours, theirs) = (serde_json::json!({"a": [1]}), serde_json::json!({"a": [2]}), serde_json::json!({"a": [3]}));
         let mut clash = Vec::new();
         // the break: in `merge_value` handle `(Value::Array, Value::Array)` entry by entry

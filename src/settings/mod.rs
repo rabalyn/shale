@@ -20,6 +20,8 @@ pub(crate) mod addons;
 mod addons_ui_tests;
 pub(crate) mod anchor;
 mod appearance;
+#[cfg(test)]
+mod attendee_words_ui_tests;
 mod callouts;
 #[cfg(test)]
 mod callouts_ui_tests;

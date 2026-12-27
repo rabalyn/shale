@@ -74,7 +74,7 @@ mod tests {
         assert_eq!(cap("![[a.png|My picture]]"), "My picture");
         assert_eq!(cap("![[a.png|My picture|300]]"), "My picture", "the width goes, the words stay");
         assert_eq!(cap("![[a.png|a|b]]"), "a|b");
-        assert_eq!(cap("![[doc.pdf#page=2]]"), "doc.pdf > page=2");
+        assert_eq!(cap("![[doc.pdf#page=2]]"), "doc.pdf, page 2");
         assert_eq!(cap("![[a.png|2024]]"), "a.png", "a number is a width");
         assert_eq!(cap("![My picture|300](a.png)"), "My picture", "Obsidian's form: the size after a bar goes too (#861)");
     }

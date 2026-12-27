@@ -16,9 +16,8 @@ tags: [meeting]
 > [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}
 > {{event:location}}
 
-## Attendees
-
-- {{event:attendees}}
+> [!attendees]
+> - [ ] {{event:attendees}}
 
 ## Agenda
 

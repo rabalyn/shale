@@ -463,7 +463,12 @@ impl Ctx<'_> {
                     continue;
                 }
                 let checked = if let Item::Task(done) = lines[i].item { Some(done) } else { None };
-                items.push(ListItem { checked, blocks: vec![B::Paragraph { content: self.inlines(&lines[i].text) }] });
+                // an attendee list's line is no checkbox: a mark says whether the person is present (EDIT-469)
+                let text = match lines[i].item {
+                    Item::Present(present) => format!("{} {}", if present { '\u{2713}' } else { '\u{25cb}' }, lines[i].text),
+                    _ => lines[i].text.clone(),
+                };
+                items.push(ListItem { checked, blocks: vec![B::Paragraph { content: self.inlines(&text) }] });
                 i += 1;
             }
             out.push(B::List { ordered, start, items });
@@ -610,8 +615,9 @@ fn tag(found: &[crate::callout::model::Callout], parsed: Vec<Block>) -> Vec<Node
         .into_iter()
         .map(|block| {
             let (word, title, open) = match &block {
-                Block::CalloutStart { kind, .. } => match next.next() {
-                    Some(c) if c.drawn_kind() == *kind => (c.word.clone(), c.title.clone(), c.fold.map(|f| f == crate::callout::Fold::Open)),
+                Block::CalloutStart { kind, title } => match next.next() {
+                    // (the title of an attendee list carries its count, EDIT-469)
+                    Some(c) if c.drawn_kind() == *kind => (c.word.clone(), if *kind == crate::callout::Kind::Attendees { Some(title.clone()) } else { c.title.clone() }, c.fold.map(|f| f == crate::callout::Fold::Open)),
                     _ => (String::new(), None, None),
                 },
                 _ => (String::new(), None, None),

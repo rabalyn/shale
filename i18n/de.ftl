@@ -159,7 +159,6 @@ person-move-taken = „{ $folder }“ enthält schon eine Datei „{ $name }“
 
 # templates #1206
 example-h-notes = Notizen
-example-h-attendees = Teilnehmer
 example-h-agenda = Tagesordnung
 example-h-decisions = Beschlüsse
 example-h-actions = Aufgaben
@@ -1380,6 +1379,8 @@ sync-name-more =
 # Turn selection into note (EDIT-450), Change type to (EDIT-460)
 menu-turn-into-note = Auswahl in Notiz umwandeln
 menu-change-type = Typ ändern in
+menu-attendees = Teilnehmerliste
+menu-make-attendees = In Teilnehmerliste umwandeln
 palette-turn-into-note = Auswahl in eine Notiz umwandeln
 palette-change-type = Typ der Notiz ändern
 split-name = Name der neuen Notiz
@@ -1592,3 +1593,11 @@ panel-no-note-links = Öffne eine Notiz, um ihre Links zu sehen.
 panel-no-note-backlinks = Öffne eine Notiz, um zu sehen, was auf sie verweist.
 panel-no-note-sections = Öffne eine Notiz, um ihre Abschnitte zu sehen.
 panel-no-note-graph = Öffne eine Notiz, um ihren Graphen zu sehen.
+attendees-add-person = Person hinzufügen
+attendees-box-gone = Die Teilnehmerliste ist nicht mehr da; nichts wurde geändert.
+attendee-words-empty = Ein leeres Wort geht nicht.
+attendee-words-characters = „{ $word }“: nur Buchstaben, Ziffern, - und _, höchstens 32.
+attendee-words-twice = „{ $word }“ ist schon ein Wort für Teilnehmerlisten.
+attendee-words-taken = „{ $word }“ ist schon eine Art von Hinweiskasten.
+# a link to a page of a file, as the Links panel and a caption name it (LINK-088)
+link-file-page = { $name }, Seite { $page }

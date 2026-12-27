@@ -44,3 +44,12 @@ fn tex_068_a_quote_inside_a_callout_keeps_its_depth() {
     assert_eq!(quote.iter().map(|q| (q.depth, q.text.as_str())).collect::<Vec<_>>(), [(1, "quoted"), (2, "deeper")], "{blocks:?}");
     assert!(matches!(blocks.first(), Some(Block::CalloutStart { .. })) && matches!(blocks.last(), Some(Block::CalloutEnd(_))), "{blocks:?}");
 }
+
+// spec: EDIT-469
+#[test]
+fn edit_469_a_line_of_an_attendee_list_is_no_task_for_the_pdf_exports() {
+    let blocks = parse("> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n");
+    let out = format!("{blocks:?}");
+    assert!(out.contains("Present(true)") && out.contains("Present(false)") && !out.contains("Task("), "{out}");
+    assert!(out.contains("1 of 2 present"), "{out}");
+}

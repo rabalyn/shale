@@ -344,3 +344,10 @@ fn tpl_087_a_week_placeholder_takes_a_format_and_anything_else_stays_as_written(
     assert_eq!(on_day("{{week:start:}}", (2026, 12, 12), true), "2026-12-07", "an empty format is the default one");
     assert_eq!(on_day("{{week:middle}} {{week:}} {{week}}", (2026, 12, 12), true), "{{week:middle}} {{week:}} {{week}}");
 }
+
+// spec: TPL-106, PPL-042
+#[test]
+fn tpl_106_a_group_picked_for_the_attendee_list_goes_in_as_a_quote_with_open_ticks() {
+    let e = made("> [!attendees]\n> - [ ] {{people:Who}}\n\nEnd\n", &["> [!group] [[T]]\n> - [[A]]\n[[Cy]]"]);
+    assert_eq!(e.text, "> [!attendees]\n> > [!group] [[T]]\n> > - [ ] [[A]]\n> - [ ] [[Cy]]\n\nEnd\n");
+}

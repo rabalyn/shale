@@ -321,13 +321,24 @@ impl ShaleApp {
         if named.is_empty() || std::fs::symlink_metadata(root.join(rel)).is_ok() {
             return;
         }
-        for e in named {
-            if let waiting::What::Stored { stored, .. } = &e.what {
-                if let Err(err) = store::remove(tree, &root, &stored.file, &stored.bytes) {
-                    self.toast_note(format!("A waiting value of “{}” was not removed: {err}", rel_to_string(rel)), rel.to_path_buf());
-                }
-            }
+        let failed = remove_waiting(tree, &root, rel, named);
+        self.waiting_removed(rel, failed);
+    }
+
+    /// The waiting files of a deletion are removed, but for those that `failed` tells about.
+    pub(crate) fn waiting_removed(&mut self, rel: &Path, failed: Vec<String>) {
+        for why in failed {
+            self.toast_note(why, rel.to_path_buf());
         }
         self.waiting_changed();
     }
+}
+
+/// Remove the waiting files of `named`, each only while it holds what the question saw. Returns what to tell of those that were not.
+pub(crate) fn remove_waiting(tree: &TreeGuard, root: &Path, rel: &Path, named: &[Entry]) -> Vec<String> {
+    let remove = |e: &Entry| match &e.what {
+        waiting::What::Stored { stored, .. } => store::remove(tree, root, &stored.file, &stored.bytes).err(),
+        _ => None,
+    };
+    named.iter().filter_map(remove).map(|err| format!("A waiting value of “{}” was not removed: {err}", rel_to_string(rel))).collect()
 }

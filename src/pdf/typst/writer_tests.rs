@@ -441,3 +441,13 @@ fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_typst_also_with_t
     let b = body(&o);
     assert!(b.contains("host#footnote[words of the host]") && b.contains("embedded#footnote[words of E]"), "{b}");
 }
+
+// spec: EDIT-469, EDIT-472
+#[test]
+fn edit_469_an_attendee_list_in_typst_has_its_count_and_no_name_struck_through() {
+    let o = typst("> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n", &template::THESIS, None);
+    let b = body(&o);
+    assert!(b.contains("1 of 2 present"), "{b}");
+    assert!(b.contains("[☒] Ada") && b.contains("☐ #text(fill: luma(110))[Ben]"), "{b}");
+    assert!(!b.contains("#strike"), "{b}");
+}

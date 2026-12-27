@@ -385,3 +385,13 @@ fn xwiki_190_the_fallback_and_the_tree_have_no_comment_that_looks_like_a_marker_
     let (json, _) = json_of(&format!("a {tail}"));
     assert!(!json.contains("SECRET") && json.contains("KEEP"), "{json}");
 }
+
+// spec: EDIT-469, EDIT-472
+#[test]
+fn edit_469_an_attendee_list_in_the_document_tree_is_no_checkbox_and_marks_who_is_present() {
+    let built = build("> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n", &[], &mut fake());
+    let out = format!("{:?}", built.doc.blocks);
+    assert!(out.contains("1 of 2 present"), "{out}");
+    assert!(out.contains("\u{2713} Ada") && out.contains("\u{25cb} Ben"), "{out}");
+    assert!(!out.contains("checked: Some"), "no checkbox: {out}");
+}
