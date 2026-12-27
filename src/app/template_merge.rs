@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex};
 pub(super) const SOURCE: &str = "template-merge";
 const ASK: &str = "ask";
 
-/// The keys that Shale itself writes into the notes it makes of mail and events: ids of the other side, never the person's to change.
-
 /// What is done with the decisions of the questions.
 pub(crate) type MergeDone = Box<dyn FnOnce(&mut ShaleApp, Vec<Decision>) + Send>;
 
