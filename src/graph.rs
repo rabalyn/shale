@@ -878,7 +878,14 @@ impl GraphView {
         if let Some(text) = self.search_message() {
             painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette().muted);
         } else if self.edges.is_empty() && !self.search.active {
-            painter.text(rect.center(), Align2::CENTER_CENTER, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
+            // in the middle of an empty view; above the dots when notes are drawn, so that none of them lies under the words (#1694)
+            let (at, side) = match (self.nodes.is_empty(), self.no_dates()) {
+                (true, _) => (rect.center(), Align2::CENTER_CENTER),
+                (false, false) => (rect.center_top() + Vec2::new(0.0, 6.0), Align2::CENTER_TOP),
+                // below the line about the dates, which may be wrapped
+                (false, true) => (rect.center_top() + Vec2::new(0.0, 40.0), Align2::CENTER_TOP),
+            };
+            painter.text(at, side, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
         }
         let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), filter_ui::focus_text(&self.filter).as_deref(), self.layout == Layout::Rings);
         if compact && !sign.is_empty() {
@@ -1885,6 +1892,14 @@ mod tests {
         let mut f = Frames::new("not-empty", LINKED);
         f.frame(vec![]);
         assert!(!f.text.iter().any(|t| t == "No linked notes yet"));
+        // with a note drawn the words are at the top, clear of the dot in the middle (#1694); without one they are in the middle
+        let mut f = Frames::new("one", &[("A.md", "x")]);
+        f.g.pos[0] = Vec2::ZERO;
+        f.frame(vec![]);
+        assert!(f.at("No linked notes yet").y < f.screen("A").y - 100.0, "{:?}", f.boxes);
+        let mut f = Frames::new("none", &[]);
+        f.frame(vec![]);
+        assert_eq!(f.at("No linked notes yet").y.round(), 200.0, "{:?}", f.boxes);
     }
 
     // spec: LINK-017

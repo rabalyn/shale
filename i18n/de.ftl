@@ -1579,3 +1579,10 @@ own-server-cancel = Abbrechen
 own-server-rules-off = Shales Regeln in .gitignore sind ausgeschaltet.
 own-server-rules-busy = Die Dateien sind belegt: Shales Ignorierregeln wurden nicht geändert. Schalten Sie sie unten aus.
 own-server-off = Die Prüfung ist wieder aktiv. Was hochgeladen wurde, bleibt auf dem Server und in seiner Historie. Ausgeschaltete Ignorierregeln bleiben ausgeschaltet.
+
+# The label over Shale's check line in the editor (EDIT-466).
+editor-check-line = Shales Prüfzeile
+text-charset-unused = Diese Datei wurde bisher als { $remembered } gelesen, aber ihr Inhalt passt nicht dazu. Sie wird als { $found } angezeigt, und es wird nichts geschrieben, bis Sie gewählt haben.
+text-charset-unused-keep = Als { $found } lesen
+text-charset-unused-again = Wieder als { $remembered } lesen
+text-charset-unused-why = nicht als { $remembered } gelesen, wie zuvor gewählt: { $why }

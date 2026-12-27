@@ -139,11 +139,12 @@ pub struct Stores<'a> {
 }
 
 impl Stores<'_> {
-    /// Is the store of the source open? (Notes always are; a source of an extension is asked.)
+    /// Is there anything of the source to search? (Notes always are; a source of an extension is
+    /// asked.) The post index is always open: with no post in it there is nothing to say (QUERY-006).
     fn is_open(&self, kind: Kind) -> bool {
         match kind {
             Kind::MAIL => self.mail.is_some(),
-            Kind::POSTS => self.posts.is_some(),
+            Kind::POSTS => self.posts.is_some_and(|p| p.count(None) > 0),
             Kind::CHAT => self.chat.is_some(),
             _ => true,
         }
@@ -529,9 +530,9 @@ pub struct Skipped {
 }
 
 impl Skipped {
-    /// "Mail: `status:` not supported"
+    /// "Mail: not searched for `status:`"
     pub fn message(&self) -> String {
-        format!("{}: `{}` not supported", self.kind.group(), self.what)
+        format!("{}: not searched for `{}`", self.kind.group(), self.what)
     }
 }
 
@@ -1225,7 +1226,7 @@ mod tests {
         let mail = mail_db_with(&[("banana".into(), 1_700_000_000)]);
         let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts, chat: None };
         let found = search(&ctx, &Query::picker("in:dev banana"));
-        assert!(found.skipped.iter().any(|s| s.message() == "Mail: `in:` not supported"), "{:?}", found.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
+        assert!(found.skipped.iter().any(|s| s.message() == "Mail: not searched for `in:`"), "{:?}", found.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
     }
 
     // spec: QUERY-031
@@ -1381,32 +1382,36 @@ mod tests {
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let skipped = |q: &str| search(&ctx, &Query::picker(q)).skipped.iter().map(Skipped::message).collect::<Vec<_>>();
-        assert_eq!(skipped("status:doing banana"), ["Mail: `status:` not supported", "Posts: `status:` not supported"]);
+        assert_eq!(skipped("status:doing banana"), ["Mail: not searched for `status:`", "Posts: not searched for `status:`"]);
         let found = search(&ctx, &Query::picker("status:doing banana"));
         assert_eq!(found.counts.map(|c| (c.get(Kind::NOTES), c.get(Kind::MAIL), c.get(Kind::POSTS))), Some((2, 0, 0)), "skipped, not an empty result: nothing of them is counted or listed");
         assert!(found.hits.iter().all(|h| h.group == NOTES));
-        assert_eq!(skipped("#todo"), ["Mail: `#` not supported", "Posts: `#` not supported"]);
-        assert_eq!(skipped("path:Fruit/ x"), ["Mail: `path:` not supported", "Posts: `path:` not supported"]);
-        assert_eq!(skipped("due:overdue"), ["Mail: `due:` not supported", "Posts: `due:` not supported"]);
-        assert_eq!(skipped("blocked"), ["Mail: `blocked` not supported", "Posts: `blocked` not supported"]);
-        assert_eq!(skipped("orphan"), ["Mail: `orphan` not supported", "Posts: `orphan` not supported"]);
-        assert_eq!(skipped("no-backlinks"), ["Mail: `no-backlinks` not supported", "Posts: `no-backlinks` not supported"]);
-        assert_eq!(skipped("banana OR cherry"), ["Mail: `OR` not supported", "Posts: `OR` not supported"], "the operators too");
-        assert_eq!(skipped("banana -cherry"), ["Mail: `NOT` not supported", "Posts: `NOT` not supported"]);
+        assert_eq!(skipped("#todo"), ["Mail: not searched for `#`", "Posts: not searched for `#`"]);
+        assert_eq!(skipped("path:Fruit/ x"), ["Mail: not searched for `path:`", "Posts: not searched for `path:`"]);
+        assert_eq!(skipped("due:overdue"), ["Mail: not searched for `due:`", "Posts: not searched for `due:`"]);
+        assert_eq!(skipped("blocked"), ["Mail: not searched for `blocked`", "Posts: not searched for `blocked`"]);
+        assert_eq!(skipped("orphan"), ["Mail: not searched for `orphan`", "Posts: not searched for `orphan`"]);
+        assert_eq!(skipped("no-backlinks"), ["Mail: not searched for `no-backlinks`", "Posts: not searched for `no-backlinks`"]);
+        assert_eq!(skipped("banana OR cherry"), ["Mail: not searched for `OR`", "Posts: not searched for `OR`"], "the operators too");
+        assert_eq!(skipped("banana -cherry"), ["Mail: not searched for `NOT`", "Posts: not searched for `NOT`"]);
         assert!(skipped("banana").is_empty() && skipped("banana AND republic").is_empty(), "text, side by side or ANDed, they all take");
         assert!(skipped("from:ada banana").is_empty(), "a field they have is passed on");
-        assert_eq!(skipped("to:me banana"), ["Posts: `to:` not supported"], "mail has to:, posts have not");
+        assert_eq!(skipped("to:me banana"), ["Posts: not searched for `to:`"], "mail has to:, posts have not");
         let mails = |q: &str| search(&ctx, &Query::picker(q)).hits.iter().filter(|h| h.group == MAIL).count();
         assert_eq!((mails("from:ann banana"), mails("from:zed banana")), (1, 0), "from: limits the mail to its sender");
         // no mail store: it is not skipped, it is not there
         let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
-        assert_eq!(search(&ctx, &Query::picker("status:doing")).skipped.iter().map(Skipped::message).collect::<Vec<_>>(), ["Posts: `status:` not supported"]);
+        assert_eq!(search(&ctx, &Query::picker("status:doing")).skipped.iter().map(Skipped::message).collect::<Vec<_>>(), ["Posts: not searched for `status:`"]);
+        // no post to search: nothing is said of the posts (#1691)
+        let empty = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &empty, chat: None };
+        assert!(search(&ctx, &Query::picker("#todo")).skipped.is_empty());
         // the views name only the sources they list
         let mut r = Results::default();
         let mut w = SearchWorker::default();
         let found = Found { skipped: vec![Skipped { kind: Kind::MAIL, what: "status:".into() }, Skipped { kind: Kind::POSTS, what: "status:".into() }], ..Default::default() };
         r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::all()), here(|| found));
-        assert_eq!(r.skipped(Selection::only(Kind::MAIL)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: `status:` not supported"]);
+        assert_eq!(r.skipped(Selection::only(Kind::MAIL)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: not searched for `status:`"]);
         assert_eq!(r.skipped(Selection::only(Kind::NOTES)).count(), 0);
     }
 
@@ -1626,7 +1631,7 @@ mod tests {
         assert!(all_hits(&ctx, &default_without).iter().all(|h| h.group != CHAT));
         // a field chat lacks: skipped with a notice, not counted
         let skipped = search(&ctx, &Query::picker("status:doing release"));
-        assert!(skipped.skipped.iter().any(|s| s.message() == "Chat: `status:` not supported"), "{:?}", skipped.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
+        assert!(skipped.skipped.iter().any(|s| s.message() == "Chat: not searched for `status:`"), "{:?}", skipped.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
         assert_eq!(skipped.counts.unwrap().get(Kind::CHAT), 0);
         // no chat state or no account: no chat source at all, and nothing to skip
         let none = Ctx { vault: &v, mail: None, posts: &posts, chat: None };

@@ -860,6 +860,7 @@ pub(crate) mod partial;
 pub mod purge;
 pub mod same_name;
 pub mod scan;
+pub(crate) mod seen;
 pub mod sources;
 pub mod staged;
 pub mod status;
@@ -934,6 +935,8 @@ mod rewrite_race_tests;
 mod same_name_tests;
 #[cfg(test)]
 mod scan_tests;
+#[cfg(test)]
+mod seen_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]

@@ -74,6 +74,8 @@ mod callout;
 mod caption;
 mod carousel;
 mod chat;
+#[cfg(test)]
+mod check_line_ui_tests;
 mod cite_assist;
 mod cli;
 mod clickable;

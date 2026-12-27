@@ -7,8 +7,9 @@ Settings → Appearance → **Language** sets the language of the window. **Syst
 (English when Shale has no text for it), **English** and **Deutsch** are part of Shale, and every extra language file
 you added is listed by its own name. A change shows at once; nothing needs a restart.
 
-The command palette is the first area that is translated. Other areas follow, one at a time; until then they stay in
-English. What is never translated: the content of your notes, the names you made, the ids of keybindings and the log lines.
+The command palette is the first area that is translated: the words of the box itself (its hint, the group names and the
+questions it asks). The names of the commands in it are still English, and so are the other areas; they follow one at a
+time. What is never translated: the content of your notes, the names you made, the ids of keybindings and the log lines.
 A text that a language lacks shows in English, per text, so a half-finished translation is fine.
 
 # Adding a language

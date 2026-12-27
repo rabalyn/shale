@@ -12,6 +12,7 @@
 //! the same path (#1476, [`unpushed`]); anything else stays.
 
 use super::names;
+use super::seen;
 use super::trail_file;
 use super::*;
 use std::collections::BTreeMap;
@@ -130,22 +131,23 @@ const KINDS: [&str; 6] = ["email", "event", "post", "social-post", "person", "za
 /// How much of a note the text check reads (SITE-099).
 const MAX_SCAN: u64 = crate::limits::MAX_PERSONAL_FILE_BYTES;
 
-/// The known contacts of the vault (SITE-100, SYNC-102), worked out when the first file needs them.
-struct LazyKnown<'a> {
-    cell: std::cell::OnceCell<Option<crate::personal_data::Known>>,
+/// The known contacts and the linked files of the vault (SITE-100, SYNC-102, ADDON-036), got when the first file needs them ([`seen::index`]: from one opening of the vault,
+/// or the list of before when nothing it was made from changed).
+struct Lazy<'a> {
+    cell: std::cell::OnceCell<Option<std::sync::Arc<seen::Index>>>,
     vault: &'a Path,
+    folders: &'a [String],
 }
 
-impl LazyKnown<'_> {
+impl Lazy<'_> {
+    fn index(&self) -> Option<&seen::Index> {
+        self.cell.get_or_init(|| seen::index(self.vault, self.folders)).as_deref()
+    }
+
     /// The known contacts, or None when the vault cannot be opened: the check is then not complete, and the push is held (SYNC-102), never let through.
     /// A list that was cut at its limit, or that has notes that cannot be read, is given as it is: [`list_reason`] holds the files that nothing else holds (#1544).
-    fn get(&self) -> Option<&crate::personal_data::Known> {
-        self.cell
-            .get_or_init(|| match crate::vault::Vault::open(self.vault) {
-                Ok(v) => Some(crate::personal_data::Known::of_vault(&v, &crate::vault_state::VaultData::load(self.vault).0.settings)),
-                Err(_) => None,
-            })
-            .as_ref()
+    fn known(&self) -> Option<&crate::personal_data::Known> {
+        self.index().map(|i| &i.known)
     }
 }
 
@@ -163,8 +165,8 @@ fn of_the_sync(p: &Path) -> bool {
 /// was not looked for. The list was cut at its limit: `Found(Unread, 0)`; notes of an address book cannot be read: [`Why::ContactUnread`] with the first one. The sync's own files
 /// ([`of_the_sync`]) are exempt: `.shale/push-checked.json` is synced and rewritten by every "Push anyway", and `.gitignore` by "Exclude them", so holding them would hold a file for ever (the
 /// `.gitignore` is still looked into for names by `classify`; the list of the checked files is left out in `findings`).
-fn list_reason(known: &LazyKnown, p: &Path) -> Option<Why> {
-    let k = known.get()?;
+fn list_reason(known: &Lazy, p: &Path) -> Option<Why> {
+    let k = known.known()?;
     if of_the_sync(p) {
         return None;
     }
@@ -196,8 +198,8 @@ pub(crate) fn text_finding(path: &str, text: String, contacts: &crate::personal_
         .map(|f| Why::Found(f.kind, f.line))
 }
 
-/// What the link index says about the private notes, read once (ADDON-036, #1487).
-struct Links {
+/// What the link index says about the private notes (ADDON-036, #1487). Only files that are no note are asked for, so only those are kept.
+pub(super) struct Links {
     /// the files that a readable private note links (a note in one of the private folders, or of a private type): the link index decides, so the file may lie anywhere
     private: std::collections::BTreeSet<PathBuf>,
     /// the files that any readable note links
@@ -206,12 +208,20 @@ struct Links {
     unreadable: Vec<String>,
 }
 
-/// The link index of the vault, opened once and only when a file that is no note is in the push.
-fn private_links(vault: &Path, folders: &[String]) -> Option<Links> {
-    let index = crate::vault::Vault::open(vault).ok()?;
-    let mut unreadable: Vec<String> = index.notes.iter().filter(|(p, n)| n.unreadable.is_some() && !index.is_shadow_copy(p)).map(|(p, _)| crate::vault::rel_to_string(p)).filter(|p| in_any_folder(p, folders)).collect();
-    unreadable.sort();
-    Some(Links { private: index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text).is_some()), readable: index.linked_by(&|_, _| true), unreadable })
+impl Links {
+    pub(super) fn of(index: &crate::vault::Vault, folders: &[String]) -> Links {
+        let mut unreadable: Vec<String> = index.notes.iter().filter(|(p, n)| n.unreadable.is_some() && !index.is_shadow_copy(p)).map(|(p, _)| crate::vault::rel_to_string(p)).filter(|p| in_any_folder(p, folders)).collect();
+        unreadable.sort();
+        let mut private = index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text).is_some());
+        let mut readable = index.linked_by(&|_, _| true);
+        private.retain(|p| no_note(p));
+        readable.retain(|p| no_note(p));
+        Links { private, readable, unreadable }
+    }
+}
+
+fn no_note(p: &Path) -> bool {
+    !names::show(p).to_ascii_lowercase().ends_with(".md")
 }
 
 fn in_any_folder(path: &str, folders: &[String]) -> bool {
@@ -225,7 +235,7 @@ struct Judge<'a> {
     git: &'a Git,
     vault: &'a Path,
     folders: &'a [String],
-    known: &'a LazyKnown<'a>,
+    known: &'a Lazy<'a>,
 }
 
 /// `path` is the name for judging by its text (folders, the extension); `at` is the file itself.
@@ -235,7 +245,7 @@ fn classify(j: &Judge, addons: &str, path: &str, at: &Path, blob: &str, committe
         return Some(Why::Folder(f.clone()));
     }
     // (the list of contacts, cut or with notes that cannot be read, is used all the same; `list_reason` holds a file that nothing else holds)
-    let Some(contacts) = known.get() else { return Some(Why::Found(crate::personal_data::Kind::Unread, 0)) };
+    let Some(contacts) = known.known() else { return Some(Why::Found(crate::personal_data::Kind::Unread, 0)) };
     let is_md = path.to_ascii_lowercase().ends_with(".md");
     if !is_md && !crate::personal_data::is_text_name(Path::new(path)) {
         // a picture, a PDF or another file that is no text is not looked into; its name is (SYNC-102)
@@ -360,16 +370,14 @@ pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>, tip: &str) -> Resul
 /// Of these files, those that look like personal data and that the person has not checked at this version.
 pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
-    let known = LazyKnown { cell: std::cell::OnceCell::new(), vault };
+    let known = Lazy { cell: std::cell::OnceCell::new(), vault, folders };
     let judge = Judge { git, vault, folders, known: &known };
-    // the link index is read once, and only when a file that is no note is in the push (a media file a private note links, ADDON-036)
-    let links: std::cell::OnceCell<Option<Links>> = std::cell::OnceCell::new();
     // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
     let addons = std::cell::OnceCell::new();
     let addons_folder =
         || -> String { addons.get_or_init(|| crate::addons::path::check_addons_name(&crate::vault_state::VaultData::load(vault).0.settings.addons_folder).map(|p| crate::vault::rel_to_string(p.as_path())).unwrap_or_default()).clone() };
-    let no_note = |p: &Path| !names::show(p).to_ascii_lowercase().ends_with(".md");
-    let index = || links.get_or_init(|| private_links(vault, folders)).as_ref();
+    // (a media file a private note links, ADDON-036)
+    let index = || known.index().map(|i| &i.links);
     let linked = |p: &Path| no_note(p) && index().is_some_and(|l| l.private.contains(p));
     // (#1487) a private note that cannot be read may link this new file; no readable note does
     let maybe_linked = |p: &Path, new: bool| -> Option<Why> {

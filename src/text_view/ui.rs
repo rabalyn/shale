@@ -7,8 +7,10 @@ use super::edit::{Eol, TextDoc};
 use super::file::{self, Loaded, TextFile};
 use super::paint;
 use crate::encoding::Charset;
+use crate::i18n::tr_args;
 use crate::syntax::Spans;
 use crate::theme;
+use crate::vault::Stamp;
 use eframe::egui::{self, FontFamily, FontId, RichText, Ui};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -25,8 +27,10 @@ pub struct TextTab {
     pub doc: Option<TextDoc>,
     /// why the file is read-only, when it is
     why: Option<String>,
-    /// the character set the person chose to reopen the file in (EDIT-315)
-    forced: Option<Charset>,
+    /// the character set remembered for the file in the vault's state (EDIT-315)
+    remembered: Option<Charset>,
+    /// what the file held when the person chose the set in this session: for these bytes the choice wins (EDIT-340)
+    chosen_for: Option<Stamp>,
     /// the colours of the buffer: of the text as it is, or of the text before the last edits moved by them (EDIT-315)
     colours: Option<Colours>,
     /// the layouts of the text and of the numbers, kept while their key is the same (EDIT-315, DEV-130)
@@ -67,7 +71,7 @@ impl TextTab {
 
     /// [`TextTab::take_disk`] for a caller that has put the unsaved edits somewhere else: the conflict copy of a save was written.
     pub(crate) fn take_disk_dropping_edits(&mut self, abs: &Path) {
-        match TextDoc::open(abs, self.forced) {
+        match TextDoc::open(abs, self.remembered, self.chosen_for) {
             Ok(fresh) if self.doc.as_ref().is_some_and(|d| d.base == fresh.base) => {}
             Ok(fresh) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (Some(fresh), None, None, Cache::default(), Cache::default(), None),
             Err(why) => (self.doc, self.why, self.colours, self.text_layout, self.numbers_layout, self.asked) = (None, Some(why), None, Cache::default(), Cache::default(), None),
@@ -77,7 +81,8 @@ impl TextTab {
     /// Read the file again in the character set `set` (`None`: the detector's); unsaved edits are dropped (the menu offers it only
     /// without any).
     pub(super) fn reopen(&mut self, abs: &Path, set: Option<Charset>) {
-        self.forced = set;
+        self.remembered = set;
+        self.chosen_for = set.and_then(|_| super::edit::read_bytes(abs).ok()).map(|bytes| Stamp::of_bytes(&bytes));
         self.doc = None;
         self.take_disk(abs);
     }
@@ -168,7 +173,7 @@ fn charset_menu(ui: &mut Ui, tab: &TextTab) -> Option<Act> {
                 ui.close();
             }
         }
-        if ui.add_enabled(tab.doc.is_some(), egui::Button::new("Save as UTF-8")).clicked() {
+        if ui.add_enabled(tab.doc.as_ref().is_some_and(|d| d.unused.is_none()), egui::Button::new("Save as UTF-8")).clicked() {
             act = Some(Act::SaveUtf8);
             ui.close();
         }
@@ -240,9 +245,30 @@ fn encoding_bar(ui: &mut Ui, doc: &TextDoc) -> Option<Act> {
     ask_convert_utf8(ui, "file", doc.charset.name(), doc.detected).map(|convert| if convert { Act::ConvertUtf8 } else { Act::KeepEncoding })
 }
 
+/// The question when the remembered set does not fit the file (EDIT-340): keep the detected one, or the remembered one again.
+fn unused_bar(ui: &mut Ui, remembered: Charset, found: Charset) -> Option<Act> {
+    let names = [("remembered", remembered.name()), ("found", found.name())];
+    // the words are long: they wrap on lines of their own, so the buttons are never pushed out of the window
+    ui.add(egui::Label::new(RichText::new(tr_args("text-charset-unused", &names)).small().color(theme::palette().muted)).wrap());
+    let mut act = None;
+    ui.horizontal_wrapped(|ui| {
+        if ui.small_button(tr_args("text-charset-unused-keep", &names[1..])).clicked() {
+            act = Some(Act::Reopen(None));
+        }
+        if ui.small_button(tr_args("text-charset-unused-again", &names[..1])).clicked() {
+            act = Some(Act::Reopen(Some(remembered)));
+        }
+    });
+    act
+}
+
 /// The bars above the text: a character the file's set cannot hold stopped the save (offer: UTF-8); else the questions about the
 /// encoding and about the line ends, which may both show (a kept answer is not asked again, EDIT-315).
 fn bars(ui: &mut Ui, doc: &TextDoc, (kept_ends, kept_encoding): (bool, bool)) -> Option<Act> {
+    // nothing else is asked, and nothing is written, until this is answered (EDIT-340)
+    if let Some(remembered) = doc.unused {
+        return unused_bar(ui, remembered, doc.charset);
+    }
     if let Some((c, line)) = doc.blocked {
         let words = format!("“{c}” on line {line} is not in {}, so the file is not saved.", doc.charset.name());
         return question(ui, words, ["Save as UTF-8".to_string(), "Dismiss".to_string()]).filter(|i| *i == 0).map(|_| Act::SaveUtf8);
@@ -288,6 +314,8 @@ struct Layouts<'a> {
     /// the edits the box made before this frame; the box adds its own to `made`
     before: u64,
     made: &'a std::cell::RefCell<Vec<(usize, usize, usize)>>,
+    /// the text is only shown (EDIT-340)
+    locked: bool,
 }
 
 /// The key of a layout of `len` bytes (or `len` lines, for the numbers) in this frame.
@@ -301,7 +329,7 @@ fn key_of(ui: &Ui, colours: u64, edits: u64, len: usize, size: f32) -> Key {
 fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: Option<usize>, id: egui::Id) {
     let row = ui.ctx().fonts_mut(|f| f.row_height(&FontId::new(size, FontFamily::Monospace)));
     let lines = text.matches('\n').count() + 1;
-    let Layouts { text: text_layout, numbers, colours, before, made } = kept;
+    let Layouts { text: text_layout, numbers, colours, before, made, locked } = kept;
     // the box scrolls the cursor into view at every key: in one step, never an animation that repaints every frame (as the note editor scrolls, and the
     // panels' scroll areas)
     let mut area = egui::ScrollArea::both().auto_shrink([false, false]).animated(false);
@@ -337,7 +365,7 @@ fn editor(ui: &mut Ui, text: &mut String, kept: Layouts, size: f32, scroll_to: O
             };
             // (the text box edits through `NoteText`, which finds the byte of a char without walking the text from the start, PERF-075)
             let mut buffer = crate::text_buffer::NoteText::between(text, 0, usize::MAX).logging(made);
-            let edit = egui::TextEdit::multiline(&mut buffer).id(id).frame(egui::Frame::NONE).desired_width(f32::INFINITY).lock_focus(true).layouter(&mut layouter);
+            let edit = egui::TextEdit::multiline(&mut buffer).id(id).frame(egui::Frame::NONE).desired_width(f32::INFINITY).lock_focus(true).interactive(!locked).layouter(&mut layouter);
             ui.add(edit);
         });
     });
@@ -357,7 +385,7 @@ fn edit_tab(ui: &mut Ui, tab: &mut TextTab, word: &str, size: f32, id: egui::Id)
     }
     refresh_colours(ui, colours, asked, *edit_total, word, &doc.text);
     let made = std::cell::RefCell::new(Vec::new());
-    let kept = Layouts { text: text_layout, numbers: numbers_layout, colours: colours.as_ref(), before: *edit_total, made: &made };
+    let kept = Layouts { text: text_layout, numbers: numbers_layout, colours: colours.as_ref(), before: *edit_total, made: &made, locked: doc.unused.is_some() };
     editor(ui, &mut doc.text, kept, size, scroll_to.take(), id);
     let made = made.into_inner();
     if !made.is_empty() {
@@ -419,7 +447,7 @@ impl crate::app::ShaleApp {
             Act::SaveUtf8 => {
                 self.remember_charset(rel, None);
                 let tab = self.text_tabs.entry(rel.to_path_buf()).or_default();
-                tab.forced = None;
+                tab.remembered = None;
                 if let Some(doc) = tab.doc.as_mut() {
                     doc.use_utf8();
                 }
@@ -445,7 +473,7 @@ impl crate::app::ShaleApp {
             Act::ConvertUtf8 => {
                 self.remember_charset(rel, None);
                 let tab = self.text_tabs.entry(rel.to_path_buf()).or_default();
-                tab.forced = None;
+                tab.remembered = None;
                 if let Some(doc) = tab.doc.as_mut() {
                     doc.use_utf8();
                 }
@@ -468,7 +496,7 @@ impl crate::app::ShaleApp {
             self.xml_diagram_offer(ui, &rel, &text.text);
         }
         let tab = self.text_tabs.entry(rel.clone()).or_default();
-        tab.forced = chosen;
+        tab.remembered = chosen;
         tab.sync(&abs, &loaded);
         let (open_program, menu) = status_row(ui, tab, &loaded);
         let asked = tab.doc.as_ref().and_then(|doc| bars(ui, doc, kept));

@@ -2,7 +2,7 @@
 title: Room panel review
 date: 2026-12-30
 tags: [meeting]
-event: shale-18f509b81cc3b085-25-0@shale
+event: shale-18f51687ce5bd251-25-0@shale
 event-stamp: /20261228T090000Z
 event-data: "{\"keys\":{\"date\":[\"date\",\"2026-12-30\"],\"title\":[\"title\",\"Room panel review\"]},\"people\":[[\"nora@shale.test\",\"[[Nora Finch]]\",\"Nora Finch\",\"accepted\"],[\"ben@shale.test\",\"[[Ben Okafor]]\",\"Ben Okafor\",\"accepted\"],[\"mira@shale.test\",\"[[Mira Sol]]\",\"Mira Sol\",\"declined\"],[\"tom@shale.test\",\"[[Tom Berger]]\",\"Tom Berger\",\"declined\"],[\"grace@shale.test\",\"[[Grace Lindqvist]]\",\"Grace Lindqvist\",\"accepted\"]]}"
 created: 2026-12-28T09:00:00+00:00

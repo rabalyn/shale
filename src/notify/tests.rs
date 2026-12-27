@@ -478,6 +478,24 @@ fn notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_
     assert_eq!(app.notify.banners.len(), 0);
 }
 
+// spec: NOTIF-186
+#[test]
+fn notif_186_the_open_list_of_the_bell_is_not_covered_by_a_card() {
+    let (mut app, mut hl, _d, _) = window("list", &[]);
+    app.notify_post(inc("Plan", "came before", "o1"));
+    app.notify.popup_open = true;
+    app.notify_post(inc("Plan", "came while open", "o2"));
+    hl.frames(&mut app, 2);
+    for text in ["came before", "came while open"] {
+        assert_eq!(hl.text.iter().filter(|(t, _)| t.contains(text)).count(), 1, "only the row of the list: {:?}", hl.text);
+    }
+    assert_eq!((app.notify.entries().count(), app.notify.unread()), (2, 2), "both are listed");
+    app.notify.popup_open = false;
+    hl.frames(&mut app, 2);
+    assert_eq!(app.notify.banners.len(), 1, "no card afterwards for what arrived in the list");
+    assert!(shown(&hl, "came before") && !shown(&hl, "came while open"), "{:?}", hl.text);
+}
+
 // spec: NOTIF-051, NOTIF-052, NOTIF-053, NOTIF-054
 #[test]
 fn notif_054_the_shortcuts_are_commands_with_free_keys_and_do_their_work() {

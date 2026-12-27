@@ -212,7 +212,7 @@ fn edit_315_after_a_bib_is_saved_its_index_is_read_again_and_a_new_entry_can_be_
     assert!(!bibs.running(), "nothing changed: no read");
     // the save of the text file
     let doc = {
-        let mut doc = TextDoc::open(&d.join("refs.bib"), None).unwrap();
+        let mut doc = TextDoc::open(&d.join("refs.bib"), None, None).unwrap();
         doc.text.push_str("@misc{two, title = {Two}, year = {2001}}\n");
         doc
     };
@@ -304,4 +304,44 @@ fn edit_315_a_utf8_note_costs_no_detection_and_no_encode_and_a_windows_1252_note
     let base = Stamp::of(&v.notes[rel].text);
     assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "# Größe\n\nneu, Äpfel\n", base).unwrap(), Saved::Written(_)));
     assert_eq!(calls(), (1, 1), "the save does not detect again and encodes once, the stamp included");
+}
+
+// spec: EDIT-340
+#[test]
+fn edit_340_a_remembered_set_is_not_used_when_the_bytes_speak_against_it() {
+    let utf8 = "Gr\u{f6}\u{df}e\n".as_bytes().to_vec();
+    let marked = [&b"\xef\xbb\xbf"[..], b"plain\n"].concat();
+    let cases: [(&[u8], Charset, Charset); 6] = [
+        (&utf8, Charset::Windows1252, Charset::Utf8),
+        (&utf8, Charset::Utf16Le, Charset::Utf8),
+        (&marked, Charset::Latin1, Charset::Utf8),
+        (&utf16("hi\n", true), Charset::Windows1252, Charset::Utf16Le),
+        (b"plain text\n", Charset::Utf16Be, Charset::Utf8),
+        (b"caf\xe9\n", Charset::Utf8, Charset::Windows1252),
+    ];
+    for (bytes, remembered, found) in cases {
+        let mut d = TextDoc::parse_remembered(bytes, Some(remembered), None).unwrap();
+        assert_eq!((d.charset, d.unused), (found, Some(remembered)), "{bytes:?}");
+        d.use_utf8();
+        d.convert_to(Eol::Crlf);
+        assert!(!d.dirty, "nothing is to be written before the person chose");
+        assert_eq!(written(&d), bytes, "written back as it was");
+    }
+}
+
+// spec: EDIT-340
+#[test]
+fn edit_340_a_remembered_set_that_fits_is_used_and_a_choice_for_these_bytes_wins() {
+    for (bytes, set) in [(&b"caf\xe9\n"[..], Charset::Latin1), (b"name: x\n", Charset::Latin2), (b"", Charset::Utf16Le)] {
+        let d = TextDoc::parse_remembered(bytes, Some(set), None).unwrap();
+        assert_eq!((d.charset, d.unused), (set, None), "{bytes:?}");
+        assert_eq!(written(&d), bytes);
+    }
+    let utf8 = "\u{e4}\n".as_bytes();
+    let d = TextDoc::parse_remembered(utf8, Some(Charset::Windows1252), Some(Stamp::of_bytes(utf8))).unwrap();
+    assert_eq!((d.charset, d.unused), (Charset::Windows1252, None));
+    assert_eq!(written(&d), utf8);
+    // a choice made for other bytes does not count for these
+    let d = TextDoc::parse_remembered(utf8, Some(Charset::Windows1252), Some(Stamp::of_bytes(b"before\n"))).unwrap();
+    assert_eq!(d.unused, Some(Charset::Windows1252));
 }
