@@ -322,3 +322,34 @@ message for a missing certificate store are SEC-101. The broker's own policy is 
   proxy URL of curl and git (both decode it once, so the statement of 2026-12-13 that git passes it as it is holds only
   for paths without `%`), and in double quotes in ssh's `ProxyCommand`. On Windows the endpoint's folder name is at most
   five bytes, so that user names up to about 30 bytes fit the 104 bytes of the path.
+
+## Amendment 2026-12-27: git LFS and the TeX installer behind the broker (#1244, #1245)
+
+**Spike, git-lfs 3.8.1 with git 2.56.1.** `git-lfs` is a Go program. With `http.proxy=socks5h://localhost/<socket path>`,
+or the same address in `ALL_PROXY` and `HTTP_PROXY`, it drops the path and dials `localhost:1080`: a proxy on a Unix socket
+is not possible. With a SOCKS5 proxy on a TCP port of this computer it works, and the names reach the proxy unresolved. The
+batch answer of a server may name another host for the files than the server itself (object storage), and `git-lfs`
+connects there too.
+
+**Decision for LFS (#1244): Shale makes the transfer, `git-lfs` gets no network.** A relay that listens on a TCP port of
+this computer is what SEC-067 and "Alternatives considered" rule out: any local program can connect on macOS and Windows.
+Shale therefore speaks the LFS batch API itself through its confined `curl`, which has the broker on all three systems.
+`git-lfs` stays for what it does without a network: the filters, the list of the files of a push, the local store and
+`file://` remotes. The named exception of 2026-12-13 ends, also on Windows. SEC-105 and SYNC-250 say how.
+
+- The grant is the LFS server (the one of the remote). The hosts of a batch answer are added for the transfer of its files
+  only, https only, with the address rules of SEC-073. This allows no more than today's exception does (any host at port
+  443), and it is in the connection log.
+- What `git-lfs` can do and Shale's transfer does not: a custom transfer agent (`lfs.customtransfer`,
+  `lfs.standalonetransferagent`), the pure ssh transfer of git-lfs 3, and resuming inside a file. A repository that needs a
+  custom agent gets an error that says so.
+
+**Spike, TeX Live 2026.** `install-tl` and `tlmgr` download with perl's LWP, then curl, wget or aria2c. With
+`TEXLIVE_DOWNLOAD_PROGRAM` and `TEXLIVE_DOWNLOAD_ARGS` both set, they use that program alone for every file, LWP included.
+The arguments are split at spaces, and for a download into a pipe the line goes through a shell, so no argument may hold a
+space or a character of the shell. The percent-encoded endpoint of SEC-103 holds none.
+
+**Decision for TeX (#1245): `tlmgr` downloads with curl through the broker**, with the mirror as the only host of the grant
+(SEC-106). Shale already picks one mirror before the run. On Windows `tlmgr.bat` cannot run in an AppContainer: it runs at the
+low integrity level, which does not close the network. There the downloads go through the broker as well, but the program is
+not kept from the network, and the support line says so.
