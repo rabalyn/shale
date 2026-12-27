@@ -36,3 +36,4 @@ lcov.info
 __pycache__/
 *.pyc
 docs/screenshots/fixtures/video-meeting*-secrets
+docs/screenshots/fixtures/video-meeting*/vault/z_media/
