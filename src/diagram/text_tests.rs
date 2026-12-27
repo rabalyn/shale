@@ -148,7 +148,7 @@ fn ext_373_the_runs_keep_their_look_size_colour_and_the_opacity_of_the_item() {
     assert_eq!(g.job.sections.len(), 5);
     assert_eq!(f(0).font_id.size, 20.0, "the size is the size of the run times the zoom");
     assert_eq!(f(0).color, Look::dark().text, "no colour is the colour of the role text");
-    assert!(f(1).extra_letter_spacing > 0.0 && !f(1).italics, "bold is a little spacing");
+    assert!(crate::fonts::is_shale_bold(&f(1).font_id.family) && f(1).extra_letter_spacing == 0.0 && !f(1).italics, "bold is the bold face");
     assert!(f(2).italics && f(2).underline.width > 0.0 && f(2).strikethrough.width == 0.0);
     assert_eq!(f(3).font_id.family, FontFamily::Monospace);
     assert!(f(3).strikethrough.width > 0.0);

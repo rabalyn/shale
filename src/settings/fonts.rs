@@ -103,10 +103,10 @@ fn sample(font: &AreaFont) -> LayoutJob {
     for (i, piece) in SAMPLE.iter().enumerate() {
         let st = font.styled(i == 1, i == 3);
         let fmt = TextFormat {
-            font_id: FontId::new(font.size, st.family),
-            color: if i == 1 { theme::palette().text_strong } else { theme::palette().text },
+            color: if i == 1 && !crate::fonts::is_shale_bold(&st.family) { theme::palette().text_strong } else { theme::palette().text },
             italics: st.fake_italic,
             extra_letter_spacing: if st.fake_bold { 0.3 } else { 0.0 },
+            font_id: FontId::new(font.size, st.family),
             ..Default::default()
         };
         job.append(piece, 0.0, fmt);

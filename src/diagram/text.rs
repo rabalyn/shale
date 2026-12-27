@@ -57,6 +57,17 @@ pub fn largest_run(tb: &proto::TextBox) -> f64 {
     tb.runs.iter().filter(|r| !r.text.is_empty()).map(|r| r.size).fold(0.0, f64::max)
 }
 
+/// The font of a run of a diagram: Shale's own, bold in its bold face (CFG-039).
+fn font_of(run: &proto::Run, size: f32) -> FontId {
+    if run.mono {
+        FontId::monospace(size)
+    } else if run.bold {
+        FontId::new(size, crate::fonts::AreaFont::shale(size).styled(true, false).family)
+    } else {
+        FontId::proportional(size)
+    }
+}
+
 fn layout_job(tb: &proto::TextBox, env: &TextEnv, width_px: f32) -> LayoutJob {
     let zoom = env.view.zoom;
     let mut job = LayoutJob::default();
@@ -67,12 +78,13 @@ fn layout_job(tb: &proto::TextBox, env: &TextEnv, width_px: f32) -> LayoutJob {
         let color = run_color(run, env);
         let line = Stroke::new((size / 14.0).max(1.0), color);
         let format = TextFormat {
-            font_id: if run.mono { FontId::monospace(size) } else { FontId::proportional(size) },
+            font_id: font_of(run, size),
             color,
             italics: run.italic,
             underline: if run.underline { line } else { Stroke::NONE },
             strikethrough: if run.strike { line } else { Stroke::NONE },
-            extra_letter_spacing: if run.bold { size * 0.03 } else { 0.0 },
+            // code has no bold face: a little spacing says it (CFG-039)
+            extra_letter_spacing: if run.bold && run.mono { size * 0.03 } else { 0.0 },
             ..Default::default()
         };
         job.append(&run.text.replace('\t', "    "), 0.0, format);

@@ -27,6 +27,7 @@ use crate::extension::services::actions;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::index::ItemRef;
 use crate::extension::services::panels::{self, Row};
+use crate::fonts::BoldText;
 use crate::open_sources::OpenOp;
 use crate::registry::{Key, Payload};
 use crate::theme;
@@ -78,7 +79,7 @@ fn list_row(ui: &mut Ui, item: &ItemRef, row: &Row, selected: bool, acts: &mut V
     let title = if row.title.trim().is_empty() { item.id.as_str() } else { row.title.as_str() };
     let mut text = egui::RichText::new(title);
     if row.flags.iter().any(|f| f == "unread") {
-        text = text.strong();
+        text = text.bold();
     }
     if crate::clickable::pointer(ui.selectable_label(selected, text)).clicked() {
         acts.push(Act::Open(item.clone()));

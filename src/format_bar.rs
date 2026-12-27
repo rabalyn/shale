@@ -341,9 +341,15 @@ fn tool_part(ui: &mut Ui, (s, width): (f32, f32), round: CornerRadius, on: bool,
 
 pub(crate) fn text_galley(painter: &egui::Painter, text: &str, l: Label, size: f32, c: Color32) -> std::sync::Arc<egui::Galley> {
     let mut job = LayoutJob::default();
-    let font_id = if l.mono { FontId::monospace(size) } else { FontId::proportional(size) };
+    let font_id = if l.mono {
+        FontId::monospace(size)
+    } else if l.bold {
+        FontId::new(size, crate::fonts::AreaFont::shale(size).styled(true, false).family)
+    } else {
+        FontId::proportional(size)
+    };
     let strike = if l.strike { Stroke::new(1.2, c) } else { Stroke::NONE };
-    job.append(text, 0.0, TextFormat { font_id, color: c, italics: l.italic, strikethrough: strike, extra_letter_spacing: if l.bold { 0.4 } else { 0.0 }, ..Default::default() });
+    job.append(text, 0.0, TextFormat { font_id, color: c, italics: l.italic, strikethrough: strike, ..Default::default() });
     painter.layout_job(job)
 }
 
@@ -354,10 +360,7 @@ pub(crate) fn text_tool(ui: &mut Ui, s: f32, text: &str, l: Label, on: bool, ena
     tool(ui, s, w.max(BUTTON), on, enabled, tip, |p, r, c, s| {
         let g = text_galley(p, text, l, size * s, c);
         let pos = r.center() - g.size() / 2.0;
-        p.galley(pos, g.clone(), c);
-        if l.bold {
-            p.galley(pos + Vec2::new(0.6 * s, 0.0), g, c);
-        }
+        p.galley(pos, g, c);
     })
 }
 

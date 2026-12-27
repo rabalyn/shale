@@ -770,7 +770,7 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     if f.quote {
         color = theme::palette().quote;
     }
-    if f.bold {
+    if f.bold && !crate::fonts::is_shale_bold(&styled.family) {
         color = theme::palette().text_strong;
     }
     if mono {
@@ -7338,7 +7338,7 @@ mod tests {
         for tag in ["<details open>", "<summary>", "</summary>", "</details>"] {
             assert!(is_hidden(format_of(&job, text, tag)), "{tag}");
         }
-        assert!(format_of(&job, text, "The title").extra_letter_spacing > 0.0, "the title is bold");
+        assert!(crate::fonts::is_shale_bold(&format_of(&job, text, "The title").font_id.family), "the title is bold");
         assert!(format_of(&job, text, "body text").extra_letter_spacing == 0.0 && !is_hidden(format_of(&job, text, "body text")));
     }
 
@@ -7465,7 +7465,7 @@ mod tests {
         let job = highlight(text, &[], 15.0);
         let bold = format_of(&job, text, "bold");
         assert_eq!(bold.background, Color32::from_rgb(0x39, 0xff, 0x14));
-        assert!(bold.extra_letter_spacing > 0.0, "still bold inside the mark");
+        assert!(crate::fonts::is_shale_bold(&bold.font_id.family), "still bold inside the mark");
         assert!(format_of(&job, text, "it").italics);
         for text in ["<mark style=\"background: #FFFF00;\">never closed", "</mark> alone", "<span style=\"color: red\">x</span>", "<mark style=\"background: #FFFF0\">y</mark>", "`<mark style=\"background: #FFFF00;\">`x</mark>"] {
             let job = highlight(text, &[], 15.0);
