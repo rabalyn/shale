@@ -51,7 +51,7 @@ fn the_package_list_is_the_file_of_assets_tex_without_comments() {
     assert!(list.iter().all(|p| !p.contains('#') && !p.contains(' ')));
 }
 
-// spec: TEX-105
+// spec: TEX-105, SEC-106
 #[test]
 fn only_the_default_repository_is_asked_again_and_only_a_failed_connection_counts() {
     assert_eq!(resolve_tries(super::engine::DEFAULT_REPOSITORY), MIRROR_TRIES);
