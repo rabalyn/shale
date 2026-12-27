@@ -94,3 +94,26 @@ fn key_085_typed_text_in_insert_mode_is_one_chip_that_grows_and_normal_mode_keys
     w.press(Key::A, Modifiers::NONE, "a");
     assert_eq!(w.app.key_overlay.chips(), ["i", "hi t", "Enter", "a"], "Enter ends the run");
 }
+
+// spec: KEY-083
+#[test]
+fn key_083_the_paste_vim_asks_for_is_no_ctrl_v_and_a_real_one_is() {
+    use eframe::App as _;
+    fn hooked(w: &mut W, events: Vec<Event>) {
+        let ctx = w.hl.ctx().clone();
+        w.hl.frame_with(&mut w.app, events, |app, raw| app.raw_input_hook(&ctx, raw));
+    }
+    let mut w = W::new("own-paste", true, true);
+    let pasted = |w: &W| w.app.key_overlay.chips().iter().any(|c| c.ends_with("+V"));
+    w.press(Key::P, Modifiers::NONE, "p");
+    // eframe's order: the frame after the request has no event, the one after that has egui's answer
+    hooked(&mut w, vec![]);
+    hooked(&mut w, vec![Event::Paste("copied".into())]);
+    hooked(&mut w, vec![]);
+    assert!(!pasted(&w), "{:?}", w.app.key_overlay.chips());
+    // the person's own Ctrl+V (Cmd+V on a Mac): the modifier is down when the paste arrives
+    let held = Modifiers { command: true, ..Modifiers::NONE };
+    hooked(&mut w, vec![Event::ModifiersChanged(held), Event::Paste("copied".into())]);
+    hooked(&mut w, vec![Event::ModifiersChanged(Modifiers::NONE)]);
+    assert!(pasted(&w), "{:?}", w.app.key_overlay.chips());
+}

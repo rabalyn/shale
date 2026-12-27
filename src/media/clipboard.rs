@@ -80,6 +80,10 @@ pub struct Watch {
     answered: bool,
     /// a requested paste whose answer is due in this frame: nothing is read and nothing is said before
     due: bool,
+    /// Ctrl or Cmd is down now
+    held: bool,
+    /// the paste events of this frame answer a request of Shale's own (Vim's `p`, a menu's Paste), not a key of the person (KEY-083)
+    pub own_answer: bool,
 }
 
 const NOTHING: &str = "There is nothing on the clipboard that can be pasted here. A file that has no path of its own (an attachment in another program) cannot be pasted: save it first.";
@@ -93,6 +97,7 @@ impl Watch {
         for e in &raw.events {
             match e {
                 Event::ModifiersChanged(m) => {
+                    self.held = m.command;
                     self.armed |= m.command;
                     self.armed_shift |= m.shift;
                 }
@@ -116,6 +121,7 @@ impl Watch {
                 _ => {}
             }
         }
+        self.own_answer = (requested || due) && !self.held;
         // the frame right after the request has no answer yet: deciding now would say "nothing to paste" for a paste that is on its way, or
         // put a picture in twice (ours now, egui's in the next frame)
         if requested && !had_event {

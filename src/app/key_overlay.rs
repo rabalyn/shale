@@ -18,7 +18,7 @@ impl ShaleApp {
         }
         // `secret_field_shown` counts a frame off each time it is asked, and the event log asks it once a frame (when it is on)
         let secret = if self.events.is_on() { self.events.is_secret() } else { self.input_is_secret() };
-        self.key_overlay.begin_frame(ctx, secret);
+        self.key_overlay.begin_frame(ctx, secret, self.drag.paste.answers_own_request());
     }
 
     /// The end of a frame: the overlay decides and draws.

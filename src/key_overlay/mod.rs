@@ -40,15 +40,23 @@ impl KeyOverlay {
         self.secret_at_start
     }
 
-    /// The start of a frame: remember its key presses (not while a secret is typed). Does nothing when off.
-    pub fn begin_frame(&mut self, ctx: &egui::Context, secret: bool) {
+    /// The start of a frame: remember its key presses (not while a secret is typed). Does nothing when off. With `own_paste` the
+    /// paste events answer Shale's own request and are no key of the person (KEY-083).
+    pub fn begin_frame(&mut self, ctx: &egui::Context, secret: bool, own_paste: bool) {
         if !self.on {
             return;
         }
         self.held.clear();
         self.secret_at_start = secret;
         if !secret {
-            ctx.input(|i| self.held = Input::of_events(&i.events));
+            ctx.input(|i| {
+                self.held = if own_paste {
+                    let pressed: Vec<egui::Event> = i.events.iter().filter(|e| !matches!(e, egui::Event::Paste(_) | egui::Event::PasteImage(_))).cloned().collect();
+                    Input::of_events(&pressed)
+                } else {
+                    Input::of_events(&i.events)
+                };
+            });
         }
     }
 
