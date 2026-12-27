@@ -338,7 +338,7 @@ fn a_restore_and_a_rename_stay_and_a_note_deleted_by_the_sync_stays_restorable()
     }
     // a restore of an older text, between edits of one old day
     write(&h.vault, "A.md", "restored\n");
-    let req = Request { paths: vec![PathBuf::from("A.md")], reason: Reason::Restore, restored: Some("0000".into()) };
+    let req = Request { paths: vec![PathBuf::from("A.md")], reason: Reason::Restore, restored: Some("0000".into()), open: None };
     snapshot(&h.at(NOW - 50 * DAY + 600), &h.env.opts("laptop"), &req, &TreeLock::default(), WAIT).unwrap();
     h.save(NOW - 50 * DAY + 700, "A.md", "after restore\n");
     // a rename

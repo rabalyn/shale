@@ -67,6 +67,8 @@ pub struct Beside {
     failed: HashSet<Key>,
     /// A list was drawn in this frame.
     pub list_open: bool,
+    /// How high the card drawn last is when nothing cuts it, and which card it was.
+    tall: Option<(Key, f32)>,
 }
 
 impl Beside {
@@ -75,6 +77,19 @@ impl Beside {
         self.on = None;
         self.failed.clear();
         self.list_open = false;
+        self.tall = None;
+    }
+
+    /// How high the card `key` was when last drawn.
+    pub fn height(&self, key: &Key) -> Option<f32> {
+        self.tall.as_ref().filter(|(k, _)| k == key).map(|(_, height)| *height)
+    }
+
+    /// The card `key` is `height` points high; whether that is news, and it wants another frame to stand there.
+    pub fn measured(&mut self, key: &Key, height: f32) -> bool {
+        let news = self.height(key).is_none_or(|old| (old - height).abs() > 0.5);
+        self.tall = Some((key.clone(), height));
+        news
     }
 
     /// The card `key` is highlighted at `now` (egui's clock).
@@ -141,6 +156,33 @@ pub fn place(screen: Rect, list: Rect, line: Rect, width: f32) -> Option<Rect> {
     (bottom - top >= MIN_HEIGHT).then(|| Rect::from_min_max(pos2(x, top), pos2(x + w, bottom)))
 }
 
+/// Where a card that is `height` points high stands, when `room` (of [`place`]) is too low for it: moved up as far as needed, inside the
+/// window and clear of `line`. A card beside the line moves freely; one across it stays below or above it, and goes to the other side
+/// where that one has more room. It keeps the sides of `room`, so it never covers the list.
+pub fn fit(screen: Rect, line: Rect, room: Rect, height: f32) -> Rect {
+    if height <= room.height() {
+        return room;
+    }
+    let inner = screen.shrink(MARGIN);
+    let whole = (inner.top(), inner.bottom());
+    let (top, bottom) = if room.right() <= line.left() || room.left() >= line.right() {
+        whole
+    } else {
+        let above = (inner.top(), line.top() - GAP);
+        let below = (line.bottom() + GAP, inner.bottom());
+        let (own, other) = if room.top() < line.top() { (above, below) } else { (below, above) };
+        let (own_height, other_height) = (own.1 - own.0, other.1 - other.0);
+        if own_height >= height || own_height >= other_height {
+            own
+        } else {
+            other
+        }
+    };
+    let height = height.min(bottom - top);
+    let from = room.top().min(bottom - height).max(top);
+    Rect::from_min_max(pos2(room.left(), from), pos2(room.right(), from + height))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,6 +235,28 @@ mod tests {
             }
         }
         assert!(shown > 1000, "the sweep has places to check: {shown}");
+    }
+
+    // spec: EXT-531
+    #[test]
+    fn ext_531_a_card_too_high_for_its_room_moves_up_and_stays_inside_and_clear() {
+        let screen = rect(0.0, 0.0, 1200.0, 800.0);
+        let inner = screen.shrink(MARGIN);
+        for (line_at, list_at) in [(600.0, 620.0), (700.0, 488.0), (40.0, 60.0)] {
+            for line in [rect(100.0, line_at, 800.0, 18.0), rect(100.0, line_at, 300.0, 18.0)] {
+                let list = rect(100.0, list_at, 420.0, 170.0);
+                let room = place(screen, list, line, 380.0).unwrap_or(rect(524.0, list_at, 380.0, 100.0));
+                for height in [120.0, 400.0, 2000.0] {
+                    let card = fit(screen, line, room, height);
+                    assert!(inner.contains_rect(card), "{card:?} for {height} at {line:?}");
+                    assert!(!card.intersects(list) && !card.intersects(line), "{card:?} {list:?} {line:?}");
+                    // (the whole card wherever one side of the line holds it)
+                    if height <= 400.0 && (line_at >= 440.0 || line_at <= 300.0) {
+                        assert!(card.height() >= height, "{card:?} for {height} at {line:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

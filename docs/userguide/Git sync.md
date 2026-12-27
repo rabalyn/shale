@@ -164,6 +164,7 @@ reads which files it leaves alone.
   nothing: rename your file (the other version then comes in and yours stays beside it) or let it go. A message and the
   bell tell you what stays (with the notes that link to it: those links do not work on your other devices yet), and an open
   note that stays says **stays on this computer** at the bottom of the window.
+  Its earlier versions are kept on this computer only as well ([[File history]]).
   The part **Waiting for your check before the push** lists the files and why.
   **Exclude them** adds an ignore rule for them; **Push anyway (I checked)** lets them go, and Shale remembers that for this
   version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. The same check keeps your open tabs, folds, filters and text encodings that are about such a note or name a contact out of the synced `.shale/state.json`: they stay on this computer (in `.shale/state-private.json`), and your other devices open the rest. A tag or filter that stayed back because it named a contact keeps staying back after you rename or delete the contact, until you remove it. A picture, PDF or other file that a private note links (a ticket's attachment that a note of yours in `z_media/` shares, say) counts as private too, wherever it lies, and waits for the same check. A file that is in a commit

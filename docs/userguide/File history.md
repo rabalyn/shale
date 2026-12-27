@@ -20,7 +20,8 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   Days and hours are counted in UTC. Thinning makes the history smaller ([[Data usage and caches]]) and never
   touches your notes.
 - A vault's own git repository ([[Git sync]]) is **never** thinned or rewritten: its versions go to the server
-  as they are, and stay there. Settings → Add-ons → Sync says which of the two applies to the open vault.
+  as they are, and stay there. Settings → Add-ons → Sync says which of the two applies to the open vault. The versions of held-back
+  notes (below) are thinned like every history on this computer.
 
 # Where it is kept
 
@@ -40,6 +41,18 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   only used again if the repository is moved out of the vault again.
 - A new history starts with a version of every note and drawing as they are. Settings → Add-ons → Sync shows where it is
   kept. [[Data usage and caches]] shows how big it is.
+
+# Notes that are held back
+
+In a vault that syncs, the personal-data check keeps some files off the server ([[Git sync]]). Their versions are
+not put into the vault's repository either: they are kept on this computer only, below
+`shale/held-history` in your data folder, and are never uploaded. The history of a note shows both, in the
+order of time, and restoring works as for every other version. Once a note is no longer held back, its new versions
+go into the repository again; the older ones stay on this computer. Because these versions exist on one computer only,
+they are not on your other devices, and a backup of the vault folder does not hold them.
+
+A version that was already committed before the note was held back is not rewritten: the push then stops and says
+which file it is, as before. When the check is switched off for your own server, nothing is kept apart.
 
 # See the history of a note
 

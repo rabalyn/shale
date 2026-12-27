@@ -506,6 +506,8 @@ impl ShaleApp {
         let skip: HashSet<PathBuf> = self.dirty_buffers().into_iter().collect();
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         let hist = if self.history_active() { self.history_job_data() } else { None };
+        // (the notes as they are before the move: the snapshot of the start is of them)
+        let open = self.history_open_notes();
         let tree = self.sync.tree.clone();
         let ctx = self.ctx.clone();
         let cancel = task.cancellable();
@@ -520,7 +522,7 @@ impl ShaleApp {
                 // a history that does not exist yet starts with the vault as it is *before* the move, so that the move is one entry of it (ADDON-023)
                 let repo = hist.as_ref().and_then(|(git, vault, history_root, _)| history::locate_held(&tree, git, vault, history_root).ok());
                 if let (Some(repo), Some((.., opts))) = (&repo, &hist) {
-                    let _ = history::snapshot_held(&tree, repo, opts, &Request::new(Reason::Initial, vec![]));
+                    let _ = history::snapshot_held(&tree, repo, opts, &Request::new(Reason::Initial, vec![]).judged_by(open));
                 }
                 let ran = migrate::run(&tree, &job_root, &inputs, &skip, &cancel, &|done, total| labeller.step(&format!("{done} of {total}")));
                 // folders may have moved even when the run ended with an error: a path worked out before this hold is not to be trusted (SYNC-145)

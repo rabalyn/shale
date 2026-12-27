@@ -12,6 +12,8 @@ use eframe::egui::{self, Align2, Color32, CornerRadius, Key, Modifiers, Rect, Ri
 pub const ROW_H: f32 = 26.0;
 /// The room the title keeps at least before a cell on the right is left out.
 const TITLE_MIN: f32 = 200.0;
+/// The room between the title and the cell after it.
+const TITLE_GAP: f32 = 10.0;
 
 /// The id of the filter box (a key focuses it).
 fn filter_id() -> egui::Id {
@@ -371,6 +373,23 @@ fn cell(ui: &Ui, rect: Rect, text: &str, size: f32, colour: Color32, mono: bool)
     ui.painter().with_clip_rect(rect).text(rect.left_center(), Align2::LEFT_CENTER, text, font, colour);
 }
 
+/// Draws the title of a row in one line, ending in "…" where it does not fit (FRG-312); whether it was shortened.
+fn title_cell(ui: &Ui, rect: Rect, text: &str, colour: Color32) -> bool {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_string(), crate::fonts::font(13.5), colour);
+    job.wrap = egui::text::TextWrapping { max_width: rect.width(), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+    let galley = ui.painter().layout_job(job);
+    let shortened = galley.elided;
+    ui.painter().with_clip_rect(rect).galley(egui::pos2(rect.left(), rect.center().y - galley.size().y / 2.0), galley, colour);
+    shortened
+}
+
+/// What the pointer on a row says: the whole title where the row shortens it, and the state of the CI of a pull request or a commit.
+fn hover_text(kind: ItemKind, shortened: Option<String>, ci: Option<Ci>) -> Option<String> {
+    let ci = matches!(kind, ItemKind::Pull | ItemKind::Commit).then(|| ci_hover(ci));
+    let lines: Vec<String> = shortened.into_iter().chain(ci).filter(|l| !l.is_empty()).collect();
+    (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
 /// A chip: a rounded background with text, `width` wide at `x`.
 fn chip(ui: &Ui, rect: Rect, text: &str, fg: Color32, bg: Color32) {
     ui.painter().rect_filled(rect, CornerRadius::same(4), bg);
@@ -427,7 +446,8 @@ fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, curso
             cells.push((right, c));
         }
     }
-    cell(ui, cell_rect(x, (right - x).max(10.0)), &line(&item.title), 13.5, pal.text, false);
+    let title = line(&item.title);
+    let shortened = title_cell(ui, cell_rect(x, (right - x - TITLE_GAP).max(10.0)), &title, pal.text);
     for (cx, c) in cells {
         match c {
             Cell::Ci => {
@@ -443,7 +463,10 @@ fn row(ui: &mut Ui, item: &Item, kind: ItemKind, now: i64, selected: bool, curso
             Cell::Duration => cell(ui, cell_rect(cx, 60.0), &super::ci::duration_words(item.duration_s.unwrap_or(0)), 12.0, pal.muted, false),
         }
     }
-    let resp = if matches!(kind, ItemKind::Pull | ItemKind::Commit) { resp.on_hover_text(ci_hover(ci)) } else { resp };
+    let resp = match hover_text(kind, shortened.then_some(title), ci) {
+        Some(text) => resp.on_hover_text(text),
+        None => resp,
+    };
     crate::clickable::pointer(resp)
 }
 
@@ -473,5 +496,30 @@ pub fn label_chips(ui: &Ui, rect: Rect, labels: &[Label]) {
         ui.painter().rect_filled(chip_rect, CornerRadius::same(4), colour);
         ui.painter().with_clip_rect(chip_rect).text(chip_rect.left_center() + Vec2::new(5.0, 0.0), Align2::LEFT_CENTER, &l.name, crate::fonts::font(11.5), pal.text);
         x += w + 4.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: FRG-312
+    #[test]
+    fn frg_312_a_long_title_ends_in_an_ellipsis_with_a_gap_before_the_time_and_the_hover_has_all_of_it() {
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
+        let long = "A title that goes on and on, far past the room that the row of a narrow list has for it".to_string();
+        let item = Item { id: "7".into(), title: long.clone(), updated: 1_000, ..Item::default() };
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(600.0, 200.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            row(ui, &item, ItemKind::Issue, 1_240, false, false, None);
+        });
+        out.textures_delta.clear();
+        let painted = crate::reader::tests::shapes_text(&out.shapes);
+        let at = |text: &str| painted.iter().find(|(t, _)| t == text).unwrap_or_else(|| panic!("{text}: {painted:?}")).1;
+        let (title, time) = (at(&long), at(&ago(1_240, 1_000)));
+        assert!(title.right() + TITLE_GAP - 2.0 <= time.left(), "{title:?} {time:?}");
+        assert_eq!(hover_text(ItemKind::Issue, Some(long.clone()), None), Some(long));
+        assert_eq!(hover_text(ItemKind::Issue, None, None), None);
     }
 }

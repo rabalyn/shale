@@ -115,43 +115,7 @@ impl Known {
         let mut phrases: HashSet<String> = HashSet::new();
         let mut truncated = false;
         for (path, text) in notes {
-            if !path.to_lowercase().ends_with(".md") {
-                continue;
-            }
-            let values = markdown::front_matter_values(text);
-            let typed = values.iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| crate::note_types::known::get(&t.trim().to_lowercase()).is_some_and(|k| k.graph == Some(crate::note_types::PERSON))));
-            if !typed && !book_folders.iter().any(|b| below(&path, b)) {
-                continue;
-            }
-            let mut found: Vec<String> = Vec::new();
-            let mut named = false;
-            for (key, vals) in &values {
-                let key = key.to_lowercase();
-                if NAME_KEYS.contains(&key.as_str()) {
-                    named = true;
-                    for v in vals {
-                        found.extend(name_phrases(v));
-                    }
-                } else if ADDRESS_KEYS.contains(&key.as_str()) {
-                    for v in vals {
-                        found.extend(address_phrases(v));
-                    }
-                }
-            }
-            if !named {
-                let stem = path.rsplit('/').next().unwrap_or(&path);
-                // `Last, First` needs no reordering here: a name stands for both orders of its words
-                found.extend(name_phrases(title_of(stem)));
-            }
-            // an address in the text: `Address: …` or `Adresse: …`
-            for line in text.lines().take(2000) {
-                let l = line.trim().trim_start_matches(['-', '*', ' ']);
-                let lower = l.to_lowercase();
-                if let Some(rest) = ["address:", "adresse:", "anschrift:"].iter().find_map(|k| lower.starts_with(k).then(|| &lower[k.len()..])) {
-                    found.extend(address_phrases(rest));
-                }
-            }
-            for p in found {
+            for p in Known::phrases_of(&path, text, book_folders) {
                 if phrases.len() >= max {
                     truncated = true;
                     break;
@@ -160,6 +124,61 @@ impl Known {
             }
         }
         Known::of(phrases, truncated)
+    }
+
+    /// The names and addresses that the one note `(path in the vault, text)` gives to the list.
+    pub(crate) fn phrases_of(path: &str, text: &str, book_folders: &[String]) -> Vec<String> {
+        if !path.to_lowercase().ends_with(".md") {
+            return Vec::new();
+        }
+        let values = markdown::front_matter_values(text);
+        let typed = values.iter().any(|(k, v)| k == "type" && v.first().is_some_and(|t| crate::note_types::known::get(&t.trim().to_lowercase()).is_some_and(|k| k.graph == Some(crate::note_types::PERSON))));
+        if !typed && !book_folders.iter().any(|b| below(path, b)) {
+            return Vec::new();
+        }
+        let mut found: Vec<String> = Vec::new();
+        let mut named = false;
+        for (key, vals) in &values {
+            let key = key.to_lowercase();
+            if NAME_KEYS.contains(&key.as_str()) {
+                named = true;
+                for v in vals {
+                    found.extend(name_phrases(v));
+                }
+            } else if ADDRESS_KEYS.contains(&key.as_str()) {
+                for v in vals {
+                    found.extend(address_phrases(v));
+                }
+            }
+        }
+        if !named {
+            let stem = path.rsplit('/').next().unwrap_or(path);
+            // `Last, First` needs no reordering here: a name stands for both orders of its words
+            found.extend(name_phrases(title_of(stem)));
+        }
+        // an address in the text: `Address: …` or `Adresse: …`
+        for line in text.lines().take(2000) {
+            let l = line.trim().trim_start_matches(['-', '*', ' ']);
+            let lower = l.to_lowercase();
+            if let Some(rest) = ["address:", "adresse:", "anschrift:"].iter().find_map(|k| lower.starts_with(k).then(|| &lower[k.len()..])) {
+                found.extend(address_phrases(rest));
+            }
+        }
+        found
+    }
+
+    /// The list made from what [`Known::phrases_of`] gave for each note of `source` before (SYNC-246): no text is read.
+    pub(crate) fn from_phrases<'a>(phrases_in: impl IntoIterator<Item = &'a String>, source: &KnownSource) -> Known {
+        let mut phrases: HashSet<String> = HashSet::new();
+        let mut truncated = false;
+        for p in phrases_in {
+            if phrases.len() >= source.max {
+                truncated = true;
+                break;
+            }
+            phrases.insert(p.clone());
+        }
+        source.with_unread(Known::of(phrases, truncated))
     }
 
     /// The known contacts of the open vault (`vault.notes`), with the address books of its settings.
@@ -290,7 +309,22 @@ impl KnownSource {
 
     /// Build the list: reads the text of every note of the source, so it belongs on a worker thread.
     pub fn read(self) -> Known {
-        let mut known = Known::from_notes_limited(self.notes.iter().map(|(p, n)| (rel_to_string(p), n.text.as_str())), &self.books, self.max);
+        let known = Known::from_notes_limited(self.notes.iter().map(|(p, n)| (rel_to_string(p), n.text.as_str())), &self.books, self.max);
+        self.with_unread(known)
+    }
+
+    /// The notes of the source, for a caller that keeps what each of them gave.
+    pub(crate) fn notes(&self) -> &[(PathBuf, Arc<NoteIndex>)] {
+        &self.notes
+    }
+
+    /// The address book folders of the source.
+    pub(crate) fn books(&self) -> &[String] {
+        &self.books
+    }
+
+    /// `known` with the notes of an address book that cannot be read.
+    fn with_unread(&self, mut known: Known) -> Known {
         let mut unread: Vec<(String, String)> =
             self.notes.iter().filter(|(_, n)| n.unreadable.is_some()).map(|(p, n)| (rel_to_string(p), format!("{:?}", n.mtime))).filter(|(p, _)| p.to_lowercase().ends_with(".md") && self.books.iter().any(|b| below(p, b))).collect();
         unread.sort();

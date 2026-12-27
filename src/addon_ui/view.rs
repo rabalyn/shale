@@ -27,6 +27,7 @@ use crate::extension::services::actions;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::index::ItemRef;
 use crate::extension::services::panels::{self, Row};
+use crate::fonts::BoldText;
 use crate::open_sources::OpenOp;
 use crate::registry::{Key, Payload};
 use crate::theme;
@@ -55,9 +56,9 @@ pub struct OpenItem {
 }
 
 /// The title of the tab: the add-on's name and what the family is called (`Zammad Tickets`).
-pub fn title(_: &ShaleApp, view: &SourceView) -> String {
+pub fn title(app: &ShaleApp, view: &SourceView) -> String {
     let key = view.source.key();
-    format!("{} {}", name_of(key.addon()), panels::kind_named(key.name()).title())
+    format!("{} {}", app.addons_app.written_name(key.addon()), panels::kind_named(key.name()).title())
 }
 
 /// What the person did in the frame.
@@ -78,7 +79,7 @@ fn list_row(ui: &mut Ui, item: &ItemRef, row: &Row, selected: bool, acts: &mut V
     let title = if row.title.trim().is_empty() { item.id.as_str() } else { row.title.as_str() };
     let mut text = egui::RichText::new(title);
     if row.flags.iter().any(|f| f == "unread") {
-        text = text.strong();
+        text = text.bold();
     }
     if crate::clickable::pointer(ui.selectable_label(selected, text)).clicked() {
         acts.push(Act::Open(item.clone()));
@@ -213,7 +214,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
     let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
     let shown = if listed.tree.is_some() { Vec::new() } else { family_notes::filtered(&listed.rows, &filter.to_lowercase(), LIST_LIMIT) };
     let mut typed = filter.clone();
-    let heading = format!("{} {title}", name_of(key.addon()));
+    let heading = format!("{} {title}", app.addons_app.written_name(key.addon()));
     let mut open: Option<PathBuf> = None;
     let mut chosen: Option<Choice> = None;
     if let Some(data) = &listed.tree {
@@ -234,7 +235,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
             "Nothing matches the filter.".to_string()
         };
         let words = filter.to_lowercase();
-        let (family_word, addon_name) = (key.name().to_string(), name_of(key.addon()));
+        let (family_word, addon_name) = (key.name().to_string(), app.addons_app.written_name(key.addon()));
         let params =
             Params { salt: key.as_str(), items: &items, revision, words: &words, typed: data.typed, vault: data.vault, today: today.ymd, family: &family_word, addon: &addon_name, empty: &empty, can_clear: chips && !data.items.is_empty() };
         let Some(vault) = app.vault.as_ref() else { return };
@@ -243,7 +244,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
         let mut env = PaneEnv { vault, scenes: &mut app.scenes, media: &app.media, fonts: &fonts, dark: app.cfg.interface.dark_canvas };
         let (source, trees, folds) = (pane::Source { vault, layout }, &mut app.addon_ui.trees, &mut app.vdata.state.tree_folds);
         let mut asked = Vec::new();
-        let shown = pane::Shown { source: &source, key, open: shown_note.as_deref() };
+        let shown = pane::Shown { source: &source, key, addon: &addon_name, open: shown_note.as_deref() };
         let state = app.addon_ui.panes.entry(view_key.clone()).or_default();
         chosen = pane::show_split(
             ui,
@@ -296,13 +297,29 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
     }
 }
 
+/// The top row of the view of a family, `(key, heading)`: the heading, the filter, "New" where the add-on composes, and Undo with its label.
+fn top_row(ui: &mut Ui, (key, heading): (&str, &str), typed: &mut String, (composes, undo): (bool, Option<&str>), acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(heading).strong());
+        ui.add(egui::TextEdit::singleline(typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key)));
+        if composes && crate::clickable::pointer(ui.button("New")).on_hover_text("Write a new item").clicked() {
+            acts.push(Act::Compose);
+        }
+        if let Some(label) = undo {
+            if crate::clickable::pointer(ui.button(format!("Undo {label}"))).clicked() {
+                acts.push(Act::Undo);
+            }
+        }
+    });
+}
+
 /// Draws the view of a family of an add-on (EXT-017).
 pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let key = view.source.key();
     let (addon, family) = (key.addon().to_string(), key.name().to_string());
     let kind = panels::kind_named(&family);
     let Some(handle) = app.addons_app.index(&addon) else {
-        theme::hint(ui, format!("{} is switched off. Turn it on in Settings → Add-ons to see its {}.", name_of(&addon), kind.title().to_lowercase()));
+        theme::hint(ui, format!("{} is switched off. Turn it on in Settings → Add-ons to see its {}.", app.addons_app.written_name(&addon), kind.title().to_lowercase()));
         return;
     };
     if let Some(listed) = family_rows(app, &addon, &family, key.as_str()) {
@@ -329,18 +346,8 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     };
     let mut acts: Vec<Act> = Vec::new();
     let mut typed = filter.clone();
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format!("{} {}", name_of(&addon), kind.title())).strong());
-        ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
-        if composes && crate::clickable::pointer(ui.button("New")).on_hover_text("Write a new item").clicked() {
-            acts.push(Act::Compose);
-        }
-        if let Some(label) = &undo {
-            if crate::clickable::pointer(ui.button(format!("Undo {label}"))).clicked() {
-                acts.push(Act::Undo);
-            }
-        }
-    });
+    let written = app.addons_app.written_name(&addon);
+    top_row(ui, (key.as_str(), &format!("{written} {}", kind.title())), &mut typed, (composes, undo.as_deref()), &mut acts);
     ui.separator();
     let height = ui.available_height();
     ui.horizontal_top(|ui| {
@@ -404,7 +411,7 @@ pub fn open(app: &mut ShaleApp, arg: &Payload) {
     let family = app.addons_app.index(addon).and_then(|h| h.with(|index| index.get(&item.account, &item.collection, &item.id).map(|i| i.family.as_str().to_string())));
     match family.and_then(|f| Key::new(addon, &f).ok()).and_then(|k| ViewSource::of_key(&k)) {
         Some(source) => app.show_view(View::source(source, Payload::new(ViewRef { open: Some(item.clone()), note: None })), false),
-        None => app.toast(format!("That item of {} is not there any more.", name_of(addon))),
+        None => app.toast(format!("That item of {} is not there any more.", app.addons_app.written_name(addon))),
     }
 }
 

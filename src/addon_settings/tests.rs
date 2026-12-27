@@ -130,3 +130,14 @@ fn ext_087_an_add_on_is_shown_by_the_name_of_its_manifest_else_by_its_id_as_writ
     assert_eq!(addon_name(None, "git-sync"), "git-sync");
     assert_eq!(addon_name(Some("   "), "paper"), "paper");
 }
+
+// spec: EXT-232
+#[test]
+fn ext_232_the_written_name_is_one_short_clean_line_of_the_manifest_or_the_one_made_from_the_id() {
+    assert_eq!(written_name(Some("Help DESK"), "help-desk"), "Help DESK");
+    assert_eq!(written_name(Some("Help\n\u{202E}desk\u{7}"), "help-desk"), "Help desk");
+    for none in [None, Some(""), Some("  \u{202E}\u{200B} ")] {
+        assert_eq!(written_name(none, "help-desk"), "Help desk");
+    }
+    assert_eq!(written_name(Some(&"x".repeat(500)), "help-desk").chars().count(), 40);
+}

@@ -226,3 +226,19 @@ fn notif_183_a_message_about_a_note_or_a_setting_carries_it() {
     app.toast_setting("Set it up", "mail.accounts");
     assert_eq!(app.toasts.last().map(|(_, e)| e.links[0].target.clone()), Some(Target::Setting("mail.accounts")));
 }
+
+// spec: NOTIF-186
+#[test]
+fn notif_186_no_message_is_drawn_over_the_open_list_of_the_bell_and_none_is_lost() {
+    let (mut app, mut hl, _d) = window("listopen");
+    app.toast("said before");
+    app.notify.popup_open = true;
+    app.toast("said while open");
+    hl.frames(&mut app, 3);
+    let painted = |hl: &Headless, text: &str| hl.text.iter().filter(|(t, _)| t == text).count();
+    assert_eq!((painted(&hl, "said before"), painted(&hl, "said while open")), (1, 1), "only the rows of the list: {:?}", hl.text);
+    app.notify.popup_open = false;
+    hl.frames(&mut app, 2);
+    assert_eq!((painted(&hl, "said before"), painted(&hl, "said while open")), (1, 0), "the older one is back, the newer one was read in the list: {:?}", hl.text);
+    assert!(["said before", "said while open"].iter().all(|text| app.toasts.kept().any(|k| k.text == *text)), "both stay listed");
+}

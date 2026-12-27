@@ -13,6 +13,16 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What a panel about a note says while none is open: each names what it would show (LAY-040).
+fn no_note_text(panel: RightPanel) -> String {
+    match panel {
+        RightPanel::Backlinks => crate::i18n::tr("panel-no-note-backlinks"),
+        RightPanel::Outline => crate::i18n::tr("panel-no-note-sections"),
+        RightPanel::LocalGraph => crate::i18n::tr("panel-no-note-graph"),
+        _ => crate::i18n::tr("panel-no-note-links"),
+    }
+}
+
 impl ShaleApp {
     pub fn left_sidebar(&mut self, ui: &mut Ui) {
         // the file list, the search results and the tags can be copied (TXT-006)
@@ -576,7 +586,7 @@ impl ShaleApp {
             return;
         }
         let Some(rel) = self.panel_path() else {
-            ui.label(muted("Open a note to see its links."));
+            ui.label(muted(no_note_text(panel)));
             return;
         };
         // the note of a ticket that a view shows is read, never changed from here (EXT-126); nor is a diagram, which is only read (EXT-363)

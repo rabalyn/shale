@@ -766,3 +766,25 @@ fn draw_024_ctrl_g_groups_a_click_then_takes_both_and_ctrl_shift_g_takes_the_gro
     h.click_at(&mut d, at);
     assert_eq!(d.selection, ["s1"]);
 }
+
+// spec: DRAW-036
+#[test]
+fn draw_036_a_new_drawing_takes_the_tool_keys_before_the_canvas_was_clicked() {
+    let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+    let dir = test_dir::TestDir::new("new-drawing-keys");
+    let mut app = crate::app::ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    app.cfg.date_prefix_new_notes = false;
+    let mut hl = crate::ui_test_support::Headless::new();
+    hl.frames(&mut app, 4);
+    app.new_drawing(Path::new(""), None);
+    hl.frames(&mut app, 3);
+    hl.frame(&mut app, vec![key(Key::Num3)]);
+    assert_eq!(app.drawings[Path::new("Drawing.excalidraw")].tool, Tool::Rectangle);
+    // after a press somewhere else the keys need the pointer on the canvas again
+    let at = Pos2::new(1.0, 1.0);
+    let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    hl.frame(&mut app, vec![Event::PointerMoved(at), press(true)]);
+    hl.frame(&mut app, vec![press(false)]);
+    hl.frame(&mut app, vec![key(Key::Num5)]);
+    assert_eq!(app.drawings[Path::new("Drawing.excalidraw")].tool, Tool::Rectangle);
+}

@@ -132,15 +132,22 @@ fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Optio
                 Some(_) => TextFormat { font_id: crate::fonts::font(size), color: pal.link, underline: Stroke::new(1.0, pal.link.gamma_multiply(0.6)), ..Default::default() },
                 None => TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() },
             };
-            if style.bold && link.is_none() {
-                fmt.color = pal.text_strong;
-            }
             fmt.italics = style.italic;
+            if style.bold {
+                let bold = crate::fonts::styled(true, style.italic);
+                // code stays monospace, so only the colour can say that it is bold
+                if link.is_none() && (style.code || !crate::fonts::is_shale_bold(&bold.family)) {
+                    fmt.color = pal.text_strong;
+                }
+                fmt.italics = bold.fake_italic;
+                fmt.font_id.family = bold.family;
+            }
             if style.strike {
                 fmt.strikethrough = Stroke::new(1.0, fmt.color);
             }
             if style.code {
                 fmt.font_id = egui::FontId::monospace(size * 0.95);
+                fmt.italics = style.italic;
                 fmt.background = pal.code_bg;
             }
             drawn += run.chars().count();

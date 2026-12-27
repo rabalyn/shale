@@ -37,12 +37,13 @@ impl ShaleApp {
             }
         }
         if let Some((key, room)) = key.zip(room) {
-            self.draw_link_beside(ui, &key, room);
+            self.draw_link_beside(ui, &key, (room, line));
         }
     }
 
-    /// The card of `key` in at most `room`, once there is something to show; it takes no pointer and no keyboard.
-    fn draw_link_beside(&mut self, ui: &mut Ui, key: &Key, room: Rect) {
+    /// The card of `key` in `room`, moved up when it is higher than that (EXT-531), once there is something to show; it takes no pointer
+    /// and no keyboard.
+    fn draw_link_beside(&mut self, ui: &mut Ui, key: &Key, (room, line): (Rect, Rect)) {
         let now = crate::time::now();
         let view = self.link_preview.cards.view(key, now);
         if view.card.is_none() && view.why.is_none() && !view.asking {
@@ -52,19 +53,27 @@ impl ShaleApp {
         let pictures = self.addons_app.link_pictures();
         let cards = &self.link_preview.cards;
         let frame = egui::Frame::popup(ui.style());
+        let room = self.link_preview.beside.height(key).map_or(room, |height| link_beside::fit(ui.ctx().content_rect(), line, room, height));
         let inside = room.size() - frame.total_margin().sum();
-        egui::Area::new(egui::Id::unique("link-beside")).order(egui::Order::Foreground).fixed_pos(room.min).constrain(false).interactable(false).show(ui.ctx(), |ui| {
-            frame.show(ui, |ui| {
-                ui.set_width(inside.x);
-                ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-                // (cut to the height of the room; it does not scroll, for it takes no pointer)
-                let cut = egui::ScrollArea::vertical().max_height(inside.y).min_scrolled_height(inside.y).scroll_source(egui::scroll_area::ScrollSource::NONE);
-                cut.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+        let shown = egui::Area::new(egui::Id::unique("link-beside")).order(egui::Order::Foreground).fixed_pos(room.min).constrain(false).interactable(false).show(ui.ctx(), |ui| {
+            frame
+                .show(ui, |ui| {
                     ui.set_width(inside.x);
-                    crate::fonts::with_area(ui, &fonts.rendered, |ui| cards.show(ui, key, now, fonts.rendered.size, &pictures));
-                });
-            });
+                    ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+                    // (cut to the height of the room; it does not scroll, for it takes no pointer)
+                    let cut = egui::ScrollArea::vertical().max_height(inside.y).min_scrolled_height(inside.y).scroll_source(egui::scroll_area::ScrollSource::NONE);
+                    let drawn = cut.scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden).show(ui, |ui| {
+                        ui.set_width(inside.x);
+                        crate::fonts::with_area(ui, &fonts.rendered, |ui| cards.show(ui, key, now, fonts.rendered.size, &pictures));
+                    });
+                    drawn.content_size.y
+                })
+                .inner
         });
+        let high = shown.inner + frame.total_margin().sum().y;
+        if self.link_preview.beside.measured(key, high) {
+            ui.ctx().request_repaint();
+        }
     }
 }
 

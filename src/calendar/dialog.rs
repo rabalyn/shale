@@ -1027,7 +1027,7 @@ fn reminders_ui(ui: &mut Ui, reminders: &mut Vec<ReminderRow>, rects: &mut Vec<(
                 if row.other {
                     crate::theme::prose(ui, muted("A reminder set in another program (kept as it is)"));
                 } else {
-                    rec(&format!("rem-amount:{i}"), ui.add(egui::TextEdit::singleline(&mut row.amount).desired_width(36.0)));
+                    rec(&format!("rem-amount:{i}"), ui.add(egui::TextEdit::singleline(&mut row.amount).desired_width(field_width(ui, "000"))));
                     let combo = egui::ComboBox::from_id_salt(("event-rem", i)).width(80.0).selected_text(row.unit.label()).show_pointer(ui, |ui| {
                         for u in Unit::ALL {
                             if rec(&format!("rem-unit:{i}:{}", u.label()), ui.selectable_label(row.unit == u, u.label())).clicked() {
@@ -1050,6 +1050,41 @@ fn reminders_ui(ui: &mut Ui, reminders: &mut Vec<ReminderRow>, rects: &mut Vec<(
             reminders.push(ReminderRow::new(15, Unit::Minutes));
         }
     });
+}
+
+/// The width of a text field whose text is like `sample`, in the font the field draws with (CAL-054): the text, the field's padding and a
+/// little room for the cursor.
+fn field_width(ui: &Ui, sample: &str) -> f32 {
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let text = ui.painter().layout_no_wrap(sample.to_string(), font, egui::Color32::PLACEHOLDER).size().x;
+    text + 2.0 * ui.spacing().button_padding.x + 8.0
+}
+
+/// The "Starts" and "Ends" rows of the event dialog's grid.
+fn time_rows(ui: &mut Ui, d: &mut EventDialog, monday_first: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response, picks: &mut Vec<(String, Rect)>) {
+    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    // one date of a series keeps the kind of time its series has
+    let one_date = d.is_occurrence();
+    let (date, time) = (field_width(ui, "0000-00-00"), field_width(ui, "00:00"));
+    ui.label(muted("Starts"));
+    ui.horizontal(|ui| {
+        rec("start-date", ui.add(egui::TextEdit::singleline(&mut d.start_date).desired_width(date)));
+        if !d.all_day {
+            rec("start-time", ui.add(egui::TextEdit::singleline(&mut d.start_time).desired_width(time)));
+        }
+        date_picker(ui, "start-date", &mut d.start_date, monday_first, picks);
+        rec("all-day", crate::clickable::pointer(ui.add_enabled(!one_date, egui::Checkbox::new(&mut d.all_day, "All day"))));
+    });
+    ui.end_row();
+    ui.label(muted("Ends"));
+    ui.horizontal(|ui| {
+        rec("end-date", ui.add(egui::TextEdit::singleline(&mut d.end_date).desired_width(date)));
+        date_picker(ui, "end-date", &mut d.end_date, monday_first, picks);
+        if !d.all_day {
+            rec("end-time", ui.add(egui::TextEdit::singleline(&mut d.end_time).desired_width(time)));
+        }
+    });
+    ui.end_row();
 }
 
 /// Show the event dialog's content and take the result of a finished save (the buttons and the
@@ -1098,26 +1133,7 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
             });
             rec("calendar", combo.response);
             ui.end_row();
-            ui.label(muted("Starts"));
-            ui.horizontal(|ui| {
-                rec("start-date", ui.add(egui::TextEdit::singleline(&mut d.start_date).desired_width(96.0)));
-                if !d.all_day {
-                    rec("start-time", ui.add(egui::TextEdit::singleline(&mut d.start_time).desired_width(52.0)));
-                }
-                date_picker(ui, "start-date", &mut d.start_date, monday_first, &mut picks);
-                // one date of a series keeps the kind of time its series has
-                rec("all-day", crate::clickable::pointer(ui.add_enabled(!one_date, egui::Checkbox::new(&mut d.all_day, "All day"))));
-            });
-            ui.end_row();
-            ui.label(muted("Ends"));
-            ui.horizontal(|ui| {
-                rec("end-date", ui.add(egui::TextEdit::singleline(&mut d.end_date).desired_width(96.0)));
-                date_picker(ui, "end-date", &mut d.end_date, monday_first, &mut picks);
-                if !d.all_day {
-                    rec("end-time", ui.add(egui::TextEdit::singleline(&mut d.end_time).desired_width(52.0)));
-                }
-            });
-            ui.end_row();
+            time_rows(ui, d, monday_first, &mut rec, &mut picks);
             ui.label(muted("Where"));
             rec("location", ui.add(egui::TextEdit::singleline(&mut d.location).desired_width(320.0)));
             ui.end_row();
@@ -1148,7 +1164,8 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                     rec("repeat", combo.response);
                     if let RepeatMode::Every(f) = d.repeat {
                         ui.label(muted("every"));
-                        rec("interval", ui.add(egui::TextEdit::singleline(&mut d.interval).desired_width(28.0)));
+                        let width = field_width(ui, "00");
+                        rec("interval", ui.add(egui::TextEdit::singleline(&mut d.interval).desired_width(width)));
                         ui.label(muted(match f {
                             Freq::Daily => "day(s)",
                             Freq::Weekly => "week(s)",
@@ -1193,12 +1210,14 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                     match d.end {
                         EndMode::Never => {}
                         EndMode::Until => {
-                            rec("until", ui.add(egui::TextEdit::singleline(&mut d.until).hint_text("2026-12-31").desired_width(96.0)));
+                            let width = field_width(ui, "0000-00-00");
+                            rec("until", ui.add(egui::TextEdit::singleline(&mut d.until).hint_text("2026-12-31").desired_width(width)));
                             let from = t::parse_ymd(&d.start_date).unwrap_or_else(t::today);
                             date_picker_from(ui, "until", &mut d.until, monday_first, from, &mut picks);
                         }
                         EndMode::Count => {
-                            rec("count", ui.add(egui::TextEdit::singleline(&mut d.count).desired_width(36.0)));
+                            let width = field_width(ui, "000");
+                            rec("count", ui.add(egui::TextEdit::singleline(&mut d.count).desired_width(width)));
                             ui.label(muted("times"));
                         }
                     }
@@ -1220,7 +1239,8 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
                         d.skipped.remove(i);
                     }
                     ui.horizontal(|ui| {
-                        let r = rec("skip-date", ui.add(egui::TextEdit::singleline(&mut d.skip_date).hint_text("2026-11-13").desired_width(96.0)));
+                        let width = field_width(ui, "0000-00-00");
+                        let r = rec("skip-date", ui.add(egui::TextEdit::singleline(&mut d.skip_date).hint_text("2026-11-13").desired_width(width)));
                         let enter = r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let from = t::parse_ymd(&d.start_date).unwrap_or_else(t::today);
                         if date_picker_from(ui, "skip-date", &mut d.skip_date, monday_first, from, &mut picks) {
@@ -1391,6 +1411,31 @@ mod tests {
             d.poll();
             d.discovering.is_none()
         });
+    }
+
+    // spec: CAL-054
+    #[test]
+    fn cal_054_the_date_and_time_fields_hold_their_text_at_a_large_font() {
+        let dir = test_dir::TestDir::new("evdlg-font");
+        let mut store = CalendarStore::new(vec![], dir.to_path_buf());
+        let src = store.new_local_source("Home", &[]);
+        store.set_sources(vec![src.clone()]);
+        let start = t::local_to_utc(t::days_from_civil(2026, 11, 28), 9 * 3600);
+        let mut d = EventDialog::new_at(src.id.clone(), start);
+        d.repeat = RepeatMode::Every(Freq::Daily);
+        d.end = EndMode::Until;
+        d.until = "2026-12-28".into();
+        let mut h = H { ctx: egui::Context::default(), t: 0.0 };
+        crate::theme::install_fonts(&h.ctx);
+        crate::theme::set_text_styles(&h.ctx, &crate::fonts::AreaFont::shale(24.0));
+        h.frame(vec![], |ui| show_event_all(ui, &mut d, &mut store));
+        h.frame(vec![], |ui| show_event_all(ui, &mut d, &mut store));
+        let font = egui::TextStyle::Body.resolve(&h.ctx.global_style());
+        for (key, text) in [("start-date", &d.start_date), ("start-time", &d.start_time), ("end-date", &d.end_date), ("end-time", &d.end_time), ("until", &d.until)] {
+            let need = h.ctx.fonts_mut(|f| f.layout_no_wrap(text.clone(), font.clone(), egui::Color32::WHITE)).size().x;
+            let field = rect(&d.rects, key);
+            assert!(field.width() >= need + 8.0, "{key}: {text} takes {need}, the field is {}", field.width());
+        }
     }
 
     // spec: CAL-010
