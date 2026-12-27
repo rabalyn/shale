@@ -533,3 +533,17 @@ fn link_037_the_rings_say_so_when_no_note_shown_has_a_date_in_both_graphs_and_ot
     assert!(f.g.nodes.iter().all(|n| n.day.is_none()), "only the undated note is left");
     assert!(!says(&f), "{:?}", f.text);
 }
+
+// spec: LINK-037
+#[test]
+fn link_037_a_graph_without_links_and_dates_says_one_thing() {
+    for compact in [true, false] {
+        let mut f = Frames::new("rings-one-hint", &[("A.md", "x")]);
+        f.compact = compact;
+        f.layout = Layout::Rings;
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t == "No linked notes yet"), "compact {compact}: {:?}", f.text);
+        assert!(!f.text.iter().any(|t| t.starts_with("None of these notes has a date yet")), "compact {compact}: {:?}", f.text);
+    }
+}

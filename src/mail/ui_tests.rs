@@ -6503,3 +6503,20 @@ fn mail_262_esc_closes_the_list_and_keeps_the_text_and_the_field() {
     assert!(in_field(&w, Field::Cc), "with the list closed Tab moves on");
     assert_eq!(w.compose_field("to"), "bob", "nothing was taken");
 }
+
+// spec: MAIL-263
+#[test]
+fn mail_263_the_toolbar_goes_on_to_another_row_in_a_narrow_view() {
+    let mut w = W::new("narrow-bar", true);
+    w.size = Vec2::new(700.0, 900.0);
+    w.settle();
+    let keys = ["mail:compose", "mail:accounts", "mail:search", "mail:scope-all", "mail:scope-folder"];
+    let bar: Vec<Rect> = keys.iter().map(|k| w.rect(k)).collect();
+    for (i, a) in bar.iter().enumerate() {
+        assert!(a.left() >= 0.0 && a.right() <= w.size.x, "{} is inside the window: {a:?}", keys[i]);
+        for b in &bar[i + 1..] {
+            assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{keys:?} {bar:?}");
+        }
+    }
+    assert!(bar.iter().any(|r| r.top() > bar[0].bottom()), "a second row: {bar:?}");
+}

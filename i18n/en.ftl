@@ -1588,3 +1588,9 @@ text-charset-unused = This file was read as { $remembered } before, but its byte
 text-charset-unused-keep = Read as { $found }
 text-charset-unused-again = Read as { $remembered } again
 text-charset-unused-why = not read as { $remembered }, which was chosen before: { $why }
+
+# The right sidebar while no note is open (#1708).
+panel-no-note-links = Open a note to see its links.
+panel-no-note-backlinks = Open a note to see what links to it.
+panel-no-note-sections = Open a note to see its sections.
+panel-no-note-graph = Open a note to see its graph.

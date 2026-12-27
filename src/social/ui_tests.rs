@@ -1096,3 +1096,31 @@ fn the_settings_clear_and_rebuild_the_post_index() {
     assert_eq!(w.app.social.index.count(None), 0);
     assert_eq!(w.app.social.timelines[&(acct, "home".to_string())].posts.len(), 40, "the feeds are untouched");
 }
+
+// spec: SOC-086
+#[test]
+fn soc_086_a_narrow_feed_keeps_every_button_of_its_toolbar_in_the_window() {
+    const WIDE: f32 = 600.0;
+    let mut w = W::new("narrow-toolbar");
+    for _ in 0..4 {
+        w.frame_raw(vec![], |raw| raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(WIDE, 900.0))));
+    }
+    let bar: Vec<Rect> = ["check-now", "new-post", "accounts", "feed-menu"].iter().map(|k| w.rect(k)).collect();
+    for (i, a) in bar.iter().enumerate() {
+        assert!(a.left() >= 0.0 && a.right() <= WIDE, "inside the window: {a:?}");
+        for b in &bar[i + 1..] {
+            assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{bar:?}");
+        }
+    }
+}
+
+// spec: SOC-087
+#[test]
+fn soc_087_the_counts_of_a_post_have_a_row_of_their_own() {
+    let mut w = W::new("counts-row");
+    let account = demo::account().account.id;
+    w.app.social.timelines.get_mut(&(account, "home".into())).expect("the home feed").posts[0].reply_count = 1;
+    w.frames(4);
+    let (thread, replies) = (w.rect("thread:0"), w.rect("replies:0"));
+    assert!(replies.top() >= thread.bottom(), "{thread:?} {replies:?}");
+}
