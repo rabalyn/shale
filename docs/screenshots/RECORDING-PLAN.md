@@ -253,7 +253,16 @@ Clip names are recipe names. "Story" marks a long video meant for publishing. Th
 - `pdf-builtin`: print properties, the built-in PDF, a folder as a book, a board as one PDF.
 - `word-export`: export to Word, paste as Markdown.
 - `latex-setup`: guided setup, Settings → LaTeX, fonts, template sets.
-- `tuda-thesis` (exists, story; needs #1320).
+- `thesis-export` (story, #1351; replaces `tuda-thesis`, which used a university's template and a pretend TeX): the neutral set "Thesis
+  (KOMA-Script)", a folder of chapter notes, a real LaTeX export (`ui-env-tex.sh`). It is recorded last, on a quiet machine. The waits for
+  TeX are cut out, which the caption says. Look at, before it is shown:
+  1. `result.json` says `"ok": true`.
+  2. The figure is the picture, not the folder's note; the table has its caption.
+  3. The entry `halliday2014` is typed into `references.bib` and saved; `[@hal` offers Halliday.
+  4. The reading view numbers the figure and the table, with no toast or caption over them.
+  5. The export window shows the set "Thesis (KOMA-Script)"; no list of template sets or catalogue entries is ever opened.
+  6. The pages of the PDF are readable: title, contents, chapters, figure, table, citations, references.
+  7. Names are invented (Max Mustermann), and no path of this computer is in a picture.
 - `typst-export`: through the Typst add-on.
 - `site-export`: a vault as a website, the personal-data check, opt-in, search and theme. The publish step itself goes to domain 13.
 
@@ -344,7 +353,7 @@ Clip names are recipe names. "Story" marks a long video meant for publishing. Th
 | 3 Keyboard | | | | | |
 | 4 Finding | | | | | |
 | 5 Tasks/templates | templates-tour, monday-plan | | | | |
-| 6 Exports | tuda-thesis | | | | needs #1320 |
+| 6 Exports | thesis-export | | | | needs #1320 |
 | 7 Calendar | | | | | |
 | 8 Mail | | | | | |
 | 9 Import | | | | | |

@@ -1,0 +1,45 @@
+# A thesis as a book (class scrbook of KOMA-Script): a title page, front matter with roman page
+# numbers, chapters from page 1 and an appendix with lettered chapters. The title is the note's
+# title; the writer maps the headings by nesting: # to \chapter, ## to \section, ### to \subsection,
+# #### to \subsubsection (mapping "book"). Notes with `thesis-part: abstract`, `declaration` or
+# `preface` are the front matter, `thesis-part: appendix` the appendix (TEX-049). Citations, labels
+# and references, the lists and the bibliography come from the writer (TEX-044 to TEX-050).
+# The fonts, the citation style and the caption positions are in the set's settings.toml.
+name = "Thesis (book)"
+description = "A thesis with chapters, front matter and appendix (class scrbook, KOMA-Script)"
+mapping = "book"
+class = "scrbook"
+options = ["a4paper", "11pt", "twoside=false", "DIV=calc", "parskip=half", "toc=listof", "numbers=noenddot", "headings=normal"]
+preamble = ["\\usepackage[{language}]{babel}", "\\usepackage[autostyle]{csquotes}", "\\usepackage{microtype}", "\\usepackage{shale-thesis}"]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Subtitle"
+command = "subtitle"
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "supervisor"
+label = "Supervisor"
+command = "supervisor"
+
+[[fields]]
+key = "institution"
+label = "Institution (university, faculty, institute)"
+command = "institution"
+
+[[fields]]
+key = "date"
+label = "Date (empty: today)"
+command = "date"
