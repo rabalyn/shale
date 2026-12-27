@@ -161,7 +161,7 @@ fn notif_177_the_pointer_on_a_message_holds_it_and_the_cross_closes_it() {
     assert!(app.toasts.kept().count() > 0, "closed, and still in the list");
 }
 
-// spec: NOTIF-177
+// spec: NOTIF-177, PERF-092
 #[test]
 fn notif_177_until_i_close_them_keeps_a_message() {
     let (mut app, mut hl, _d) = window("forever");
