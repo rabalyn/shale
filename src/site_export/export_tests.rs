@@ -1182,3 +1182,14 @@ fn ext_393_a_publish_that_is_stopped_does_not_wait_for_a_diagram() {
     // break: `env.cancel` in `diagram_target`
     assert!(source.fetched() == 0 || source.saw_cancel.load(Ordering::SeqCst) == 1, "the fetch was not told to stop: {}", source.fetched());
 }
+
+// spec: EDIT-469, EDIT-472
+#[test]
+fn edit_469_an_attendee_list_on_the_site_has_its_count_and_no_task() {
+    let f = Fixture::with("att", "\"all_notes\": true", &[("N.md", "> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("data-callout=\"attendees\"") && b.contains("1 of 2 present"), "{b}");
+    assert!(b.contains("\u{2705} Ada") && b.contains("\u{2b1c} Ben"), "{b}");
+    assert!(!b.contains("[x]") && !b.contains("[ ]") && !b.contains("~~"), "{b}");
+}

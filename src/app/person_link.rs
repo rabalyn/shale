@@ -7,6 +7,7 @@
 //! path link (LINK-010), are made as before by [`ShaleApp::open_link`].
 
 use super::ShaleApp;
+use crate::callout::attendees::under_heading;
 use crate::i18n::{tr, tr_all, tr_args};
 use crate::import::people::{self, Match};
 use crate::markdown;
@@ -68,13 +69,7 @@ pub(super) fn on_attendee_line(text: &str, at: Option<usize>, headings: &[String
         return attendee_list_line(text, line);
     }
     let names: Vec<String> = headings.iter().map(|h| h.trim().to_lowercase()).collect();
-    callout_attendee_line(text, line, &names).unwrap_or_else(|| under_attendee_heading(text, line, &names))
-}
-
-/// Is line `line` of `text` below the nearest heading above it, when that is one of `names` (lower case)?
-pub(super) fn under_attendee_heading(text: &str, line: usize, names: &[String]) -> bool {
-    let above = markdown::find_headings(text).into_iter().rev().find(|(at, _, _)| *at < line);
-    above.is_some_and(|(_, _, title)| names.contains(&markdown::heading_plain(&title).to_lowercase()))
+    callout_attendee_line(text, line, &names).unwrap_or_else(|| under_heading(text, line, &names))
 }
 
 /// The answer for line `line` of `text` when it is in the body of a callout (the innermost one): a list line of a callout titled
@@ -83,8 +78,9 @@ pub(super) fn callout_attendee_line(text: &str, line: usize, names: &[String]) -
     let callout = crate::callout::model::find(text).into_iter().filter(|c| c.body.contains(&line)).max_by_key(|c| c.depth)?;
     let body = crate::callout::model::body(text, &callout);
     let own = line - callout.body.start;
-    let titled = callout.title.as_deref().is_some_and(|t| names.contains(&markdown::heading_plain(t).to_lowercase()));
-    Some((titled && is_list_line(body.text.lines().nth(own).unwrap_or_default())) || under_attendee_heading(&body.text, own, names))
+    // a list line of an attendee list counts whatever its title says (LINK-087)
+    let titled = callout.kind == crate::callout::Kind::Attendees || callout.title.as_deref().is_some_and(|t| names.contains(&markdown::heading_plain(t).to_lowercase()));
+    Some((titled && is_list_line(body.text.lines().nth(own).unwrap_or_default())) || under_heading(&body.text, own, names))
 }
 
 /// Is `line` an item of a list: a bullet or a number, then a blank?

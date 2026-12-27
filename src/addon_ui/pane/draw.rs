@@ -286,6 +286,7 @@ mod tests {
             ReaderAction::AddProperty { key: "k".into(), ty: PropType::Text },
             ReaderAction::DeclareType { key: "k".into(), ty: PropType::Text },
             ReaderAction::ToggleCallout { offset: 0, to: crate::callout::Fold::Open },
+            ReaderAction::AddAttendee { offset: 0 },
             ReaderAction::CopyOutside("x".into()),
             ReaderAction::MatchContact(crate::contacts::matching::Decision::Reject),
         ];

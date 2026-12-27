@@ -34,9 +34,11 @@ impl Callout {
         }
     }
 
-    /// The title to show: the one written, else the name of the type in `lang`.
+    /// The title to show: the one written, else the name of the type in `lang`; an attendee list written with a word of the vault's
+    /// own is named by that word (EDIT-472).
     pub fn shown_title(&self, lang: Lang) -> String {
-        self.title.clone().unwrap_or_else(|| self.drawn_kind().name(lang))
+        let own = self.kind == Kind::Attendees && self.word != super::attendees::WORD;
+        self.title.clone().unwrap_or_else(|| if own { super::custom::title(&self.word) } else { self.drawn_kind().name(lang) })
     }
 
     /// Whether it can be folded: it has a fold mark.
@@ -89,6 +91,8 @@ impl Kind {
             (Kind::Quote, Lang::En) => "Quote",
             (Kind::Carousel, Lang::De) => "Karussell",
             (Kind::Carousel, Lang::En) => "Carousel",
+            (Kind::Attendees, Lang::De) => "Teilnehmer",
+            (Kind::Attendees, Lang::En) => "Attendees",
             // a custom type has the name it is given (`name`)
             (Kind::Custom(_), _) => "",
         }
@@ -114,7 +118,7 @@ impl Kind {
 }
 
 /// The number of `>` marks a line starts with (blanks between them are fine) and the text after them.
-fn levels(line: &str) -> (usize, &str) {
+pub(super) fn levels(line: &str) -> (usize, &str) {
     let mut rest = line.trim_start();
     let mut n = 0;
     while let Some(r) = rest.strip_prefix('>') {
@@ -135,7 +139,7 @@ fn after(line: &str, n: usize) -> &str {
 
 /// The lines in a fenced code block, also one inside a quote (`> ```), which `fenced_code_lines`
 /// does not see.
-fn fenced_lines(text: &str, lines: &[(usize, &str)]) -> Vec<bool> {
+pub(super) fn fenced_lines(text: &str, lines: &[(usize, &str)]) -> Vec<bool> {
     let mut out = markdown::fenced_code_lines(text);
     let mut quoted = false;
     for (flag, (_, line)) in out.iter_mut().zip(lines) {

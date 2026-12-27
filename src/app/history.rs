@@ -250,6 +250,9 @@ fn history_holds_disk(repo: &Repo, abs: &Path, rel: &Path) -> bool {
 /// The snapshot before a file goes to the trash, to be made under the lock of the files.
 pub(crate) type BeforeTrash = Box<dyn FnOnce(&TreeGuard) -> Option<String> + Send>;
 
+/// Records a deletion on the thread that holds the files; false: it is not in the history yet.
+pub(crate) type RecordDelete = Box<dyn FnOnce(&TreeGuard) -> bool + Send>;
+
 impl ShaleApp {
     /// Does history run now (SYNC-032): it is on, a vault is open, there is a git and, as with the
     /// automatic sync, the window keeps its settings (a window built for a test does not).
@@ -933,30 +936,52 @@ impl ShaleApp {
     /// Before a note or folder goes to the trash, the caller holding the tree lock (SYNC-046): the saved
     /// text that no snapshot has yet is snapshotted, now.
     pub(crate) fn history_before_trash(&mut self, tree: &TreeGuard, rel: &Path) {
-        if let Some(why) = self.history_before_trash_later(rel).and_then(|keep| keep(tree)) {
+        if let Some(why) = self.history_before_trash_later(rel).and_then(|(_, keep)| keep(tree)) {
             self.toast(why);
         }
     }
 
     /// [`ShaleApp::history_before_trash`] for the thread that holds the files: what is to be snapshotted is taken now, the snapshot is made
-    /// when the answer is called, which says why when it could not be kept. None: there is nothing to keep.
-    pub(crate) fn history_before_trash_later(&mut self, rel: &Path) -> Option<BeforeTrash> {
+    /// when the answer is called, which says why when it could not be kept. With it the paths that were taken: a caller that cannot call
+    /// the answer gives them back ([`ShaleApp::history_ask_again`]). None: there is nothing to keep.
+    pub(crate) fn history_before_trash_later(&mut self, rel: &Path) -> Option<(Vec<PathBuf>, BeforeTrash)> {
         let pending = self.history.sched.take_under(rel);
         if pending.is_empty() || !self.history_active() {
             return None;
         }
         let (git, root, hist, opts) = self.history_job_data()?;
-        let request = Request::new(Reason::Save, pending).judged_by(self.history_open_notes());
-        Some(Box::new(move |tree: &TreeGuard| {
+        let request = Request::new(Reason::Save, pending.clone()).judged_by(self.history_open_notes());
+        let keep: BeforeTrash = Box::new(move |tree: &TreeGuard| {
             let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
             result.err().map(|e| format!("Could not keep the history: {e}"))
-        }))
+        });
+        Some((pending, keep))
+    }
+
+    /// The snapshot of `paths` was not made: they wait for one as before.
+    pub(crate) fn history_ask_again(&mut self, paths: &[PathBuf]) {
+        let now = self.history.now();
+        self.history.sched.again(paths, now);
     }
 
     /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text
     /// that no snapshot has yet is snapshotted, now, so the replaced text stays in the history.
     pub(crate) fn history_before_overwrite(&mut self, tree: &TreeGuard, rel: &Path) {
         self.history_before_trash(tree, rel);
+    }
+
+    /// [`ShaleApp::history_trashed`] for the job of the trash, which makes the snapshot itself (SYNC-046): the end of the program does
+    /// not wait for the window. None: no history.
+    pub(crate) fn history_delete_later(&mut self, rel: &Path) -> Option<RecordDelete> {
+        if !self.history_active() {
+            return None;
+        }
+        let (git, root, hist, opts) = self.history_job_data()?;
+        let request = Request::new(Reason::Delete, vec![rel.to_path_buf()]).judged_by(self.history_open_notes());
+        Some(Box::new(move |tree: &TreeGuard| {
+            let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
+            matches!(result, Ok(Outcome::Committed(_) | Outcome::Unchanged))
+        }))
     }
 
     /// A note or folder went to the trash: record the deletion (SYNC-046).

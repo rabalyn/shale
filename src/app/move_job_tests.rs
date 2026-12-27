@@ -740,6 +740,35 @@ fn vault_072_no_file_is_made_for_a_buffer_nobody_can_place_after_a_move_in_part(
     no_file_is_made_at(&mut w, "V/B.md");
 }
 
+// spec: VAULT-072
+#[test]
+fn vault_072_the_mark_of_an_unplaced_buffer_goes_once_it_protects_nothing() {
+    let mut w = with_open_folder("unplaced-back");
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    let path = Path::new("W").join("B.md");
+    let marked = |w: &W| w.app.vault.as_ref().unwrap().unplaced.contains(&Path::new("W").join("B.md"));
+    w.app.rescan();
+    assert!(marked(&w), "no file: the mark stays");
+    fs::write(w.dir.join(&path), "b\n").unwrap();
+    type_into(&mut w, "W/B.md", "typed");
+    w.app.rescan();
+    assert!(marked(&w), "typed text that is not saved: the mark stays");
+    w.app.flush_all().unwrap();
+    w.app.rescan();
+    assert!(!marked(&w), "the file is there and holds what the buffer holds");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_the_mark_of_a_path_without_a_buffer_goes() {
+    let mut w = with_open_folder("unplaced-closed");
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    assert!(!w.app.vault.as_ref().unwrap().unplaced.is_empty());
+    w.app.drop_buffers_below(Path::new("W"));
+    w.app.rescan();
+    assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
+}
+
 // spec: VAULT-072, VAULT-073
 #[test]
 fn vault_072_no_scan_is_started_or_applied_while_a_move_holds_the_files() {
