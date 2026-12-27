@@ -230,7 +230,8 @@ fn helpers(long_tables: bool, columns: bool, emoji: bool, fonts: &[FontOverride]
     if columns {
         t.push_str("\\IfPackageLoadedTF{multicol}{}{\\usepackage{multicol}}\n");
     }
-    t.push_str("\\IfPackageLoadedTF{hyperref}{}{\\usepackage{hyperref}}\n\\hypersetup{bookmarksdepth=5}\n");
+    // (where the writer is the one that loads hyperref, the class has no look for links: no boxes round them, TEX-115)
+    t.push_str("\\IfPackageLoadedTF{hyperref}{}{\\usepackage{hyperref}\\hypersetup{hidelinks}}\n\\hypersetup{bookmarksdepth=5}\n");
     // the anchor of a heading (TEX-032): a named target where it is, raised to the line above as
     // `\phantomsection` does, the same in every class (a `\label` would name it by the class)
     t.push_str("\\makeatletter\\newcommand{\\shaleanchor}[1]{\\Hy@raisedlink{\\hyper@anchorstart{#1}\\hyper@anchorend}}\\makeatother\n");
