@@ -1581,3 +1581,10 @@ own-server-cancel = Cancel
 own-server-rules-off = Shale's rules in .gitignore are off.
 own-server-rules-busy = The files are busy: Shale's ignore rules were not changed. Turn them off below.
 own-server-off = The check is on again. What was uploaded stays on the server and in its history. Ignore rules that are off stay off.
+
+# The label over Shale's check line in the editor (EDIT-466).
+editor-check-line = Shale's check line
+text-charset-unused = This file was read as { $remembered } before, but its bytes do not fit it. It is shown as { $found }, and nothing is written until you choose.
+text-charset-unused-keep = Read as { $found }
+text-charset-unused-again = Read as { $remembered } again
+text-charset-unused-why = not read as { $remembered }, which was chosen before: { $why }

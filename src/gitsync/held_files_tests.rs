@@ -310,3 +310,43 @@ fn sync_243_after_switching_off_the_old_state_file_is_not_committed_until_it_is_
     run(&env, &v);
     assert!(on_remote(&env, &remote).contains(&".shale/state.json".to_string()));
 }
+
+// spec: SYNC-244
+#[test]
+fn sync_244_a_sync_with_a_held_note_opens_the_vault_at_most_once() {
+    use crate::git::seen::WORK;
+    let env = Env::new("held-opens");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "Note.md", "one\n");
+    write(&v, "Mail.md", "---\ntype: email\n---\nhi\n");
+    let opens = || {
+        let before = WORK.get().0;
+        let r = run(&env, &v);
+        assert_eq!(r.blocked.len(), 1, "{r:?}");
+        WORK.get().0 - before
+    };
+    // the commit's check and the push's check share one opening (only Unix can tell that nothing changed between them)
+    assert_eq!(opens(), if cfg!(unix) { 1 } else { 2 });
+    // nothing changed: the held note is judged again, without the vault (only Unix can tell that nothing changed)
+    assert_eq!(opens(), if cfg!(unix) { 0 } else { 1 });
+    write(&v, "Note.md", "two\n");
+    assert_eq!(opens(), if cfg!(unix) { 1 } else { 2 });
+}
+
+// spec: SYNC-244, SYNC-241
+#[test]
+fn sync_244_a_contact_added_while_the_switch_was_on_is_seen_when_it_is_off_again() {
+    let env = Env::new("held-switch");
+    let remote = env.bare();
+    let v = env.vault("v", &remote);
+    write(&v, "Note.md", "one\n");
+    assert!(run(&env, &v).blocked.is_empty());
+    own_server::turn_on(&env.git, &v).unwrap();
+    write(&v, "Contact.md", "---\ntype: person\nname: Grace Hopper\n---\n");
+    assert!(run(&env, &v).pushed);
+    own_server::turn_off(&v).unwrap();
+    write(&v, "Meeting.md", "Met Grace Hopper today.\n");
+    let r = run(&env, &v);
+    assert!(r.blocked.iter().any(|f| f.path == "Meeting.md"), "{r:?}");
+}

@@ -4,7 +4,9 @@
 
 use super::import::{convert, note_paths_of, Run, MAX_INLINE_TEXT};
 use super::names::{file_name, is_start, note_paths, resolve_id, FnEncode, Names};
+use super::report::{report_note, Report, REPORT_PATH};
 use shale_source_protocol::{PropertyValue, Proposal};
+use std::collections::HashMap;
 use std::path::Path;
 use test_dir::TestDir;
 
@@ -378,4 +380,63 @@ fn imp_090_start_pages_are_folder_notes_names_are_portable_and_a_clash_gets_a_nu
     assert!(is_start("a:b:start", "start") && is_start("a:b:b", "start") && is_start("start", "start") && !is_start("a:b:c", "start"));
     assert_eq!(file_name("a<b>c:d?"), "a_b_c_d_");
     assert_eq!(file_name("..."), "_");
+}
+
+/// The first page with this summary and report, as the helper sends it: the protocol's own check, and one line of at most 1 MiB.
+fn fits_the_protocol(summary: shale_source_protocol::ImporterSummary) {
+    use shale_source_protocol::framing::{message_line, Id, Message};
+    use shale_source_protocol::validate::Validate;
+    let page = shale_source_protocol::ImporterPage { entries: Vec::new(), next: None, summary: Some(summary) };
+    page.validate().unwrap();
+    // room for the entries of the first page (600 KiB) is left
+    let line = message_line(&Message::ok(Id::Number(1), &page)).unwrap();
+    assert!(line.len() < 400 * 1024, "{} bytes", line.len());
+}
+
+// spec: IMP-109
+#[test]
+fn imp_109_far_more_findings_than_the_summary_holds_are_grouped_with_honest_totals() {
+    let long = "x".repeat(4000);
+    let mut report = Report { pages: 10_000, ..Report::default() };
+    for i in 0..5000 {
+        report.unknown.insert(format!("tag {i:05} \u{1}{long}"), vec!["a".into()]);
+        report.broken.insert(format!("link {i:05} {long}"), vec!["a".into()]);
+    }
+    report.broken.insert("on two pages".into(), vec!["a".into(), "b".into()]);
+    report.notes = (0..3000).map(|i| format!("left out {i} {long}")).collect();
+    let summary = report.summary();
+    assert_eq!(summary.findings, 10_001);
+    assert_eq!(summary.lines.len(), 61 + 61);
+    assert!(summary.lines.contains(&"kept as text: and 4940 more, listed in the report".to_string()));
+    assert!(summary.lines.contains(&"not in the source: and 4941 more, listed in the report".to_string()));
+    assert!(summary.lines.contains(&"not in the source: on two pages (2 pages)".to_string()), "the most pages are named first");
+    assert_eq!(summary.notes.len(), 101);
+    assert_eq!(summary.notes[100], "and 2900 more notes about the source, listed in the report");
+    fits_the_protocol(summary);
+    let text = report_note(&report, &HashMap::new(), "wiki.tar.gz");
+    assert!(text.len() < 6 << 20, "{} bytes", text.len());
+    assert!(text.contains("more, too many to list here"));
+}
+
+// spec: IMP-109
+#[test]
+fn imp_109_a_long_report_note_travels_as_a_file_of_the_output_folder() {
+    let d = TestDir::new("doku-long-report");
+    let mut files = wiki_files("wiki/");
+    let many: String = (0..6000).map(|i| format!("[[gone:{i:05}-{}]]\n\n", "p".repeat(40))).collect();
+    files.push(("wiki/data/pages/many.txt".to_string(), many.into_bytes()));
+    write_tree(&d, &files);
+    let got = run(&d, "wiki").unwrap();
+    let (text, blob) = got
+        .entries
+        .iter()
+        .find_map(|e| match e {
+            Proposal::Note { path, text, text_blob, .. } if path == REPORT_PATH => Some((text, text_blob)),
+            _ => None,
+        })
+        .unwrap();
+    assert!(text.is_empty());
+    let written = std::fs::metadata(d.join("out-wiki").join(&blob.as_ref().unwrap().path)).unwrap().len();
+    assert!(written > MAX_INLINE_TEXT as u64 && written < 8 << 20, "{written}");
+    fits_the_protocol(got.summary);
 }

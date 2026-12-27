@@ -37,11 +37,14 @@ pub enum Kind {
     Generic,
 }
 
+/// The keys Shale writes into a note for itself: technical (EDIT-061), and Shale's in a template merge (TPL-076).
+pub const HOST_KEYS: [&str; 8] = ["message-id", "in-reply-to", "references", "thread-id", "event-uid", "event-stamp", "event-data", "event-reply-stamp"];
+
 /// Keys that are ids or settings for other programs, never shown in a summary or the body of a card
 /// (EDIT-061). `print-*` keys are technical as a whole.
 pub fn is_technical(key: &str) -> bool {
     let k = key.trim().to_lowercase().replace('_', "-");
-    k.starts_with("print-") || matches!(k.as_str(), "message-id" | "in-reply-to" | "references" | "thread-id" | "event-uid" | "uid" | "id" | "source" | "numbered-headings")
+    k.starts_with("print-") || HOST_KEYS.contains(&k.as_str()) || matches!(k.as_str(), "uid" | "id" | "source" | "numbered-headings")
 }
 
 /// A person of an address list: `"Müller, Hans" <h@x.de>` is name `Hans Müller`, email `h@x.de`.
@@ -306,6 +309,21 @@ mod tests {
         let c = Card::parse(EVENT).unwrap();
         assert!(c.rows().iter().all(|(k, _)| k != "event-uid"));
         assert_eq!(c.values("event-uid"), ["u1"], "the model still has it for the all-properties view");
+    }
+
+    // spec: EDIT-061
+    #[test]
+    fn edit_061_the_keys_shale_writes_for_itself_are_in_no_row_and_no_summary() {
+        for k in HOST_KEYS {
+            assert!(is_technical(k), "{k}");
+        }
+        let note = "---\ntype: meeting\ntitle: Kickoff\nevent-stamp: 20261112T143000Z\nevent-data: '{\"attendees\":[\"x@y.de\"]}'\nevent-reply-stamp: 1\n---\ntext\n";
+        let c = Card::parse(note).unwrap();
+        assert_eq!(c.rows(), [("title".to_string(), "Kickoff".to_string())]);
+        assert!(c.edit_rows().all(|(k, _, _)| !k.starts_with("event-")));
+        assert!(!summary(note).unwrap().contains("x@y.de"));
+        assert!(names_in([note].into_iter()).iter().all(|n| !n.starts_with("event-")));
+        assert_eq!(c.values("event-stamp").len(), 1, "the model still has it for the all-properties view");
     }
 
     // spec: EDIT-062

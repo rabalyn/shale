@@ -256,6 +256,11 @@ impl KnownSource {
         KnownSource { notes, books: settings.book_folders(), max: default_limit() }
     }
 
+    /// The most phrases a list made now keeps.
+    pub(crate) fn limit() -> usize {
+        default_limit()
+    }
+
     /// Only the notes that `keep` accepts (the contact notes, when the caller knows which they are).
     pub fn only(mut self, keep: impl Fn(&std::path::Path) -> bool) -> KnownSource {
         self.notes.retain(|(p, _)| keep(p));

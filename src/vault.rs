@@ -881,6 +881,10 @@ pub struct Vault {
     diagram_epoch: u64,
 }
 
+/// What the index is made from, as one number (SYNC-244).
+mod print;
+pub(crate) use print::print_of_disk;
+
 /// The copy of the index for a job (VAULT-072).
 mod detached;
 

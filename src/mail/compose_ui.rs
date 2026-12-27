@@ -143,6 +143,8 @@ pub struct Compose {
     pub active: Option<Field>,
     pub suggest_cursor: usize,
     popup: Option<Rect>,
+    /// The address field whose list of suggestions was closed with Esc (MAIL-262): typing, clicking or coming back to it opens it again.
+    dismissed: Option<Field>,
     pub focus: Option<Field>,
     pub path: String,
     pub picker: Option<Picker>,
@@ -191,6 +193,7 @@ impl Compose {
             active: None,
             suggest_cursor: 0,
             popup: None,
+            dismissed: None,
             focus: None,
             path: String::new(),
             picker: None,
@@ -660,11 +663,7 @@ impl MailView {
                 if let Some(c) = self.compose.as_mut() {
                     c.picker = None;
                 }
-            } else if self.compose.as_ref().is_some_and(|c| c.active.is_some() && c.popup_open()) {
-                if let Some(c) = self.compose.as_mut() {
-                    c.active = None;
-                }
-            } else {
+            } else if !self.compose.as_mut().is_some_and(Compose::dismiss_list) {
                 out.close = true;
             }
         }
@@ -740,35 +739,7 @@ impl MailView {
                         }
                     });
                     for f in [Field::To, Field::Cc, Field::Bcc] {
-                        ui.horizontal(|ui| {
-                            ui.add_sized(
-                                [label_w, 20.0],
-                                egui::Label::new(muted(match f {
-                                    Field::To => "To",
-                                    Field::Cc => "Cc",
-                                    _ => "Bcc",
-                                })),
-                            );
-                            let id = field_id(f);
-                            let text = match f {
-                                Field::To => &mut c.draft.to,
-                                Field::Cc => &mut c.draft.cc,
-                                _ => &mut c.draft.bcc,
-                            };
-                            let r =
-                                ui.add(egui::TextEdit::singleline(text).id(id).desired_width(f32::INFINITY).hint_text(if f == Field::Bcc { "hidden recipients (never shown in the mail)" } else { "names or addresses, separated by commas" }));
-                            rec(rects, format!("mail:compose:{}", f.key()), &r);
-                            if c.focus == Some(f) {
-                                r.request_focus();
-                                c.focus = None;
-                            }
-                            if r.changed() {
-                                touched = true;
-                            }
-                            if r.has_focus() {
-                                c.active = Some(f);
-                            }
-                        });
+                        c.address_field(ui, f, label_w, rects, &mut touched);
                     }
                     ui.horizontal(|ui| {
                         ui.add_sized([label_w, 20.0], egui::Label::new(muted("Subject")));
@@ -875,29 +846,13 @@ impl MailView {
     fn suggest_popup(&mut self, ctx: &egui::Context, rects: &mut Vec<(String, Rect)>) {
         let Some(c) = self.compose.as_mut() else { return };
         c.popup = None;
-        if c.ask.is_some() || c.picker.is_some() {
-            return;
-        }
         let Some(f) = c.active.filter(|f| f.is_address()) else { return };
-        let text = match f {
-            Field::To => c.draft.to.clone(),
-            Field::Cc => c.draft.cc.clone(),
-            _ => c.draft.bcc.clone(),
-        };
-        let list = suggestions(&c.contacts, current_token(&text), &text, 6);
+        let list = c.open_list(f);
         if list.is_empty() {
             return;
         }
         c.suggest_cursor = c.suggest_cursor.min(list.len() - 1);
-        // ↑ ↓ choose, Tab or Enter takes (the keys are taken before the field sees them next frame)
-        let (up, down, take) = ctx.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::Tab)));
-        if up {
-            c.suggest_cursor = c.suggest_cursor.saturating_sub(1);
-        }
-        if down {
-            c.suggest_cursor = (c.suggest_cursor + 1).min(list.len() - 1);
-        }
-        let mut chosen: Option<usize> = take.then_some(c.suggest_cursor);
+        let mut chosen: Option<usize> = None;
         let Some(rect) = rects.iter().rev().find(|r| r.0 == format!("mail:compose:{}", f.key())).map(|r| r.1) else { return };
         let area = egui::Area::new(egui::Id::unique("mail-suggest")).order(egui::Order::Foreground).fixed_pos(Pos2::new(rect.min.x, rect.max.y + 2.0)).show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -914,27 +869,8 @@ impl MailView {
         });
         c.popup = Some(area.response.rect);
         if let Some(i) = chosen {
-            let (n, a) = &list[i];
-            let new = complete(&text, &mailbox_text(n, a));
-            match f {
-                Field::To => c.draft.to = new,
-                Field::Cc => c.draft.cc = new,
-                _ => c.draft.bcc = new,
-            }
-            c.touch();
-            c.suggest_cursor = 0;
+            c.take_suggestion(ctx, f, &list[i]);
             c.focus = Some(f);
-            // the cursor goes to the end of the field
-            let id = field_id(f);
-            if let Some(mut st) = egui::text_edit::TextEditState::load(ctx, id) {
-                let n = match f {
-                    Field::To => c.draft.to.chars().count(),
-                    Field::Cc => c.draft.cc.chars().count(),
-                    _ => c.draft.bcc.chars().count(),
-                };
-                st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(n))));
-                st.store(ctx, id);
-            }
         }
     }
 
@@ -1118,6 +1054,109 @@ fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, en
 impl Compose {
     fn popup_open(&self) -> bool {
         self.popup.is_some()
+    }
+
+    fn address(&mut self, f: Field) -> &mut String {
+        match f {
+            Field::To => &mut self.draft.to,
+            Field::Cc => &mut self.draft.cc,
+            _ => &mut self.draft.bcc,
+        }
+    }
+
+    /// The suggestions listed under the address field `f` now; none while a question or a picker is open or Esc closed the list.
+    fn open_list(&mut self, f: Field) -> Vec<(String, String)> {
+        if self.ask.is_some() || self.picker.is_some() || self.dismissed == Some(f) {
+            return vec![];
+        }
+        let text = self.address(f).clone();
+        suggestions(&self.contacts, current_token(&text), &text, 6)
+    }
+
+    /// Esc with a list on screen closes it and keeps the text; false when there is none.
+    fn dismiss_list(&mut self) -> bool {
+        if self.active.is_none() || !self.popup_open() {
+            return false;
+        }
+        self.dismissed = self.active;
+        true
+    }
+
+    /// Put the suggestion in place of the word being typed, with the cursor at the end of the field.
+    fn take_suggestion(&mut self, ctx: &egui::Context, f: Field, (name, address): &(String, String)) {
+        let text = self.address(f);
+        *text = complete(text, &mailbox_text(name, address));
+        let end = text.chars().count();
+        self.touch();
+        self.suggest_cursor = 0;
+        let id = field_id(f);
+        if let Some(mut st) = egui::text_edit::TextEditState::load(ctx, id) {
+            st.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(end))));
+            st.store(ctx, id);
+        }
+    }
+
+    /// The keys of the open list, taken before the field is drawn so that it does not see them (MAIL-262): ↑ ↓ move, Enter and Tab take the
+    /// marked suggestion. Shift+Tab still goes back.
+    fn suggest_keys(&mut self, ui: &mut Ui, f: Field) {
+        if !ui.memory(|m| m.has_focus(field_id(f))) {
+            return;
+        }
+        let list = self.open_list(f);
+        if list.is_empty() {
+            return;
+        }
+        // (asked first: a Tab without modifiers in the pattern takes Shift+Tab too)
+        if ui.input_mut(|i| i.consume_key(Modifiers::SHIFT, Key::Tab)) {
+            ui.memory_mut(|m| m.move_focus(egui::FocusDirection::Previous));
+            return;
+        }
+        let (up, down, enter, tab) = ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::Enter), i.consume_key(Modifiers::NONE, Key::Tab)));
+        if up {
+            self.suggest_cursor = self.suggest_cursor.saturating_sub(1);
+        }
+        if down {
+            self.suggest_cursor += 1;
+        }
+        self.suggest_cursor = self.suggest_cursor.min(list.len() - 1);
+        if enter || tab {
+            self.take_suggestion(ui.ctx(), f, &list[self.suggest_cursor]);
+        }
+    }
+
+    /// One of the To, Cc and Bcc rows.
+    fn address_field(&mut self, ui: &mut Ui, f: Field, label_w: f32, rects: &mut Vec<(String, Rect)>, touched: &mut bool) {
+        ui.horizontal(|ui| {
+            ui.add_sized(
+                [label_w, 20.0],
+                egui::Label::new(muted(match f {
+                    Field::To => "To",
+                    Field::Cc => "Cc",
+                    _ => "Bcc",
+                })),
+            );
+            self.suggest_keys(ui, f);
+            let id = field_id(f);
+            let hint = if f == Field::Bcc { "hidden recipients (never shown in the mail)" } else { "names or addresses, separated by commas" };
+            let r = ui.add(egui::TextEdit::singleline(self.address(f)).id(id).desired_width(f32::INFINITY).hint_text(hint));
+            rec(rects, format!("mail:compose:{}", f.key()), &r);
+            if self.focus == Some(f) {
+                r.request_focus();
+                self.focus = None;
+            }
+            if r.changed() {
+                *touched = true;
+            }
+            if (r.changed() || r.clicked() || r.gained_focus()) && self.dismissed == Some(f) {
+                self.dismissed = None;
+            }
+            if r.has_focus() {
+                self.active = Some(f);
+            }
+            // While the list is open Tab and Esc are the field's: egui would move the focus or drop it before the next frame can take the key.
+            let open = !self.open_list(f).is_empty();
+            ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { tab: open, horizontal_arrows: true, vertical_arrows: true, escape: open }));
+        });
     }
 }
 

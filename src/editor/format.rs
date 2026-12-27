@@ -424,6 +424,34 @@ fn shown_part(text: &str, l: &LinkMark) -> Range<usize> {
     }
 }
 
+/// The lines of `text` (0 based) that are Shale's check line (OWN-003); one written in a code block is code.
+pub(super) fn check_lines(text: &str) -> Vec<usize> {
+    if !text.contains("<!-- shale: check") {
+        return Vec::new();
+    }
+    let fenced = markdown::fenced_code_lines(text);
+    let shaped = |(li, l): (usize, &str)| (!fenced.get(li).copied().unwrap_or(false) && crate::own::line::is_shaped(l.trim_end_matches('\r'))).then_some(li);
+    text.split('\n').enumerate().filter_map(shaped).collect()
+}
+
+/// The preview: hide the markup of the lines that are not raw; the flag goes either way. Shale's check line is dimmed, and hidden as a whole where it is not raw: it
+/// keeps one row, which the editor paints its label over (EDIT-466).
+fn hide_markup(fmts: &mut [Fmt], text: &str, raw_lines: Option<&Range<usize>>) {
+    let checks = check_lines(text);
+    for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
+        let raw = raw_lines.is_none_or(|r| r.contains(&li));
+        // the line break belongs to the line, so that it does not make the row taller
+        let end = (off + line.len() + 1).min(text.len());
+        let check = checks.contains(&li);
+        set(fmts, off..end, |f| {
+            f.hidden = (f.syn || check) && !raw;
+            f.dim |= check;
+            f.rendered = !raw;
+            f.syn = false
+        });
+    }
+}
+
 /// The format of one block (EDIT-109): what [`highlight_with_math`] makes of a whole text, for the text of a block that starts where nothing is carried over.
 fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &EditorFonts, coloured: &mut Vec<Coloured>) -> Out {
     let raw_lines = input.raw.clone();
@@ -621,17 +649,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
             f.highlight = false;
         });
     }
-    // the preview: hide the markup of the lines that are not raw; the flag goes either way
-    for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
-        let raw = raw_lines.as_ref().is_none_or(|r| r.contains(&li));
-        // the line break belongs to the line, so that it does not make the row taller
-        let end = (off + line.len() + 1).min(text.len());
-        set(&mut fmts, off..end, |f| {
-            f.hidden = f.syn && !raw;
-            f.rendered = !raw;
-            f.syn = false
-        });
-    }
+    hide_markup(&mut fmts, text, raw_lines.as_ref());
     // the tasks and bullets of the lines the preview draws: the marker is hidden, with room for the painted box or dot (EDIT-016)
     if let Some(rl) = raw_lines.as_ref() {
         let in_code = markdown::fenced_code_lines(text);

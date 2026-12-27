@@ -37,6 +37,14 @@ impl Setup {
         fs::write(self.abs(rel), text).unwrap();
     }
 
+    /// Does the folder list `rel` under exactly this name? `exists` says yes to `Anna.md` for `anna.md` where letter case is ignored (Windows,
+    /// macOS), also when nothing was renamed (DEV-049).
+    fn listed(&self, rel: &str) -> bool {
+        let at = self.abs(rel);
+        let (folder, name) = (at.parent().unwrap(), at.file_name().unwrap());
+        fs::read_dir(folder).is_ok_and(|d| d.flatten().any(|e| e.file_name() == name))
+    }
+
     fn open(&self) -> Vault {
         Vault::open(&self.vault).unwrap()
     }
@@ -95,7 +103,7 @@ fn stop_everywhere(tag: &str, to: &str) -> usize {
             let armed = fault::arm(step, skip, Fault::Crash);
             let _ = s.rename(ANNA, to);
             drop(armed);
-            let moved = s.abs(to).exists();
+            let moved = s.listed(to);
             let behind = moved && store::read_all(&s.vault, &books()).stored.iter().any(|w| w.record.note == Path::new(ANNA));
             for turn in 0..2 {
                 s.recover();

@@ -863,3 +863,49 @@ fn sync_013_after_a_sync_a_text_the_set_cannot_hold_stays_in_the_buffer_and_save
     assert_eq!(copies.len(), 1, "{copies:?}");
     assert_eq!(std::fs::read(w.dir.join(&copies[0])).unwrap(), "café\n\u{141}".as_bytes(), "the edits are in the copy, as UTF-8");
 }
+
+// spec: EDIT-340
+#[test]
+fn edit_340_a_file_that_changed_its_encoding_is_shown_as_it_is_and_written_only_after_a_choice() {
+    let mut w = W::new("unused", "# Host\n");
+    let utf8 = "Gr\u{f6}\u{df}e\n".as_bytes();
+    std::fs::write(w.dir.join("words.txt"), utf8).unwrap();
+    w.app.vdata.state.text_charsets.insert("words.txt".into(), "Windows-1252".into());
+    w.open_text("words.txt");
+    assert_eq!(w.doc("words.txt").text, "Gr\u{f6}\u{df}e\n");
+    assert!(w.painted("was read as Windows-1252 before") && w.painted("Read as Windows-1252 again"), "{:?}", w.hl.text);
+    w.hl.frame(&mut w.app, vec![egui::Event::Text("x".into())]);
+    w.hl.frames(&mut w.app, 2);
+    assert!(!w.doc("words.txt").dirty, "the text is only shown");
+    w.app.save_text(crate::git::TreeGuard::shared_test(), Path::new("words.txt"));
+    assert_eq!(w.on_disk("words.txt"), utf8);
+    // keeping what was found forgets the remembered set
+    let button = w.hl.find_label(&mut w.app, "Read as UTF-8");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.app.vdata.state.text_charsets.contains_key("words.txt"));
+    assert!(w.doc("words.txt").unused.is_none() && !w.painted("was read as"));
+    assert_eq!(w.on_disk("words.txt"), utf8);
+}
+
+// spec: EDIT-340
+#[test]
+fn edit_340_the_check_runs_again_after_an_outside_change_and_the_remembered_set_can_be_chosen_again() {
+    let mut w = W::new("unused-change", "# Host\n");
+    w.app.vdata.state.text_charsets.insert("latin.txt".into(), "Windows-1252".into());
+    w.open_text("latin.txt");
+    assert!(w.doc("latin.txt").unused.is_none(), "it fits");
+    let before = w.read_of("latin.txt");
+    let changed = "caf\u{e9} au lait\n".as_bytes();
+    std::fs::write(w.dir.join("latin.txt"), changed).unwrap();
+    w.takes_in_the_new_read("latin.txt", &before);
+    assert_eq!(w.doc("latin.txt").text, "caf\u{e9} au lait\n");
+    assert_eq!(w.doc("latin.txt").unused, Some(crate::encoding::Charset::Windows1252));
+    let button = w.hl.find_label(&mut w.app, "Read as Windows-1252 again");
+    w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    let doc = w.doc("latin.txt");
+    assert_eq!((doc.charset, doc.unused), (crate::encoding::Charset::Windows1252, None), "the choice made now wins");
+    assert!(!doc.dirty);
+    assert_eq!(w.on_disk("latin.txt"), changed);
+}
