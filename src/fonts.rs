@@ -357,7 +357,7 @@ pub fn settled(ctx: &egui::Context) -> Option<u64> {
 /// one lookup. The window asks in every frame, so that egui does not drop it as unused.
 pub fn atlas(ctx: &egui::Context) -> u64 {
     let probe = ctx.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::simple_singleline(String::new(), FontId::default(), egui::Color32::TRANSPARENT)));
-    let id = egui::Id::new(("glyph-atlas", ctx.viewport_id()));
+    let id = egui::Id::unique(("glyph-atlas", ctx.viewport_id()));
     ctx.data_mut(|d| {
         let kept = d.get_temp_mut_or_insert_with(id, || (Arc::clone(&probe), 0u64));
         if !Arc::ptr_eq(&kept.0, &probe) {
