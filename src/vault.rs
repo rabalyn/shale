@@ -15,8 +15,11 @@ use std::time::{Duration, Instant, SystemTime};
 
 mod diagrams;
 mod mentions;
+mod near;
 pub use diagrams::Found;
 pub use mentions::MentionSearch;
+#[cfg(test)]
+pub(crate) use near::GRAPH_TEXT_READS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
@@ -4121,12 +4124,9 @@ impl Vault {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
-            let text = self.notes.get(&f.rel).map_or("", |n| n.text.as_str());
-            let file_time = f.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-            let modified_day = crate::note_props::modified_day(text, file_time);
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text), modified_day, ty: String::new() });
+            nodes.push(self.file_node(f));
         }
-        self.add_diagram_nodes(&mut nodes, &mut idx);
+        self.add_diagram_nodes(&mut nodes, &mut idx, &|_| true);
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
         let mut linkers: Vec<_> = self.visible_readers().collect();
@@ -4214,6 +4214,10 @@ impl Vault {
 
     /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
     pub fn type_value_of(&self, rel: &Path) -> Option<String> {
+        #[cfg(test)]
+        if self.notes.contains_key(rel) {
+            GRAPH_TEXT_READS.with(|c| c.set(c.get() + 1));
+        }
         self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text))
     }
 }

@@ -166,6 +166,10 @@ pub struct GraphView {
     glide: Option<String>,
     /// what the filter lists (LINK-034, LINK-035, LINK-049)
     facts: build::Facts,
+    /// the graph is the small one with its menu closed: the facts about the whole vault are not needed unless the filter has a year or type off (PERF-091)
+    lean: bool,
+    /// the facts about the whole vault as last worked out, with the vault (`uid`, `generation`), the missing notes and the date they are of
+    vault_facts: Option<((u64, u64, bool, DateBy), build::VaultFacts)>,
     /// the note types there are, as the window last said (LINK-049): the graph is built again when they change
     types: Registry,
     /// how the notes are filled, and the fills (LINK-051 to LINK-053): the mode is the view's own, saved in its file
@@ -295,6 +299,8 @@ impl GraphView {
             followed: None,
             glide: None,
             facts: Default::default(),
+            lean: false,
+            vault_facts: None,
             types: Registry::new(&[]),
             colouring: Default::default(),
             people: Default::default(),
@@ -554,6 +560,7 @@ impl GraphView {
         // an add-on was switched on or off: its notes change type, so the graph is built again (LINK-049)
         if self.types != *prefs.types {
             self.types = prefs.types.clone();
+            self.vault_facts = None;
             self.built = None;
         }
 
@@ -614,6 +621,10 @@ impl GraphView {
         self.total = built.total;
         (self.note_count, self.link_count) = (built.notes, built.links);
         self.facts = std::mem::take(&mut built.facts);
+        // a year or a type that is off is counted against the years and types of the vault (`filter_ui::off_count`)
+        if !self.lean || !self.filter.years_off.is_empty() || !self.filter.types_off.is_empty() {
+            self.complete_facts(vault);
+        }
         if !build::same((&built.nodes, &built.edges), (&self.nodes, &self.edges)) {
             self.take(built);
         }
@@ -630,6 +641,20 @@ impl GraphView {
         self.work_out_groups(vault);
         // the types and dates of the new nodes: the fills are worked out once for this build (LINK-051)
         self.recolour();
+    }
+
+    /// Fill in the facts about the whole vault, if the last build left them out (PERF-091): they are worked out once for a state of the vault.
+    fn complete_facts(&mut self, vault: &Vault) {
+        if !self.facts.partial {
+            return;
+        }
+        let key = (vault.uid, vault.generation, self.show_missing, self.dates);
+        if self.vault_facts.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.vault_facts = Some((key, build::vault_facts(vault, self.show_missing, self.dates, &self.types)));
+        }
+        if let Some((_, all)) = &self.vault_facts {
+            self.facts.complete(all);
+        }
     }
 
     /// The places of the year rings (LINK-031): worked out again with the graph, whose notes or dates changed, and never by a frame.
@@ -783,6 +808,7 @@ impl GraphView {
         // the search: the letters of the prefixes first, then the typing that settled, the question and the answer (LINK-083)
         self.set_prefixes(prefs.prefixes);
         self.search_tick(vault, worker, ui.ctx());
+        self.lean = compact;
         self.sync(vault, prefs, epoch);
         // the local graph of the side panel is not moved by the open note: it is built round it (LINK-040)
         if !compact {
@@ -861,6 +887,10 @@ impl GraphView {
         if self.no_dates() {
             let galley = painter.layout(NO_DATES.to_string(), FontId::proportional(if compact { 10.5 } else { 12.0 }), theme::palette().muted, (rect.width() - 16.0).max(40.0));
             painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
+        }
+        // the menu lists the years and types of the whole vault (PERF-091)
+        if resp.secondary_clicked() || resp.context_menu_opened() {
+            self.complete_facts(vault);
         }
         let menu = self.context_menu(&resp, hovered, compact, prefs.roster);
         let click = self.interact(ui, &resp, hovered, cam);
@@ -2240,6 +2270,7 @@ mod tests {
     mod follow_tests;
     mod label_tests;
     mod left_out_tests;
+    mod near_tests;
     mod people_tests;
     mod rings_tests;
     mod search_tests;

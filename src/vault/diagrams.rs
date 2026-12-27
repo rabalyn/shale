@@ -240,9 +240,9 @@ impl Vault {
         self.backlinks_among(rel, self.visible_readers())
     }
 
-    /// The diagrams that are on are nodes of the graph, in the order of the files; the edges come from their links like those of a drawing.
-    pub(super) fn add_diagram_nodes(&self, nodes: &mut Vec<GraphNode>, idx: &mut HashMap<String, usize>) {
-        for f in self.files.iter().filter(|f| self.diagrams.get(&f.rel).is_some_and(|e| e.on)) {
+    /// The diagrams that are on and that `keep` chooses are nodes of the graph, in the order of the files; the edges come from their links like those of a drawing.
+    pub(super) fn add_diagram_nodes(&self, nodes: &mut Vec<GraphNode>, idx: &mut HashMap<String, usize>, keep: &dyn Fn(&Path) -> bool) {
+        for f in self.files.iter().filter(|f| self.diagrams.get(&f.rel).is_some_and(|e| e.on) && keep(&f.rel)) {
             idx.insert(rel_to_string(&f.rel), nodes.len());
             let file_time = f.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
             nodes.push(GraphNode {
