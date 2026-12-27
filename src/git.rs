@@ -150,13 +150,16 @@ impl Git {
 
     /// The command of a call under `plan`: a call with no network as it is, a remote call without a network and with the endpoint of its
     /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood and a broker that does not
-    /// start are errors with the reason and git does not run). The named exception is an LFS transfer on Linux and macOS: git-lfs makes
-    /// its own connections and cannot use a proxy on a unix socket, so it runs as it did before the broker, with the network by the
-    /// kind of address and the port of the remote (`plan.policy`) and no broker, until #1244. On Windows a remote call over ssh has no network:
-    /// Git's ssh cannot run in the AppContainer (#1257), and the error says so (SEC-067).
+    /// start are errors with the reason and git does not run). `git lfs` never has a network: Shale moves LFS files itself (SEC-105). On
+    /// Windows a remote call over ssh has no network: Git's ssh cannot run in the AppContainer (#1257), and the error says so (SEC-067).
     fn start(&self, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
-        if !plan.policy.network || plan.lfs_transfer {
-            return Ok((crate::program::confined(&self.program, &plan.policy), None));
+        self.start_as(&self.program, plan)
+    }
+
+    /// [`Git::start`] for `program`: git, or the ssh that asks a server for its LFS address.
+    fn start_as(&self, program: &Path, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
+        if !plan.policy.network {
+            return Ok((crate::program::confined(program, &plan.policy), None));
         }
         let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
         if server.ssh && cfg!(windows) {
@@ -170,7 +173,7 @@ impl Git {
         if server.ssh {
             policy.read.extend(std::env::current_exe().iter().flat_map(|exe| crate::sandbox::policies::install_dirs(exe)));
         }
-        let (c, endpoint) = crate::program::confined_net(&self.program, &policy, &link)?;
+        let (c, endpoint) = crate::program::confined_net(program, &policy, &link)?;
         Ok((c, Some(Brokered { socket: endpoint, ssh: server.ssh })))
     }
 
@@ -187,14 +190,18 @@ impl Git {
 
     /// The ssh command of a run through the broker at `socket` (SEC-076): the one git would use, with the relay as `ProxyCommand`.
     fn relay_command(&self, pins: &Pins, socket: &Path) -> Result<String, String> {
-        let base = self
-            .env_value("GIT_SSH_COMMAND")
+        let base = self.ssh_base(pins);
+        let exe = std::env::current_exe().map_err(|e| format!("Shale's own program is not found, so ssh cannot reach the connection broker ({e})"))?;
+        crate::sandbox::policies::git::relay_ssh_command(&base, &exe, socket).ok_or_else(|| "the path of Shale's program or of the broker's socket has a character that cannot be put into an ssh command line".to_string())
+    }
+
+    /// The ssh command git would use: `GIT_SSH_COMMAND`, `core.sshCommand`, `GIT_SSH`, else `ssh`.
+    fn ssh_base(&self, pins: &Pins) -> String {
+        self.env_value("GIT_SSH_COMMAND")
             .map(|c| c.to_string_lossy().into_owned())
             .or_else(|| pins.ssh_command.clone())
             .or_else(|| self.env_value("GIT_SSH").map(|p| format!("\"{}\"", p.to_string_lossy())))
-            .unwrap_or_else(|| "ssh".to_string());
-        let exe = std::env::current_exe().map_err(|e| format!("Shale's own program is not found, so ssh cannot reach the connection broker ({e})"))?;
-        crate::sandbox::policies::git::relay_ssh_command(&base, &exe, socket).ok_or_else(|| "the path of Shale's program or of the broker's socket has a character that cannot be put into an ssh command line".to_string())
+            .unwrap_or_else(|| "ssh".to_string())
     }
 
     /// The value of the variable `name` in the environment a run gets: this `Git`'s own, else the process's.

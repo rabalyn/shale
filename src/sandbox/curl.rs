@@ -309,11 +309,13 @@ pub fn unbrokered_exit(code: i32, stderr: &str) -> i32 {
 /// broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's link and connects; on Windows
 /// too, #1250). `who` is named in the connection log;
 /// `target` is the kind of address the core found for this hop. Keep the command until curl has ended.
-pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::process::Command, PathBuf), String> {
+pub fn confined_curl(f: &Fetch, target: Target, who: &str, budget: u64) -> Result<(std::process::Command, PathBuf), String> {
     installed_version_ok()?;
     let mut policy = curl(f);
     policy.target = target;
-    crate::program::confined_net("curl", &policy, &link_for(f.url, who, target))
+    let mut link = link_for(f.url, who, target);
+    link.budget = budget;
+    crate::program::confined_net("curl", &policy, &link)
 }
 
 /// The arguments that point curl at the broker's socket (SEC-071): `--proxy socks5h://localhost/<socket>` (the broker resolves the

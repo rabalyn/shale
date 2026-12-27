@@ -441,7 +441,7 @@ fn refuse_places(run: &GitRun, folder: &Path) -> Result<(), String> {
 
 /// The operations that talk to `remote`: [`local`], and for ssh the person's `~/.ssh` (config, keys, `known_hosts`, which
 /// may be appended to) and the agent's socket; the network to the remote's port (ssh 22, or the port of the address), and
-/// 443 and 80 for the web remotes and the LFS endpoints (an ssh remote's LFS is fetched over https), or to any port
+/// 443 and 80 for the web remotes, or to any port
 /// where a proxy or a per-host setting may send it elsewhere ([`goes_elsewhere`]); the person's credential files
 /// (`~/.git-credentials`, the `credentials` file of git's folder), which a helper may read and write. A remote in a
 /// folder of this computer is read and written and has no network.
@@ -507,17 +507,6 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
         p.read.extend(ssh_command_files(&cmd.to_string_lossy()));
     }
     p
-}
-
-/// A git LFS transfer (`git lfs fetch`, `pull`, `push`) is the named exception of SEC-071: `git-lfs` makes its own connections and looks
-/// up names itself, so `p`, the policy of its remote ([`remote`]), also gets the files of the name lookup (`resolv.conf`, `hosts`,
-/// `nsswitch.conf`, `host.conf`, `gai.conf`, `services`) and the certificate stores also when the remote is ssh (SEC-101, #1244).
-/// Nothing is added to a policy without a network.
-pub fn lfs_transfer(p: &mut Policy, run: &GitRun) {
-    if p.network {
-        add_etc(&mut p.read, Need::LFS);
-        p.read.extend(tls_files(run));
-    }
 }
 
 /// The unix sockets a remote operation needs: the folder of Shale's askpass channel (the helper that is Shale itself asks the
