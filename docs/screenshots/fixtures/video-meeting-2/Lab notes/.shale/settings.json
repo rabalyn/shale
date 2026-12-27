@@ -1,0 +1,13 @@
+{
+  "addons": {
+    "zammad": {
+      "sync-device": "shale-ui"
+    },
+    "forge": {
+      "sync-device": "shale-ui"
+    },
+    "netbox": {
+      "sync-device": "shale-ui"
+    }
+  }
+}

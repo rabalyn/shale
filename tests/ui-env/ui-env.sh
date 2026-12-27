@@ -57,7 +57,7 @@ cpuset=""                  # --cpuset-cpus (DEV-218)
 oom_score=""               # --oom-score-adj (DEV-227)
 declare -A proj_override dir_override # --stack-project, --stack-dir (DEV-208)
 # the stacks `stack_info` knows (DEV-085, DEV-222)
-STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds"
+STACKS="mail caldav forgejo paperless zammad xwiki matrix feeds netbox"
 
 die() { echo "ui-env: $*" >&2; exit 1; }
 usage() { sed -n '2,37p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//' >&2; exit 2; }
@@ -98,6 +98,7 @@ stack_info_default() {
         # plain http on the stack's own port, no certificate (DEV-222): the programs take http:// for localhost only, see stack_forward
         paperless) echo "shale-paperless-env paperless paperless -" ;;
         zammad) echo "shale-zammad-env zammad-nginx zammad -" ;;
+        netbox) echo "shale-netbox-env netbox netbox -" ;;
         xwiki) echo "shale-xwiki-env xwiki xwiki -" ;;
         matrix) echo "shale-matrix-env synapse matrix.shale.test tests/matrix-env/certs/ca.crt" ;;
         # plc.directory and video.bsky.app are fixed in the program's code: on this network they are the stack's stand-in (DEV-181)
@@ -113,10 +114,13 @@ stack_info_default() {
 stack_forward() {
     case $1 in
         mail) echo "18080=oauth:18080" ;;
-        # the same for the stacks that speak plain http (DEV-222): the port the host publishes (18100, 18095, 18190) is the address of the
+        # the same for the stacks that speak plain http (DEV-222): the port the host publishes (18100, 18095, 18190, 18120) is the address of the
         # stack in its own tests and in the recipes of the guide, and the clients take plain http:// for localhost only
         paperless) echo "18100=paperless:8000" ;;
         zammad) echo "18095=zammad:8080" ;;
+        netbox) echo "18120=netbox:8080" ;;
+        # (the forge names its items with its own plain http address, and a link to them is only offered when the account uses the same, FRG-212)
+        forgejo) echo "13000=forgejo:3000" ;;
         xwiki) echo "18190=xwiki:8080" ;;
         *) echo "" ;;
     esac
