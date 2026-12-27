@@ -89,7 +89,6 @@ src/picker.rs | show | 124
 src/reader.rs | embed | 122
 src/reader.rs | painted | 207
 src/reader.rs | show_blocks | 485
-src/search_form/view.rs | show | 105
 src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105
 src/social/accounts_ui.rs | show | 133
