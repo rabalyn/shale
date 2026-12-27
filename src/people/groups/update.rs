@@ -81,12 +81,15 @@ fn block_edits<'b>(text: &str, b: &'b Block, change: &Change, ctx: &Ctx, eol: &s
         }
     }
     let mut appended = String::new();
+    // a block whose lines are tick boxes gets an open box on a new line, never a copied tick (#1683)
+    let boxed = b.items.iter().any(|i| crate::markdown::parse_task_line(text[i.line.clone()].trim_start_matches([' ', '>'])).is_some());
+    let tick = if boxed { "[ ] " } else { "" };
     for p in &change.added {
         match line_of(b, p, ctx) {
             Some(item) => pick(item, Mark::Added, p),
             None => {
                 if let Some(link) = (ctx.link_for)(p) {
-                    appended.push_str(&format!("{eol}> - {}", markers::content(Mark::Added, &link, date, ctx.words)));
+                    appended.push_str(&format!("{eol}> - {tick}{}", markers::content(Mark::Added, &link, date, ctx.words)));
                 }
             }
         }

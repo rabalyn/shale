@@ -225,6 +225,14 @@ fn ppl_045_a_removed_person_is_marked_on_their_line_and_nothing_else_changes() {
 
 // spec: PPL-045
 #[test]
+fn ppl_045_an_added_person_of_a_block_of_tick_boxes_gets_an_open_box() {
+    let c = Change { added: vec![p("Cara")], ..change("Team A") };
+    let ticked = "> [!group] [[Team A]]\n> - [x] [[Anna]]\n> - [-] [[Ben]] sick\n";
+    assert_eq!(apply(ticked, &c, &english()).unwrap(), format!("{ticked}{}\n", ADDED_CARA.replace("> - ", "> - [ ] ")));
+}
+
+// spec: PPL-045
+#[test]
 fn ppl_045_an_added_person_is_appended_at_the_end_of_the_block_marked_added() {
     let c = Change { added: vec![p("Cara")], ..change("Team A") };
     assert_eq!(apply(NOTE, &c, &english()).unwrap(), NOTE.replace("> - [[Ben]]\n", &format!("> - [[Ben]]\n{ADDED_CARA}\n")));
