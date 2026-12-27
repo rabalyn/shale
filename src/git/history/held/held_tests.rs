@@ -252,6 +252,9 @@ fn sync_249_a_stop_while_the_store_is_purged_comes_out_as_stopped() {
 #[test]
 fn sync_249_a_purge_of_the_store_that_was_cut_off_is_finished_by_the_next_run() {
     let (t, held, red) = purge_setup("held-purge-cut");
+    let blob = held.ok(&osv!["log", "--all", "--format=", "--raw", "--no-abbrev", "--diff-filter=A"]).unwrap().text();
+    let blob = blob.split_whitespace().nth(3).unwrap().to_string();
+    let kept = || held.ok(&osv!["cat-file", "-e", blob.as_str()]).is_ok();
     {
         // (the vault's own history has nothing to move: only the store reaches this point)
         let _hook = purge::on_point(|p| if matches!(p, purge::Point::Moved) { Err(purge::CRASH.into()) } else { Ok(()) });
@@ -259,9 +262,11 @@ fn sync_249_a_purge_of_the_store_that_was_cut_off_is_finished_by_the_next_run() 
         assert!(matches!(out, purge::Outcome::HeldLeft { .. }), "{out:?}");
     }
     assert!(purge::note_pending(&t.repo));
+    assert!(kept(), "the cut-off run left the text in the store");
     assert!(purge::finish_stopped(&t.repo, &TreeLock::default()).unwrap().is_empty());
     purge::release_note(&t.repo).unwrap();
     assert!(!purge::note_pending(&t.repo));
+    assert!(!kept(), "the next run took the text out of the store");
     assert!(!objects(&held).contains("export.txt"));
 }
 
@@ -291,7 +296,10 @@ fn sync_247_when_the_check_fails_every_file_stays_on_this_computer() {
     FAIL_CHECK.set(false);
     assert_eq!(t.env.git(&t.vault, &["rev-parse", "HEAD"]), head);
     assert_eq!(t.env.git(&t.vault, &["diff", "--cached", "--name-only"]).trim(), "");
-    assert_eq!(t.texts("Note.md"), ["two\n", "one\n"]);
+    // (both can be of the same second, so no order is asked)
+    let mut texts = t.texts("Note.md");
+    texts.sort();
+    assert_eq!(texts, ["one\n", "two\n"]);
     assert_eq!(t.texts("New.md"), ["new\n"]);
 }
 
