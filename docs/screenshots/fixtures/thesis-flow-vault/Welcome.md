@@ -1,3 +1,3 @@
 # Welcome
 
-A vault for a short thesis in the design of the TU Darmstadt (tuda-ci): the folder *Inclined plane* holds what the thesis needs, its sources in `references.bib`, a figure and the measurements.
+The folder *Inclined plane* is a short thesis: one note per chapter, a figure and the sources in `references.bib`.
