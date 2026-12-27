@@ -434,6 +434,10 @@ the TeX and checks it:
   three times at most. If the redirector sends Shale to a mirror that is down, Shale asks it for
   another one, three times at most; only then does the message say that the repository could not
   be reached and that trying again may help. An address of your own (a local mirror) is tried once.
+  On Linux and macOS the TeX installer has no network of its own: its downloads go through the
+  connection helper of the run ([[Connection security and keys]]), which reaches that one mirror and
+  nothing else, and a mirror that sends a single file on to another address fails with an error.
+  On Windows the installer downloads by itself.
 - After an install or update Shale builds TeX's font list once and compiles the test document. If
   that fails because a font cannot be loaded (a mirror that handed out a package incompletely),
   Shale installs the font packages again from another mirror and tries once more. The message that

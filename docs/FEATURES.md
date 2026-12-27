@@ -2371,7 +2371,8 @@ proxies) reaches git unchanged, and so do the credential helpers of your `PATH`.
 and no `.curlrc`, writes only the folder of its output file, connects only to the port of its address (and of a proxy), and has an
 emptied environment; the unpacking of the TeX Live installer, the installer itself, `tlmgr` and the TeX probes (`kpsewhich`,
 `luaotfload-tool`, docstrip) run confined too: they write the tree they install into and a private temporary folder, and the
-installer and `tlmgr` connect to the mirror only (SEC-060).
+installer and `tlmgr` have no network of their own: they download with `curl` through the connection broker, from the one
+mirror only (SEC-060, SEC-106; on Windows they connect to the mirror themselves).
 
 ## Data usage and caches
 
