@@ -50,8 +50,8 @@ fn reason_of(f: &guard::Finding) -> String {
     format!("{why} {}", f.committed)
 }
 
-fn setting_link(label: &str, id: &'static str) -> Link {
-    Link { label: Some(tr(label)), target: Target::Setting(id) }
+fn setting_link(label: String, id: &'static str) -> Link {
+    Link { label: Some(label), target: Target::Setting(id) }
 }
 
 impl ShaleApp {
@@ -95,9 +95,9 @@ impl ShaleApp {
         let files = held_files(report);
         let names = files.iter().filter(|h| !h.path.is_empty()).take(3).map(|h| h.path).collect::<Vec<_>>().join(", ");
         let count = files.len().to_string();
-        let key = if report.blocked.iter().any(|f| f.committed) { "held-message-stopped" } else { "held-message-kept" };
-        let mut message = Message::new(tr_args(key, &[("count", &count), ("names", &names)]));
-        for link in [setting_link("held-link-list", "sync.ignore"), setting_link("held-link-own-server", "sync.own_server")] {
+        let args = [("count", count.as_str()), ("names", names.as_str())];
+        let mut message = Message::new(if report.blocked.iter().any(|f| f.committed) { tr_args("held-message-stopped", &args) } else { tr_args("held-message-kept", &args) });
+        for link in [setting_link(tr("held-link-list"), "sync.ignore"), setting_link(tr("held-link-own-server"), "sync.own_server")] {
             message.links.push(link);
         }
         self.say(message);
@@ -141,7 +141,7 @@ impl ShaleApp {
                 follow(Link { label: None, target: Target::Note(note.clone()) });
             }
         }
-        for link in [setting_link("held-link-list", "sync.ignore"), setting_link("held-link-own-server", "sync.own_server")] {
+        for link in [setting_link(tr("held-link-list"), "sync.ignore"), setting_link(tr("held-link-own-server"), "sync.own_server")] {
             if ui.link(link.label.clone().unwrap_or_default()).clicked() {
                 follow(link);
             }

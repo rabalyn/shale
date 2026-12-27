@@ -256,6 +256,7 @@ fn sync_236_with_another_push_address_the_check_looks_at_what_that_server_lacks(
     let second = env.folder("second.git");
     env.git(&second, &["init", "--quiet", "--bare"]);
     env.git(&v, &["remote", "set-url", "--push", "origin", second.to_str().unwrap()]);
+    crate::git::known::trust(&v).unwrap();
     let r = run(&env, &v);
     assert!(!r.pushed && r.blocked.iter().any(|f| f.committed), "{r:?}");
     assert!(env.git(&second, &["for-each-ref"]).is_empty(), "nothing went to the push address");

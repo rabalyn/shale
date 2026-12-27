@@ -191,4 +191,4 @@ impl ShaleApp {
 }
 
 #[cfg(test)]
-mod tests;
+mod say_tests;
