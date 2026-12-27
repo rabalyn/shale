@@ -460,64 +460,6 @@ fn sec_060_an_abstract_socket_is_refused_to_a_program_that_may_use_a_unix_socket
     assert!(!attempt(&offline, &what).0, "an offline policy with a socket: refused by the namespace");
 }
 
-/// The policy of a git LFS transfer over https, the one run of curl and git that looks up names itself (SEC-071, SEC-101): the remote's policy
-/// and the files of the name lookup.
-fn lfs_policy(dir: &Path) -> Policy {
-    use crate::sandbox::policies::git::{self, GitRun, Remote};
-    let none = |_: &str| -> Option<std::ffi::OsString> { None };
-    let (vault, tmp) = (dir.join("vault"), dir.join("tmp"));
-    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &tmp, env: &none };
-    let mut policy = git::remote(&run, &Remote::Web(443));
-    git::lfs_transfer(&mut policy, &run);
-    policy
-}
-
-// spec: SEC-060, SEC-101
-#[test]
-fn sec_060_names_are_resolved_and_the_resolver_files_read_under_the_lfs_policy_with_the_roots_hidden_and_not_under_curls() {
-    if !can_hide() {
-        return;
-    }
-    use crate::sandbox::curl::{curl, Fetch};
-    let fetch = Fetch { url: "https://example.org/", output_dir: None, timeout: std::time::Duration::from_secs(5), max_bytes: None, read_also: &[] };
-    let d = desktop("sandbox-resolve");
-    let policy = lfs_policy(&d.dir);
-    if !free("resolve:localhost") {
-        eprintln!("skipping the lookup: this system cannot resolve localhost at all");
-    } else {
-        assert!(attempt_narrow(&policy, "resolve:localhost"), "localhost is resolved under {:?}", policy.unix_sockets);
-    }
-    // the resolver's files are the LFS transfer's alone: curl and the other git runs have the broker, which resolves for them
-    if std::fs::read("/etc/hosts").is_ok() {
-        assert!(attempt_narrow(&policy, "read:/etc/hosts"), "the lookup's own files are read");
-        assert!(!attempt_narrow(&curl(&fetch), "read:/etc/hosts"), "a curl run has no resolver file");
-    }
-    // /etc/resolv.conf is a link into /run/systemd/resolve on a system with systemd-resolved, and `/run` is a hidden root
-    if std::fs::read("/etc/resolv.conf").is_ok() {
-        assert!(attempt_narrow(&policy, "read:/etc/resolv.conf"), "the resolver's file is read ({:?})", std::fs::read_link("/etc/resolv.conf"));
-        assert!(!attempt_narrow(&curl(&fetch), "read:/etc/resolv.conf"), "a curl run cannot read the resolver's file");
-    }
-    // and in the same run the desktop's sockets are not reached
-    let got = reached(&policy, &d.others);
-    assert!(got.iter().all(|r| !r), "{got:?}");
-}
-
-// spec: SEC-060, SEC-101
-#[test]
-fn sec_060_a_public_name_is_resolved_under_the_lfs_policy_with_the_roots_hidden() {
-    if !can_hide() {
-        eprintln!("SKIPPED: no Landlock, or no user and mount namespaces (see the line above)");
-        return;
-    }
-    if !free("resolve:github.com") {
-        eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
-        return;
-    }
-    let d = desktop("sandbox-resolve-public");
-    let policy = lfs_policy(&d.dir);
-    assert!(attempt_narrow(&policy, "resolve:github.com"), "github.com is resolved under {:?}", policy.unix_sockets);
-}
-
 // spec: SEC-060
 #[test]
 fn sec_060_a_program_that_starts_in_a_hidden_root_works_in_its_folder_again_and_reads_and_writes_what_its_policy_names() {
@@ -819,13 +761,9 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
     assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
 }
 
-// spec: SEC-061
+// spec: SEC-061, SEC-105
 #[test]
-fn sec_061_the_support_line_names_the_lfs_exception_on_every_system() {
-    use crate::sandbox::{with_lfs_exception, Support, LFS_EXCEPTION};
-    let whole = Support { files: true, network: true, how: "AppContainer".into(), missing: None };
-    let line = with_lfs_exception(whole);
-    assert_eq!((line.missing.as_deref(), line.how.as_str()), (None, "AppContainer; git LFS transfers keep their own network until #1244"));
-    assert!(line.how.ends_with(LFS_EXCEPTION) && line.describe().starts_with("confined (AppContainer; git LFS"), "{}", line.describe());
-    assert!(!crate::sandbox::support().describe().contains("broker is missing"), "no system says the broker is missing (Windows has it since #1250)");
+fn sec_105_the_support_line_names_no_exception_of_the_network() {
+    let line = crate::sandbox::support().describe();
+    assert!(!line.contains("LFS") && !line.contains("broker is missing"), "no system says that a program keeps a network of its own: {line}");
 }

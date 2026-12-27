@@ -191,7 +191,7 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
     let (mut method, mut body, mut upload) = (plan.method, plan.body, plan.upload);
     let mut own = grant.is_own(&origin.host, origin.port);
     let mut credentials = own;
-    if !own && (!body.is_empty() || upload.is_some()) {
+    if !own && !grant.takes_data(&origin.host, origin.port) && (!body.is_empty() || upload.is_some()) {
         return Err(refuse(&who, &origin, HttpError::Plain(format!("a request with a body goes only to the account's own server, not to {}", origin.host))));
     }
     let mut first: Option<Target> = None;
@@ -288,6 +288,17 @@ mod tests {
 
     fn two() -> Grant {
         Grant::new().named("Office calendar").own("a.example", &[443]).extra("b.example", &[443])
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_a_body_goes_to_another_host_only_where_the_grant_names_it_for_data() {
+        let grant = two().data_to("c.example", &[443]);
+        let (r, seen) = run(&grant, "POST", "https://b.example/x", "body", &[], true);
+        assert!(r.is_err() && seen.is_empty(), "{seen:?}");
+        let (r, seen) = run(&grant, "POST", "https://c.example/x", "body", &[], true);
+        assert!(r.is_ok(), "{r:?}");
+        assert!(!seen[0].1, "the account's login stays at home: {seen:?}");
     }
 
     // spec: SEC-066

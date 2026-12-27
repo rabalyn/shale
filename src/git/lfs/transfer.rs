@@ -1,0 +1,216 @@
+//! Shale's own transfer of LFS files (SYNC-250, SEC-105): the batch API, then each file through the confined curl and the
+//! connection broker. A downloaded file is in the store only whole and checked; a file the server lacks and this computer
+//! cannot give stops the upload.
+
+use super::batch::{self, Action, Answered};
+use super::login::{self, Login};
+use super::server::{self, Server};
+use super::*;
+use crate::grant::Grant;
+use crate::http_curl::{request_scoped, Account, BytesResponse, Payload};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// One file to move: its pointer and the name a person knows it by.
+pub(super) type Wanted = (Pointer, String);
+
+/// The LFS server of one transfer, with the login as far as it is known.
+struct Session<'a> {
+    git: &'a Git,
+    vault: &'a Path,
+    base: String,
+    /// header lines that sign in at `base` (from `git-lfs-authenticate`)
+    headers: Vec<String>,
+    user: Option<String>,
+    account: Account,
+    grant: Grant,
+    /// a login that the server has not been asked with successfully yet
+    filled: Option<Login>,
+}
+
+impl<'a> Session<'a> {
+    fn open(git: &'a Git, vault: &'a Path, server: Server, operation: &str) -> Result<Session<'a>, String> {
+        let (base, headers, user, password) = match server {
+            Server::Http(web) => (web.base, Vec::new(), web.user, web.password),
+            Server::Ssh(remote) => {
+                let answer = super::ssh::authenticate(git, vault, &remote, operation)?;
+                let (href, headers) = answer.map_or((None, Vec::new()), |a| (a.href, a.headers));
+                (href.unwrap_or(remote.fallback), headers, None, None)
+            }
+            Server::Folder => return Err("a folder remote has no LFS server".to_string()),
+        };
+        crate::http_curl::check_url(&base).map_err(|e| format!("the Git LFS server cannot be used: {e}"))?;
+        server::no_agent(git, vault, &base)?;
+        let grant = crate::http_curl::server_grant("Git LFS server", &base)?;
+        let username = password.as_ref().and(user.clone()).unwrap_or_default();
+        let account = Account { url: base.clone(), username, password: password.unwrap_or_default() };
+        Ok(Session { git, vault, base, headers, user, account, grant, filled: None })
+    }
+
+    fn batch(&mut self, operation: &str, objects: &[Pointer], branch: Option<&str>) -> Result<Vec<Option<Answered>>, String> {
+        let url = format!("{}/objects/batch", self.base);
+        let mut headers = vec![format!("Accept: {}", batch::MEDIA_TYPE), format!("Content-Type: {}", batch::MEDIA_TYPE)];
+        headers.extend(self.headers.iter().cloned());
+        let body = batch::request(operation, objects, branch);
+        let post = |acct: &Account| -> Result<BytesResponse, String> { Ok(request_scoped(&url, &headers, acct, Payload::Json(&body), &self.grant)?) };
+        let mut answer = post(&self.account)?;
+        let signed = self.headers.iter().any(|h| h.to_ascii_lowercase().starts_with("authorization:"));
+        if answer.status == 401 && !signed {
+            let login = login::fill(self.git, self.vault, &self.base, self.user.as_deref())?;
+            self.account.username = login.username.clone();
+            self.account.password = login.password.clone();
+            self.filled = Some(login);
+            answer = post(&self.account)?;
+        }
+        if let Some(login) = self.filled.take() {
+            match answer.status {
+                200 => login::approve(self.git, self.vault, &login),
+                401 => login::reject(self.git, self.vault, &login),
+                _ => {}
+            }
+        }
+        match answer.status {
+            200 => batch::parse(&answer.body, objects),
+            401 => Err("the Git LFS server did not accept the login".to_string()),
+            status => {
+                let message = serde_json::from_slice::<serde_json::Value>(&answer.body).ok().and_then(|v| v.get("message")?.as_str().map(batch::words)).unwrap_or_default();
+                Err(format!("the Git LFS server answered {status} {message}"))
+            }
+        }
+    }
+
+    /// One request to the address of `action`. A host that the answer names is reached for this answer's files alone, with no
+    /// login (SEC-105).
+    fn act(&self, action: &Action, headers: &[String], payload: Payload) -> Result<BytesResponse, String> {
+        let origin = crate::http_curl::check_url(&action.href).map_err(|_| "the Git LFS server named an address that is not allowed (https only)".to_string())?;
+        // curl adds the name of the file to an address that ends in a slash
+        if matches!(payload, Payload::Put { .. }) && action.href.split(['?', '#']).next().is_some_and(|path| path.ends_with('/')) {
+            return Err("the Git LFS server named an upload address that ends in “/”".to_string());
+        }
+        let grant = self.grant.clone();
+        let grant = if matches!(payload, Payload::Get { .. }) { grant.extra(&origin.host, &[origin.port]) } else { grant.data_to(&origin.host, &[origin.port]) };
+        let answer = request_scoped(&action.href, headers, &self.account, payload, &grant)?;
+        match answer.status {
+            200..=299 => Ok(answer),
+            status => Err(format!("the server answered {status}")),
+        }
+    }
+}
+
+/// A file that is removed when this is dropped.
+struct Temp(PathBuf);
+
+impl Drop for Temp {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+fn held(media: &Path, p: &Pointer) -> bool {
+    std::fs::metadata(object_of(media, p)).is_ok_and(|m| m.is_file() && m.len() == p.size)
+}
+
+/// The same object once, in the order given.
+fn once(files: impl IntoIterator<Item = Wanted>) -> Vec<Wanted> {
+    let mut seen = std::collections::HashSet::new();
+    files.into_iter().filter(|(p, _)| seen.insert(p.oid.clone())).collect()
+}
+
+/// Bring the objects of `wanted` that the store `media` lacks into it. One file that fails does not keep the others back.
+pub(super) fn fetch(git: &Git, vault: &Path, media: &Path, server: Server, wanted: Vec<Wanted>) -> Result<(), String> {
+    let wanted = once(wanted.into_iter().filter(|(p, _)| !held(media, p)));
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let mut session = Session::open(git, vault, server, "download")?;
+    let mut failed = None;
+    for chunk in wanted.chunks(batch::MAX_OBJECTS) {
+        let objects: Vec<Pointer> = chunk.iter().map(|(p, _)| p.clone()).collect();
+        let answers = session.batch("download", &objects, None)?;
+        for ((p, name), answer) in chunk.iter().zip(answers) {
+            let got = match answer {
+                None => Err("the server did not answer for it".to_string()),
+                Some(Answered { error: Some(e), .. }) => Err(e),
+                Some(Answered { download: None, .. }) => Err("the server does not offer it".to_string()),
+                Some(Answered { download: Some(action), .. }) => get(&session, media, p, &action),
+            };
+            if let Err(e) = got {
+                failed.get_or_insert_with(|| format!("“{name}” was not downloaded: {e}"));
+            }
+        }
+    }
+    failed.map_or(Ok(()), Err)
+}
+
+/// One object into a temporary file of the LFS folder, checked against its pointer, then moved to its place in the store.
+fn get(session: &Session, media: &Path, p: &Pointer, action: &Action) -> Result<(), String> {
+    static N: AtomicUsize = AtomicUsize::new(0);
+    let io = |e: std::io::Error| format!("the LFS store could not be written ({e})");
+    let folder = media.parent().unwrap_or(media).join("tmp");
+    std::fs::create_dir_all(&folder).map_err(io)?;
+    let temp = Temp(folder.join(format!("shale-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))));
+    session.act(action, &action.headers, Payload::Get { to: &temp.0, max: p.size })?;
+    let file = crate::fsutil::open_read(&temp.0).map_err(io)?;
+    copy_checked(file, &mut std::io::sink(), p).map_err(|_| "what the server sent is not the file (another size or SHA-256)".to_string())?;
+    crate::fsutil::sync_file(&temp.0).map_err(io)?;
+    let object = object_of(media, p);
+    let parent = object.parent().unwrap_or(media);
+    std::fs::create_dir_all(parent).map_err(io)?;
+    crate::fsutil::rename_replace(&temp.0, &object).map_err(io)?;
+    crate::fsutil::sync_folder(parent);
+    Ok(())
+}
+
+/// Offer `files` to the server and send the ones it lacks. Any failure is the error: the commits must not be pushed then.
+pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files: Vec<Wanted>, branch: &str) -> Result<(), String> {
+    let files = once(files);
+    let mut session = Session::open(git, vault, server, "upload")?;
+    for chunk in files.chunks(batch::MAX_OBJECTS) {
+        let objects: Vec<Pointer> = chunk.iter().map(|(p, _)| p.clone()).collect();
+        let answers = session.batch("upload", &objects, Some(branch))?;
+        let not_sent = |name: &str, why: &str| format!("“{name}” was not uploaded, so nothing was pushed: {why}");
+        let mut uploads = Vec::new();
+        // every file of the request is looked at before the first one is sent
+        for ((p, name), answer) in chunk.iter().zip(answers) {
+            let answer = answer.ok_or_else(|| not_sent(name, "the server did not answer for it"))?;
+            if let Some(e) = &answer.error {
+                return Err(not_sent(name, e));
+            }
+            if answer.upload.is_some() {
+                whole(media, p).map_err(|why| not_sent(name, &why))?;
+                uploads.push((p, name, answer));
+            }
+        }
+        for (p, name, answer) in uploads {
+            put(&session, media, p, &answer).map_err(|why| not_sent(name, &why))?;
+        }
+    }
+    Ok(())
+}
+
+/// The store holds the object, with the size and hash of its pointer.
+fn whole(media: &Path, p: &Pointer) -> Result<(), String> {
+    let file = match crate::fsutil::open_read(object_of(media, p)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("the server lacks it and this computer does not have it (sync on the computer that added it)".to_string()),
+        Err(e) => return Err(format!("it could not be read from the LFS store ({e})")),
+    };
+    copy_checked(file, &mut std::io::sink(), p).map_err(|e| e.to_string())
+}
+
+fn put(session: &Session, media: &Path, p: &Pointer, answer: &Answered) -> Result<(), String> {
+    let Some(upload) = &answer.upload else { return Ok(()) };
+    let mut headers = upload.headers.clone();
+    if !headers.iter().any(|h| h.to_ascii_lowercase().starts_with("content-type:")) {
+        headers.push("Content-Type: application/octet-stream".to_string());
+    }
+    session.act(upload, &headers, Payload::Put { from: &object_of(media, p) })?;
+    let Some(verify) = &answer.verify else { return Ok(()) };
+    let mut headers = verify.headers.clone();
+    for name in ["Accept", "Content-Type"] {
+        if !headers.iter().any(|h| h.to_ascii_lowercase().starts_with(&format!("{}:", name.to_ascii_lowercase()))) {
+            headers.push(format!("{name}: {}", batch::MEDIA_TYPE));
+        }
+    }
+    let body = serde_json::json!({"oid": p.oid, "size": p.size}).to_string();
+    session.act(verify, &headers, Payload::Json(&body)).map(|_| ()).map_err(|e| format!("the server did not confirm the upload: {e}"))
+}

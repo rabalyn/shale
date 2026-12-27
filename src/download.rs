@@ -49,7 +49,7 @@ const MARK: &str = "shale-hop ";
 /// only for a stranger). Keep the command until curl ended.
 fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command, String> {
     let fetch = crate::sandbox::curl::Fetch { url: hop.url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] };
-    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download")?;
+    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download", crate::netlimits::RUN_BUDGET)?;
     c.args(["-q", "-sS", "-g", "-f", "--path-as-is", "--max-redirs", "0", "--proto", protos(r, hop.url), "--proto-redir", protos(r, hop.url), "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
     c.args(crate::sandbox::curl::proxy_args(&endpoint));
     c.arg("-w").arg(format!("\n{MARK}%{{http_code}} %{{redirect_url}}\n"));

@@ -161,17 +161,7 @@ impl Support {
 /// What this system can do (SEC-061). Looked at once per run of Shale.
 pub fn support() -> Support {
     static SUPPORT: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
-    SUPPORT.get_or_init(|| with_lfs_exception(imp::support())).clone()
-}
-
-/// What the support line says (SEC-061, SEC-071): the one program that keeps a network of its own. Every system has the connection
-/// broker (Windows since #1250).
-pub const LFS_EXCEPTION: &str = "git LFS transfers keep their own network until #1244";
-
-/// `support` with the exception of git LFS named.
-pub fn with_lfs_exception(mut support: Support) -> Support {
-    support.how = format!("{}; {LFS_EXCEPTION}", support.how);
-    support
+    SUPPORT.get_or_init(imp::support).clone()
 }
 
 /// How a program is started: the program and its first arguments (on macOS `sandbox-exec -p <profile> <program>`,

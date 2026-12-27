@@ -20,6 +20,9 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::Stdio;
 use zeroize::{Zeroize, Zeroizing};
 
+mod file;
+pub(crate) use file::{request_scoped, Payload};
+
 #[derive(Clone, PartialEq)]
 pub struct Account {
     /// for calendars: the calendar's address (the server addresses of events are checked against it)
@@ -348,6 +351,8 @@ pub enum Upload<'a> {
     Raw { path: &'a std::path::Path },
     /// a `multipart/form-data` body: the file as `field`, and these text fields
     Form { field: &'a str, path: &'a std::path::Path, mime: &'a str, fields: &'a [(&'a str, &'a str)] },
+    /// the whole body is the file, read as it is sent and never held in memory (`-T`, for files of any size)
+    Stream { path: &'a std::path::Path },
 }
 
 /// How a request is sent besides its method, address and headers.
@@ -394,7 +399,7 @@ pub fn request_upload_granted(method: &str, url: &str, headers: &[&str], upload:
 /// The file of an upload has a name and a type that curl's input can carry unchanged.
 fn plain_upload(upload: Upload) -> Result<(), String> {
     let (path, mime) = match upload {
-        Upload::Raw { path } => (path, ""),
+        Upload::Raw { path } | Upload::Stream { path } => (path, ""),
         Upload::Form { path, mime, .. } => (path, mime),
     };
     let p = path.to_str().ok_or("the file name is not text")?;
@@ -406,7 +411,7 @@ fn plain_upload(upload: Upload) -> Result<(), String> {
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, target: crate::sandbox::Target, upload: Option<&std::path::Path>) -> Result<std::process::Command, String> {
+fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, target: crate::sandbox::Target, file: FileIo) -> Result<std::process::Command, String> {
     // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
     // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
     #[cfg(test)]
@@ -414,14 +419,18 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     #[cfg(not(test))]
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
-    let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(upload).collect();
+    let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(file.read()).collect();
     // curl has no network and no resolver and goes through the connection broker's endpoint, which resolves, checks and pins the name
     // itself (SEC-067, SEC-071)
-    let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: None, read_also: &reads };
-    let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl")?;
+    let (output_dir, file_bytes) = match file {
+        FileIo::Sink { to, max } => (to.parent(), Some(max)),
+        _ => (None, None),
+    };
+    let fetch = crate::sandbox::curl::Fetch { url, output_dir, timeout: std::time::Duration::from_secs(max_time.parse().unwrap_or(300)), max_bytes: file_bytes, read_also: &reads };
+    let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl", file.budget())?;
     // -q must come first: don't read ~/.curlrc (it could turn off certificate checks or trace the password to a file)
     // curl never follows a redirect itself (SEC-051): `request_bytes_opts` reads the answer, checks the next address and asks again
-    curl.args(["-q", "-sS", "-g", "-i", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args([
+    curl.args(["-q", "-sS", "-g", "--max-redirs", "0"]).args(["--proto", protos, "--proto-redir", protos]).args([
         "--connect-timeout",
         &crate::netlimits::CURL_CONNECT_TIMEOUT.as_secs().to_string(),
         "--max-time",
@@ -430,6 +439,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
         &max_bytes.to_string(),
     ]);
     curl.args(crate::sandbox::curl::proxy_args(&endpoint));
+    file.args(&mut curl);
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
     #[cfg(test)]
     if let Some(ca) = TEST_CA.lock().unwrap().as_ref() {
@@ -437,6 +447,55 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     }
     curl.args(["-X", method, "-w", WRITE_OUT, "-K", "-", url]);
     Ok(curl)
+}
+
+/// What a run of curl does with files besides the request and the answer it holds in memory.
+#[derive(Clone, Copy, Debug)]
+enum FileIo<'a> {
+    /// the headers and the body of the answer come on standard output
+    No,
+    /// curl also reads this file (the body of an upload, named in the configuration on standard input)
+    Read(&'a std::path::Path),
+    /// the body of the request is this file, streamed (`-T`)
+    Send(&'a std::path::Path),
+    /// the body of the answer goes into `to`, at most `max` bytes; only the headers come on standard output
+    Sink { to: &'a std::path::Path, max: u64 },
+}
+
+impl<'a> FileIo<'a> {
+    fn read(self) -> Option<&'a std::path::Path> {
+        match self {
+            FileIo::Read(path) | FileIo::Send(path) => Some(path),
+            FileIo::No | FileIo::Sink { .. } => None,
+        }
+    }
+
+    /// The byte budget of the connection broker of the run: the run's usual one, or more for a bigger file.
+    fn budget(self) -> u64 {
+        let file = match self {
+            FileIo::Send(path) => std::fs::metadata(path).map_or(0, |m| m.len()),
+            FileIo::Sink { max, .. } => max,
+            FileIo::No | FileIo::Read(_) => 0,
+        };
+        crate::netlimits::RUN_BUDGET.max(file.saturating_add(64 << 20))
+    }
+
+    /// The arguments of the answer and the body. A file has no time limit but that of a connection that stands still.
+    fn args(self, curl: &mut std::process::Command) {
+        match self {
+            FileIo::No | FileIo::Read(_) => {
+                curl.arg("-i");
+                return;
+            }
+            FileIo::Send(path) => {
+                curl.arg("-i").arg("-T").arg(path);
+            }
+            FileIo::Sink { to, .. } => {
+                curl.args(["-D", "-", "-o"]).arg(to);
+            }
+        }
+        curl.args(["--speed-limit", "1", "--speed-time", &crate::netlimits::IDLE_TIMEOUT.as_secs().to_string()]);
+    }
 }
 
 /// One request, and the redirects of its answer when `how.follow`: the core `http_redirect::follow` makes each hop a
@@ -483,7 +542,8 @@ fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, uplo
                 cfg.push('\n');
             }
         }
-        None => {}
+        // the path of a stream is an argument of its own (`FileIo::Send`): no text of it goes into the configuration
+        Some(Upload::Stream { .. }) | None => {}
     }
 }
 
@@ -492,6 +552,11 @@ fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, uplo
 /// With `tail` (EXT-418) only the last `tail` bytes of the body are kept while it is read, and the length of the whole body is `tail_of` of the answer; `max_bytes` still
 /// ends a longer answer.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>) -> Result<(BytesResponse, Option<String>), String> {
+    request_hop_to(hop, headers, acct, max_bytes, tail, None)
+}
+
+/// [`request_hop`] whose body of the answer can go into the file `sink` (at most `max_bytes`) in place of memory.
+fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>, sink: Option<&std::path::Path>) -> Result<(BytesResponse, Option<String>), String> {
     let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
     let origin = check_url(url)?;
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
@@ -526,18 +591,28 @@ pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Acc
     }
     // a local http server may redirect to http; the final address is checked below
     let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
-    let max_time = if max_bytes > 10_000_000 || upload.is_some() { "300" } else { "30" };
-    let upload_file = upload
-        .map(|u| match u {
-            Upload::Raw { path } | Upload::Form { path, .. } => path,
-        })
-        .or(body_file.as_ref().map(|f| f.0.as_path()));
+    let streams = sink.is_some() || matches!(upload, Some(Upload::Stream { .. }));
+    let max_time = if streams {
+        "86400"
+    } else if max_bytes > 10_000_000 || upload.is_some() {
+        "300"
+    } else {
+        "30"
+    };
+    let file = match (sink, upload) {
+        (Some(to), _) => FileIo::Sink { to, max: max_bytes },
+        (None, Some(Upload::Stream { path })) => FileIo::Send(path),
+        (None, Some(Upload::Raw { path } | Upload::Form { path, .. })) => FileIo::Read(path),
+        (None, None) => body_file.as_ref().map_or(FileIo::No, |f| FileIo::Read(&f.0)),
+    };
+    // with a sink only headers come on standard output
+    let printed = if sink.is_some() { 1 << 20 } else { max_bytes };
     // a connection the server dropped before any answer came is tried once more when asking again is harmless (EXT-084); not for a read of the end of a log,
     // which the person asked for with one click and which is one request (EXT-418)
     let mut again = repeatable(method) && tail.is_none();
     let (out, whole) = loop {
-        let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, upload_file)?;
-        let (out, whole) = run_curl(&mut curl, cfg.as_bytes(), max_bytes, tail)?;
+        let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, file)?;
+        let (out, whole) = run_curl(&mut curl, cfg.as_bytes(), printed, tail)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
             again = false;
             // a server that drops a connection is usually busy for a moment: a short wait before the second try
@@ -1135,7 +1210,7 @@ pub(crate) mod tests {
         use crate::sandbox::Target;
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         for (url, target) in [("https://nas.lan:5232/", Target::Private), ("http://127.0.0.1:1/", Target::Loopback)] {
-            let cmd = curl_command("=https", "30", 1000, "PROPFIND", url, target, None).unwrap();
+            let cmd = curl_command("=https", "30", 1000, "PROPFIND", url, target, FileIo::No).unwrap();
             assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
             assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
         }
@@ -1192,7 +1267,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", crate::sandbox::Target::Public, None).unwrap();
+        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", crate::sandbox::Target::Public, FileIo::No).unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS and Windows the sandbox's own arguments and the program, curl or curl.exe, come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");

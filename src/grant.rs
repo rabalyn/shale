@@ -12,6 +12,9 @@ struct Granted {
     own: bool,
     /// a `*.suffix` pattern: names with at least one whole label before the suffix, never the suffix itself
     wild: bool,
+    /// a stranger's host that a request with a body may go to all the same ([`Grant::data_to`]); it still gets no login
+    #[serde(default)]
+    data: bool,
 }
 
 /// The hosts and ports a connection may go to. A name is matched whole after it is normalised (lower case, IDNA to
@@ -72,7 +75,7 @@ impl Grant {
     /// The account's own server at these ports.
     pub fn own(mut self, host: &str, ports: &[u16]) -> Grant {
         if let Some(host) = plain(host) {
-            self.hosts.push(Granted { host, ports: ports.to_vec(), own: true, wild: false });
+            self.hosts.push(Granted { host, ports: ports.to_vec(), own: true, wild: false, data: false });
         }
         self
     }
@@ -89,15 +92,30 @@ impl Grant {
             Some(suffix) => {
                 // a pattern over an address (`*.10.0.0.1`) means nothing
                 if let Some(suffix) = plain(suffix).filter(|s| !is_literal(s) && !s.contains(['*', ':'])) {
-                    self.hosts.push(Granted { host: suffix, ports: vec![443], own: false, wild: true });
+                    self.hosts.push(Granted { host: suffix, ports: vec![443], own: false, wild: true, data: false });
                 }
             }
             None => {
                 if let Some(host) = plain(host) {
-                    self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false });
+                    self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false, data: false });
                 }
             }
         }
+    }
+
+    /// A host the account's own server names for data to be **sent** to, at these ports: unlike [`Grant::extra`] a request
+    /// with a body may go there (an LFS upload to the storage a batch answer names, SEC-105). No login is added for it, and
+    /// it must be a public one, as every host that is not the own server.
+    pub fn data_to(mut self, host: &str, ports: &[u16]) -> Grant {
+        if let Some(host) = plain(host) {
+            self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false, data: true });
+        }
+        self
+    }
+
+    /// Whether a request with a body may go to `host` and `port` although it is not the account's own server.
+    pub fn takes_data(&self, host: &str, port: u16) -> bool {
+        plain(host).is_some_and(|bare| self.hosts.iter().any(|g| g.data && g.ports.contains(&port) && matches_host(g, &bare)))
     }
 
     /// The hosts the person approved for redirects of this connector, as `host`, `host:port` (port 443 when none) or

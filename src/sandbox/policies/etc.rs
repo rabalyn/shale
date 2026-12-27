@@ -1,8 +1,8 @@
 //! What a confined `curl` or `git` reads of `/etc` (SEC-101, #1246). `/etc` holds the machine's secrets (`shadow`,
 //! `ssl/private`, the host keys of `ssh`), so these programs get the entries they use and never the folder: the files
 //! of the loader and the clock for every run, the certificate stores for TLS, `gitconfig` and `gitattributes` for git,
-//! the system `ssh_config` and the account files for ssh, and for the one named exception, a git LFS transfer, the files of
-//! the name lookup. The lists are plain data below one root (`/etc`, on macOS `/private/etc`), so the tests build the
+//! the system `ssh_config` and the account files for ssh. No run gets the files of the name lookup: the connection broker
+//! looks up names (SEC-071, SEC-105). The lists are plain data below one root (`/etc`, on macOS `/private/etc`), so the tests build the
 //! layouts of Fedora, Debian, Arch, NixOS and macOS in a folder of their own.
 //!
 //! The lists are the same whether a file is there or not (a `read` entry that is not there is left out when the program
@@ -21,25 +21,21 @@ pub struct Need {
     pub git: bool,
     /// the system `ssh_config`, the known hosts and the account files that ssh asks for
     pub ssh: bool,
-    /// the files of the name lookup: only the LFS transfer of git, which looks up names itself (SEC-071)
-    pub names: bool,
 }
 
 impl Need {
     /// Every run: a version query, a probe.
-    pub const BASE: Need = Need { tls: false, git: false, ssh: false, names: false };
+    pub const BASE: Need = Need { tls: false, git: false, ssh: false };
     /// A curl download.
-    pub const CURL: Need = Need { tls: true, git: false, ssh: false, names: false };
+    pub const CURL: Need = Need { tls: true, git: false, ssh: false };
     /// A git run on this computer (no network).
-    pub const GIT: Need = Need { tls: false, git: true, ssh: false, names: false };
+    pub const GIT: Need = Need { tls: false, git: true, ssh: false };
     /// git over http or https.
-    pub const GIT_WEB: Need = Need { tls: true, git: true, ssh: false, names: false };
+    pub const GIT_WEB: Need = Need { tls: true, git: true, ssh: false };
     /// git over ssh.
-    pub const GIT_SSH: Need = Need { tls: false, git: true, ssh: true, names: false };
+    pub const GIT_SSH: Need = Need { tls: false, git: true, ssh: true };
     /// git to an address that is not understood: either of the two.
-    pub const GIT_ANY: Need = Need { tls: true, git: true, ssh: true, names: false };
-    /// What a git LFS transfer gets besides what its remote gave it: the name lookup, and TLS also when the remote is ssh.
-    pub const LFS: Need = Need { tls: true, git: false, ssh: false, names: true };
+    pub const GIT_ANY: Need = Need { tls: true, git: true, ssh: true };
 }
 
 /// The entries of every run: the loader (`ld.so.cache`, and `ld.so.preload`, which a hardening preload is in and which would
@@ -74,9 +70,6 @@ const SSH: [&str; 13] = [
     "group",
     "nsswitch.conf",
 ];
-
-/// The name lookup of a program that does it itself (the LFS transfer of git, SEC-071).
-const NAMES: [&str; 6] = ["resolv.conf", "hosts", "nsswitch.conf", "host.conf", "gai.conf", "services"];
 
 /// The certificate folders of [`TLS`]: a link inside one leads to a file that may lie outside the listed places.
 const CERT_FOLDERS: [&str; 4] = ["ssl/certs", "pki/tls/certs", "pki/ca-trust", "ca-certificates"];
@@ -120,7 +113,7 @@ pub fn is_etc(path: &Path) -> bool {
 /// whether the files are there or not.
 pub fn entries_in(root: &Path, need: Need) -> Vec<PathBuf> {
     let mut names: Vec<&str> = LOADER.to_vec();
-    for (wanted, list) in [(need.git, &GIT[..]), (need.tls, &TLS[..]), (need.ssh, &SSH[..]), (need.names, &NAMES[..])] {
+    for (wanted, list) in [(need.git, &GIT[..]), (need.tls, &TLS[..]), (need.ssh, &SSH[..])] {
         if wanted {
             names.extend(list);
         }

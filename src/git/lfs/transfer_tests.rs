@@ -1,0 +1,525 @@
+//! SYNC-250 and SEC-105: Shale's own LFS transfer against pretend LFS servers on this computer.
+
+use super::batch::MAX_OBJECTS;
+use super::server::{self, Server, Web};
+use super::transfer::{fetch, send, Wanted};
+use super::*;
+use crate::git::tests::Env;
+use crate::http_curl::tests::mock_http_with;
+use crate::secret::Secret;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+const CONTENT: &str = "the bytes of one media file";
+/// `Basic ada:pw`
+const SIGNED: &str = "authorization: basic ywrhonb3";
+
+fn pointer(content: &str) -> Pointer {
+    let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, content.as_bytes());
+    Pointer { oid: hash.as_ref().iter().map(|b| format!("{b:02x}")).collect(), size: content.len() as u64 }
+}
+
+fn wanted(content: &str, name: &str) -> Vec<Wanted> {
+    vec![(pointer(content), name.to_string())]
+}
+
+fn server_at(base: &str) -> Server {
+    Server::Http(Web { base: base.to_string(), user: None, password: None })
+}
+
+/// The same with a login in the address.
+fn signed_at(base: &str) -> Server {
+    Server::Http(Web { base: base.to_string(), user: Some("ada".into()), password: Some(Secret::new("pw")) })
+}
+
+struct Fixture {
+    env: Env,
+    vault: PathBuf,
+    media: PathBuf,
+}
+
+fn fixture(tag: &str) -> Option<Fixture> {
+    if !crate::test_net::curl_usable() {
+        return None;
+    }
+    let env = Env::new(tag);
+    let vault = env.folder("vault");
+    let media = env.root.join("lfs").join("objects");
+    Some(Fixture { env, vault, media })
+}
+
+impl Fixture {
+    fn fetch(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
+        fetch(&self.env.git, &self.vault, &self.media, server, files)
+    }
+
+    fn send(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
+        send(&self.env.git, &self.vault, &self.media, server, files, "main")
+    }
+
+    fn keep(&self, content: &str, stored: &str) {
+        let object = object_of(&self.media, &pointer(content));
+        std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+        std::fs::write(object, stored).unwrap();
+    }
+
+    fn stored(&self, content: &str) -> Option<String> {
+        std::fs::read_to_string(object_of(&self.media, &pointer(content))).ok()
+    }
+
+    /// Files left in the temporary folder of the store.
+    fn left_over(&self) -> usize {
+        std::fs::read_dir(self.media.parent().unwrap().join("tmp")).map_or(0, |d| d.count())
+    }
+}
+
+/// An answer of the batch API for one object with `actions` (JSON of the `actions` object).
+fn one(content: &str, actions: &str) -> String {
+    let p = pointer(content);
+    format!(r#"{{"transfer":"basic","objects":[{{"oid":"{}","size":{}{actions}}}]}}"#, p.oid, p.size)
+}
+
+fn action(name: &str, href: &str) -> String {
+    format!(r#","actions":{{"{name}":{{"href":"{href}"}}}}"#)
+}
+
+/// A server whose batch answer has `actions` (with `BASE` for its own address) and whose other requests get `other`.
+fn lfs_server(n: usize, content: &'static str, actions: &'static str, other: (u16, &'static str)) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    let base = Arc::new(Mutex::new(String::new()));
+    let own = base.clone();
+    let (url, handle) = mock_http_with(n, move |_, path, _, _| {
+        if path.ends_with("/objects/batch") {
+            let actions = actions.replace("BASE", &own.lock().unwrap());
+            (200, String::new(), one(content, &actions))
+        } else {
+            (other.0, "Location: /elsewhere\r\n".into(), other.1.to_string())
+        }
+    });
+    *base.lock().unwrap() = url.clone();
+    (url, handle)
+}
+
+const DOWNLOAD: &str = r#","actions":{"download":{"href":"BASE/object"}}"#;
+const UPLOAD: &str = r#","actions":{"upload":{"href":"BASE/object"}}"#;
+const UPLOAD_AND_VERIFY: &str = r#","actions":{"upload":{"href":"BASE/object"},"verify":{"href":"BASE/verify"}}"#;
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_checked_download_is_put_into_the_store() {
+    let Some(f) = fixture("lfs-down") else { return };
+    let (base, handle) = lfs_server(2, CONTENT, DOWNLOAD, (200, CONTENT));
+    f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    assert_eq!(f.stored(CONTENT).as_deref(), Some(CONTENT));
+    assert_eq!(f.left_over(), 0);
+    handle.join().unwrap();
+    // held already: nothing is asked
+    f.fetch(server_at("http://127.0.0.1:1"), wanted(CONTENT, "a.mp3")).unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_download_of_another_size_or_hash_never_reaches_the_store() {
+    let Some(f) = fixture("lfs-down-wrong") else { return };
+    for sent in ["the bytes of one media fil", "the bytes of one media file and more", "THE bytes of one media file"] {
+        let (base, handle) = lfs_server(2, CONTENT, DOWNLOAD, (200, sent));
+        let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+        assert!(error.contains("a.mp3"), "{error}");
+        assert_eq!((f.stored(CONTENT), f.left_over()), (None, 0), "{sent}");
+        handle.join().unwrap();
+    }
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_download_that_fails_does_not_keep_the_others_back() {
+    let Some(f) = fixture("lfs-down-others") else { return };
+    let second = "the second file";
+    let base = Arc::new(Mutex::new(String::new()));
+    let own = base.clone();
+    let (url, handle) = mock_http_with(3, move |_, path, _, _| {
+        if path.ends_with("/objects/batch") {
+            let base = own.lock().unwrap().clone();
+            let (a, b) = (pointer(CONTENT), pointer(second));
+            let body = format!(r#"{{"objects":[{{"oid":"{}","size":{},"error":{{"code":404,"message":"gone"}}}},{{"oid":"{}","size":{}{}}}]}}"#, a.oid, a.size, b.oid, b.size, action("download", &format!("{base}/object")));
+            (200, String::new(), body)
+        } else {
+            (200, String::new(), second.to_string())
+        }
+    });
+    *base.lock().unwrap() = url.clone();
+    let files = [wanted(CONTENT, "gone.mp3"), wanted(second, "there.mp3")].concat();
+    let error = f.fetch(server_at(&url), files).unwrap_err();
+    assert!(error.contains("gone.mp3") && error.contains("gone"), "{error}");
+    assert_eq!((f.stored(CONTENT), f.stored(second).as_deref()), (None, Some(second)));
+    handle.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_an_object_that_was_not_asked_for_is_ignored_and_no_text_of_the_answer_becomes_a_path() {
+    let Some(f) = fixture("lfs-unasked") else { return };
+    let (base, handle) = mock_http_with(1, |_, _, _, _| (200, String::new(), r#"{"objects":[{"oid":"../../outside","size":1,"actions":{"download":{"href":"http://127.0.0.1:1/x"}}}]}"#.to_string()));
+    let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("did not answer"), "{error}");
+    assert!(!f.media.exists() || std::fs::read_dir(&f.media).unwrap().next().is_none());
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_download_that_is_cut_off_leaves_no_object() {
+    let Some(f) = fixture("lfs-cut") else { return };
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let object = format!("http://127.0.0.1:{}/object", l.local_addr().unwrap().port());
+    let cut = std::thread::spawn(move || {
+        use std::io::{Read, Write};
+        let (mut s, _) = crate::test_net::accept(&l).unwrap();
+        let _ = s.read(&mut [0u8; 4096]);
+        s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\nthe by", CONTENT.len()).as_bytes()).unwrap();
+    });
+    let answer = one(CONTENT, &action("download", &object));
+    let (base, handle) = mock_http_with(1, move |_, _, _, _| (200, String::new(), answer.clone()));
+    let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("a.mp3"), "{error}");
+    assert_eq!((f.stored(CONTENT), f.left_over()), (None, 0));
+    handle.join().unwrap();
+    cut.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_the_login_is_not_sent_to_a_host_that_the_answer_names() {
+    let Some(f) = fixture("lfs-other-host") else { return };
+    let seen = Arc::new(Mutex::new(HashMap::new()));
+    let note = seen.clone();
+    let (storage, storage_handle) = mock_http_with(1, move |_, _, headers, _| {
+        note.lock().unwrap().insert("storage", headers.to_ascii_lowercase());
+        (200, String::new(), CONTENT.to_string())
+    });
+    let answer = one(CONTENT, &format!(r#","actions":{{"download":{{"href":"{storage}/object","header":{{"X-Ticket":"t1"}}}}}}"#));
+    let note = seen.clone();
+    let (base, handle) = mock_http_with(1, move |_, _, headers, _| {
+        note.lock().unwrap().insert("lfs", headers.to_ascii_lowercase());
+        (200, String::new(), answer.clone())
+    });
+    f.fetch(signed_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(seen["lfs"].contains(SIGNED) && !seen["lfs"].contains("x-ticket"), "{}", seen["lfs"]);
+    assert!(!seen["storage"].contains("authorization") && seen["storage"].contains("x-ticket: t1"), "{}", seen["storage"]);
+    handle.join().unwrap();
+    storage_handle.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_a_refused_request_is_made_again_with_the_login_of_the_persons_credential_helper() {
+    let Some(mut f) = fixture("lfs-401") else { return };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let note = seen.clone();
+    let (base, handle) = mock_http_with(2, move |_, _, headers, _| {
+        let signed = headers.to_ascii_lowercase().contains(SIGNED);
+        note.lock().unwrap().push(signed);
+        if signed {
+            (200, String::new(), one(CONTENT, ""))
+        } else {
+            (401, "WWW-Authenticate: Basic realm=\"x\"\r\n".into(), String::new())
+        }
+    });
+    let home = f.env.folder("home");
+    std::fs::write(home.join("config"), "[credential]\n\thelper = store\n").unwrap();
+    std::fs::write(home.join(".git-credentials"), format!("{}\n", base.replace("http://", "http://ada:pw@"))).unwrap();
+    for (name, value) in [("HOME", &home), ("USERPROFILE", &home), ("XDG_CONFIG_HOME", &home), ("GIT_CONFIG_GLOBAL", &home.join("config"))] {
+        f.env.git.env.push((name.into(), value.clone().into_os_string()));
+    }
+    // the server has the file already
+    f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    assert_eq!(*seen.lock().unwrap(), [false, true]);
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_file_the_server_has_is_not_sent_and_need_not_be_here() {
+    let Some(f) = fixture("lfs-has") else { return };
+    let (base, handle) = lfs_server(1, CONTENT, "", (500, ""));
+    f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_file_the_server_lacks_and_this_computer_does_not_have_stops_the_push() {
+    let Some(f) = fixture("lfs-lacks") else { return };
+    let (base, handle) = lfs_server(1, CONTENT, UPLOAD, (200, ""));
+    let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("a.mp3") && error.contains("does not have it"), "{error}");
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_stored_file_that_does_not_match_its_pointer_is_not_sent() {
+    let Some(f) = fixture("lfs-damaged-up") else { return };
+    f.keep(CONTENT, "THE bytes of one media file");
+    let (base, handle) = lfs_server(1, CONTENT, UPLOAD, (200, ""));
+    let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("a.mp3") && error.contains("nothing was pushed") && error.contains("damaged or cut off"), "{error}");
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_an_upload_sends_the_file_and_asks_to_verify_it() {
+    let Some(f) = fixture("lfs-up") else { return };
+    f.keep(CONTENT, CONTENT);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let note = seen.clone();
+    let base = Arc::new(Mutex::new(String::new()));
+    let own = base.clone();
+    let (url, handle) = mock_http_with(3, move |method, path, _, body| {
+        note.lock().unwrap().push((method.to_string(), path.to_string(), body.to_string()));
+        let answer = if path.ends_with("/objects/batch") { one(CONTENT, &UPLOAD_AND_VERIFY.replace("BASE", &own.lock().unwrap())) } else { String::new() };
+        (200, String::new(), answer)
+    });
+    *base.lock().unwrap() = url.clone();
+    f.send(server_at(&url), wanted(CONTENT, "a.mp3")).unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(seen[0].2.contains(r#""operation":"upload""#) && seen[0].2.contains("refs/heads/main"), "{}", seen[0].2);
+    assert_eq!((seen[1].0.as_str(), seen[1].1.as_str(), seen[1].2.as_str()), ("PUT", "/object", CONTENT));
+    assert!(seen[2].1 == "/verify" && seen[2].2.contains(&pointer(CONTENT).oid), "{}", seen[2].2);
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_an_upload_or_a_confirmation_that_fails_stops_the_push() {
+    let Some(f) = fixture("lfs-up-fails") else { return };
+    f.keep(CONTENT, CONTENT);
+    // refused, and turned into a GET by a 303 (which the server answers 200)
+    for (n, status) in [(2, 500), (2, 303)] {
+        let (base, handle) = lfs_server(n, CONTENT, UPLOAD, (status, ""));
+        let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+        assert!(error.contains("a.mp3") && error.contains("nothing was pushed"), "{status}: {error}");
+        handle.join().unwrap();
+    }
+    let base = Arc::new(Mutex::new(String::new()));
+    let own = base.clone();
+    let (url, handle) = mock_http_with(3, move |_, path, _, _| match path {
+        "/verify" => (404, String::new(), String::new()),
+        "/object" => (200, String::new(), String::new()),
+        _ => (200, String::new(), one(CONTENT, &UPLOAD_AND_VERIFY.replace("BASE", &own.lock().unwrap()))),
+    });
+    *base.lock().unwrap() = url.clone();
+    let error = f.send(server_at(&url), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("did not confirm"), "{error}");
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_more_than_a_hundred_files_are_asked_for_in_several_requests() {
+    let Some(f) = fixture("lfs-many") else { return };
+    let files: Vec<Wanted> = (0..=MAX_OBJECTS).map(|i| (pointer(&i.to_string()), i.to_string())).collect();
+    let counts = Arc::new(Mutex::new(Vec::new()));
+    let note = counts.clone();
+    let (base, handle) = mock_http_with(2, move |_, _, _, body| {
+        let asked: serde_json::Value = serde_json::from_str(body).unwrap();
+        note.lock().unwrap().push(asked["objects"].as_array().unwrap().len());
+        (200, String::new(), serde_json::json!({"objects": asked["objects"]}).to_string())
+    });
+    f.send(server_at(&base), files).unwrap();
+    assert_eq!(*counts.lock().unwrap(), [MAX_OBJECTS, 1]);
+    handle.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_a_custom_transfer_agent_is_an_error_before_anything_is_sent() {
+    let Some(mut f) = fixture("lfs-agent") else { return };
+    let config = f.env.folder("home").join("config");
+    std::fs::write(&config, "[lfs]\n\tstandalonetransferagent = my-agent\n").unwrap();
+    f.env.git.env.push(("GIT_CONFIG_GLOBAL".into(), config.into_os_string()));
+    // nothing listens here: a request would be another error
+    let error = f.send(server_at("http://127.0.0.1:1"), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("my-agent") && error.contains("no file was sent"), "{error}");
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_an_address_of_an_action_over_plain_http_elsewhere_is_refused() {
+    let Some(f) = fixture("lfs-plain") else { return };
+    let answer = one(CONTENT, &action("download", "http://media.example.org/x"));
+    let (base, handle) = mock_http_with(1, move |_, _, _, _| (200, String::new(), answer.clone()));
+    let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("https only"), "{error}");
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_the_files_of_a_push_are_the_pointers_that_the_server_history_does_not_hold() {
+    let env = Env::new("lfs-pushed");
+    let vault = env.folder("vault");
+    env.git(&vault, &["init", "--quiet"]);
+    env.git(&vault, &["config", "user.name", "t"]);
+    env.git(&vault, &["config", "user.email", "t@example.org"]);
+    let text = |content: &str| format!("{POINTER_VERSION}\noid sha256:{}\nsize {}\n", pointer(content).oid, content.len());
+    let commit = |name: &str, body: &str| {
+        std::fs::write(vault.join(name), body).unwrap();
+        env.git(&vault, &["add", name]);
+        env.git(&vault, &["commit", "--quiet", "-m", name]);
+        env.git(&vault, &["rev-parse", "HEAD"])
+    };
+    let old = commit("old.mp3", &text("old"));
+    commit("note.md", "no pointer");
+    commit("added.mp3", &text("added"));
+    // deleted again: the commit that named it is still pushed, so the server needs it
+    commit("gone.mp3", &text("gone"));
+    env.git(&vault, &["rm", "--quiet", "gone.mp3"]);
+    env.git(&vault, &["commit", "--quiet", "-m", "rm"]);
+    let tip = env.git(&vault, &["rev-parse", "HEAD"]);
+    let names = |known: Option<&str>| {
+        let mut names: Vec<String> = super::pushed::pointers(&env.git, &vault, &tip, known).unwrap().into_iter().map(|(_, name)| name).collect();
+        names.sort();
+        names
+    };
+    assert_eq!(names(Some(&old)), ["added.mp3", "gone.mp3"]);
+    assert_eq!(names(None), ["added.mp3", "gone.mp3", "old.mp3"]);
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_push_whose_media_cannot_be_uploaded_is_an_error() {
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let Some(env) = Env::lfs("lfs-push-stops") else { return };
+    let vault = env.folder("vault");
+    let (base, handle) = lfs_server(1, CONTENT, UPLOAD, (200, ""));
+    env.git(&vault, &["init", "--quiet"]);
+    env.git(&vault, &["config", "user.name", "t"]);
+    env.git(&vault, &["config", "user.email", "t@example.org"]);
+    env.git(&vault, &["remote", "add", "origin", "https://git.example.org/a/b.git"]);
+    env.git(&vault, &["config", "lfs.url", &base]);
+    let p = pointer(CONTENT);
+    std::fs::write(vault.join("a.mp3"), format!("{POINTER_VERSION}\noid sha256:{}\nsize {}\n", p.oid, p.size)).unwrap();
+    env.git(&vault, &["add", "a.mp3"]);
+    env.git(&vault, &["commit", "--quiet", "-m", "a"]);
+    let tip = env.git(&vault, &["rev-parse", "HEAD"]);
+    let error = push(&env.git, &vault, &tip, None, "main").unwrap_err();
+    assert!(error.contains("a.mp3") && error.contains("nothing was pushed"), "{error}");
+    handle.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_the_lfs_server_of_an_address_is_found_as_git_lfs_finds_it() {
+    let base = |url: &str| match server::classify(url, true) {
+        Ok(Server::Http(web)) => web.base,
+        _ => panic!("{url} is no web address"),
+    };
+    assert_eq!(base("https://example.org/a/b"), "https://example.org/a/b.git/info/lfs");
+    assert_eq!(base("https://ada:pw@example.org:8443/a/b.git/"), "https://example.org:8443/a/b.git/info/lfs");
+    assert_eq!(base("git://example.org/a/b.git"), "https://example.org/a/b.git/info/lfs");
+    let ssh = |url: &str| match server::classify(url, true) {
+        Ok(Server::Ssh(remote)) => (remote.user, remote.host, remote.port, remote.path, remote.fallback),
+        _ => panic!("{url} is no ssh address"),
+    };
+    let fallback = "https://example.org/a/b.git/info/lfs".to_string();
+    assert_eq!(ssh("git@example.org:a/b.git"), (Some("git".into()), "example.org".into(), None, "a/b.git".into(), fallback.clone()));
+    assert_eq!(ssh("ssh://git@example.org:2222/a/b.git"), (Some("git".into()), "example.org".into(), Some(2222), "a/b.git".into(), fallback));
+    for folder in ["/srv/git/b.git", "file:///srv/git/b.git", "../b.git"] {
+        assert!(matches!(server::classify(folder, true), Ok(Server::Folder)), "{folder}");
+    }
+    // nothing that ssh takes for an option or the server's shell for more than a word
+    for hostile in ["ssh://-oProxyCommand=x/a", "git@example.org:a;rm -rf b", "git@example.org:-a", "-oX@example.org:a", "git@example.org:$(x)"] {
+        assert!(server::classify(hostile, true).is_err(), "{hostile}");
+    }
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_the_ssh_command_is_split_into_words_without_a_shell() {
+    let words = |command: &str| super::ssh::split_words(command, Some("/h"));
+    assert_eq!(words(r#"ssh -i ~/key -o "ProxyCommand=\"/a b/shale\" --relay s" 'x y' a\ b"#).unwrap(), ["ssh", "-i", "/h/key", "-o", r#"ProxyCommand="/a b/shale" --relay s"#, "x y", "a b"]);
+    for needs_a_shell in ["ssh; rm x", "ssh $HOME", "A=1 ssh", "ssh 'open", "ssh | tee", ""] {
+        assert!(words(needs_a_shell).is_err(), "{needs_a_shell}");
+    }
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_the_headers_of_an_answer_are_limited() {
+    let headers = |json: &str| super::batch::headers(Some(&serde_json::from_str(json).unwrap()));
+    assert_eq!(headers(r#"{"Authorization":"t","Host":"other","Content-Length":"1"}"#).unwrap(), ["Authorization: t"]);
+    for bad in [r#"{"A":"b\r\nC: d"}"#, r#"{"A B":"c"}"#, r#"{"A":1}"#, r#"["A"]"#] {
+        assert!(headers(bad).is_err(), "{bad}");
+    }
+}
+
+// spec: SEC-105
+#[cfg(unix)]
+#[test]
+fn sec_105_git_lfs_authenticate_is_asked_over_the_ssh_command_of_git() {
+    let mut env = Env::new("lfs-ssh");
+    let vault = env.folder("vault");
+    let script = env.folder("bin").join("fake-ssh");
+    // it answers only to the arguments that are expected, so it needs no file of its own
+    crate::test_exec::write_script(
+        &script,
+        r#"#!/bin/sh
+case "$*" in
+*"-p 2222 git@localhost git-lfs-authenticate missing.git upload") echo 'git-lfs-authenticate: not found' >&2; exit 127 ;;
+*ProxyCommand*"-p 2222 git@localhost git-lfs-authenticate a/b.git upload") printf '{"href":"https://lfs.example.org/x/","header":{"Authorization":"t"}}' ;;
+*) echo 'Permission denied' >&2; exit 255 ;;
+esac
+"#,
+    );
+    env.git.env.push(("GIT_SSH_COMMAND".into(), format!("'{}'", script.display()).into()));
+    // the sandbox lets the folders of `PATH` be run
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(script.parent().map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&path))).unwrap();
+    env.git.env.push(("PATH".into(), path));
+    let ask = |path: &str| {
+        let Ok(Server::Ssh(remote)) = server::classify(&format!("ssh://git@localhost:2222/{path}"), true) else { panic!("an ssh address") };
+        super::ssh::authenticate(&env.git, &vault, &remote, "upload")
+    };
+    let answer = ask("a/b.git").unwrap().unwrap();
+    assert_eq!((answer.href.as_deref(), answer.headers.as_slice()), (Some("https://lfs.example.org/x"), &["Authorization: t".to_string()][..]));
+    assert!(ask("missing.git").unwrap().is_none(), "a server that does not know the command");
+    assert!(ask("denied.git").is_err_and(|e| e.contains("Permission denied")), "ssh's own failure is no reason to go to https");
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_the_headers_of_an_action_are_not_sent_where_a_redirect_leads() {
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let seen = Arc::new(Mutex::new(String::new()));
+    let note = seen.clone();
+    let (other, other_handle) = mock_http_with(1, move |_, _, headers, _| {
+        *note.lock().unwrap() = headers.to_ascii_lowercase();
+        (200, String::new(), "there".to_string())
+    });
+    let location = format!("Location: {other}/there\r\n");
+    let (base, handle) = mock_http_with(1, move |_, _, _, _| (302, location.clone(), String::new()));
+    let port = |url: &str| crate::http_curl::Origin::parse(url).unwrap().port;
+    let grant = crate::grant::Grant::new().own("127.0.0.1", &[port(&base)]).extra("127.0.0.1", &[port(&other)]);
+    let account = crate::http_curl::Account { url: base.clone(), username: "ada".into(), password: Secret::new("pw") };
+    let headers = ["X-Ticket: t1".to_string()];
+    let answer = crate::http_curl::request_scoped(&format!("{base}/here"), &headers, &account, crate::http_curl::Payload::Json(""), &grant);
+    // a POST that becomes a GET is refused, so only a GET goes on
+    assert!(answer.is_err(), "{answer:?}");
+    let folder = test_dir::TestDir::new("lfs-scoped");
+    handle.join().unwrap();
+    let location = format!("Location: {other}/there\r\n");
+    let (base, handle) = mock_http_with(1, move |_, _, _, _| (302, location.clone(), String::new()));
+    let grant = crate::grant::Grant::new().own("127.0.0.1", &[port(&base)]).extra("127.0.0.1", &[port(&other)]);
+    let to = folder.join("got");
+    crate::http_curl::request_scoped(&format!("{base}/here"), &headers, &account, crate::http_curl::Payload::Get { to: &to, max: 100 }, &grant).unwrap();
+    let seen = seen.lock().unwrap();
+    assert!(!seen.is_empty() && !seen.contains("x-ticket") && !seen.contains("authorization"), "{seen}");
+    handle.join().unwrap();
+    other_handle.join().unwrap();
+}

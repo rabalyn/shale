@@ -77,69 +77,33 @@ fn sec_060_a_run_never_gets_the_temp_folder_of_the_process_only_its_own_private_
     assert!(policy.write.contains(&own), "{:?}", policy.write);
 }
 
-// spec: SEC-071
+// spec: SEC-105
 #[test]
-fn sec_071_an_lfs_transfer_keeps_the_policy_of_the_remote_with_its_network_and_the_other_calls_do_not_count_as_lfs() {
-    // a home of its own: a `Port` in the person's `~/.ssh/config` would send git elsewhere and take the remote's port off
-    let home = test_dir::TestDir::new("confine-lfs-home");
-    let mut git = Git::default();
-    for name in ["HOME", "USERPROFILE"] {
-        git.env.push((OsString::from(name), home.as_os_str().to_os_string()));
-    }
-    let dir = Path::new("/work/vault");
-    let plan = |args: &[&str]| {
-        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        plan(&git, dir, &args)
-    };
-    let lfs = plan(&["lfs", "push", "https://git.example.org:8443/a.git", "main"]);
-    assert!(lfs.lfs_transfer && lfs.policy.network, "the exception has the network of the remote");
-    assert!(lfs.policy.ports.contains(&8443), "by the port of the remote: {:?}", lfs.policy.ports);
-    assert_eq!(lfs.server.as_ref().map(|s| (s.host.as_str(), s.port)), Some(("git.example.org", 8443)));
-    for call in [&["fetch", "https://git.example.org/a.git"][..], &["push", "https://git.example.org/a.git", "main"], &["lfs", "ls-files"], &["status"]] {
-        assert!(!plan(call).lfs_transfer, "{call:?} is no LFS transfer");
-    }
-}
-
-// spec: SEC-101
-#[test]
-fn sec_101_only_the_lfs_transfer_of_a_call_gets_the_files_of_the_name_lookup() {
-    let _plain = crate::sandbox::policies::etc::without_scan();
-    let home = test_dir::TestDir::new("confine-etc-home");
-    let mut git = Git::default();
-    for name in ["HOME", "USERPROFILE"] {
-        git.env.push((OsString::from(name), home.as_os_str().to_os_string()));
-    }
-    // never the machine's own gitconfig, whose includes would name more
-    git.env.push((OsString::from("GIT_CONFIG_SYSTEM"), OsString::from("/dev/null")));
-    // cargo names the certificate store of the machine in these for what it starts, and a store a variable names is read by every run (#1034)
-    for name in ["SSL_CERT_FILE", "SSL_CERT_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH"] {
-        git.env.push((OsString::from(name), OsString::new()));
-    }
-    let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
-    let reads = |args: &[&str], file: &str| {
-        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        plan(&git, Path::new("/work/vault"), &args).policy.read.contains(&etc.join(file))
-    };
-    for file in ["resolv.conf", "hosts", "nsswitch.conf"] {
-        assert!(reads(&["lfs", "push", "https://git.example.org/a.git", "main"], file), "an LFS transfer over https reads {file}");
-        assert!(reads(&["lfs", "fetch", "ssh://git@git.example.org/a.git"], file), "an LFS transfer over ssh reads {file}");
-        assert!(!reads(&["fetch", "https://git.example.org/a.git"], file), "a fetch reads no {file}");
-        assert!(!reads(&["status"], file), "a local call reads no {file}");
-    }
-    assert!(reads(&["lfs", "fetch", "ssh://git@git.example.org/a.git"], "ssl/certs"), "the LFS transfer over ssh talks https");
-    assert!(!reads(&["fetch", "ssh://git@git.example.org/a.git"], "ssl/certs"), "git over ssh has no certificate store");
-    assert!(reads(&["fetch", "https://git.example.org/a.git"], "ssl/certs") && !reads(&["status"], "ssl/certs"), "https has one, a local call has not");
-}
-
-// spec: SEC-071
-#[cfg(unix)]
-#[test]
-fn sec_071_an_lfs_transfer_starts_with_its_own_network_and_no_broker_on_linux_and_macos() {
+fn sec_105_no_git_lfs_call_has_a_network_a_port_or_a_socket() {
     let git = Git::default();
-    let args: Vec<&OsStr> = ["lfs", "push", "https://git.example.org/a.git", "main"].iter().map(OsStr::new).collect();
-    let lfs = plan(&git, Path::new("/work/vault"), &args);
-    let (_, broker) = git.start(&lfs).expect("an LFS transfer starts");
-    assert!(broker.is_none(), "no broker endpoint: git-lfs cannot use a proxy on a unix socket (#1244)");
+    for call in [&["lfs", "push", "https://git.example.org:8443/a.git", "main"][..], &["lfs", "pull"], &["lfs", "fetch", "ssh://git@git.example.org/a.git"], &["lfs", "ls-files"]] {
+        let args: Vec<&OsStr> = call.iter().map(OsStr::new).collect();
+        let lfs = plan(&git, Path::new("/work/vault"), &args);
+        assert!(!lfs.policy.network && lfs.policy.ports.is_empty() && lfs.policy.unix_sockets.is_empty(), "{call:?}: {:?}", lfs.policy);
+        assert!(lfs.server.is_none(), "{call:?} has no server to be connected to");
+        let (_, broker) = git.start(&lfs).expect("a git lfs call starts");
+        assert!(broker.is_none(), "{call:?} has no broker endpoint either");
+    }
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_git_credential_has_no_network_and_keeps_the_credential_files_of_the_person() {
+    let home = test_dir::TestDir::new("confine-credential-home");
+    let mut git = Git::default();
+    for name in ["HOME", "USERPROFILE"] {
+        git.env.push((OsString::from(name), home.as_os_str().to_os_string()));
+    }
+    for verb in ["fill", "approve", "reject"] {
+        let asked = plan(&git, Path::new("/work/vault"), &[OsStr::new("credential"), OsStr::new(verb)]);
+        assert!(!asked.policy.network && asked.policy.ports.is_empty() && asked.server.is_none(), "{verb}: {:?}", asked.policy);
+        assert!(asked.policy.write.contains(&home.join(".git-credentials")), "{verb}: the store helper keeps its file: {:?}", asked.policy.write);
+    }
 }
 
 // spec: SEC-067, SEC-071
