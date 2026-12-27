@@ -217,7 +217,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog) -> Option<Act> {
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if d.is_running() {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             let step = d.step();
             ui.label(if step.is_empty() { "Importing…".to_string() } else { step });
             if ui.button("Cancel").clicked() {

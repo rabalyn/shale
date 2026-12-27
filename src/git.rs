@@ -588,10 +588,18 @@ pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
 }
 
 /// The pathspecs of `git add -A --` for the whole vault without what belongs to one device only: the undo histories, what the
-/// personal-data check remembers, and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
+/// personal-data check remembers, the private part of the session state (SYNC-235) and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
 /// (the `*` of the person colours: also a copy that the sweep makes of a save that a crash interrupted, `person-colours (conflict …).json`)
-pub(crate) const WHOLE_VAULT: &[&str] =
-    &[".", ":(exclude).shale/undo", ":(exclude).shale/personal-data.json", ":(exclude).shale/personal-scan.json", ":(exclude).shale/media-hashes.json", ":(exclude).shale/person-colours*", ":(exclude).shale/groups-seen*"];
+pub(crate) const WHOLE_VAULT: &[&str] = &[
+    ".",
+    ":(exclude).shale/undo",
+    ":(exclude).shale/personal-data.json",
+    ":(exclude).shale/personal-scan.json",
+    ":(exclude).shale/media-hashes.json",
+    ":(exclude).shale/person-colours*",
+    ":(exclude).shale/groups-seen*",
+    ":(exclude).shale/state-private*",
+];
 
 /// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
 pub(crate) fn temp_excludes() -> Vec<String> {
@@ -603,9 +611,11 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
 /// the next cycle finds it settled. It gives names back, so it is a write in the vault: the caller holds the lock on the vault's files and says so with
 /// `tree` (SYNC-146).
-pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+/// True when it renamed a file back or made a copy of one (PERF-086).
+pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<bool, String> {
     tree.covers(vault).map_err(|e| e.to_string())?;
     let s = crate::vault::settle_hidden(tree, vault, std::time::SystemTime::now());
+    let wrote = s.renames > 0 || !s.told.is_empty();
     crate::device_local::tell(s.told);
     // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
     // may hold a note under a hidden name, and the sync stops. The check of git counts an error as tracked.
@@ -622,7 +632,7 @@ pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn 
     if s.young {
         return Err("a file of the vault is being renamed or was left half renamed a moment ago; the sync waits for the next cycle".into());
     }
-    Ok(())
+    Ok(wrote)
 }
 
 pub(crate) fn literal_exclude(rel: &Path) -> OsString {
@@ -830,7 +840,9 @@ pub mod askpass_channel;
 mod confine;
 pub mod credentials;
 pub mod detect;
+pub mod exclude;
 pub mod guard;
+pub mod held_moves;
 pub mod history;
 pub mod holding;
 pub mod host;
@@ -843,6 +855,7 @@ pub mod known;
 pub mod lfs;
 pub mod managed;
 pub mod names;
+pub mod own_server;
 pub(crate) mod partial;
 pub mod purge;
 pub mod same_name;

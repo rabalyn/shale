@@ -1543,3 +1543,39 @@ waiting-keep-list = So lassen
 waiting-remove-here = Auch hier entfernen
 waiting-keep-person = Person behalten
 waiting-discard = Verwerfen
+
+## Meldungen (NOTIF-173 bis NOTIF-180)
+messages-heading = Meldungen
+messages-none = Noch wurde nichts gemeldet.
+message-close = Meldung schließen
+message-gone = „{ $name }“ ist nicht mehr da
+message-other-vault = Diese Meldung gehört zum Tresor „{ $vault }“: öffne ihn, um dem Link zu folgen
+message-restore = Wiederherstellen
+message-open-paperless = In Paperless öffnen
+settings-message-stay = Wie lange Meldungen bleiben
+settings-message-until-closed = bis ich sie schließe
+message-open-site = Website öffnen
+
+## Dateien, die der Git-Sync auf diesem Computer behält (NOTIF-184, NOTIF-185, SYNC-240)
+held-heading = Bleibt auf diesem Computer
+held-stopped = Der Push wird zurückgehalten: eine dieser Dateien ist schon in einem Commit, und ein Push sendet jeden Commit.
+held-why-moved = verschoben oder umbenannt; der alte Ort bleibt auf dem Server, bis diese Datei gesendet werden darf
+held-message-kept = { $count } Datei(en) können persönliche Daten enthalten und wurden nicht gesendet; alles andere wurde gesendet. Sie bleiben auf diesem Computer: { $names }. Was früher gesendet wurde, bleibt unverändert auf dem Server.
+held-message-stopped = Der Push wird zurückgehalten: { $count } Datei(en) können persönliche Daten enthalten: { $names }.
+held-more = und { $count } weitere
+held-move = „{ $from }“ wurde nach „{ $to }“ verschoben, das hier bleibt: das Entfernen wurde nicht gesendet.
+held-linked = „{ $note }“ verlinkt „{ $file }“: auf Ihren anderen Geräten ist der Link defekt, bis die Datei gesendet ist.
+held-link-list = Wartende Dateien zeigen
+held-link-own-server = Dieser Server gehört mir…
+held-sign = bleibt auf diesem Computer
+held-tip = { $count } Datei(en) bleiben auf diesem Computer
+held-address-changed = Die Adresse des Servers hat sich geändert: die Prüfung auf persönliche Daten ist wieder aktiv.
+own-server-switch = Dieser Server gehört mir: auch private Notizen synchronisieren
+own-server-hint = Nur für den Git-Sync dieses Vaults, auf diesem Gerät, für die jetzige Adresse des Servers.
+own-server-confirm = Kontakte, E-Mails, Tickets und Chats werden auf diesen Server hochgeladen und bleiben in seiner Historie. Jeder mit Zugriff auf den Server kann sie lesen.
+own-server-remove-rules = Auch Shales Standard-Ignorierregeln ausschalten (eigene Regeln bleiben)
+own-server-yes = Private Notizen auf diesen Server synchronisieren
+own-server-cancel = Abbrechen
+own-server-rules-off = Shales Regeln in .gitignore sind ausgeschaltet.
+own-server-rules-busy = Die Dateien sind belegt: Shales Ignorierregeln wurden nicht geändert. Schalten Sie sie unten aus.
+own-server-off = Die Prüfung ist wieder aktiv. Was hochgeladen wurde, bleibt auf dem Server und in seiner Historie. Ausgeschaltete Ignorierregeln bleiben ausgeschaltet.

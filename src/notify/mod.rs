@@ -46,6 +46,7 @@ pub(crate) mod tasks;
 #[cfg(test)]
 mod tests;
 mod ui;
+pub(crate) use ui::when;
 
 use crate::app::{ShaleApp, View};
 use crate::registry::Key;
@@ -69,8 +70,6 @@ pub(crate) fn post_critical(summary: &str, body: &str) -> Result<(), String> {
 pub const KEEP_SECS: i64 = 30 * 86_400;
 /// The most entries of the list (NOTIF-022).
 pub const MAX_ENTRIES: usize = 200;
-/// How long a banner stays (NOTIF-032).
-pub const BANNER_SECS: i64 = 8;
 /// The longest title, sender or place name shown (NOTIF-012).
 pub const MAX_TEXT: usize = 80;
 
@@ -112,6 +111,8 @@ pub struct NotifyConfig {
     pub dnd: DndConfig,
     /// When the operating system is told too (NOTIF-151).
     pub system: SystemMode,
+    /// How long a message and a notification card stay, in seconds; 0: until they are closed (NOTIF-177).
+    pub message_seconds: u32,
     /// The policies of the sources that extensions registered, by their key `<addon-id>/<name>` (EXT-063). Each entry
     /// is kept as it was read, so the policy of an extension that is not installed, or a field of a newer version of
     /// Shale, is written back unchanged; [`NotifyConfig::extension_policy`] reads one.
@@ -147,6 +148,7 @@ impl Default for NotifyConfig {
             sounds: NotifySounds::default(),
             dnd: DndConfig::default(),
             system: SystemMode::default(),
+            message_seconds: crate::messages::DEFAULT_SECS,
             extensions: Default::default(),
         }
     }
@@ -249,8 +251,10 @@ impl Notification {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Banner {
     pub id: u64,
-    /// UTC seconds at which it goes.
+    /// UTC seconds at which it goes; `i64::MAX`: when it is closed.
     pub until: i64,
+    /// What was left of its time when the pointer came onto it (NOTIF-177).
+    pub held: Option<i64>,
 }
 
 /// What a source holds while its quiet time lasts.
@@ -388,6 +392,17 @@ impl Notifier {
         self.recent.seen.get(key).is_none_or(|t| self.now() - t >= KEEP_SECS)
     }
 
+    /// Remember that `key` was told now; true when it was not in the last 30 days (NOTIF-184).
+    pub(crate) fn remember(&mut self, key: String) -> bool {
+        let new = self.is_new(&key);
+        if new {
+            let now = self.now();
+            self.recent.seen.insert(key, now);
+            self.dirty = true;
+        }
+        new
+    }
+
     /// The one entry point (NOTIF-001). `in_view`: the item's place is showing in the active tab
     /// while the window has the focus (NOTIF-008): it is dropped.
     pub fn post(&mut self, inc: Incoming, in_view: bool) {
@@ -452,8 +467,8 @@ impl Notifier {
                 wait = Some(wait.map_or(due - now, |w| w.min(due - now)));
             }
         }
-        self.banners.retain(|b| b.until > now);
-        if let Some(b) = self.banners.iter().map(|b| b.until - now).min() {
+        self.banners.retain(|b| b.held.is_some() || b.until > now);
+        if let Some(b) = self.banners.iter().filter(|b| b.held.is_none() && b.until != i64::MAX).map(|b| b.until - now).min() {
             wait = Some(wait.map_or(b, |w| w.min(b)));
         }
         self.recent.prune(now);
@@ -465,6 +480,26 @@ impl Notifier {
             }
         }
         wait.map(|s| Duration::from_secs(s.max(0) as u64 + 1))
+    }
+
+    /// The pointer is on the card of `id` or not: its time stands while it is (NOTIF-177).
+    pub(crate) fn hold_banner(&mut self, id: u64, on: bool) {
+        let now = self.now();
+        let Some(b) = self.banners.iter_mut().find(|b| b.id == id) else { return };
+        if on {
+            if b.held.is_none() && b.until != i64::MAX {
+                b.held = Some(b.until - now);
+            }
+        } else if let Some(left) = b.held.take() {
+            b.until = now.saturating_add(left);
+        }
+    }
+
+    /// How long until the next card goes by itself.
+    pub(crate) fn next_banner_end(&self) -> Option<Duration> {
+        let now = self.now();
+        let end = self.banners.iter().filter(|b| b.held.is_none() && b.until != i64::MAX).map(|b| b.until - now).min()?;
+        Some(Duration::from_secs(end.max(0) as u64 + 1))
     }
 
     /// The single delivery step (NOTIF-014): the recent list always; the in-app banner, the
@@ -480,7 +515,8 @@ impl Notifier {
         let note = system::note_of(&n);
         self.recent.entries.push(n);
         if !self.hushed(source) {
-            self.banners.push(Banner { id, until: now + BANNER_SECS });
+            let stay = crate::messages::stay(self.policy.message_seconds).map(|s| i64::try_from(s.as_secs()).unwrap_or(i64::MAX));
+            self.banners.push(Banner { id, until: stay.map_or(i64::MAX, |s| now.saturating_add(s)), held: None });
             self.ring(source);
             if self.policy.system.applies(self.window_focused) {
                 (self.system)(note);

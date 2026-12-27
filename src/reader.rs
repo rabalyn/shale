@@ -2196,7 +2196,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     }
                     crate::pdf::view::PdfState::Loading => {
                         ui.horizontal(|ui| {
-                            ui.spinner();
+                            ui.add(crate::spinner::Spinner::new());
                             crate::text_select::label(ui, egui::Label::new(egui::RichText::new("Rendering PDF…").color(theme::palette().muted)));
                         });
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));

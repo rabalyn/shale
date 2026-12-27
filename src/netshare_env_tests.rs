@@ -25,6 +25,7 @@
 
 use crate::fsutil;
 use crate::vault::{Saved, Stamp, Vault};
+use crate::vault_state::NothingPrivate;
 use crate::vault_state::VaultData;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -736,16 +737,16 @@ fn syncthing_env_vault_state_written_on_both_devices_at_once_leaves_a_conflict_f
     let p = Pair::new("state");
     let mut da = VaultData::load(&p.a).0;
     da.state.recent_tags = vec!["a".into()];
-    da.save().unwrap();
+    da.save_state_checked(&NothingPrivate).unwrap();
     wait_until(60, "state.json to reach B", || p.b.join(".shale").join("state.json").is_file());
     st("pause");
     std::thread::sleep(Duration::from_secs(2));
     da.state.recent_tags = vec!["from-a".into()];
-    da.save().unwrap();
+    da.save_state_checked(&NothingPrivate).unwrap();
     std::thread::sleep(Duration::from_millis(1500));
     let mut db = VaultData::load(&p.b).0;
     db.state.recent_tags = vec!["from-b".into()];
-    db.save().unwrap();
+    db.save_state_checked(&NothingPrivate).unwrap();
     std::thread::sleep(Duration::from_secs(2));
     st("resume");
     let shale = |d: &Path| names(&d.join(".shale"));
@@ -774,10 +775,10 @@ fn syncthing_env_device_local_state_of_a_synced_vault_leaves_no_conflict_file() 
     st("pause");
     let mut da = VaultData::load(&p.a).0;
     da.state.recent_tags = vec!["from-a".into()];
-    da.save().unwrap();
+    da.save_state_checked(&NothingPrivate).unwrap();
     let mut db = VaultData::load(&p.b).0;
     db.state.recent_tags = vec!["from-b".into()];
-    db.save().unwrap();
+    db.save_state_checked(&NothingPrivate).unwrap();
     st("resume");
     std::thread::sleep(Duration::from_secs(15));
     for d in [p.a.path(), p.b.as_path()] {

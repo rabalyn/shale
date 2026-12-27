@@ -45,9 +45,9 @@ impl ShaleApp {
                 doc.retry.clear();
                 // the note was written: the history keeps a version of it like of any save (SYNC-033)
                 self.history.note_saved(rel);
-                self.toast(format!("Converted “{name}” to UTF-8. The original is kept as “{}” in the trash", rel_to_string(&kept)));
+                self.toast_note(format!("Converted “{name}” to UTF-8. The original is kept as “{}” in the trash", rel_to_string(&kept)), rel.to_path_buf());
             }
-            Err(e) => self.toast(format!("“{name}” was not converted: {e}, so nothing was written")),
+            Err(e) => self.toast_note(format!("“{name}” was not converted: {e}, so nothing was written"), rel.to_path_buf()),
         }
     }
 }

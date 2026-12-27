@@ -146,7 +146,7 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
         match &stage {
             Stage::Checking => {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                     put(ui, &mut named, "file-checking", RichText::new(format!("Checking {}…", cand.name)).color(pal.muted));
                 });
             }

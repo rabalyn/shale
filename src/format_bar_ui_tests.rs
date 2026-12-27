@@ -412,7 +412,7 @@ fn the_current_colours_of_the_split_buttons_are_saved_with_the_vault_and_come_ba
     fx.select(8, 13);
     fx.click("Font colours…");
     fx.click("Font colour #2F80ED");
-    fx.app.vdata.save().unwrap();
+    fx.app.save_vault_state().unwrap();
     let saved = crate::fsutil::read_to_string(crate::vault_state::VaultData::state_path(&fx.dir)).unwrap();
     assert!(saved.contains("\"highlight_colour\": \"#39FF14\"") && saved.contains("\"font_colour\": \"#2F80ED\""), "{saved}");
     // a new start of the app on the same vault: the buttons show them and the main part applies them

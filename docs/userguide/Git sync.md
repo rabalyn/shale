@@ -112,6 +112,15 @@ Shale's own git if you installed one, and which of them is in use.
   [[Turn on sync]]); otherwise a credential helper or an SSH key. Shale's git is run the same way as any other git (no shell, no prompts).
   A key with a passphrase works when your ssh-agent holds it; Shale never asks for or keeps a passphrase, and an agent's own confirmation question stays visible. A new SSH server is asked about first: the wizard shows its fingerprints and connects only after you confirmed them. When the sign-in fails, Shale says why and what to do, with a link into [[Git sync sign-in problems]].
 
+# A server of your own
+
+When the git server is yours alone, turn on **This server is mine: sync private notes too** (Settings → Add-ons → Sync).
+Shale asks once: contacts, mails, tickets and chats are then uploaded, stay in the server's history, and everyone with
+access to the server can read them. Nothing is checked or held back any more. A tick box also turns off Shale's ignore
+rules below; without it those folders stay out. The switch is for this device and for the address the server has now:
+another address turns it off again, and Shale says so. Turning it off brings the checks back; what was uploaded stays on
+the server. It changes nothing for exports, website publishing or the XWiki.
+
 # What is not synced
 
 Settings → Add-ons → Sync has the part **What is not synced**: an editor of the vault's `.gitignore`, the file in which git
@@ -146,11 +155,18 @@ reads which files it leaves alone.
   those who know the format. The text is saved only if the file is still as it was when you opened the editor: when another program
   changed the `.gitignore` meanwhile, nothing is saved, your text stays in the editor and the message says so; copy it, close the editor and open it again.
   A `.gitignore` that cannot be read is not opened as an empty file.
-- **A push waits for your check.** Before a sync pushes, Shale looks at the files it would send. A file in one of
-  those folders, or a note of the type `email`, `event`, `post` or `person`, that you have not checked is **not committed
-  and not pushed**, and the sync says "push held back". The part **Waiting for your check before the push** lists the files and why.
+- **Some files wait for your check.** Before a sync pushes, Shale looks at the files it would send. A file in one of
+  those folders, or a note of the type `email`, `event`, `post` or `person`, that you have not checked is **not committed**
+  and stays on this computer; **everything else is sent**. The push only stops when such a file is in a commit already,
+  because a push sends every commit. A file that was sent before and holds personal data now keeps its old version on the
+  server. When you move or rename a file into a place that waits, the old file is not removed from the server or your
+  other devices until the new one may go. When another device changed a file that waits here, the sync stops and changes
+  nothing: rename your file (the other version then comes in and yours stays beside it) or let it go. A message and the
+  bell tell you what stays (with the notes that link to it: those links do not work on your other devices yet), and an open
+  note that stays says **stays on this computer** at the bottom of the window.
+  The part **Waiting for your check before the push** lists the files and why.
   **Exclude them** adds an ignore rule for them; **Push anyway (I checked)** lets them go, and Shale remembers that for this
-  version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. A picture, PDF or other file that a private note links (a ticket's attachment that a note of yours in `z_media/` shares, say) counts as private too, wherever it lies, and waits for the same check. A file that is in a commit
+  version of each file (in `.shale/push-checked.json`): when you change the file, it asks again. The same check keeps your open tabs, folds, filters and text encodings that are about such a note or name a contact out of the synced `.shale/state.json`: they stay on this computer (in `.shale/state-private.json`), and your other devices open the rest. A tag or filter that stayed back because it named a contact keeps staying back after you rename or delete the contact, until you remove it. A picture, PDF or other file that a private note links (a ticket's attachment that a note of yours in `z_media/` shares, say) counts as private too, wherever it lies, and waits for the same check. A file that is in a commit
   already is sent with the push whatever the rules say, so for such a file only "Push anyway" lets the push go on.
 - **A rule does not undo what was pushed.** An ignore rule does not stop git from tracking a file it tracks already, and it
   does not remove the file from the history. The part lists the files that are **tracked and ignored**; **Stop tracking

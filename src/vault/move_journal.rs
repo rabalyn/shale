@@ -99,6 +99,20 @@ pub(crate) enum Notice {
 }
 
 impl Notice {
+    /// The words with the notes they name as links (NOTIF-178).
+    pub(crate) fn said(&self) -> crate::messages::Message {
+        use crate::messages::{Message, Target};
+        let message = Message::new(self.message());
+        let note = |p: &Path| Target::Note(p.to_path_buf());
+        match self {
+            Notice::Finished(notes) => notes.iter().fold(message, |m, n| m.link(rel_to_string(n), note(n))),
+            Notice::Two(a, b) | Notice::Split(a, b) => message.link(rel_to_string(a), note(a)).link(rel_to_string(b), note(b)),
+            Notice::Failed(n, _) | Notice::Waiting(n, _) | Notice::Formula(n, _, _) => message.open(note(n)),
+            // a journal in the data folder: nothing of the vault to open
+            Notice::Unreadable(..) | Notice::Damaged(_) | Notice::Newer(_) | Notice::OtherVault(_) => message,
+        }
+    }
+
     /// The words for the person.
     pub(crate) fn message(&self) -> String {
         let shown = |p: &Path| p.display().to_string();

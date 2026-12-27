@@ -63,6 +63,8 @@ impl VaultTree {
 #[derive(Default)]
 pub struct SyncState {
     pub git: Git,
+    /// What is needed to tell what of the session state is private (SYNC-231).
+    pub(crate) privacy: super::state_privacy::StatePrivacy,
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
@@ -96,6 +98,11 @@ pub struct SyncState {
     pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
     /// The report of the last sync that worked (the wizard's test sync tells it in words, SYNC-058).
     pub last_report: Option<Report>,
+    /// The vault that report belongs to, and (held file, note that links to it) of it (NOTIF-184).
+    pub(crate) report_root: Option<PathBuf>,
+    pub(crate) held_links: Vec<(PathBuf, PathBuf)>,
+    /// The vault and the commit its files were last scanned for after a sync that left them alone; None: the next sync scans (PERF-086).
+    pub(crate) scanned: Option<(PathBuf, Option<String>)>,
     /// The "Turn on sync" wizard, the detection of shared folders and the move out (SYNC-047…SYNC-063).
     pub setup: crate::gitsync::wizard::Setup,
     /// The URL field in the settings.
@@ -155,6 +162,8 @@ impl SyncState {
         self.last_start = None;
         self.last = None;
         self.last_report = None;
+        self.report_root = None;
+        self.held_links.clear();
         self.facts = Default::default();
         self.lfs = lfs::Status::default();
         self.setup.forget_vault();
@@ -986,6 +995,77 @@ mod tests {
         assert_eq!(copies.len(), 1, "{copies:?}");
     }
 
+    /// The vault `a` with a note that was synced, and the window on the vault `b` of the same remote.
+    fn two_devices(root: &Path) -> (Git, PathBuf, PathBuf, ShaleApp) {
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let (a, b) = (root.join("a"), root.join("b"));
+        for v in [&a, &b] {
+            std::fs::create_dir_all(v).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
+        }
+        crate::fsutil::write_atomic(&a.join("N.md"), b"base\n").unwrap();
+        sync_other(&git, &a);
+        let app = app_on(&b);
+        (git, a, b, app)
+    }
+
+    fn sync_other(git: &Git, vault: &Path) {
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        gitsync::sync(git, vault, &opts, &TreeLock::default()).unwrap();
+    }
+
+    /// How often the window's sync scans the vault.
+    fn scans_of_a_sync(app: &mut ShaleApp) -> usize {
+        let before = crate::vault::RESCANS.with(std::cell::Cell::get);
+        app.start_sync();
+        wait(app);
+        crate::vault::RESCANS.with(std::cell::Cell::get) - before
+    }
+
+    // spec: PERF-086
+    #[test]
+    fn perf_086_a_sync_that_brings_nothing_scans_nothing_and_one_that_changes_a_file_scans() {
+        let root = test_dir::TestDir::new("sync-scan");
+        let (git, a, b, mut app) = two_devices(&root);
+        assert!(scans_of_a_sync(&mut app) > 0, "a note came in");
+        assert_eq!(scans_of_a_sync(&mut app), 0, "nothing came in");
+        crate::fsutil::write_atomic(&b.join("Own.md"), b"b\n").unwrap();
+        assert_eq!(scans_of_a_sync(&mut app), 0, "its own note only goes out");
+        sync_other(&git, &a);
+        crate::fsutil::write_atomic(&a.join("N.md"), b"remote edit\n").unwrap();
+        sync_other(&git, &a);
+        assert!(scans_of_a_sync(&mut app) > 0, "a changed note");
+        std::fs::remove_file(a.join("N.md")).unwrap();
+        sync_other(&git, &a);
+        assert!(scans_of_a_sync(&mut app) > 0, "a deleted note");
+        assert!(!b.join("N.md").exists());
+        crate::fsutil::write_atomic(&a.join("A.md"), b"a\n").unwrap();
+        sync_other(&git, &a);
+        crate::fsutil::write_atomic(&b.join("B.md"), b"b\n").unwrap();
+        assert!(scans_of_a_sync(&mut app) > 0, "a merge");
+        assert!(b.join("A.md").exists());
+        assert_eq!(scans_of_a_sync(&mut app), 0);
+    }
+
+    // spec: PERF-086
+    #[test]
+    fn perf_086_after_a_failed_sync_or_a_commit_from_elsewhere_the_next_one_scans() {
+        let root = test_dir::TestDir::new("sync-scan-doubt");
+        let (git, _, b, mut app) = two_devices(&root);
+        scans_of_a_sync(&mut app);
+        assert_eq!(scans_of_a_sync(&mut app), 0);
+        app.after_sync(&b, Err(SyncFailure::from("broken")));
+        assert!(scans_of_a_sync(&mut app) > 0, "after a failure");
+        assert_eq!(scans_of_a_sync(&mut app), 0);
+        // another computer on a shared folder, or a command, synced or committed in between
+        let commit = ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--allow-empty", "--quiet", "-m", "elsewhere"];
+        assert!(std::process::Command::new("git").args(commit).current_dir(&b).envs(git.env.iter().cloned()).status().unwrap().success());
+        assert!(scans_of_a_sync(&mut app) > 0, "HEAD moved");
+    }
+
     /// Headless frames of the settings section (like the calendar dialog tests).
     struct H {
         ctx: egui::Context,
@@ -1300,7 +1380,7 @@ mod tests {
         assert_eq!(app.current_path().as_deref(), Some(Path::new("One.md")));
         assert_eq!(app.vdata.state.last_import_folder, "Inbox");
         app.vdata.state.recent_tags = vec!["t".into()];
-        app.vdata.save().unwrap();
+        app.save_vault_state().unwrap();
         let text = crate::fsutil::read_to_string(root.join(".shale/state.json")).unwrap();
         assert!(text.contains("\"t\""), "{text}");
     }

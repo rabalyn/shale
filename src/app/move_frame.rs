@@ -41,6 +41,7 @@ impl ShaleApp {
             self.move_editor(ui);
         }
         self.close_hold_ui(&ctx);
+        // (nothing is opened while a move runs)
         self.paint_toasts(ui);
         self.refuse_requests(&ctx);
         // (after the editor: what was typed in this frame is in the buffers when the window follows)
@@ -62,7 +63,7 @@ impl ShaleApp {
             ui.label(egui::RichText::new(tr("move-job-title")).strong());
             theme::paragraph(ui, tr_args("move-job-body", &[("from", from.as_str()), ("to", to.as_str())]));
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label(if waiting { tr("move-job-waiting") } else { tr("move-job-working") });
                 cancel = waiting && ui.button(tr("close-hold-cancel")).clicked();
             });
@@ -202,7 +203,7 @@ impl ShaleApp {
                     Some(file)
                 }
                 Err(why) => {
-                    self.toast(tr_args("move-job-copy-failed", &[("name", crate::vault::rel_to_string(&rel).as_str()), ("why", why.as_str())]));
+                    self.toast_note(tr_args("move-job-copy-failed", &[("name", crate::vault::rel_to_string(&rel).as_str()), ("why", why.as_str())]), rel.to_path_buf());
                     old
                 }
             };

@@ -98,7 +98,7 @@ impl ShaleApp {
             let counted = done.counts.as_ref().map(|c| format!(" ({})", crate::extension::app::scheduler::counts_line(c, 0, 0))).unwrap_or_default();
             match done.outcome {
                 Outcome::Failed(why) => self.toast(format!("The {name} sync stopped: {why}{counted}")),
-                Outcome::NeedsConfirm(_) => self.toast(format!("{name}: the first sync is big and waits for your yes in Settings → Add-ons")),
+                Outcome::NeedsConfirm(_) => self.toast_setting(format!("{name}: the first sync is big and waits for your yes in Settings → Add-ons"), "addons.list"),
                 Outcome::Done | Outcome::Cancelled => {}
             }
             ctx.request_repaint();

@@ -346,7 +346,7 @@ pub fn wait_for_old(dir: &Path, old: Old, pid: Option<u32>) -> Waited {
 /// The options that take the next argument as their value: what [`args_after_wait`] must not mistake for options (`--view --restarted` names a view). The same as the parser
 /// of `main.rs` reads (a test there parses the result of [`args_after_wait`] with it).
 #[cfg(any(target_os = "linux", test))]
-const WITH_VALUE: [&str; 13] = ["--screenshot", "--record", "--record-limit", "--view", "--keys", "--result", "--events", "--replay", "--overlay", "--size", "--vault", "--after-crash", "--after-update"];
+const WITH_VALUE: [&str; 14] = ["--screenshot", "--record", "--record-limit", "--frame-log", "--view", "--keys", "--result", "--events", "--replay", "--overlay", "--size", "--vault", "--after-crash", "--after-update"];
 
 /// The arguments of the start that goes on after the wait: those of this start, in order, without `--restarted` and without `--after-crash` or `--after-update` and its value. The lock is
 /// free by then, so the new start is a normal one: if another Shale takes the lock in between, it hands over at once and does not wait again in a window, so it cannot

@@ -57,7 +57,7 @@ PUBLISHED = os.path.join(ROOT, "docs", "perf", "memory.jsonl")  # copied in on p
 NS_ENV = "SHALE_MEMORY_NS"
 UI_ENV = os.path.join(ROOT, "tests", "ui-env", "ui-env.sh")
 PODMAN = os.environ.get("SHALE_UI_ENV_PODMAN", "podman")
-ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_pointer", "feed_wheel_clicks", "proof_wait_min", "forge_rounds", "forge_stall_rounds", "forge_pointer", "window", "locate_timeout_s", "feed_stall_rounds", "cap_after_s", "tex_refused_roots", "idle_poll_s", "archive_consent_date", "seed_timeout_s")
+ACCOUNT_KEYS = ("sync_poll_s", "quiet_min", "stuck_min", "post_index_keep", "restart_min_fraction", "min_store_bytes", "cli_pre_s", "signin_timeout_s", "feed_pointer", "feed_bursts", "feed_burst_ms", "feed_wheel_clicks", "proof_wait_min", "forge_rounds", "forge_stall_rounds", "forge_pointer", "window", "locate_timeout_s", "feed_stall_rounds", "cap_after_s", "tex_refused_roots", "idle_poll_s", "archive_consent_date", "seed_timeout_s")
 POINT_KEYS = ("id", "part", "stage", "title", "driver", "runs", "minutes", "need_mem_mb", "notes")
 GUARD_KEYS = ("min_free_gb", "mem_floor_mb", "psi_some_avg10_max", "guard_poll_s", "clear_wait_s", "busy_wait_s", "quit_timeout_s", "seed_timeout_s", "start_timeout_s", "repeat_on_disturbance", "run_dir")
 RUN_KEYS = ("stop_s", "base_notes", "links_per_note", "vault_seed", "display", "work_hold_s", "video_seconds")
@@ -1107,13 +1107,8 @@ def enter_groups(argv, own=groups.own_cgroup, execv=os.execvp):
     raise groups.NoGroup("systemd-run did not start the run in a scope of its own")
 
 
-def inhibit_cmd(why):
-    return ["systemd-inhibit", "--what=sleep:idle", "--mode=block", "--who=shale-memory-harness", f"--why={why}"]
-
-
-def sleep_lock():
-    """The sleep lock of a service: a child that holds it for as long as its input is open, so it is gone when this process ends, however it ends."""
-    return subprocess.Popen(inhibit_cmd("Shale memory measurement") + ["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)
+inhibit_cmd = guards.inhibit_cmd
+sleep_lock = guards.sleep_lock
 
 
 def cmd_start(a, argv, launch=subprocess.run, ask=service.running):

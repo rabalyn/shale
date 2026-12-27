@@ -371,15 +371,19 @@ pub(crate) fn guard(git: &Git, vault: &Path) -> Result<(), String> {
 /// older Shale has only the sounds and videos in it, so its new pictures and PDFs would go into the history
 /// as plain files. Only the lines between Shale's markers change; a vault without the block, or with a
 /// block that is already current, is left alone. Needs the filter (the guard sets it up first). The caller holds the lock on the vault's files (SYNC-146).
-pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<(), String> {
+/// True when the block was out of date, so the file was written (PERF-086).
+pub(crate) fn refresh_block(tree: &TreeGuard, vault: &Path) -> Result<bool, String> {
     tree.covers(vault).map_err(|e| e.to_string())?;
+    let mut out_of_date = false;
     edit_attributes(tree, vault, |current| {
         if !has_block(current) {
             return Ok(None);
         }
         let new = with_block(current, Routes::Vault)?;
+        out_of_date |= new != current;
         Ok((new != current).then_some(new))
-    })
+    })?;
+    Ok(out_of_date)
 }
 
 /// This repository sends files to LFS, so the sync uploads them before it pushes (SYNC-021).
@@ -428,10 +432,19 @@ pub(crate) fn check_config(git: &Git, vault: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `git lfs push origin <branch>`: explicit, so it works with git hooks turned off.
-pub(crate) fn push(git: &Git, vault: &Path, branch: &str) -> Result<(), String> {
+/// The ref a media push goes by, there only while it runs.
+pub(crate) const PUSHING: &str = "refs/shale/pushing";
+
+/// `git lfs push origin <ref>`: explicit, so it works with git hooks turned off. The ref points at the very commit that was
+/// checked and is pushed next (SYNC-236), so the media of a commit that came later do not go.
+pub(crate) fn push(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
     check_config(git, vault)?;
-    git.ok(vault, args!["lfs", "push", REMOTE, format!("refs/heads/{branch}")]).map(|_| ())
+    git.ok(vault, args!["update-ref", PUSHING, tip])?;
+    let sent = git.ok(vault, args!["lfs", "push", REMOTE, PUSHING]).map(|_| ());
+    if let Err(e) = git.ok(vault, args!["update-ref", "-d", PUSHING]) {
+        tracing::warn!("{PUSHING} could not be removed: {e}");
+    }
+    sent
 }
 
 /// What an LFS pointer file says.

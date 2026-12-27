@@ -51,6 +51,8 @@ pub struct LayoutKey {
     pub fonts: EditorFonts,
     /// the fonts of egui ([`crate::fonts::settled`])
     pub font_set: u64,
+    /// the glyph atlas the galley points into ([`crate::fonts::atlas`])
+    pub atlas: u64,
     pub pixels_per_point: u32,
     pub wrap_width: u32,
     pub numbered_default: bool,
@@ -208,6 +210,10 @@ impl LayoutCache {
                 return laid.clone();
             }
         }
+        // the galleys of the blocks point into the atlas too: none is kept when it was dropped
+        if self.last.as_ref().is_some_and(|(k, _)| k.atlas != key.atlas) {
+            self.stitcher.forget();
+        }
         #[cfg(test)]
         {
             self.builds += 1;
@@ -324,6 +330,7 @@ mod tests {
             links: 1,
             fonts: EditorFonts::uniform(15.0),
             font_set: 0,
+            atlas: 0,
             pixels_per_point: 1.0f32.to_bits(),
             wrap_width: 500.0f32.to_bits(),
             numbered_default: false,

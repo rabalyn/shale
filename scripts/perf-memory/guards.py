@@ -141,3 +141,12 @@ def during(facts, lim):
     if facts["mem_mb"] < lim["mem_floor_mb"] or facts["psi"] > lim["psi_some_avg10_max"]:
         return "memory", f"memory of the machine became tight (MemAvailable {facts['mem_mb']} MB, pressure {facts['psi']:.1f})"
     return None
+
+
+def inhibit_cmd(why, who="shale-memory-harness"):
+    return ["systemd-inhibit", "--what=sleep:idle", "--mode=block", f"--who={who}", f"--why={why}"]
+
+
+def sleep_lock(why="Shale memory measurement", who="shale-memory-harness"):
+    """The sleep lock: a child that holds it for as long as its input is open, so it is gone when this process ends, however it ends."""
+    return subprocess.Popen(inhibit_cmd(why, who) + ["cat"], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL)

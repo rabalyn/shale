@@ -65,7 +65,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so the document stays a link".to_string());
+            self.say(crate::messages::Message::new("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so the document stays a link").open(crate::messages::Target::Setting("paperless.server")));
             return;
         };
         let c = ctx.clone();
@@ -160,13 +160,16 @@ impl ShaleApp {
             .err();
         drop(tree);
         let file = crate::vault::rel_to_string(&saved.rel);
-        self.toast(match (failed, saved.reused, found) {
-            // the change was made for a text that is gone and was not written: the link is still the placeholder
-            (Some(why), _, _) => format!("Paperless: saved “{name}” as {file}; its link in the note was not replaced: {why}"),
-            (None, true, 1) => format!("Paperless: “{name}” is in the vault already: {file}"),
-            (None, false, 1) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
-            (None, _, 0) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
-            (None, _, _) => format!("Paperless: saved “{name}” as {file}; its link is in the note more than once, so none was changed"),
-        });
+        self.toast_note(
+            match (failed, saved.reused, found) {
+                // the change was made for a text that is gone and was not written: the link is still the placeholder
+                (Some(why), _, _) => format!("Paperless: saved “{name}” as {file}; its link in the note was not replaced: {why}"),
+                (None, true, 1) => format!("Paperless: “{name}” is in the vault already: {file}"),
+                (None, false, 1) => format!("Paperless: saved “{name}” ({} KB) as {file}", len.div_ceil(1024)),
+                (None, _, 0) => format!("Paperless: saved “{name}” as {file}; its link is not in the note any more"),
+                (None, _, _) => format!("Paperless: saved “{name}” as {file}; its link is in the note more than once, so none was changed"),
+            },
+            saved.rel.clone(),
+        );
     }
 }

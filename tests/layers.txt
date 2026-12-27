@@ -94,6 +94,7 @@ format shared
 format_bar shared
 formula_builder shared
 formula_menu shared
+frame_log base
 front_assist shell
 fsutil base
 fts_query base
@@ -149,6 +150,7 @@ math shared
 media shared
 media_download base
 mermaid feature
+messages shared
 modal_sources shell
 name_match shared
 netguard base
@@ -219,6 +221,7 @@ sinks shared
 site_export feature
 social feature
 source_folders shared
+spinner shared
 stitch shared
 svg_safe base
 syntax base

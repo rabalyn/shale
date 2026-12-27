@@ -166,7 +166,7 @@ pub fn show(ui: &mut Ui, d: &mut DocxDialog) {
     };
     if busy {
         ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
+            ui.add(crate::spinner::Spinner::new().size(14.0));
             rec("working", ui.label(muted("Exporting to Word… Cancel stops it.")));
         });
     }

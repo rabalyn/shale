@@ -5,7 +5,6 @@ use super::{Modal, ShaleApp, View};
 use crate::events::{observe::Snapshot, Event, EventLog, Input, Owner};
 use crate::script::ScriptEvent;
 use eframe::egui;
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 
 /// The id of the kind of a view: a closed set of words (a source's own key).
@@ -83,13 +82,6 @@ fn vim_mode_name(mode: crate::vim::Mode) -> &'static str {
     }
 }
 
-/// Something that tells one toast from another, never written.
-fn toast_identity(text: &str, at: std::time::Instant) -> u64 {
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (text, at).hash(&mut h);
-    h.finish()
-}
-
 /// The recent actions of the setting `recent_actions` (DEV-155 to DEV-158): a second event log whose sink is a ring in memory.
 #[derive(Default)]
 pub(crate) struct Recent {
@@ -107,6 +99,8 @@ pub(crate) struct EventState {
     log: EventLog,
     pub(crate) recent: Recent,
     pub(crate) dev: Option<Dev>,
+    /// `--frame-log` (PERF-081): off unless asked for
+    pub(crate) frame_log: crate::frame_log::FrameLog,
 }
 
 impl std::ops::Deref for EventState {
@@ -153,7 +147,7 @@ impl ShaleApp {
             tabs: self.tabbar.tabs.iter().map(|t| (t.id, view_kind(&t.view))).collect(),
             active_tab: tab.map(|t| t.id),
             modal: self.modal.as_ref().map(modal_kind),
-            toasts: self.toasts.iter().map(|(text, at)| (toast_identity(text, *at), content.then(|| text.clone()))).collect(),
+            toasts: self.toasts.iter().map(|(text, entry)| (entry.id, content.then(|| text.clone()))).collect(),
             menu_open: egui::Popup::is_any_open(ctx),
             vim: tab.filter(|t| t.editor.vim_enabled).map(|t| vim_mode_name(t.editor.vim.mode)),
             wants_keys: ctx.egui_wants_keyboard_input(),
@@ -302,7 +296,12 @@ impl ShaleApp {
             "Keyboard recording is on: the keys you press and where the mouse goes are written to {}, not the text you type. Nothing is written in password fields. Switch it off in Settings.",
             crate::config::input_log_path().display()
         );
-        self.toasts.push((text, std::time::Instant::now() + std::time::Duration::from_secs(8)));
+        self.say_from(crate::messages::Message::new(text).open(crate::messages::Target::Setting("help.input_log")), crate::scheduler::now() + std::time::Duration::from_secs(8));
+    }
+
+    /// `--frame-log`: the frames of the window are written to this log (PERF-081).
+    pub(crate) fn set_frame_log(&mut self, log: crate::frame_log::FrameLog) {
+        self.events.frame_log = log;
     }
 
     /// `--dev` (DEV-150): the event log of this run, with every kind, into a new file of [`crate::events::dev::dir`]; the flow

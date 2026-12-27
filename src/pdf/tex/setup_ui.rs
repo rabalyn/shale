@@ -347,7 +347,7 @@ fn test_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     crate::theme::paragraph(ui, "Shale now makes a small PDF with your templates and your details, to show that everything works.");
     if st.setup.job.is_some() || st.setup.run_test {
         ui.horizontal(|ui| {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             crate::theme::paragraph(ui, "Making the test page… The first time can take a minute or two while TeX prepares its fonts.");
         });
         return;

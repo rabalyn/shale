@@ -1305,7 +1305,7 @@ pub fn event_footer(ui: &mut Ui, d: &mut EventDialog, store: &CalendarStore) -> 
             res = Some(EventResult::Cancel);
         }
         if saving {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             let name = store.sources.iter().find(|s| s.id == d.calendar).map(|s| s.name.clone()).unwrap_or_default();
             ui.label(muted(&format!("Saving to “{name}”…")));
         }

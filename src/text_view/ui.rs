@@ -292,7 +292,7 @@ struct Layouts<'a> {
 
 /// The key of a layout of `len` bytes (or `len` lines, for the numbers) in this frame.
 fn key_of(ui: &Ui, colours: u64, edits: u64, len: usize, size: f32) -> Key {
-    Key { colours, edits, len, size: size.to_bits(), scale: ui.ctx().pixels_per_point().to_bits(), dark: ui.visuals().dark_mode }
+    Key { colours, edits, len, size: size.to_bits(), scale: ui.ctx().pixels_per_point().to_bits(), palette: theme::generation() }
 }
 
 /// The text box of a file that is edited: the numbers at the left, the text coloured by the colours (moved by the edits the box has made in this
@@ -386,9 +386,9 @@ fn read_only_tab(ui: &mut Ui, tab: &mut TextTab, text: &TextFile, word: &str, si
 }
 
 impl crate::app::ShaleApp {
-    /// Write the vault's state; a failure is told.
-    fn save_vault_state(&mut self) {
-        if let Err(e) = self.vdata.save() {
+    /// Write the vault's state now; a failure is told.
+    fn save_state_or_tell(&mut self) {
+        if let Err(e) = self.save_vault_state() {
             self.toast(e);
         }
     }
@@ -411,7 +411,7 @@ impl crate::app::ShaleApp {
             Act::Reopen(set) => {
                 // the menu offers it only without unsaved edits; the act checks too, since reading the file again drops the buffer (DATA-009)
                 if self.is_dirty_at(rel) {
-                    return self.toast(format!("“{}” has changes that are not saved: save them first, then read the file again", crate::vault::rel_to_string(rel)));
+                    return self.toast_note(format!("“{}” has changes that are not saved: save them first, then read the file again", crate::vault::rel_to_string(rel)), rel.to_path_buf());
                 }
                 self.remember_charset(rel, set);
                 self.text_tabs.entry(rel.to_path_buf()).or_default().reopen(abs, set);
@@ -436,11 +436,11 @@ impl crate::app::ShaleApp {
             }
             Act::KeepEnds => {
                 self.vdata.state.keep_line_ends.push(crate::vault::rel_to_string(rel));
-                self.save_vault_state();
+                self.save_state_or_tell();
             }
             Act::KeepEncoding => {
                 self.vdata.state.keep_encoding.push(crate::vault::rel_to_string(rel));
-                self.save_vault_state();
+                self.save_state_or_tell();
             }
             Act::ConvertUtf8 => {
                 self.remember_charset(rel, None);

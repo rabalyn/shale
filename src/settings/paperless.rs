@@ -90,7 +90,7 @@ impl ShaleApp {
                 action = Some(Action::Save);
             }
             if testing {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label("Testing the connection…");
             } else if ui.button("Test connection").on_hover_text("Asks the server with the address and token above, without saving them").clicked() {
                 action = Some(Action::Test);

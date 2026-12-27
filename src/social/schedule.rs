@@ -202,7 +202,7 @@ pub fn show_list(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entr
             ui.add_space(4.0);
             if st.scheduled.loading {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                     ui.label("Loading…");
                 });
             }

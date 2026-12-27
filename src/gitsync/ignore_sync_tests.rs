@@ -64,7 +64,7 @@ fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_p
     write(&v, "Firma/Leute/Berta.md", "Berta\n");
     let o = Options { private_folders: s.folders(), ..env.opts("test") };
     let r = sync(&env.git, &v, &o, &TreeLock::default()).unwrap();
-    assert!(!r.pushed);
+    assert!(r.pushed);
     assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["Firma/Leute/Berta.md"]);
 }
 

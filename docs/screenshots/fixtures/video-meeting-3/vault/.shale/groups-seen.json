@@ -1,0 +1,72 @@
+{
+  "version": 1,
+  "notes": {
+    "Adressbuch/Alex Winter.md": {
+      "hash": "1b65170035515ccfae2189885fdfbb72",
+      "ids": [],
+      "day": "2026-12-28",
+      "marked": null,
+      "members": null
+    },
+    "Adressbuch/Ben Okafor.md": {
+      "hash": "6f2c582ec31d10f9c6f3c733c6e7230f",
+      "ids": [],
+      "day": "2026-12-28",
+      "marked": null,
+      "members": null
+    },
+    "Adressbuch/Grace Lindqvist.md": {
+      "hash": "0990128edc8c73c59262723657bc136a",
+      "ids": [],
+      "day": "2026-12-28",
+      "marked": null,
+      "members": null
+    },
+    "Adressbuch/Mira Sol.md": {
+      "hash": "621d1fd2db0be2c7c5f5cf9a45a87125",
+      "ids": [],
+      "day": "2026-12-28",
+      "marked": null,
+      "members": null
+    },
+    "Adressbuch/Nora Finch.md": {
+      "hash": "d5272b69c26ae9e0a8fe766c0ebbdd60",
+      "ids": [],
+      "day": "2026-12-28",
+      "marked": null,
+      "members": null
+    },
+    "Adressbuch/Project team.md": {
+      "hash": "a294448f2e1e6e0b2130275578470645",
+      "ids": [],
+      "day": "2026-12-30",
+      "marked": null,
+      "members": [
+        {
+          "written": "26ed7e3a86a3c85f385e15b4094787f3",
+          "person": "Adressbuch/Nora Finch.md"
+        },
+        {
+          "written": "d305266794909bd49dc97d8f9ccbe0c5",
+          "person": "Adressbuch/Ben Okafor.md"
+        },
+        {
+          "written": "18bf261e23f673dd850504952fec171d",
+          "person": "Adressbuch/Mira Sol.md"
+        },
+        {
+          "written": "dccd1f71aec4a242b60d340597600737",
+          "person": "Adressbuch/Grace Lindqvist.md"
+        }
+      ]
+    },
+    "Adressbuch/Tom Berger.md": {
+      "hash": "1832a4a7eadd653312e7267d3fb967a0",
+      "ids": [],
+      "day": "2026-12-28",
+      "marked": null,
+      "members": null
+    }
+  },
+  "pending": []
+}

@@ -41,6 +41,7 @@ impl ShaleApp {
             ("the import of saved web pages", self.clip_import.running()),
             ("the opening of outside files", !self.outside_opens.is_empty()),
             ("the search", self.search_worker.busy()),
+            ("the mention search", self.vault_cache.searching()),
             ("the opening of the mail index", matches!(self.mail.store, crate::mail::ui::StoreState::Opening)),
             ("the loading of the calendars", self.calendar.is_loading()),
             ("a move or save of a calendar event", !self.cal.jobs.is_empty()),

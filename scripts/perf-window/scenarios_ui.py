@@ -1,8 +1,13 @@
 """What the window rig does in the window (#1104, DEV-127): the steps of each scenario of measure.py, as keys and clicks of
 xrig. Kept apart from measure.py because it is the part that follows the program's keys and layout (window of 1360 x 840
 points: ribbon at x = 22, the right sidebar's icons at y = 22, the right sidebar's toggle at the bottom of the ribbon)."""
+import hashlib
 import os
+import threading
 import time
+
+import gitlocal
+from metrics import input_latencies, intervals, require, results_settled_s, shown_at, signatures_differ, sync_changes, thread_split
 
 M = None  # the module measure.py, set by it (the pure parts: keysym, frames_of, key_latencies)
 
@@ -42,6 +47,10 @@ def pick_notes(vault):
     mid = [x for x in plain if 30 <= x[0] <= 120 and "/" not in x[2]]
     ticket = next(x for x in tickets if x[0] >= 400)
     twenty = [x[1] for x in mid[:: max(1, len(mid) // 20)][:20]]
+    if len(twenty) < 20:  # a small vault: ordinary notes of any folder too, as far as their names are unique
+        names = [x[1] for x in plain]
+        more = [x[1] for x in plain if 30 <= x[0] <= 120 and names.count(x[1]) == 1 and x[1] not in twenty]
+        twenty += more[: 20 - len(twenty)]
     return {"short": short[1], "short_lines": short[0], "big": big[1], "big_lines": big[0], "ticket": ticket[1], "ticket_lines": ticket[0], "twenty": twenty}
 
 
@@ -50,40 +59,51 @@ def pick_notes(vault):
 
 def layout_config(name):
     """The settings file for a layout of the right sidebar: `default` (no file), `r3` (outline, links, backlinks, each a view),
-    `r3cal`, `r3graph` (plus the local graph), `r3wgraph` (r3, and the whole-vault graph in a pane next to the note)."""
-    views = {"outline": ["outline"], "r3": ["outline", "outgoing", "backlinks"], "r3cal": ["outline", "outgoing", "backlinks", "calendar"], "r3graph": ["outline", "outgoing", "backlinks", "graph"], "r3wgraph": ["outline", "outgoing", "backlinks"]}
+    `r3cal`, `r3graph` (plus the local graph), `r3wgraph` (r3, and the whole-vault graph in a pane next to the note), `links` (outgoing links, backlinks and local graph
+    stacked, and no hover preview: the links table, DEV-238)."""
+    views = {"outline": ["outline"], "r3": ["outline", "outgoing", "backlinks"], "r3cal": ["outline", "outgoing", "backlinks", "calendar"], "r3graph": ["outline", "outgoing", "backlinks", "graph"], "r3wgraph": ["outline", "outgoing", "backlinks"], "links": ["outgoing", "backlinks", "graph"]}
     if name not in views:
         return None
-    out = ["[sidebars]"]
+    out = (["peek_hover_delay_ms = 0"] if name == "links" else []) + ["[sidebars]"]
     for v in views[name]:
         out += ["[[sidebars.right]]", f'icons = ["panel:{v}"]', f'active = "panel:{v}"', "weight = 0"]
     return "\n".join(out) + "\n"
 
 
+# the layout a scenario needs without `--opt layout=`: the file with it is written before the program starts, so `prepare` cannot set it later
+SCENARIO_LAYOUT = {"graph-whole": "r3", "graph-local": "r3graph", "graph-key-whole": "r3wgraph", "graph-key-local": "r3graph"}
+
+
+def layout_for(scenario, opts):
+    return opts.get("layout") or SCENARIO_LAYOUT.get(scenario, "default")
+
+
 # ---------------------------------------------------------------- steps
 
 
-def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=False):
-    """A phase in which xrig runs `script` (lines) and watches the window; returns the record with frames and keys."""
+def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=False, extra=(), after=None):
+    """A phase in which xrig runs `script` (lines) and watches the window, then `after()` (still in the phase); returns the record with frames and keys."""
     box = {}
 
     def fn():
         lines = script or []
         end = (max(int(l.split()[0]) for l in lines) / 1000.0) if lines else 0
         t = tail if tail is not None else max(1, int(seconds - end))
-        sends, dmg, win = run.xr(lines, t, name, focus=focus)
+        sends, dmg, win = run.xr(lines, t, name, focus=focus, extra=extra)
         fr = M.frames_of(dmg)
-        box.update({"sends": sends, "frames": fr, "win": win})
+        box.update({"sends": sends, "frames": fr, "win": win, "marks": M.parse_marks(os.path.join(run.workdir, name + ".log"))})
         dur = end + t
         out = {"frames": len(fr), "damage_events": len(dmg), "frames_per_min": round(len(fr) / (dur / 60.0), 1) if dur else None, "watch_s": dur}
+        out["input_ms"], out["inputs_missed"] = input_latencies(sends, fr)
+        out["interval_ms"] = [round(x, 2) for x in intervals(sends, fr)]
         keys = [s for s in sends if s[1].startswith("K ")]
         if keys:
             out["key_latency"] = M.key_latencies(sends, fr)
             out["frames_per_key"] = round(len(fr) / len(keys), 2)
             last_key = keys[-1][0]
-            after = [f for f in fr if f[0] > last_key]
-            out["frames_after_last_key"] = len(after)
-            out["last_frame_after_last_key_s"] = round((after[-1][1] - last_key) / 1e9, 2) if after else 0.0
+            later = [f for f in fr if f[0] > last_key]
+            out["frames_after_last_key"] = len(later)
+            out["last_frame_after_last_key_s"] = round((later[-1][1] - last_key) / 1e9, 2) if later else 0.0
             if win and len(win) > 4:
                 out["cpu_tail"] = M.busy_after(run.sampler.cpu, win[4] + last_key)
                 # CPU used from the first to the last key (what the typing itself cost), by the sampler
@@ -92,10 +112,31 @@ def watch(run, name, seconds, script=None, tail=None, focus=False, keep_series=F
                 out["cpu_typing_ms"] = round((pts[-1] - pts[0]) / 1e6, 1) if len(pts) > 1 else None
                 out["cpu_per_key_ms"] = round(out["cpu_typing_ms"] / max(1, len(keys) - 1), 2) if out["cpu_typing_ms"] is not None else None
         out["frame_times_ns"] = [f[0] for f in fr][:3000]
+        if after:
+            after()
         return out
 
     rec = run.phase(name, fn, keep_series=keep_series)
     return rec, box
+
+
+def frames_after_input(box, what):
+    """Frames came after an input; the run fails when the window never changed."""
+    ts = [t for t, s in box["sends"] if s[0] in "KCW"]
+    require(ts and any(f[0] > ts[0] for f in box["frames"]), f"{what}: no frame after the input")
+
+
+def shots(box):
+    """The signatures `H` of a phase, in order."""
+    return [b for _, b in M.marks_of(box["marks"], "H")]
+
+
+def now_shown(run, name):
+    """A signature of the window as it is now."""
+    run.xr(["0 H"], 0, name)
+    got = M.marks_of(M.parse_marks(os.path.join(run.workdir, name + ".log")), "H")
+    require(got, f"no picture of the window ({name})")
+    return got[-1][1]
 
 
 def click(x, y, at):
@@ -120,7 +161,9 @@ def prepare(run, note=None, layout=None):
     run.activate()  # kwin: the window must be the active one for the keyboard (no-op on Xvfb)
     time.sleep(0.5)
     if note:
+        before = now_shown(run, "before-open")
         open_note(run, run.notes[note])
+        require(signatures_differ(before, now_shown(run, "after-open")), f"the note {run.notes[note]!r} was not opened: the window looks as before")
     if layout == "r3wgraph":
         run.xr(["0 K 5c 2", "1500 C 22 207"], 1, "split", focus=True)  # Ctrl+Backslash, then the graph (ribbon) in the new pane
         time.sleep(4)
@@ -175,18 +218,151 @@ def typing(run, which):
     text = M.TEXT[:n]
     lines, _ = M.type_script(text, run.a.rate)
     tail = int(_kv(run, "tail", 25))
-    watch(run, f"type-{which}", 0, script=lines, tail=tail, keep_series=True)
+    _, box = watch(run, f"type-{which}", 0, script=lines, tail=tail, keep_series=True)
+    frames_after_input(box, f"type-{which}")
+    check_typed(run, which, text)
+
+
+def check_typed(run, which, text):
     # did the text arrive? the note on disk (autosave) must hold what was typed
     time.sleep(3)
     found = [os.path.join(dp, f) for dp, _, fn in os.walk(os.path.join(run.workdir, "vault")) for f in fn if f == run.notes[which] + ".md"]
     disk = open(found[0], encoding="utf-8").read() if found else ""
     run.result["text_arrived"] = {"typed_chars": len(text), "on_disk": text in disk, "umlauts_on_disk": [c for c in "äöüÄÖÜß" if c in text and c in disk], "missing_head": None if text in disk else next((i for i in range(len(text), 0, -1) if text[:i] in disk), 0)}
     run.result["type_info"] = {"keys": len(text), "rate": run.a.rate, "layout": _kv(run, "layout", "default"), "note": which, "note_lines": run.notes.get(which + "_lines")}
+    require(run.result["text_arrived"]["on_disk"], f"the typed text is not in the note {run.notes[which]!r} on disk")
+
+
+def type_sync(run):
+    """Typing in the short note while Shale's git sync (every minute) runs against a local bare repository."""
+    for _ in range(180):
+        if gitlocal.remote_tip(run.workdir) != run.git_seed:
+            break
+        time.sleep(0.5)
+    require(gitlocal.remote_tip(run.workdir) != run.git_seed, "no sync at the start: the remote's tip did not move in 90 s")
+    prepare(run, "short")
+    n = int(_kv(run, "keys", 600))
+    text = ((M.TEXT + "\n") * (n // len(M.TEXT) + 1))[:n]
+    lines, _ = M.type_script(text, run.a.rate)
+    tips, stop = [], threading.Event()
+
+    def poll():
+        while not stop.is_set():
+            tips.append((time.monotonic_ns(), gitlocal.remote_tip(run.workdir)))
+            stop.wait(0.25)
+
+    th = threading.Thread(target=poll, daemon=True)
+    th.start()
+    try:
+        _, box = watch(run, "type-sync", 0, script=lines, tail=int(_kv(run, "tail", 25)), keep_series=True)
+    finally:
+        stop.set()
+        th.join()
+    frames_after_input(box, "type-sync")
+    keys = [t for t, s in box["sends"] if s.startswith("K ")]
+    t0 = box["win"][4]
+    during = sync_changes(tips, t0 + keys[0], t0 + keys[-1])
+    check_typed(run, "short", text)
+    run.result["sync"] = {"syncs_during_typing": len(during), "at_s": [round((t - t0 - keys[0]) / 1e9, 1) for t in during], "note_pushed": any(f.endswith(run.notes["short"] + ".md") for f in gitlocal.committed_files(run.workdir, run.git_seed, gitlocal.remote_tip(run.workdir)))}
+    require(during, "no sync happened while typing: the remote's tip did not move between the first and the last key")
+
+
+def note_hashes(vault):
+    """{path: digest} of every note."""
+    out = {}
+    for dp, dn, fn in os.walk(vault):
+        dn[:] = [d for d in dn if not d.startswith(".")]
+        for f in fn:
+            if f.endswith(".md"):
+                with open(os.path.join(dp, f), "rb") as fh:
+                    out[os.path.join(dp, f)] = hashlib.sha256(fh.read()).hexdigest()
+    return out
+
+
+RARE_WORD = "Quittenmarmelade"  # a word make-vault.py never writes
+
+
+def plant_rare(vault, hashes_of):
+    """Put the rare word into the first two notes of the root (by name)."""
+    for path in sorted(p for p in hashes_of if os.path.dirname(p) == vault)[:2]:
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(f"\n{RARE_WORD}\n")
+
+
+def search(run):
+    """The vault search (Ctrl+Shift+F, the left sidebar) typed key by key: a word in many notes, then one in two."""
+    plant_rare(run.vault, note_hashes(run.vault))
+    prepare(run, "short")
+    before_notes = note_hashes(run.vault)
+    run.xr(["0 K 66 3"], 2, "search-open", focus=True)  # Ctrl+Shift+F
+    empty = now_shown_in(run, "search-empty")
+    seen = [empty]
+    for name, word in (("search-common", "Server"), ("search-rare", RARE_WORD)):
+        lines = ["0 K 66 3"] + [f"{600 + i * 150} K {M.keysym(ch):x} 0" for i, ch in enumerate(word)]
+        _, box = watch(run, name, 0, script=lines, tail=6, extra=("-R", SEARCH_REGION, "-I"))
+        frames_after_input(box, name)
+        seen.append(now_shown_in(run, name + "-shown"))
+        run.screenshot(name)
+        keys = [t for t, s in box["sends"] if s.startswith("K ")]
+        run.result["phases"][-1]["results_settled_s"] = results_settled_s(M.marks_of(box["marks"], "I"), keys[-1])
+    require(note_hashes(run.vault) == before_notes, "the keys of the search went into a note")
+    require(signatures_differ(seen[0], seen[1]), "the common word showed no results: the panel looks as when empty")
+    require(signatures_differ(seen[1], seen[2]), "the rare word did not change the results")
+
+
+SEARCH_REGION = "44,110,276,690"  # the result list of the left sidebar, below the search box
+
+
+def now_shown_in(run, name):
+    run.xr(["0 H"], 0, name, extra=("-R", SEARCH_REGION))
+    got = M.marks_of(M.parse_marks(os.path.join(run.workdir, name + ".log")), "H")
+    require(got, f"no picture of the search panel ({name})")
+    return got[-1][1]
+
+
+def start(run):
+    """From the start of the program to the first painted window, to the first frame that shows the vault, and until quiet."""
+    run.watcher.wait(int(_kv(run, "start_watch", 90)) + 90)
+    sends, dmg, win = M.parse_log(run.start_log)
+    require(win, "no window of the program appeared")
+    marks = M.parse_marks(run.start_log)
+    t0 = win[4]
+    frames = M.frames_of(dmg)
+    seen = M.marks_of(marks, "I")
+    blank = M.marks_of(marks, "H")[0][1]
+    spawned = run.t_spawn_ns - t0
+    painted = next((t for t, b in seen if t > spawned and b != blank), None)
+    require(painted is not None, "nothing was painted")
+    vault_at = shown_at(seen, seen[-1][1])
+    require(vault_at is not None and signatures_differ(blank, seen[-1][1], 4), "the vault was not shown")
+    quiet = M.quiet_at(run.sampler.cpu, run.t_spawn_ns)
+    require(quiet is not None, "the program did not become quiet while it was watched")
+    quiet_ns = run.t_spawn_ns + int(quiet * 1e9)
+
+    def cpu_until(t_ns):
+        return round(next((c for t, c in run.sampler.cpu if t >= t_ns), run.sampler.cpu[-1][1]) / 1e6, 1)
+
+    snap = M.snapshot(run.pid)
+    out = {
+        "first_window_ms": round((painted - spawned) / 1e6, 1),
+        "vault_shown_ms": round((vault_at - spawned) / 1e6, 1),
+        "quiet_s": quiet,
+        "cpu_to_first_window_ms": cpu_until(t0 + painted),
+        "cpu_to_vault_ms": cpu_until(t0 + vault_at),
+        "cpu_to_quiet_ms": cpu_until(quiet_ns),
+    }
+    split = thread_split({"threads": {}}, snap, run.pid)
+    run.result["start"] = out
+    fr = [f for f in frames if spawned <= f[0] <= quiet_ns - t0]
+    run.result["phases"].append({"name": "start", "t0_ns": run.t_spawn_ns, "t1_ns": quiet_ns, "wall_s": quiet, "frames": len(fr), "interval_ms": [round(x, 2) for x in intervals([], fr)], "cpu": {**split, "children_ms": round((snap["cutime"] + snap["cstime"]) * 1000.0 / M.TICK, 1)}, **out})
+    run.result["cpu_note"] = "start: the CPU split is taken when the watching ends, not at the quiet moment"
+    run.check_renderer()
 
 
 def nav_notes(run):
     prepare(run, "short")
-    lines, t = [], 0
+    require(len(run.notes["twenty"]) >= 2, "the vault has too few notes to switch between")
+    lines, t = ["0 H"], 100
     for nm in run.notes["twenty"]:
         lines.append(f"{t} K 6f 2")
         tt = t + 600
@@ -194,17 +370,30 @@ def nav_notes(run):
             lines.append(f"{tt} K {M.keysym(ch):x} 0")
             tt += 40
         lines.append(f"{tt + 400} K ff0d 0")
+        lines.append(f"{tt + 2000} H")
         t = tt + 2200
-    watch(run, "nav-20-notes", 0, script=[l for l in lines], tail=3)
+    _, box = watch(run, "nav-20-notes", 0, script=lines, tail=3)
+    frames_after_input(box, "nav-notes")
+    seen = shots(box)
+    same = [i for i, (a, b) in enumerate(zip(seen, seen[1:])) if not signatures_differ(a, b)]
+    require(len(seen) == len(run.notes["twenty"]) + 1 and not same, f"not every switch showed another note (unchanged at {same})")
     run.result["nav_actions"] = {"nav-20-notes": len(run.notes["twenty"])}
 
 
 def nav_scroll(run):
     prepare(run, "big")
-    lines = [f"{i * 150} W down 3" for i in range(60)] + [f"{9000 + i * 150} W up 3" for i in range(60)]
-    watch(run, "nav-scroll-2000-lines", 0, script=lines, tail=2)
-    lines = [f"{i * 300} K ff56 0" for i in range(20)]  # PageDown
-    watch(run, "nav-pagedown-x20", 0, script=lines, tail=2)
+    run.xr(["0 K ff50 2"], 1, "top", focus=True)  # Ctrl+Home: `prepare` leaves the note at its end, where nothing can scroll down
+    time.sleep(1)
+    lines = ["0 H"] + [f"{100 + i * 150} W down 3" for i in range(60)] + ["9990 H"] + [f"{10000 + i * 150} W up 3" for i in range(60)] + ["19500 H"]
+    _, box = watch(run, "nav-scroll-2000-lines", 0, script=lines, tail=2)
+    frames_after_input(box, "nav-scroll")
+    at = shots(box)
+    require(signatures_differ(at[0], at[1]), "scrolling down did not move the note")
+    require(signatures_differ(at[1], at[2]), "scrolling up did not move the note")
+    lines = ["0 H"] + [f"{100 + i * 300} K ff56 0" for i in range(20)] + ["7500 H"]  # PageDown
+    _, box = watch(run, "nav-pagedown-x20", 0, script=lines, tail=2)
+    frames_after_input(box, "nav-pagedown")
+    require(signatures_differ(*shots(box)), "PageDown did not move the note")
     run.result["nav_actions"] = {"nav-scroll-2000-lines": 120, "nav-pagedown-x20": 20}
 
 
@@ -212,7 +401,13 @@ def nav_views(run):
     prepare(run, "short")
     for name in ("search", "tags", "graph", "calendar", "mail", "tasks", "boards", "files"):
         x, y = RIBBON[name]
-        watch(run, f"nav-view-{name}", 0, script=[click(x, y, 200)], tail=6)
+        _, box = watch(run, f"nav-view-{name}", 0, script=["0 H", click(x, y, 200), "5000 H"], tail=2)
+        frames_after_input(box, f"nav-view-{name}")
+        run.screenshot(f"view-{name}")
+        require(signatures_differ(*shots(box)), f"the view {name} did not open: the window looks as before the click")
+
+
+GRAPH_REGION = "1060,660,290,140"  # the lowest of the four panels of the right sidebar (layout r3graph)
 
 
 def graph(run, which):
@@ -220,9 +415,15 @@ def graph(run, which):
     sec = int(_kv(run, "watch", 300))
     if which == "whole":
         prepare(run, "short", layout="r3")
-        rec, box = watch(run, "graph-whole-open", sec, script=[click(*RIBBON["graph"], 500)], tail=sec - 1, keep_series=True)
+        rec, box = watch(run, "graph-whole-open", sec, script=["0 H", click(*RIBBON["graph"], 500), f"{(sec - 1) * 1000} H"], tail=1, keep_series=True)
+        frames_after_input(box, "graph-whole")
+        run.screenshot("graph-open")
+        require(signatures_differ(*shots(box)), "the graph did not open: the window looks as before")
     else:
         prepare(run, "short", layout="r3graph")
+        run.xr(["0 H"], 0, "graph-panel", extra=("-R", GRAPH_REGION))
+        panel = M.marks_of(M.parse_marks(os.path.join(run.workdir, "graph-panel.log")), "H")
+        require(panel and len(set(panel[-1][1])) >= 4, "the local graph's panel shows nothing")
         rec, box = watch(run, "graph-local-idle", sec, tail=sec, keep_series=True)
     fr = box["frames"]
     buckets = {}
@@ -292,6 +493,9 @@ def input_frames(run):
 
 
 SCENARIOS = {
+    "start": start,
+    "search": search,
+    "type-sync": type_sync,
     "input-frames": input_frames,
     "type-phase": type_phase,
     "idle-focused": lambda r: idle(r, "focused"),

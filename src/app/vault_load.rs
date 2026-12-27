@@ -269,7 +269,7 @@ impl ShaleApp {
             if self.vault_load.tell_unsaved_once() {
                 let file = crate::vault::rel_to_string(&bad);
                 let told = crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]);
-                self.toast(told);
+                self.toast_note(told, bad.to_path_buf());
             }
         }
         true
@@ -294,6 +294,7 @@ impl ShaleApp {
 
     /// Every frame: take in a vault that has arrived and open it, or show why it did not load.
     pub(crate) fn vault_load_tick(&mut self, ctx: &egui::Context) {
+        self.vault_cache.poll();
         if self.vault_load.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }

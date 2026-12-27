@@ -398,6 +398,12 @@ def the_table_is_valid_and_a_stage_is_planned_and_resumed():
     assert len(memory.plan(a2, cfg["run"], other, build, False)) == 5  # another state of the harness inside one attempt: not complete
     skipped = [{**sample_record(point="D2", part="D", run=1, outcome="skipped", reason="no typst"), "params": runone_params(pts[1], cfg)}]
     assert memory.plan([pts[1]], cfg["run"], skipped, build, False) == []
+    assert memory.plan([pts[1]], cfg["run"], skipped, build, True) == []
+    half = [{**sample_record(point="D2", part="D", run=n, outcome=o, reason="x"), "params": skipped[0]["params"], "attempt": {"id": "a1", "runs": 2}} for n, o in ((1, "failed"), (2, "skipped"))]
+    assert memory.plan([pts[1]], cfg["run"], half, build, False) == []
+    assert memory.plan([pts[1]], cfg["run"], half, build, True) != []  # run 1 failed and run 2 was skipped because of it: --retry-failed makes the point again
+    good = [{**r, "outcome": "ok" if r["run"] == 1 else "skipped", "attempt": {"id": "a2", "runs": 2}} for r in half]
+    assert memory.plan([pts[1]], cfg["run"], half + good, build, True) == []
     try:
         memory.select(cfg, "A2,Z9")
         raise AssertionError("unknown point")

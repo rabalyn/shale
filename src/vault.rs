@@ -14,7 +14,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod diagrams;
+mod mentions;
+mod near;
 pub use diagrams::Found;
+pub use mentions::MentionSearch;
+#[cfg(test)]
+pub(crate) use near::GRAPH_TEXT_READS;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
@@ -2924,56 +2929,6 @@ impl Vault {
         out
     }
 
-    /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
-    pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
-        let Some(f) = self.file(rel) else { return vec![] };
-        let names: Vec<String> = std::iter::once(f.display_name()).chain(self.aliases_of(rel).iter().cloned()).map(|n| name_key(&n)).filter(|n| n.len() >= 3).collect();
-        if names.is_empty() {
-            return vec![];
-        }
-        let mut out = Vec::new();
-        for (src, n) in &self.notes {
-            if src == rel || self.is_shadow_copy(src) {
-                continue;
-            }
-            // most notes do not have the name anywhere: one pass over an ASCII text finds that out
-            if n.text.is_ascii() {
-                let lower = n.text.to_ascii_lowercase();
-                if !names.iter().any(|name| lower.contains(name.as_str())) {
-                    continue;
-                }
-            }
-            let link_ranges: Vec<_> = n.links.iter().map(|l| l.range.clone()).collect();
-            let mut lines = Vec::new();
-            for (li, (off, line)) in markdown::lines_with_offsets(&n.text).into_iter().enumerate() {
-                let lower = name_key(line);
-                let hit = if lower.len() != line.len() {
-                    // non-ASCII case folding or normalisation changed lengths; fall back to a simple contains check
-                    names.iter().any(|name| lower.contains(name.as_str())) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len())
-                } else {
-                    names.iter().any(|name| {
-                        let mut start = 0;
-                        while let Some(p) = lower[start..].find(name.as_str()) {
-                            if !link_ranges.iter().any(|r| r.contains(&(off + start + p))) {
-                                return true;
-                            }
-                            start += p + name.len();
-                        }
-                        false
-                    })
-                };
-                if hit {
-                    lines.push((li, line.trim().to_string()));
-                }
-            }
-            if !lines.is_empty() {
-                out.push((src.clone(), lines));
-            }
-        }
-        out.sort_by_cached_key(|(p, _)| sort_key(p));
-        out
-    }
-
     /// Outgoing links of a note or drawing: (display text, target, resolved path). Links to media
     /// outside the vault are not here, they are [`Vault::outgoing_outside`] (MEDIA-016).
     pub fn outgoing(&self, rel: &Path) -> Vec<(String, String, Option<PathBuf>)> {
@@ -4169,12 +4124,9 @@ impl Vault {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
-            let text = self.notes.get(&f.rel).map_or("", |n| n.text.as_str());
-            let file_time = f.modified.and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs() as i64);
-            let modified_day = crate::note_props::modified_day(text, file_time);
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind, day: crate::note_props::created_day(&f.rel, text), modified_day, ty: String::new() });
+            nodes.push(self.file_node(f));
         }
-        self.add_diagram_nodes(&mut nodes, &mut idx);
+        self.add_diagram_nodes(&mut nodes, &mut idx, &|_| true);
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
         let mut linkers: Vec<_> = self.visible_readers().collect();
@@ -4260,8 +4212,17 @@ impl Vault {
         self.types_epoch += 1;
     }
 
+    /// The kept `type:` value of the note `rel` ([`Vault::refresh_type`]); nothing is read.
+    pub fn kept_type(&self, rel: &Path) -> Option<&str> {
+        self.type_of.get(rel).map(String::as_str)
+    }
+
     /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
     pub fn type_value_of(&self, rel: &Path) -> Option<String> {
+        #[cfg(test)]
+        if self.notes.contains_key(rel) {
+            GRAPH_TEXT_READS.with(|c| c.set(c.get() + 1));
+        }
         self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text))
     }
 }

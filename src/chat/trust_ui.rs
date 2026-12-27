@@ -31,7 +31,7 @@ pub fn settings(ui: &mut Ui, st: &mut ChatState, entry: &ChatAccountEntry, rects
     theme::hint(ui, backup.label());
     if busy || backup == BackupStatus::Restoring {
         ui.horizontal(|ui| {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             theme::hint(ui, trust::recover_text(&st.account(&entry.id).map(|a| a.trust.recover.clone()).unwrap_or_default()).unwrap_or_else(|| "Restoring…".into()));
         });
     }
@@ -262,7 +262,7 @@ fn recovery(ctx: &egui::Context, st: &mut ChatState, id: &str, who: &str, rects:
                 theme::problem(ui, text);
             } else {
                 ui.horizontal(|ui| {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                     theme::hint(ui, text);
                 });
             }

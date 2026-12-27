@@ -305,7 +305,7 @@ impl ShaleApp {
         let books = self.vdata.settings.book_folders();
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         if let Err(e) = waiting::moved(tree, &root, &books, from, to) {
-            self.toast(format!("The values that wait for “{}” could not follow it: {e}", rel_to_string(from)));
+            self.toast_note(format!("The values that wait for “{}” could not follow it: {e}", rel_to_string(from)), to.to_path_buf());
         }
         self.waiting_changed();
     }
@@ -324,7 +324,7 @@ impl ShaleApp {
         for e in named {
             if let waiting::What::Stored { stored, .. } = &e.what {
                 if let Err(err) = store::remove(tree, &root, &stored.file, &stored.bytes) {
-                    self.toast(format!("A waiting value of “{}” was not removed: {err}", rel_to_string(rel)));
+                    self.toast_note(format!("A waiting value of “{}” was not removed: {err}", rel_to_string(rel)), rel.to_path_buf());
                 }
             }
         }

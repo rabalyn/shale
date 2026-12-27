@@ -351,6 +351,22 @@ pub fn settled(ctx: &egui::Context) -> Option<u64> {
     (ctx.cumulative_pass_nr() > set).then_some(set)
 }
 
+/// A number that changes when egui drops its glyph atlas (other text options, as of a dark and a light theme, other fonts, a
+/// full atlas): every galley kept from before points into the atlas that is gone and paints blank or wrong glyphs (CFG-062).
+/// egui drops its own galleys then, so a galley asked of it that is another one than the last time says so; asking costs
+/// one lookup. The window asks in every frame, so that egui does not drop it as unused.
+pub fn atlas(ctx: &egui::Context) -> u64 {
+    let probe = ctx.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::simple_singleline(String::new(), FontId::default(), egui::Color32::TRANSPARENT)));
+    let id = egui::Id::unique(("glyph-atlas", ctx.viewport_id()));
+    ctx.data_mut(|d| {
+        let kept = d.get_temp_mut_or_insert_with(id, || (Arc::clone(&probe), 0u64));
+        if !Arc::ptr_eq(&kept.0, &probe) {
+            *kept = (probe, kept.1 + 1);
+        }
+        kept.1
+    })
+}
+
 /// The name of the egui family (and font data) that holds the face `v` of the system font `name`.
 fn key_of(name: &str, v: Variant) -> String {
     format!("system:{name}{}", v.suffix())

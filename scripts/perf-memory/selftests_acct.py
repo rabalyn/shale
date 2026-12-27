@@ -959,7 +959,9 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         import forgeview
 
         forgeview.FeedScroll(env).round(0, [])
-        assert sent == [[f"0 M {env.acct['feed_pointer']}", f"200 W d {env.acct['feed_wheel_clicks']}"]]
+        a = env.acct  # one round is many bursts of the wheel, each with its own time: with one burst 1,000 posts take an hour, 10,000 do not end before the stop time
+        assert sent[0][0] == f"0 M {a['feed_pointer']}" and len(sent) == 1 and a["feed_bursts"] >= 10
+        assert sent[0][1:] == [f"{200 + i * a['feed_burst_ms']} W d {a['feed_wheel_clicks']}" for i in range(a["feed_bursts"])]
         env.p, env.copy = {**env.p, "kind": "zammad"}, seeded("zammad", tmp, tickets_made_here=0)
         write(os.path.join(env.copy["dir"], ".work"), "tokens.env", "AGENT_TOKEN=t-1234\n")
         env.spec["vault_src"] = os.path.join(tmp, "v")
@@ -1299,3 +1301,36 @@ def only_a_matrix_server_being_filled_commits_without_waiting_for_the_disk():
         code = "import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute('PRAGMA synchronous').fetchone()[0])"
         out = subprocess.run([sys.executable, "-c", code, os.path.join(tmp, "a.db")], env={**os.environ, "PYTHONPATH": folder}, capture_output=True, text=True, check=True).stdout
         assert out.strip() == "0"
+
+
+# spec: DEV-201
+@test
+def every_push_to_the_kept_xwiki_goes_to_a_space_of_its_own():
+    """own_space: only the space of the push sink changes, the rest of the vault's settings stays"""
+    import acctrun
+
+    with Tmp() as tmp:
+        os.makedirs(os.path.join(tmp, ".shale"))
+        path = os.path.join(tmp, ".shale", "settings.json")
+        before = {"version": 1, "sinks": {"xwiki": {"push": {"enabled": True, "space": "MemorySeed", "user": "shale"}}}}
+        with open(path, "w") as f:
+            json.dump(before, f)
+        assert acctrun.own_space(tmp, "MemorySeed17") == "MemorySeed17"
+        with open(path) as f:
+            after = json.load(f)
+        assert after["sinks"]["xwiki"]["push"].pop("space") == "MemorySeed17"
+        del before["sinks"]["xwiki"]["push"]["space"]
+        assert after == before
+
+
+# spec: DEV-204
+@test
+def a_vault_with_more_people_than_the_lists_have_plain_names_is_made():
+    """make-vault.py: 15,300 notes have 408 contacts, more than the 400 plain names (it looped for ever before): 408 different contact notes"""
+    import subprocess
+    import sys
+
+    with Tmp() as tmp:
+        script = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "perf-window", "make-vault.py")
+        subprocess.run([sys.executable, script, os.path.join(tmp, "v"), "--notes", "15300", "--links", "100", "--seed", "5"], check=True, stdout=subprocess.DEVNULL, timeout=300)
+        assert len(os.listdir(os.path.join(tmp, "v", "addons", "Zammad-Kontakte", "2026", "09"))) == 408

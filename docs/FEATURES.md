@@ -2285,8 +2285,9 @@ Zammad is an **add-on** (`crates/shale-addon-zammad`, Settings → Add-ons → Z
 
   ![The settings file in a tab of its own](userguide/z_media/screenshots/settings-file.webp)
 - Each vault keeps its own settings in `.shale/settings.json` (people folder, bibliography, git sync) and its
-  session in `.shale/state.json` (open notes, last import folder, recent tags), so a vault
-  behaves the same on every computer. The undo histories of the notes (`u` in vim-style editing)
+  session in `.shale/state.json` (open notes, recent tags), so a vault
+  behaves the same on every computer. What the sync's privacy check would hold back (a contact's open note, its encoding, a tag or
+  filter with a name, the remembered import folder) is kept in `.shale/state-private.json` instead, which stays on this computer. The undo histories of the notes (`u` in vim-style editing)
   are kept for 30 days (a setting) in `.shale/undo/`, one file per note; that folder stays on the computer
   and is not committed by git sync. In a vault in a cloud-synced or network folder, `state.json` and the undo
   histories are kept outside the vault, in Shale's data folder, so two computers do not overwrite each other's
@@ -2463,8 +2464,12 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
   first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
   this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
-  A **banner** in the bottom right corner shows a new notification for 8 seconds; a click opens the item, the × dismisses
+  A **banner** in the bottom right corner shows a new notification for the time messages stay; a click opens the item, the × dismisses
   the banner only (NOTIF-031 to NOTIF-034).
+- **Messages**: the short messages in the bottom right corner stay for 8 seconds ("How long messages stay": 2 to 60
+  seconds, or until you close them), the pointer holds them and × closes them. One that names a note, file or setting
+  can be clicked, "Moved to trash" offers Restore, and the bell's window lists them all until Shale closes, never on
+  disk (NOTIF-173 to NOTIF-182).
 
   ![The list of notifications](userguide/z_media/screenshots/notifications.webp)
   ![A banner](userguide/z_media/screenshots/notification-banner.webp)
@@ -2693,8 +2698,11 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
   of their own that is **on from the start** when sync is turned on and has a tick box each, your own rules with **Add** and
   **Remove**, a list of the vault's folders to add one, **Show files** (the files a rule matches, asked of `git check-ignore`
   itself, so the list is what git does), and **Edit .gitignore as text…**. Shale changes only its own block and the lines you
-  add. **A push that would send personal data is blocked until you check it:** a file in those folders, or a note of the type
-  `email`, `event`, `post` or `person`, is not committed or pushed and is listed with the reason; **Exclude them** adds a rule,
+  add. **A file that may hold personal data is not sent until you check it:** a file in those folders, or a note of the type
+  `email`, `event`, `post` or `person`, is not committed, stays on this computer and is listed with the reason, while
+  everything else is pushed (the push stops only when such a file is in a commit already; a move into a held place does not
+  remove the old file from the server). For a server of your own, **This server is mine: sync private notes too** turns the
+  check off for that address on this device. A message, the bell and a sign at the open note say what stays. **Exclude them** adds a rule,
   **Push anyway (I checked)** lets it through and is remembered per file until the file changes (`.shale/push-checked.json`). While a contact note in an address book cannot be read (or the list of contacts is too long), the sync cannot tell whether another file holds that person's name or address, so it holds the files nothing else holds, with the note named; the sync's own files (`.shale/…`, `.gitignore`, `.gitattributes`) are not held for that (SYNC-102, #1544); make the note readable (convert it to UTF-8), or check the files.
   Files that git tracks already but a rule ignores now are listed; **Stop tracking these files…** (`git rm --cached`) says that
   they stay in the remote's history, and afterwards says what git reports: when git still tracks some of them, how many and the first name (SYNC-144). On GitHub, GitLab, Codeberg and other services with public repositories a stronger warning
@@ -2851,6 +2859,8 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 - **A spinner and what happens.** A running action shows a spinner and a short phrase that names it
   ("Syncing with git…", "Checking file names and links…", "Exporting “Handbook” to PDF…"). Where the work can stop, **Cancel**
   stands next to it; a sync is not stopped half way, so it has none.
+- **A spinner that costs little** (#1674, PERF-082): a ring of 8 dots that moves on 4 times a second, after 10 seconds once a second. It appears
+  only when the work takes longer than a second, and stands still while the window is in the background, minimized or hidden.
 - **No double trigger.** The buttons that start the action (Sync now, Store pictures, PDFs and media with Git LFS, Move existing pictures and PDFs to Git LFS, Check names, Export) are off
   while it runs, and say why when you point at them; a key or the timer cannot start it a second time either.
 - **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (in the

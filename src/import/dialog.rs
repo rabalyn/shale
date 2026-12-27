@@ -643,7 +643,7 @@ fn working_notice(ui: &mut Ui, d: &ImportDialog) {
         return;
     };
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(14.0));
+        ui.add(crate::spinner::Spinner::new().size(14.0));
         ui.label(egui::RichText::new(words).size(12.0).color(theme::palette().muted));
     });
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));

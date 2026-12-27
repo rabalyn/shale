@@ -11,6 +11,9 @@ This page lists every such action as of 2026-11-22: where it runs today, whether
 what the window shows today, and where it stands on the registry. Rows marked *planned* are the
 work of the follow-up issues of #397 (JOB-009); JOB-010 says which dialogs show Close and which Cancel.
 
+"Spinner" below is the one spinner of the window (JOB-043): a ring of 8 dots that steps on a few times a second (PERF-082), shown only when the
+work has run for a second (PERF-083).
+
 "Thread" means `jobs::spawn` / `jobs::run` (JOB-001, JOB-002): a worker thread whose result always
 arrives. "UI thread" means the window itself waits, the worst case this page is about. "Stop" is
 whether a flag or a dropped job ends the work early today; *unsafe* means that stopping it half way

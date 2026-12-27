@@ -11,6 +11,7 @@ a process tree at one moment, and the memory cap of a container's cgroup. Everyt
 """
 import os
 import re
+import time
 
 import memsample
 
@@ -66,6 +67,21 @@ def pick_cores(n, sys_root=SYS_CPU):
     return ",".join(str(c) for c in fast[:n])
 
 
+def pick_weak_cores(n, sys_root=SYS_CPU):
+    """`n` logical processors on `n` separate physical cores of the slowest kind (the lowest `cpuinfo_max_freq`), the first of each core, as a list text; the stand-in
+    for a weak computer. `CheckFailed` when the machine has no slower kind of core or too few of them."""
+    cores = {}
+    for cpu in online_cpus(sys_root):
+        d = os.path.join(sys_root, f"cpu{cpu}")
+        key = (read_text(os.path.join(d, "topology", "physical_package_id")), read_text(os.path.join(d, "topology", "core_id")) or str(cpu))
+        cores.setdefault(key, (cpu, int(read_text(os.path.join(d, "cpufreq", "cpuinfo_max_freq")) or 0)))
+    low = min((f for _, f in cores.values()), default=0)
+    slow = sorted(c for c, f in cores.values() if f <= low * 1.05)
+    if not low or len(slow) < n or len(slow) == len(cores):
+        raise CheckFailed(f"the machine has no {n} separate efficiency cores")
+    return ",".join(str(c) for c in slow[:n])
+
+
 def allowed_list(fs, pid):
     """The set of processors a process may run on (`Cpus_allowed_list` of its status); None when it cannot be read."""
     text, _ = fs.read(pid, "status")
@@ -86,14 +102,20 @@ def tree_of(fs, roots):
     return out
 
 
-def check_affinity(fs, roots, expected):
-    """Every process of the tree below `roots` may run on exactly the processors of the list text `expected`, else `CheckFailed` naming the kinds. Returns how many were checked."""
+def check_affinity(fs, roots, expected, again_s=0.5):
+    """Every process of the tree below `roots` may run on exactly the processors of the list text `expected`, else `CheckFailed` naming the kinds. Returns how many were checked.
+    A process is only counted as wrong when a second look `again_s` later still finds it wrong: a look can meet the `taskset` that starts the export before it has set the processors."""
     want, bad, n = expand(expected), [], 0
     for pid in tree_of(fs, roots):
         if fs.stat(pid)[0] is None:
             continue
         got = allowed_list(fs, pid)
         n += 1
+        if got != want:
+            time.sleep(again_s)
+            if fs.stat(pid)[0] is None:
+                continue  # it ended meanwhile
+            got = allowed_list(fs, pid)
         if got != want:
             bad.append(f"{memsample.kind_of(fs.exe_name(pid), fs.cmdline0(pid))} {sorted(got) if got is not None else 'unreadable'}")
     if bad:
