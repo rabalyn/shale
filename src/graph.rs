@@ -874,24 +874,13 @@ impl GraphView {
         if let Some(text) = &self.labels.sticky {
             rings_draw::draw_sticky(&painter, rect, text);
         }
-        // with a term, a graph of hits has no links at depth 0: it says what the search found instead (LINK-078)
-        if let Some(text) = self.search_message() {
-            painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette().muted);
-        } else if self.edges.is_empty() && !self.search.active {
-            // in the middle of an empty view; above the dots when notes are drawn, so that none of them lies under the words (#1694)
-            let (at, side) = match (self.nodes.is_empty(), self.no_dates()) {
-                (true, _) => (rect.center(), Align2::CENTER_CENTER),
-                (false, false) => (rect.center_top() + Vec2::new(0.0, 6.0), Align2::CENTER_TOP),
-                // below the line about the dates, which may be wrapped
-                (false, true) => (rect.center_top() + Vec2::new(0.0, 40.0), Align2::CENTER_TOP),
-            };
-            painter.text(at, side, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
-        }
+        let unlinked = self.draw_hint(&painter, rect);
         let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), filter_ui::focus_text(&self.filter).as_deref(), self.layout == Layout::Rings);
         if compact && !sign.is_empty() {
             painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, FontId::proportional(10.5), theme::palette().muted);
         }
-        if self.no_dates() {
+        // one hint at a time: without any link the line about the dates stays away (LINK-037)
+        if !unlinked && self.no_dates() {
             let galley = painter.layout(NO_DATES.to_string(), FontId::proportional(if compact { 10.5 } else { 12.0 }), theme::palette().muted, (rect.width() - 16.0).max(40.0));
             painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
         }
@@ -905,6 +894,26 @@ impl GraphView {
             ui.ctx().request_repaint();
         }
         tool.or(menu).or(click).or_else(|| self.escape(ui, &resp))
+    }
+
+    /// The line in the middle of the graph, or at its top: what the search found, else that nothing is linked; whether it is the
+    /// latter.
+    fn draw_hint(&self, painter: &egui::Painter, rect: egui::Rect) -> bool {
+        // with a term, a graph of hits has no links at depth 0: it says what the search found instead (LINK-078)
+        if let Some(text) = self.search_message() {
+            painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette().muted);
+            return false;
+        }
+        if !self.edges.is_empty() || self.search.active {
+            return false;
+        }
+        // in the middle of an empty view; above the dots when notes are drawn, so that none of them lies under the words (#1694)
+        let (at, side) = match self.nodes.is_empty() {
+            true => (rect.center(), Align2::CENTER_CENTER),
+            false => (rect.center_top() + Vec2::new(0.0, 6.0), Align2::CENTER_TOP),
+        };
+        painter.text(at, side, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
+        true
     }
 
     /// Esc in the graph shows every month again when it is focused on one (LINK-039): while the pointer is over the graph or it has the
