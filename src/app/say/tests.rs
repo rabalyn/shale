@@ -33,7 +33,7 @@ fn note() -> PathBuf {
 }
 
 fn say_captured(app: &mut ShaleApp, d: &test_dir::TestDir) {
-    std::fs::write(d.join(note()), "text\n").unwrap();
+    crate::fsutil::write_atomic(&d.join(note()), b"text\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     app.say(Message::new("Captured just now").open(Target::Note(note())));
 }
@@ -121,7 +121,7 @@ fn notif_178_a_message_of_another_vault_says_which_and_opens_nothing() {
 #[test]
 fn notif_181_the_message_about_the_trash_puts_the_note_back() {
     let (mut app, mut hl, d) = window("restore");
-    std::fs::write(d.join(note()), "text\n").unwrap();
+    crate::fsutil::write_atomic(&d.join(note()), b"text\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     app.trash(Path::new("Captured here.md"));
     assert!(!d.join(note()).exists());
@@ -198,17 +198,18 @@ fn notif_174_a_message_said_again_while_it_shows_is_counted_on_it() {
 #[test]
 fn notif_178_ctrl_click_on_a_message_opens_its_note_in_a_new_tab() {
     let (mut app, mut hl, d) = window("new-tab");
-    std::fs::write(d.join("Other.md"), "text\n").unwrap();
+    crate::fsutil::write_atomic(&d.join("Other.md"), b"text\n").unwrap();
     say_captured(&mut app, &d);
     app.open(Path::new("Other.md"), false);
     hl.frames(&mut app, 3);
     let tabs = app.tabbar.tabs.len();
     let pos = at(&hl, "Captured just now") + egui::vec2(4.0, 5.0);
-    hl.frame(&mut app, vec![Event::PointerMoved(pos)]);
+    hl.frame(&mut app, vec![Event::PointerMoved(pos), Event::ModifiersChanged(egui::Modifiers::COMMAND)]);
     for pressed in [true, false] {
         let event = Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::COMMAND };
-        hl.frame_with(&mut app, vec![event], |_, raw| raw.modifiers = egui::Modifiers::COMMAND);
+        hl.frame(&mut app, vec![event]);
     }
+    hl.frame(&mut app, vec![Event::ModifiersChanged(egui::Modifiers::NONE)]);
     hl.frames(&mut app, 3);
     assert_eq!(app.current_path(), Some(note()));
     assert_eq!(app.tabbar.tabs.len(), tabs + 1, "the other note keeps its tab");
@@ -218,7 +219,7 @@ fn notif_178_ctrl_click_on_a_message_opens_its_note_in_a_new_tab() {
 #[test]
 fn notif_183_a_message_about_a_note_or_a_setting_carries_it() {
     let (mut app, _hl, d) = window("targets");
-    std::fs::write(d.join(note()), "text\n").unwrap();
+    crate::fsutil::write_atomic(&d.join(note()), b"text\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     app.block(&note(), &note());
     assert_eq!(app.toasts.last().map(|(_, e)| e.links.iter().map(|l| l.target.clone()).collect::<Vec<_>>()), Some(vec![Target::Note(note())]), "{:?}", app.toasts);
