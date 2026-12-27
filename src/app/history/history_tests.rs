@@ -297,6 +297,40 @@ fn a_version_is_shown_read_only_and_its_text_is_copied() {
     assert!(copied, "the text of the version is copied");
 }
 
+// spec: PPL-067, SYNC-046, VAULT-073
+#[test]
+fn ppl_067_a_trash_that_the_end_of_the_program_leaves_running_removes_the_named_values_and_records_the_deletion() {
+    use crate::people::waiting::store;
+    const ANNA: &str = "Adressbuch/Anna.md";
+    let mut t = setup("trash-at-end", false);
+    write(&t.vault, ANNA, "Anna\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    let kind = store::Kind::Field { value: "Bonn".into(), against: "x".into() };
+    let record = store::Record { note: PathBuf::from(ANNA), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind };
+    let file = t.vault.join(store::add(crate::git::TreeGuard::shared_test(), &t.vault, Path::new("Adressbuch"), &record).unwrap().0);
+    t.app.waiting_read();
+    let named = t.app.waiting_of(Path::new(ANNA));
+    assert_eq!(named.len(), 1);
+    let (open, gate) = std::sync::mpsc::channel::<()>();
+    t.app.move_job.hook = Some(Box::new(move || {
+        let _ = gate.recv_timeout(Duration::from_secs(60));
+    }));
+    t.app.start_trash(Path::new(ANNA), named);
+    t.app.move_job_poll(0.0);
+    t.app.move_job_at_end();
+    assert!(t.vault.join(ANNA).exists() && file.exists(), "the job has not gone on yet");
+    open.send(()).unwrap();
+    // the window is not asked again: the files are free once the job has ended
+    let start = Instant::now();
+    while t.app.sync.tree.try_hold().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(60), "the job did not end");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(!t.vault.join(ANNA).exists() && !file.exists());
+    assert_eq!(t.reasons()[0], Some(Reason::Delete));
+}
+
 // spec: SYNC-040, SYNC-046
 #[test]
 fn a_trashed_note_is_listed_as_deleted_with_its_last_text_and_comes_back_at_its_path_or_a_free_name() {
