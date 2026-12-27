@@ -19,7 +19,7 @@ fn labels(w: &mut W) -> usize {
 // spec: EDIT-466
 #[test]
 fn edit_466_the_check_line_is_one_short_row_and_in_full_where_the_cursor_is() {
-    let entries: Vec<Entry> = (0..30).map(|i| Entry::new(&format!("part{i}"), "0123456789abcdef")).collect();
+    let entries: Vec<Entry> = (0..30).map(|i| Entry::new(format!("part{i}"), "0123456789abcdef")).collect();
     let note = attach("intro\n\nbody\n\nmore\n\nlast words\n", &entries);
     let mut w = W::new("checkline", &note);
     // without the preview the line is as written, over several rows
