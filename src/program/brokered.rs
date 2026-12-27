@@ -34,6 +34,8 @@ use std::time::{Duration, Instant};
 const READY_LIMIT: Duration = Duration::from_secs(60);
 /// The longest the end of the broker is waited for before it is killed.
 const END_LIMIT: Duration = Duration::from_secs(10);
+/// How many names are tried for the folder of one endpoint before it is given up (SEC-104).
+const MAX_NAMES: u32 = 1000;
 
 struct Inner {
     child: Child,
@@ -118,15 +120,38 @@ fn make_dir_in(bases: &[PathBuf]) -> Result<PathBuf, String> {
                 continue;
             }
         };
-        let dir = root.join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
-        if dir.as_os_str().len() > max {
-            why = format!("{} is too long for a socket path ({} bytes, at most {max})", dir.display(), dir.as_os_str().len());
-            continue;
+        match create_numbered(&root, &NEXT, max)? {
+            Numbered::Made(dir) => return Ok(dir),
+            Numbered::TooLong(dir) => why = format!("{} is too long for a socket path ({} bytes, at most {max})", dir.display(), dir.as_os_str().len()),
         }
-        crate::fsutil::create_private_dir_new(&dir).map_err(|e| format!("the folder of the connection broker's endpoint cannot be made ({e})"))?;
-        return Ok(dir);
     }
     Err(format!("the folder of the connection broker's endpoint cannot be made: {why}"))
+}
+
+/// What [`create_numbered`] gave.
+#[derive(Debug, PartialEq)]
+enum Numbered {
+    Made(PathBuf),
+    /// the next name is longer than a socket path takes
+    TooLong(PathBuf),
+}
+
+/// A new private folder `<process number>-<counter>` below `root`. A name that is there (a Shale with the same process number that
+/// was killed left it, or a live one has it) is passed over for the next number, at most [`MAX_NAMES`] times; **an existing folder is
+/// never adopted, emptied or removed** (SEC-104).
+fn create_numbered(root: &Path, next: &AtomicU64, max: usize) -> Result<Numbered, String> {
+    for _ in 0..MAX_NAMES {
+        let dir = root.join(format!("{}-{}", std::process::id(), next.fetch_add(1, Ordering::SeqCst)));
+        if dir.as_os_str().len() > max {
+            return Ok(Numbered::TooLong(dir));
+        }
+        match crate::fsutil::create_private_dir_new(&dir) {
+            Ok(()) => return Ok(Numbered::Made(dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("the folder of the connection broker's endpoint cannot be made ({e})")),
+        }
+    }
+    Err(format!("the folder of the connection broker's endpoint cannot be made: {MAX_NAMES} names in {} are taken; remove the folders that no running Shale uses", root.display()))
 }
 
 /// Whether `path` can be named to the programs that connect to it (SEC-103): text without control characters, absolute; on Windows

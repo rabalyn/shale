@@ -6420,3 +6420,86 @@ fn data_041_a_vault_file_is_attached_whole_or_not_at_all_and_typed_text_is_saved
     assert!(String::from_utf8_lossy(&c.draft.attachments[1].data).contains("typed"));
     assert!(std::fs::read_to_string(w.dir.join(&note)).unwrap().contains("typed"));
 }
+
+fn in_field(w: &W, f: crate::mail::compose_ui::Field) -> bool {
+    w.ctx.memory(|m| m.has_focus(crate::mail::compose_ui::field_id(f)))
+}
+
+/// Click into an address field and type, then one more frame for the list.
+fn type_into(w: &mut W, field: &str, text: &str) {
+    w.click(&format!("mail:compose:{field}"));
+    w.type_text(text);
+    w.frame(vec![]);
+}
+
+// spec: MAIL-262
+#[test]
+fn mail_262_tab_and_enter_take_the_marked_address_and_the_field_keeps_the_keyboard() {
+    use crate::mail::compose_ui::Field;
+    let (mut w, _smtp) = compose_world("suggest-take", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (field, f, key) in [("to", Field::To, Key::Tab), ("cc", Field::Cc, Key::Enter), ("bcc", Field::Bcc, Key::Tab)] {
+        type_into(&mut w, field, "bo");
+        assert!(w.has("mail:suggest:0"), "{field}: a suggestion is offered");
+        w.press(key, Modifiers::NONE);
+        assert_eq!(w.compose_field(field), "Bob <bob@x.de>, ", "{field}");
+        assert!(in_field(&w, f), "{field}: the next address can be typed");
+        assert!(!w.has("mail:suggest:0"), "{field}: the list is closed");
+    }
+    // without a list Tab moves on as before, and Enter leaves the field
+    type_into(&mut w, "to", "zz");
+    assert!(!w.has("mail:suggest:0"));
+    w.press(Key::Tab, Modifiers::NONE);
+    assert!(in_field(&w, Field::Cc) && !in_field(&w, Field::To));
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(!in_field(&w, Field::Cc));
+}
+
+// spec: MAIL-262
+#[test]
+fn mail_262_arrows_move_the_mark_and_shift_tab_still_goes_back() {
+    use crate::mail::compose_ui::{suggestions, Field};
+    let (mut w, _smtp) = compose_world("suggest-arrows", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.contacts.push(("Zora Quux".into(), "zora@q.de".into()));
+    c.contacts.push(("Zed Quux".into(), "zed@q.de".into()));
+    let listed = suggestions(&c.contacts, "quux", "", 6);
+    assert_eq!(listed.len(), 2);
+    let taken = |i: usize| format!("{} <{}>, ", listed[i].0, listed[i].1);
+    type_into(&mut w, "to", "quux");
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.compose_field("to"), taken(1), "Enter takes the second");
+    type_into(&mut w, "cc", "quux");
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.press(Key::ArrowUp, Modifiers::NONE);
+    w.press(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.compose_field("cc"), taken(0), "Tab takes the first again");
+    type_into(&mut w, "cc", "bo");
+    w.press(Key::Tab, Modifiers::SHIFT);
+    assert!(in_field(&w, Field::To), "Shift+Tab goes back");
+    assert_eq!(w.compose_field("cc"), format!("{}bo", taken(0)), "nothing was taken");
+}
+
+// spec: MAIL-262
+#[test]
+fn mail_262_esc_closes_the_list_and_keeps_the_text_and_the_field() {
+    use crate::mail::compose_ui::Field;
+    let (mut w, _smtp) = compose_world("suggest-esc", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    type_into(&mut w, "to", "bo");
+    assert!(w.has("mail:suggest:0"));
+    w.esc();
+    assert!(!w.has("mail:suggest:0") && w.compose_open(), "Esc closes the list, not the window");
+    assert_eq!(w.compose_field("to"), "bo");
+    assert!(in_field(&w, Field::To));
+    // typing opens it again
+    w.type_text("b");
+    w.frame(vec![]);
+    assert!(w.has("mail:suggest:0"), "typing opens the list again");
+    w.esc();
+    w.press(Key::Tab, Modifiers::NONE);
+    assert!(in_field(&w, Field::Cc), "with the list closed Tab moves on");
+    assert_eq!(w.compose_field("to"), "bob", "nothing was taken");
+}

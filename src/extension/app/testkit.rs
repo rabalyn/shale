@@ -539,11 +539,13 @@ pub(crate) fn plain(tag: &str) -> Fixture {
 }
 
 /// The `ssp/hello` the window's host sends add-on `id` when it starts it (`AddonsApp::start`, #1467): the features of `host_features` for this manifest in a host
-/// config, so a test that plays the window's host says what Shale says and no more. The services are made for the list only (their spool is in a folder of its own).
+/// config, so a test that plays the window's host says what Shale says and no more. The services are made for the list only (their spool and device data are in a folder of their own).
 pub(crate) fn window_hello(id: &str, manifest: &shale_source_protocol::Manifest) -> Hello {
     let dir = TestDir::new(&format!("window-hello-{id}"));
     let spool = Arc::new(crate::extension::services::spool::Spool::new(&dir.join("spool")).expect("a spool folder"));
     let services = super::services::Services::new(id, Some(manifest), Arc::new(crate::extension::net::NetService::new()), spool);
+    // (as the app does before it makes the list: the store of an add-on with `[[state]]` adds `device-state`)
+    services.set_device_state(&dir.join("data"), Some(manifest));
     let mut config = crate::extension::host::Config::new(id, waker());
     config.features = super::host_features(id, Some(manifest), &services);
     config.hello()

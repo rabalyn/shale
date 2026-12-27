@@ -71,6 +71,12 @@ impl W {
         self.app.notes[Path::new("A.md")].text.clone()
     }
 
+    /// The text without the `created:` and `modified:` that a save adds (VAULT-045): a slow machine autosaves between two steps of a test,
+    /// a fast one does not (DEV-130).
+    fn body(&self) -> String {
+        crate::note_props::unstamped(&self.text())
+    }
+
     fn asked(&self) -> Vec<String> {
         self.script.seen(shale_source_protocol::LINK_SEARCH).iter().filter_map(|p| p.get("query").and_then(Value::as_str).map(str::to_string)).collect()
     }
@@ -107,7 +113,7 @@ fn ext_435_the_typed_list_asks_once_and_a_pick_writes_a_web_link() {
     w.until("Hit for rack");
     assert_eq!(w.asked(), ["rack"]);
     w.press(Key::Enter, Modifiers::NONE);
-    assert_eq!(w.text(), format!("{BEFORE}[Hit for rack]({URL})"));
+    assert_eq!(w.body(), format!("{BEFORE}[Hit for rack]({URL})"));
 }
 
 // spec: EXT-436
@@ -119,7 +125,7 @@ fn ext_436_a_note_whose_name_begins_with_the_typed_text_stands_below_the_hits_an
     w.until("The search failed");
     assert!(w.painted("qsb rack plan"));
     w.press(Key::Enter, Modifiers::NONE);
-    assert_eq!(w.text(), format!("{BEFORE}[[qsb rack plan]]"));
+    assert_eq!(w.body(), format!("{BEFORE}[[qsb rack plan]]"));
 }
 
 // spec: EXT-444, EXT-448, IMM-011, NBX-010
@@ -130,11 +136,11 @@ fn ext_448_the_opened_list_of_an_add_on_searches_and_one_undo_takes_the_pick_bac
     w.hl.frames(&mut w.app, 4);
     w.type_text("switch");
     w.until("Hit for switch");
-    assert_eq!(w.text(), BEFORE, "nothing is written before the pick");
+    assert_eq!(w.body(), BEFORE, "nothing is written before the pick");
     w.press(Key::Enter, Modifiers::NONE);
-    assert_eq!(w.text(), format!("{BEFORE}[Hit for switch]({URL})"));
+    assert_eq!(w.body(), format!("{BEFORE}[Hit for switch]({URL})"));
     w.press(Key::Z, Modifiers::COMMAND);
-    assert_eq!(w.text(), BEFORE);
+    assert_eq!(w.body(), BEFORE);
 }
 
 // spec: EXT-448
@@ -366,7 +372,7 @@ fn ext_461_the_arrow_keys_bring_the_further_pages_and_a_row_of_one_can_be_picked
     assert_eq!(w.cursors().len(), 2);
     assert!(w.pictures_asked().len() < 40, "no picture for rows that were never drawn at rest: {}", w.pictures_asked().len());
     w.press(Key::Enter, Modifiers::NONE);
-    assert_eq!(w.text(), format!("{BEFORE}[Thing 40](https://box.example.org/dcim/devices/40/)"));
+    assert_eq!(w.body(), format!("{BEFORE}[Thing 40](https://box.example.org/dcim/devices/40/)"));
 }
 
 // spec: EXT-458, EXT-463

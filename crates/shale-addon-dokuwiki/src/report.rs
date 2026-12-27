@@ -29,6 +29,30 @@ pub const REPORT_PATH: &str = "DokuWiki import report.md";
 
 /// At most this many pages are named for one finding in the report note.
 const NAMED: usize = 25;
+/// The summary travels in one line of the protocol together with the first page of proposals (1 MiB, at most 1,000 lines and notes),
+/// so it names only so much (IMP-109): the findings of each of the three kinds, the notes about the source, and the bytes of one line.
+const SUMMARY_FINDINGS: usize = 60;
+const SUMMARY_NOTES: usize = 100;
+const SUMMARY_TEXT: usize = 300;
+/// The most bytes of one thing named in the report note.
+const REPORT_TEXT: usize = 2000;
+/// The report note is a note of the vault, which the host takes up to 8 MiB: the lines of its lists stop here and say how many are left.
+pub const REPORT_BYTES: usize = 4 << 20;
+/// At most this many notes with another name than their page id are listed.
+const RENAMED: usize = 200;
+
+/// `text` as one line of about `max` bytes at most: what is cut off ends in `…`.
+fn clipped(text: &str, max: usize) -> String {
+    let mut out = String::new();
+    for c in text.chars().map(|c| if c.is_control() { ' ' } else { c }) {
+        if out.len() + c.len_utf8() > max {
+            out.push('…');
+            break;
+        }
+        out.push(c);
+    }
+    out
+}
 
 /// `n what` with an `s` when it is not one.
 fn counts(n: usize, what: &str) -> String {
@@ -41,19 +65,30 @@ impl Report {
         self.unknown.len() + self.lossy.len() + self.broken.len()
     }
 
-    /// What the host tells the person (CLI-039): the counts, one line for each thing the report lists, the notes about the source.
+    /// What the host tells the person (CLI-039): the counts, a line for each of the things the report lists, the notes about the
+    /// source. Bounded (IMP-109): of each kind the things on the most pages are named and a last line says how many more there are;
+    /// `findings` stays the number of all of them.
     pub fn summary(&self) -> ImporterSummary {
         let mut lines = Vec::new();
         for (title, items) in [("kept as text", &self.unknown), ("no clean Markdown form", &self.lossy), ("not in the source", &self.broken)] {
-            for (what, ids) in items {
-                lines.push(format!("{title}: {what} ({})", counts(ids.len(), "page")));
+            let mut by_pages: Vec<(&String, usize)> = items.iter().map(|(what, ids)| (what, ids.len())).collect();
+            by_pages.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            for (what, pages) in by_pages.iter().take(SUMMARY_FINDINGS) {
+                lines.push(clipped(&format!("{title}: {} ({})", clipped(what, SUMMARY_TEXT / 2), counts(*pages, "page")), SUMMARY_TEXT));
             }
+            if by_pages.len() > SUMMARY_FINDINGS {
+                lines.push(format!("{title}: and {} more, listed in the report", by_pages.len() - SUMMARY_FINDINGS));
+            }
+        }
+        let mut notes: Vec<String> = self.notes.iter().take(SUMMARY_NOTES).map(|n| clipped(n, SUMMARY_TEXT)).collect();
+        if self.notes.len() > SUMMARY_NOTES {
+            notes.push(format!("and {} more notes about the source, listed in the report", self.notes.len() - SUMMARY_NOTES));
         }
         ImporterSummary {
             headline: format!("{} ({} of them folder notes) and {}", counts(self.pages, "page"), self.folder_notes, counts(self.media, "media file")),
             lines,
             findings: self.findings() as u64,
-            notes: self.notes.clone(),
+            notes,
             report: Some(REPORT_PATH.to_string()),
         }
     }
@@ -72,10 +107,14 @@ pub fn report_note(r: &Report, pages: &HashMap<String, String>, source: &str) ->
             return;
         }
         t.push_str(&format!("## {title}\n\n{intro}\n\n"));
-        for (what, ids) in items {
+        for (n, (what, ids)) in items.iter().enumerate() {
+            if t.len() > REPORT_BYTES {
+                t.push_str(&format!("- and {} more, too many to list here\n", items.len() - n));
+                break;
+            }
             let shown: Vec<String> = ids.iter().take(NAMED).map(|i| link(i)).collect();
             let more = if ids.len() > NAMED { format!(" and {} more", ids.len() - NAMED) } else { String::new() };
-            t.push_str(&format!("- {what}: {}{more}\n", shown.join(", ")));
+            t.push_str(&format!("- {}: {}{more}\n", clipped(what, REPORT_TEXT), shown.join(", ")));
         }
         t.push('\n');
     };
@@ -84,11 +123,14 @@ pub fn report_note(r: &Report, pages: &HashMap<String, String>, source: &str) ->
     section("Links and images to something that is not in the source", "The target is missing from the pages or media you handed over.", &r.broken);
     if !r.renamed.is_empty() {
         t.push_str("## Notes with another name than the page id\n\nThe name of a start page is its folder; a name that a file system forbids, or two that differ only in case, was changed.\n\n");
-        for (id, path) in r.renamed.iter().take(200) {
+        for (id, path) in r.renamed.iter().take(RENAMED) {
             match pages.get(id) {
                 Some(full) => t.push_str(&format!("- `{id}` → {{{{note:{full}}}}}\n")),
                 None => t.push_str(&format!("- `{id}` → {path}\n")),
             }
+        }
+        if r.renamed.len() > RENAMED {
+            t.push_str(&format!("- and {} more\n", r.renamed.len() - RENAMED));
         }
         t.push('\n');
     }
@@ -97,7 +139,11 @@ pub fn report_note(r: &Report, pages: &HashMap<String, String>, source: &str) ->
     }
     if !r.notes.is_empty() {
         t.push_str("## About the source\n\n");
-        for n in &r.notes {
+        for (i, n) in r.notes.iter().enumerate() {
+            if t.len() > REPORT_BYTES + (1 << 20) {
+                t.push_str(&format!("- and {} more\n", r.notes.len() - i));
+                break;
+            }
             t.push_str(&format!("- {n}\n"));
         }
         t.push('\n');

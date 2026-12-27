@@ -448,3 +448,24 @@ fn vault_075_a_source_that_cannot_be_written_keeps_the_journal_for_the_next_star
     assert_eq!(source_in(&s, SVG_NEW), "New.md");
     assert!(s.journals().is_empty());
 }
+
+// spec: VAULT-075
+#[cfg(unix)] // a link to a folder needs no right there; Windows asks for one
+#[test]
+fn vault_075_a_journal_is_found_whatever_spelling_of_the_vaults_path_opened_it() {
+    for (tag, through_the_link) in [("link-wrote", true), ("link-reads", false)] {
+        let s = Setup::new(tag, &[("a.md", "see [[Old]]\n"), ("Old.md", "1\n")]);
+        let link = s.base.join("way-in");
+        crate::fsutil::must_link(&s.vault, &link);
+        let real = crate::known_vaults::canonical(&s.vault);
+        let (writes, reads) = if through_the_link { (&link, &real) } else { (&real, &link) };
+        let vault = Vault::open(writes).unwrap();
+        let record = vault.move_record(Path::new("Old.md"), Path::new("New.md"), true, &[]);
+        write_record(&s.base, writes, &record).unwrap();
+        s.moved("Old.md", "New.md");
+        let tree = TreeLock::for_vault(reads).hold();
+        let done = Vault::open(reads).unwrap().recover_moves(&tree, &s.base);
+        assert_eq!(s.text("a.md"), "see [[New]]\n", "{tag}: {:?}", done.notices);
+        assert!(s.journals().is_empty(), "{tag}: {:?}", done.notices);
+    }
+}

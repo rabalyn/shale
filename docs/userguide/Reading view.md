@@ -75,4 +75,4 @@ An HTML comment, `<!-- like this -->` (also over several lines), is a comment in
 
 #userguide #reading
 
-A note that Shale keeps up to date for an add-on, an import or the chat archive may hold your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`. The reading view shows what is between them as text under the caption *Your version* and hides the two marker lines and the check line at the end of the note; the source view shows all of them as they are, so no text of yours is hidden there.
+A note that Shale keeps up to date for an add-on, an import or the chat archive may hold your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`. The reading view shows what is between them as text under the caption *Your version* and hides the two marker lines and the check line at the end of the note; the source view shows all of them as they are, so no text of yours is hidden there. In the editor's Markdown preview the check line is one short dimmed row, *Shale's check line*; put the cursor in it to see it in full. The file is not changed.

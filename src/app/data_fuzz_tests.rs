@@ -128,6 +128,7 @@ fn holders(app: &ShaleApp, root: &Path) -> BTreeMap<u64, Vec<Holder>> {
 }
 
 struct Sim {
+    seed: u64,
     app: ShaleApp,
     sandbox: test_dir::TestDir,
     root: PathBuf,
@@ -146,8 +147,16 @@ impl Sim {
         }
         std::fs::create_dir_all(sandbox.join("outside")).unwrap();
         crate::fsutil::write_atomic(&sandbox.join("outside/sentinel"), b"do not touch\n").unwrap();
-        let mut sim =
-            Sim { app: ShaleApp::build(Options { screenshot: None, vault: Some(root.clone()), view: None, keys: None }, false), sandbox, root, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), next: 1, log: vec![], locked: vec![] };
+        let mut sim = Sim {
+            seed,
+            app: ShaleApp::build(Options { screenshot: None, vault: Some(root.clone()), view: None, keys: None }, false),
+            sandbox,
+            root,
+            rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            next: 1,
+            log: vec![],
+            locked: vec![],
+        };
         sim.app.cfg.date_prefix_new_notes = false;
         for stem in STEMS.iter().take(4) {
             let folder = FOLDERS[sim.rng.below(FOLDERS.len())];
@@ -481,7 +490,7 @@ impl Sim {
             let checked = checked.unwrap_or_else(|_| Err("the check itself failed".into()));
             if let Err(e) = checked {
                 let ops = self.log[from.saturating_sub(12)..].join("\n  ");
-                panic!("step {i}: {e}\nlast operations:\n  {ops}");
+                panic!("seed {}, step {i}: {e}\nlast operations:\n  {ops}", self.seed);
             }
         }
     }
@@ -493,12 +502,37 @@ impl Sim {
         for doc in self.app.text_tabs.values_mut().filter_map(|t| t.doc.as_mut()).filter(|d| d.dirty) {
             doc.use_utf8();
         }
-        let _ = self.app.flush_all();
-        let _ = self.app.flush_all();
+        let first = self.app.flush_all();
+        let second = self.app.flush_all();
         let dirty = self.app.dirty_buffers();
-        assert!(dirty.is_empty(), "still unsaved after the problems are gone: {dirty:?}");
+        assert!(dirty.is_empty(), "{}", self.why_unsaved(&dirty, &format!("{first:?}, then {second:?}")));
         let before = holders(&self.app, &self.root);
         self.check(&before, &HashMap::new(), &[]).unwrap();
+    }
+}
+
+impl Sim {
+    /// What a failed [`Sim::settle`] says: which seed, why each buffer was not saved, how it stands to its file, and what happened last.
+    fn why_unsaved(&self, dirty: &[PathBuf], flushed: &str) -> String {
+        let mut out = format!("seed {}: still unsaved after the problems are gone: {dirty:?}\nflush_all: {flushed}\n", self.seed);
+        for rel in dirty {
+            let abs = self.root.join(rel);
+            let disk = crate::fsutil::read(&abs).map(|b| Stamp::of_bytes(&b)).map_err(|e| e.kind());
+            let folder = abs.parent().map(|p| p.is_dir());
+            let unplaced = self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(rel));
+            out.push_str(&format!("{}: file on disk {disk:?}, its folder there {folder:?}, unplaced {unplaced}\n", rel.display()));
+            if let Some(d) = self.app.notes.get(rel) {
+                out.push_str(&format!("  note: save_error {:?}, unreadable {:?}, base {:?}, text {:?}\n", d.save_error, d.unreadable, d.base, *d.text));
+            }
+            if let Some(d) = self.app.text_tabs.get(rel).and_then(|t| t.doc.as_ref()) {
+                out.push_str(&format!("  text file: save_error {:?}, base {:?}, text {:?}\n", d.save_error, d.base, d.text));
+            }
+        }
+        let job = &self.app.move_job;
+        out.push_str(&format!("move job running {}, holds the files {}; lock of the files held {}\n", job.running(), job.holds_tree(), self.app.sync.tree.is_held()));
+        let said: Vec<&String> = self.app.toasts.iter().map(|t| &t.0).collect();
+        out.push_str(&format!("messages: {said:?}\nlast operations:\n  {}", self.log[self.log.len().saturating_sub(40)..].join("\n  ")));
+        out
     }
 }
 

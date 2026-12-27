@@ -244,8 +244,9 @@ pub fn check_version_text(text: &str) -> Result<(), String> {
     }
 }
 
-/// How many characters of curl's error output a message keeps.
-const SAID: usize = 300;
+/// How many characters of curl's error output a message keeps: enough for the whole path of a file the TLS library could not open,
+/// which LibreSSL of macOS names after some 250 characters of its own build folder.
+const SAID: usize = 1200;
 
 /// [`check_version_text`] of one run of `curl --version` that ended with `status`. A version that cannot be read is told with that
 /// status and the beginning of what curl wrote as its error, on one line.
@@ -261,11 +262,22 @@ pub fn check_version_run(status: &dyn std::fmt::Display, stdout: &[u8], stderr: 
     })
 }
 
+/// The policy of `curl --version` (SEC-101): [`super::policies::narrow_version_query`], and on macOS the settings file of the system's
+/// TLS library. Apple's curl is built with LibreSSL, which reads it before it does anything and ends with "Auto configuration
+/// failed" when it may not. That one file, read only; no certificate store and no folder.
+pub fn version_policy(macos: bool) -> Policy {
+    let mut p = super::policies::narrow_version_query(Path::new("curl"));
+    if macos {
+        p.read.push(super::policies::etc::root(true).join("ssl/openssl.cnf"));
+    }
+    p
+}
+
 /// [`check_version_run`] for the curl of this computer, asked once per run of Shale (confined, no network).
 fn installed_version_ok() -> Result<(), String> {
     static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     OK.get_or_init(|| {
-        let mut cmd = crate::program::confined("curl", &super::policies::narrow_version_query(Path::new("curl")));
+        let mut cmd = crate::program::confined("curl", &version_policy(cfg!(target_os = "macos")));
         let out = cmd.args(["--max-redirs", "0", "--version"]).output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
         check_version_run(&out.status, &out.stdout, &out.stderr)
     })
