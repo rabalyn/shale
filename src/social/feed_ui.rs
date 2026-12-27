@@ -570,7 +570,9 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         });
         ui.add_space(2.0);
-        (save, thread) = links_row(ui, cx, p, idx, highlight, show_thread);
+        let (save_it, open_it) = links_row(ui, cx, p, idx, highlight, show_thread);
+        save |= save_it;
+        thread = thread.or(open_it);
     });
     CardOut { save, thread, act, on_quote, rect: card.response.rect }
 }

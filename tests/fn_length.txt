@@ -94,7 +94,7 @@ src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105
 src/social/accounts_ui.rs | show | 133
 src/social/compose_ui.rs | edit | 119
-src/social/feed_ui.rs | post_card | 128
+src/social/feed_ui.rs | post_card | 130
 src/social/feed_ui.rs | show | 303
 src/social/state.rs | poll | 195
 src/social/thread_ui.rs | show | 140
