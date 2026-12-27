@@ -1030,7 +1030,7 @@ mod tests {
         assert_eq!(cell.spans.len(), 1);
         assert_eq!(cell.spans[0].1.target, "Target");
         let head = &l.cells[0][0].galley.job.sections[0].format;
-        assert_eq!(head.color, theme::palette().text_strong, "the header is strong");
+        assert!(crate::fonts::is_shale_bold(&head.font_id.family), "the header is bold");
         assert_eq!(cell.galley.job.sections[0].format.color, theme::palette().code);
     }
 

@@ -7230,7 +7230,7 @@ mod tests {
         assert_eq!(job.sections[0].format.background, Color32::from_rgb(255, 255, 0));
         assert_eq!(plain("**B** and *i* ~~s~~ `c` ==h==", &[]).text, "B and i s c h");
         let job = plain("**B** x", &[]);
-        assert_eq!(job.sections[0].format.color, theme::palette().text_strong);
+        assert!(crate::fonts::is_shale_bold(&job.sections[0].format.font_id.family), "bold is the bold face");
         let job = plain("~~s~~", &[]);
         assert_eq!(job.sections[0].format.strikethrough.width, 1.0);
         let job = plain("`c`", &[]);

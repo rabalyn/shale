@@ -76,6 +76,8 @@ function parse_row(line,    l, n, c, i) {
 # shellcheck disable=SC2016 # the awk program is single-quoted on purpose
 coverage_awk='
 function note_error(msg) { err[++nerr] = msg }
+# is the row `id` of the file `f` one of the family that its entry leaves out (`file <name>.md except <PREFIX>`)?
+function excepted(f, id) { return nsExcept[f] != "" && index(id, nsExcept[f] "-") == 1 }
 function pct(a, b) { return b > 0 ? sprintf("%.1f%%", 100 * a / b) : "-" }
 kind == "spec" {
     if (FNR == 1) { n = split(FILENAME, p, "/"); base = p[n]; files[++nfiles] = base }
@@ -136,11 +138,13 @@ END {
         if (nsreason[i] == "") { note_error("not-showable.conf: \"" t "\" has no reason (write `<target> | <reason>`)"); continue }
         if (t ~ /^file[ \t]+/) {
             f = t; sub(/^file[ \t]+/, "", f); f = trim(f)
+            except = ""
+            if (match(f, /[ \t]+except[ \t]+[A-Z]+$/)) { except = substr(f, RSTART); sub(/^[ \t]+except[ \t]+/, "", except); f = substr(f, 1, RSTART - 1) }
             ok = 0
             for (j = 1; j <= nfiles; j++) if (files[j] == f) ok = 1
             if (!ok) { note_error("not-showable.conf: file " f " is not a file of docs/spec"); continue }
-            nsFile[f] = nsreason[i]
-            for (id in coveredBy) if (rfile[id] == f) note_error("not-showable.conf: file " f " is listed, but recipe [" coveredBy[id] "] covers " id)
+            nsFile[f] = nsreason[i]; nsExcept[f] = except
+            for (id in coveredBy) if (rfile[id] == f && !excepted(f, id)) note_error("not-showable.conf: file " f " is listed, but recipe [" coveredBy[id] "] covers " id)
         } else if (t ~ /^feature[ \t]+/) {
             f = t; sub(/^feature[ \t]+/, "", f); f = trim(f)
             if (!(f in hasHeading)) { note_error("not-showable.conf: feature section \"" f "\" is not a heading of docs/FEATURES.md"); continue }
@@ -159,7 +163,7 @@ END {
         for (r = 1; r <= nrow[f]; r++) {
             id = rows[f, r]
             if (id in coveredBy) { cov[f]++; tcov++ }
-            else if ((id in nsID) || (f in nsFile)) { nsh[f]++; tnsh++ }
+            else if ((id in nsID) || (f in nsFile && !excepted(f, id))) { nsh[f]++; tnsh++ }
             else { unc[f]++; tunc++; uncList[f, unc[f]] = id }
             ttot++
         }
@@ -189,7 +193,7 @@ END {
     print "Spec rows with status IS NOW, per file (covered/total, not showable counted apart)"
     for (fi = 1; fi <= nfiles; fi++) {
         f = files[fi]
-        if (f in nsFile) printf "  %-24s %4d not showable (whole file: %s)\n", f, nrow[f], nsFile[f]
+        if (f in nsFile && nsExcept[f] == "") printf "  %-24s %4d not showable (whole file: %s)\n", f, nrow[f], nsFile[f]
         else if (nrow[f] == 0) printf "  %-24s no IS NOW rows\n", f
         else printf "  %-24s %4d/%-4d covered %6s, %d not showable, %d uncovered\n", f, cov[f], nrow[f] - nsh[f], pct(cov[f], nrow[f] - nsh[f]), nsh[f], unc[f]
     }

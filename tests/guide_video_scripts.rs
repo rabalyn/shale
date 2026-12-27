@@ -66,6 +66,11 @@ impl Setup {
         // newer than the sources: the script refuses a program that is older (BUILD-019)
         std::fs::File::options().write(true).open(&shale).unwrap().set_modified(SystemTime::now() + Duration::from_secs(3600)).unwrap();
         executable(&dir.join("bin").join("ffmpeg"), "#!/bin/sh\nexit 0\n");
+        // the recipes as they are, but recorded on this computer with the stand-in: the real fence would build an image and start containers
+        let real = std::fs::read_to_string(root().join("docs/screenshots/videos.conf")).unwrap();
+        let fenced = ["fence", "stacks", "secrets", "mount", "addons"];
+        let plain: String = real.lines().filter(|l| !l.split_once('=').is_some_and(|(k, _)| fenced.contains(&k.trim()))).map(|l| format!("{l}\n")).collect();
+        std::fs::write(dir.join("videos.conf"), plain).unwrap();
         Setup { dir, shale }
     }
 
@@ -78,7 +83,7 @@ impl Setup {
         let mut cmd = Command::new("bash");
         cmd.arg(root().join("scripts/guide-video.sh")).args(args);
         cmd.env("PATH", path).env("HOME", self.dir.join("home")).env("SHALE", &self.shale).env("SHALE_REGEN_DISPLAY", "host").env("FAKE_LOG", self.dir.join("log")).env("FAKE_MODE", "pass");
-        cmd.env_remove("SHALE_REVIEW_DIR").env_remove("XDG_VIDEOS_DIR");
+        cmd.env("SHALE_GUIDE_VIDEO_RECIPES", self.dir.join("videos.conf")).env_remove("SHALE_REVIEW_DIR").env_remove("XDG_VIDEOS_DIR");
         for (k, v) in envs {
             cmd.env(k, v);
         }

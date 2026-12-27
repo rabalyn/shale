@@ -2681,7 +2681,7 @@ pub(crate) mod tests {
         let label = format_at(&job, "a See");
         assert_eq!((label.valign, label.color, label.font_id.size), (egui::Align::TOP, theme::palette().link, 15.0 * FOOTNOTE_TEXT * SCRIPT_SCALE));
         assert_eq!(format_at(&job, "See").font_id.size, 15.0 * FOOTNOTE_TEXT);
-        assert_eq!(format_at(&job, "bold").color, theme::palette().text_strong);
+        assert!(crate::fonts::is_shale_bold(&format_at(&job, "bold").font_id.family), "bold is the bold face");
         let kinds: Vec<(Range<usize>, Option<Foot>, String)> = spans.iter().map(|(r, l, _)| (r.clone(), footnote_of(l).map(|f| f.0), l.target.clone())).collect();
         assert_eq!(kinds, [(0..1, Some(Foot::Definition), "a".to_string()), (11..26, None, "Notes and links".to_string()), (30..31, Some(Foot::Reference), "a".to_string())]);
         // an indented line that goes on with it is smaller text

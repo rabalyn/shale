@@ -297,6 +297,22 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
     }
 }
 
+/// The top row of the view of a family, `(key, heading)`: the heading, the filter, "New" where the add-on composes, and Undo with its label.
+fn top_row(ui: &mut Ui, (key, heading): (&str, &str), typed: &mut String, (composes, undo): (bool, Option<&str>), acts: &mut Vec<Act>) {
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(heading).strong());
+        ui.add(egui::TextEdit::singleline(typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key)));
+        if composes && crate::clickable::pointer(ui.button("New")).on_hover_text("Write a new item").clicked() {
+            acts.push(Act::Compose);
+        }
+        if let Some(label) = undo {
+            if crate::clickable::pointer(ui.button(format!("Undo {label}"))).clicked() {
+                acts.push(Act::Undo);
+            }
+        }
+    });
+}
+
 /// Draws the view of a family of an add-on (EXT-017).
 pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let key = view.source.key();
@@ -331,18 +347,7 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let mut acts: Vec<Act> = Vec::new();
     let mut typed = filter.clone();
     let written = app.addons_app.written_name(&addon);
-    ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format!("{written} {}", kind.title())).strong());
-        ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
-        if composes && crate::clickable::pointer(ui.button("New")).on_hover_text("Write a new item").clicked() {
-            acts.push(Act::Compose);
-        }
-        if let Some(label) = &undo {
-            if crate::clickable::pointer(ui.button(format!("Undo {label}"))).clicked() {
-                acts.push(Act::Undo);
-            }
-        }
-    });
+    top_row(ui, (key.as_str(), &format!("{written} {}", kind.title())), &mut typed, (composes, undo.as_deref()), &mut acts);
     ui.separator();
     let height = ui.available_height();
     ui.horizontal_top(|ui| {
@@ -384,21 +389,17 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     if typed != filter {
         app.addon_ui.filters.insert(key.to_string(), typed);
     }
-    run_acts(app, ui.ctx().clone(), view, &addon, &offered, acts);
-}
-
-/// Does what the person did in the view of a family.
-fn run_acts(app: &mut ShaleApp, ctx: egui::Context, view: &SourceView, addon: &str, offered: &[Action], acts: Vec<Act>) {
+    let ctx = ui.ctx().clone();
     for act in acts {
         match act {
             Act::Open(item) => app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: Some(item), note: None })))),
             Act::Do(i, item) => {
                 if let Some(action) = offered.get(i).cloned() {
-                    app.addon_action_begin(&ctx, addon, action, Some(item));
+                    app.addon_action_begin(&ctx, &addon, action, Some(item));
                 }
             }
-            Act::Compose => app.addon_compose_begin(&ctx, addon),
-            Act::Undo => app.addon_undo(&ctx, addon),
+            Act::Compose => app.addon_compose_begin(&ctx, &addon),
+            Act::Undo => app.addon_undo(&ctx, &addon),
             Act::Form(outcome) => app.addon_form_apply(&ctx, outcome),
         }
     }
