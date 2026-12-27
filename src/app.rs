@@ -5067,6 +5067,8 @@ impl ShaleApp {
         self.settings_file_tick(ui.ctx());
         self.sync_look(ui.ctx());
         self.fonts_tick(ui.ctx());
+        // asked in every frame, so that egui keeps what tells a dropped glyph atlas (CFG-062)
+        crate::fonts::atlas(ui.ctx());
         self.undo.tick(unix_now());
         for p in self.undo.take_problems() {
             self.toast(p);

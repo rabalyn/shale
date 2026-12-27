@@ -94,6 +94,7 @@ impl NoteLayouter<'_> {
             links: links_key,
             fonts: fonts.clone(),
             font_set: settled.unwrap_or(0),
+            atlas: crate::fonts::atlas(ctx),
             pixels_per_point: ctx.pixels_per_point().to_bits(),
             wrap_width: wrap_width.to_bits(),
             numbered_default,
