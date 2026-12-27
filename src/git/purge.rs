@@ -975,6 +975,8 @@ pub enum Outcome {
     Left { paths: Vec<String>, remains: Vec<Remain>, rest: Box<Outcome> },
     /// The job was asked to stop while it searched or built (CHAT-573): nothing was changed, the deletions stay queued.
     Stopped,
+    /// The vault's own history is done (`rest`), but the versions of held-back files on this computer could not be cleaned (`why`, SYNC-249): the deletions stay queued.
+    HeldLeft { rest: Box<Outcome>, why: String },
 }
 
 /// Purge the history of the deletions: what no remote has is rewritten at once, what a remote has only with consent.
@@ -987,7 +989,8 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     run_with(repo, opts, tree, reds, consent, &Cancel::default())
 }
 
-/// [`run`] that stops when `cancel` says so, while it searches and builds (CHAT-573): [`Outcome::Stopped`], nothing changed.
+/// [`run`] that stops when `cancel` says so, while it searches and builds (CHAT-573): [`Outcome::Stopped`], nothing changed (a stop while the
+/// second history, of held-back files, is searched comes after the vault's own history is done; the next run finds that one clean).
 pub fn run_with(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel) -> Result<Outcome, String> {
     run_checked(repo, opts, tree, reds, consent, cancel, None)
 }
@@ -1003,15 +1006,62 @@ pub fn run_asked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction
 }
 
 fn run_checked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel, expect: Option<&earlier::Expect<'_>>) -> Result<Outcome, String> {
-    let (out, remains) = match run_usable(repo, opts, tree, reds, consent, cancel, expect) {
+    let (out, mut remains) = match run_usable(repo, opts, tree, reds, consent, cancel, expect) {
         Err(e) if e == control::STOPPED => return Ok(Outcome::Stopped),
         other => other?,
+    };
+    // (what the vault's own history came to is not lost when the second one fails: it may have been pushed already)
+    let out = match held_too(repo, opts, tree, reds, cancel, out.clone(), &mut remains) {
+        Ok(both) => both,
+        Err(e) if e == control::STOPPED => return Ok(Outcome::Stopped),
+        Err(why) => return Ok(Outcome::HeldLeft { rest: Box::new(out), why }),
     };
     let refused = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault)).refused;
     if (refused.is_empty() && remains.is_empty()) || !matches!(out, Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) {
         return Ok(out);
     }
     Ok(Outcome::Left { paths: refused, remains, rest: Box::new(out) })
+}
+
+/// The store of held-back files (SYNC-249) loses the same as the vault's own history. It has no remote, so it needs no consent.
+fn held_too(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cancel: &Cancel, out: Outcome, remains: &mut Vec<Remain>) -> Result<Outcome, String> {
+    // (a run that waits for consent changes nothing; the one with it cleans both)
+    let held = super::history::held::find(repo).filter(|_| !matches!(out, Outcome::NeedsConsent(_)));
+    let Some(held) = held else { return Ok(out) };
+    let (there, more) = run_usable(&held, opts, tree, reds, &Consent::No, cancel, None)?;
+    merge_remains(remains, &more);
+    Ok(both(out, there))
+}
+
+/// What the two histories of a vault came to, as one.
+fn both(own: Outcome, held: Outcome) -> Outcome {
+    match (own, held) {
+        (Outcome::Incomplete { left: a }, Outcome::Incomplete { left: b }) => Outcome::Incomplete { left: a + b },
+        (left @ Outcome::Incomplete { .. }, _) => left,
+        (_, left @ Outcome::Incomplete { .. }) => left,
+        (Outcome::Purged { commits, pushed, stashes, mut unclear, note }, Outcome::Purged { commits: more, unclear: also, .. }) => {
+            unclear.extend(also);
+            Outcome::Purged { commits: commits + more, pushed, stashes, unclear, note }
+        }
+        (Outcome::Purged { commits, pushed, stashes, mut unclear, note }, Outcome::Unclear(also)) | (Outcome::Unclear(also), Outcome::Purged { commits, pushed, stashes, mut unclear, note }) => {
+            unclear.extend(also);
+            Outcome::Purged { commits, pushed, stashes, unclear, note }
+        }
+        (Outcome::Unclear(mut a), Outcome::Unclear(b)) => {
+            a.extend(b);
+            Outcome::Unclear(a)
+        }
+        (Outcome::Clean, held) => held,
+        (own, _) => own,
+    }
+}
+
+/// [`held_too`] for a rewrite that another device made: the versions kept on this computer only lose the text too, before the marker is taken in (SYNC-249).
+fn adopt_held(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], adopted: &mut Adopted) -> Result<(), String> {
+    let Some(held) = super::history::held::find(repo) else { return Ok(()) };
+    let (_, more) = run_usable(&held, opts, tree, reds, &Consent::No, &Cancel::default(), None)?;
+    merge_remains(&mut adopted.remains, &more);
+    Ok(())
 }
 
 /// What a run found, and the remains of its last look at the history.
@@ -1443,6 +1493,7 @@ pub fn adopt(repo: &Repo, opts: &Options, tree: &TreeLock, before: Option<&str>,
     super::same_name::refuse_adopt(&repo.git, &repo.vault, theirs)?;
     // the commits of the remote are never rewritten here: they are the remote's, and a commit with another id would part the two histories again
     let frozen: HashSet<String> = list_commits(repo, &[theirs.to_string()])?.into_iter().map(|(sha, _)| sha).collect();
+    adopt_held(repo, opts, tree, &reds, adopted)?;
     let tree = tree.hold();
     // adopt commits everything first (`add -A`), which would replace a version that only the staging area holds: it stops instead, and the sync says why
     guard_staged(repo, None, stands::NOTHING_MOVED)?;

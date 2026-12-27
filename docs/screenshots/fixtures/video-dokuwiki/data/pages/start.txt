@@ -1,0 +1,6 @@
+====== Room wiki ======
+
+What we know about our rooms.
+
+  * [[rooms:hall|The hall]]
+  * [[rooms:panels|Door panels]]

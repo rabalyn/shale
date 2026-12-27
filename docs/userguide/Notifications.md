@@ -23,7 +23,7 @@ message says, and Shale never writes a message's text, a post's text or decrypte
   (it is marked read); the **×** dismisses the banner and leaves the notification in the list.
 - The **bell** shows how many notifications are unread. Click it for the list of the recent ones: newest
   first, unread in bold. Click one to open its item. **Mark all read** reads all of them, **Clear** empties
-  the list. While the list is open no banner covers it; what arrives then is in the list.
+  the list. While the list is open no banner or message covers it; what arrives then is in the list.
 - The list belongs to this computer, not to a vault: it holds the last 200 notifications of the last 30
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its

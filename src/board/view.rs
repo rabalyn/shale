@@ -9,6 +9,7 @@ use super::drag::{self, Dropped, Target, TreeDropped};
 use super::file::{line_value, Board, Chip, Props};
 use super::lanes::{drop_property, PRESETS};
 use super::{Info, LaneView};
+use crate::fonts::BoldText;
 use crate::note_props::Priority;
 use crate::reader::SceneCache;
 use crate::search_all::query::Cache;
@@ -961,7 +962,7 @@ fn card_ui(ui: &mut Ui, lane: usize, card: &Card, data: &Data, st: &mut State, e
     let out = egui::Frame::new().fill(pal.bg_primary).stroke(stroke).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.style_mut().interaction.selectable_labels = false;
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(&card.title).strong().color(pal.text_strong)).wrap());
+        ui.add(egui::Label::new(RichText::new(&card.title).bold().color(pal.text_strong)).wrap());
         if card.drawing {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), THUMB_HEIGHT), Sense::hover());
             let bg = if env.dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };

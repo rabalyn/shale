@@ -168,6 +168,13 @@ fn dev_175_the_not_showable_list_counts_apart_and_a_bad_entry_is_an_error() {
     assert!(lines_with(&report, "aaa.md").iter().any(|l| l.contains("2/2") && l.contains("1 not showable") && l.contains("0 uncovered")), "{report}");
     assert!(lines_with(&report, "ccc.md").iter().any(|l| l.contains("1 not showable (whole file: developer rules)")), "{report}");
     assert!(report.contains("Totals: spec rows 5: 3 covered, 2 not showable, 0 uncovered; FEATURES sections 7: 2 covered, 1 not showable"), "{report}");
+    // a file without one family of its rows: those count like the rows of any other file
+    repo.write("docs/spec/ccc.md", &spec_table(&[("CCC-001", "**Internal** rule", "IS NOW", "untested"), ("DDD-001", "**Seen** in the window", "IS NOW", "untested")]));
+    repo.write("docs/screenshots/not-showable.conf", "file ccc.md except DDD | developer rules\n");
+    let (code, report) = coverage(&repo);
+    assert_eq!(code, 0, "{report}");
+    assert!(lines_with(&report, "ccc.md").iter().any(|l| l.contains("0/1") && l.contains("1 not showable, 1 uncovered")), "{report}");
+    assert!(report.contains("Seen") && !report.contains("Internal"), "{report}");
     // each bad entry on its own: no reason, no such target, covered by a recipe
     for (entry, error) in [
         ("AAA-003\n", "\"AAA-003\" has no reason"),

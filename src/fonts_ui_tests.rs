@@ -155,7 +155,7 @@ fn cfg_032_the_picker_filters_and_picks_by_keyboard() {
     f.app.open_settings(SettingsTab::Fonts);
     f.frames(3);
     // the button shows the font: Default
-    f.click("Default  ⏷");
+    f.click("Default");
     f.frames(3);
     let listed: Vec<String> = f.texts().into_iter().map(|(t, _, _)| t).collect();
     assert!(listed.iter().any(|t| t == "Default  ✓") && listed.contains(&f.virgil), "the list has Default and the installed fonts: {listed:?}");
@@ -164,7 +164,7 @@ fn cfg_032_the_picker_filters_and_picks_by_keyboard() {
     assert!(f.app.cfg.fonts.all.family.is_none());
     assert!(f.app.modal.is_some(), "the dialog stays");
     // type to filter, Enter picks the first match
-    f.click("Default  ⏷");
+    f.click("Default");
     f.frames(3);
     let part = f.virgil.to_lowercase().chars().take(3).collect::<String>();
     f.hl.frame(&mut f.app, vec![Event::Text(part)]);
@@ -179,16 +179,27 @@ fn cfg_032_the_picker_filters_and_picks_by_keyboard() {
     assert!(f.texts().iter().any(|(t, _, fam)| t == "Use the same font and size everywhere" && *fam == FontFamily::Name(format!("system:{}", f.virgil).into())), "the dialog is drawn in the font");
     // the list opens on the chosen font (CFG-040); arrow keys move and wrap around, Enter picks:
     // down from the last font is Default
-    f.click(&format!("{}  ⏷", f.virgil));
+    f.click(&f.virgil.clone());
     f.frames(3);
     f.key(Key::ArrowDown);
     f.key(Key::Enter);
     assert_eq!(f.app.cfg.fonts.all.family, None);
-    f.click("Default  ⏷");
+    f.click("Default");
     f.frames(3);
     f.key(Key::ArrowDown);
     f.key(Key::Enter);
     assert_eq!(f.app.cfg.fonts.all.family.as_deref(), Some(f.virgil.as_str()), "down from Default is the first font");
+}
+
+// spec: CFG-032
+#[test]
+fn cfg_032_the_picker_button_needs_no_sign_of_a_font() {
+    let mut f = F::new("picker-arrow");
+    f.app.open_settings(SettingsTab::Fonts);
+    f.frames(3);
+    let texts: Vec<String> = f.texts().into_iter().map(|(t, _, _)| t).collect();
+    assert!(texts.iter().any(|t| t == "Default"), "the button shows the font's name alone: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains('\u{23F7}')), "the arrow is painted, not written: {texts:?}");
 }
 
 // spec: CFG-077
@@ -197,7 +208,7 @@ fn cfg_077_an_open_picker_draws_its_entries_in_their_own_fonts_once_the_list_res
     let mut f = F::new("list-fonts");
     f.app.open_settings(SettingsTab::Fonts);
     f.frames(3);
-    f.click("Default  ⏷");
+    f.click("Default");
     f.frames(3);
     let own = FontFamily::Name(format!("system:{}", f.virgil).into());
     // the name waits in Shale's font until the list has rested (CFG-077 unit tests); then the worker has read the face and egui has it
@@ -278,7 +289,7 @@ fn cfg_040_every_row_has_a_sample_that_follows_the_highlighted_font_until_one_is
     let samples = |f: &mut F| -> Vec<(f32, FontFamily)> { f.texts().into_iter().filter(|(t, _, _)| t.starts_with(crate::settings::fonts::SAMPLE[0].trim_end())).map(|(_, s, fam)| (s, fam)).collect() };
     assert_eq!(samples(&mut f), [(14.0, FontFamily::Proportional)], "one row, Shale's own font at the row's size");
     // the list open: the mouse over an entry shows it in the sample, without picking it
-    f.click("Default  ⏷");
+    f.click("Default");
     f.frames(3);
     let at = f.hl.find_label(&mut f.app, &f.virgil.clone()).center();
     f.hl.frame(&mut f.app, vec![Event::PointerMoved(at)]);

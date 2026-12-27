@@ -47,6 +47,10 @@ impl ShaleApp {
         let vault = self.vault.as_ref().map(|v| v.root.clone());
         let stay = stay(&self.cfg.notifications);
         self.toasts.add(message, vault, start, stay, crate::scheduler::unix_now());
+        // the open list of the bell shows it, so the corner does not, now or after the list is closed (NOTIF-186)
+        if self.notify.popup_open {
+            self.toasts.list_only();
+        }
     }
 
     /// Opens what a link of a message points at (NOTIF-178, NOTIF-179). Nothing is ever made for one that is gone.

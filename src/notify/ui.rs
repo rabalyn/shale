@@ -4,6 +4,7 @@
 
 use super::{Notification, Target};
 use crate::app::{Action, ShaleApp, View};
+use crate::fonts::BoldText;
 use crate::keys::Action as KeyAction;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -241,7 +242,7 @@ impl ShaleApp {
                     for n in &entries {
                         let mut headline = egui::RichText::new(n.headline()).color(if n.read { theme::palette().muted } else { theme::palette().text });
                         if !n.read {
-                            headline = headline.strong();
+                            headline = headline.bold();
                         }
                         let inner = ui.scope(|ui| {
                             ui.label(headline);

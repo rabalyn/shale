@@ -1,0 +1,9 @@
+====== The hall ======
+
+**Seats:** 80
+
+^ Device ^ Where ^
+| Projector | ceiling |
+| Screen | front wall |
+
+See [[panels]].

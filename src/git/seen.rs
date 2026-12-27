@@ -9,9 +9,11 @@
 //!
 //! Only on Unix, where a stamp has the change time that no program can set back. Elsewhere the vault is opened every time.
 
-use super::guard::Links;
-use crate::personal_data::Known;
+use super::guard::{private_type, Links};
+use crate::personal_data::{Known, KnownSource};
 use crate::vault::{FileStamp, Vault};
+use crate::vault_state::VaultSettings;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -87,6 +89,76 @@ pub(super) fn index(vault: &Path, folders: &[String]) -> Option<Arc<Index>> {
         keep(Memo { rules, print, index: Arc::clone(&index), unsure });
     }
     Some(index)
+}
+
+/// The notes of the vault that the window has open, for the check of a snapshot (SYNC-246): the entries of its index, shared, nothing read. The texts are the window's own.
+#[derive(Clone, Debug)]
+pub(crate) struct OpenNotes {
+    root: PathBuf,
+    source: KnownSource,
+}
+
+impl OpenNotes {
+    pub(crate) fn of(vault: &Vault, settings: &VaultSettings) -> OpenNotes {
+        OpenNotes { root: vault.root.clone(), source: KnownSource::of_vault(vault, settings) }
+    }
+}
+
+/// What one note gave to the list the last time, and the state of the note then. No text is kept.
+struct Fact {
+    stamp: Option<FileStamp>,
+    len: usize,
+    private: bool,
+    phrases: Vec<String>,
+}
+
+/// The facts of the notes of one vault.
+struct Facts {
+    vault: PathBuf,
+    books: Vec<String>,
+    of: HashMap<PathBuf, Fact>,
+}
+
+static FACTS: Mutex<Vec<Facts>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+thread_local! {
+    /// How many notes were parsed on this thread for [`current`].
+    pub(crate) static PARSED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The index for a snapshot (SYNC-246). With the notes of the open vault nothing is read from the disk and only the notes whose stamp changed since the last call are
+/// parsed; without them it is [`index`]. Weaker than [`index`] where the open vault is behind the disk: what that misses is found by the check before the push.
+pub(super) fn current(vault: &Path, folders: &[String], open: Option<&OpenNotes>) -> Option<Arc<Index>> {
+    let Some(open) = open.filter(|o| o.root == vault) else { return index(vault, folders) };
+    let source = &open.source;
+    let kept = {
+        let mut all = FACTS.lock().unwrap_or_else(PoisonError::into_inner);
+        all.iter().position(|f| f.vault == vault).map(|at| all.swap_remove(at))
+    };
+    let mut old = kept.filter(|f| f.books == source.books()).map(|f| f.of).unwrap_or_default();
+    let mut of = HashMap::with_capacity(source.notes().len());
+    for (path, note) in source.notes() {
+        let same = |f: &Fact| f.stamp.is_some() && f.stamp == note.mtime && f.len == note.text.len();
+        let fact = old.remove(path).filter(same).unwrap_or_else(|| {
+            #[cfg(test)]
+            PARSED.with(|p| p.set(p.get() + 1));
+            let name = crate::vault::rel_to_string(path);
+            Fact { stamp: note.mtime, len: note.text.len(), private: private_type(&note.text).is_some(), phrases: Known::phrases_of(&name, &note.text, source.books()) }
+        });
+        of.insert(path.clone(), fact);
+    }
+    let (facts, shared) = (&of, source.notes());
+    let notes = move || shared.iter().filter_map(move |(p, n)| facts.get(p).map(|f| (p.as_path(), f, &**n)));
+    let known = Known::from_phrases(notes().flat_map(|(_, f, _)| &f.phrases), source);
+    let links = Links::from_notes(notes().map(|(p, f, n)| (p, f.private, n)), folders);
+    let mut all = FACTS.lock().unwrap_or_else(PoisonError::into_inner);
+    // only the facts of the last vault stay (the tests run many side by side)
+    if !cfg!(test) {
+        all.clear();
+    }
+    all.push(Facts { vault: vault.to_path_buf(), books: source.books().to_vec(), of });
+    Some(Arc::new(Index { known, links }))
 }
 
 fn keep(memo: Memo) {

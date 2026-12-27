@@ -190,7 +190,7 @@ mod tests {
         let lines = scan::outside(&Places::in_folder(d.path()));
         let prefixes: Vec<&str> = SOURCES.iter().flat_map(|s| ids(s.saved)).collect();
         // (the lines of Shale's own data: recovered notes and file histories)
-        let own = ["Recovered notes", "File history of this vault"];
+        let own = ["Recovered notes", "File history of this vault", scan::HELD_LABEL];
         for l in &lines {
             assert!(prefixes.iter().any(|p| l.label.starts_with(p)) || own.contains(&l.label.as_str()), "the line “{}” belongs to no source in data_usage/sources.rs", l.label);
         }

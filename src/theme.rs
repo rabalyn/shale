@@ -245,6 +245,10 @@ pub fn generation() -> u64 {
 /// Font family name of the bundled hand-drawn font (Virgil, SIL Open Font License).
 pub const HAND_FONT: &str = "hand";
 
+/// Font family name of the bold face of Shale's own font (Ubuntu Bold, Ubuntu Font Licence; CFG-039): egui
+/// brings Ubuntu Light without a bold cut. A character it lacks is taken from the normal fonts.
+pub const BOLD_FONT: &str = "shale:bold";
+
 /// System fonts to hand to egui: the font data of every face by its key, and the families, each
 /// a list of keys to look a character up in (CFG-033, CFG-039).
 #[derive(Default)]
@@ -253,8 +257,8 @@ pub struct SystemFonts {
     pub families: Vec<(String, Vec<String>)>,
 }
 
-/// The fonts of egui: the normal ones, the bundled hand-drawn font as `FontFamily::Name("hand")`
-/// and each family of `system` as a family of its own (all with the normal fonts as fallback for
+/// The fonts of egui: the normal ones, the bold face of Shale's own font as `FontFamily::Name("shale:bold")`,
+/// the bundled hand-drawn font as `FontFamily::Name("hand")` and each family of `system` as a family of its own (all with the normal fonts as fallback for
 /// characters they don't have).
 pub fn font_definitions(system: SystemFonts) -> egui::FontDefinitions {
     let mut defs = egui::FontDefinitions::default();
@@ -269,6 +273,11 @@ pub fn font_definitions(system: SystemFonts) -> egui::FontDefinitions {
     let mut fam = vec!["virgil".to_string()];
     fam.extend(normal.clone());
     defs.families.insert(FontFamily::Name(HAND_FONT.into()), fam);
+    // one static copy in the program; egui reads the face when bold text is first laid out
+    defs.font_data.insert("Ubuntu-Bold".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/Ubuntu-Bold.ttf"))));
+    let mut fam = vec!["Ubuntu-Bold".to_string()];
+    fam.extend(normal.clone());
+    defs.families.insert(FontFamily::Name(BOLD_FONT.into()), fam);
     for (key, data) in system.data {
         defs.font_data.insert(key, data);
     }
@@ -300,6 +309,7 @@ pub fn text_styles(font: &AreaFont) -> std::collections::BTreeMap<TextStyle, Fon
 
 /// Use `font` for the text of the dialogs, menus and everything not in an area of its own.
 pub fn set_text_styles(ctx: &egui::Context, font: &AreaFont) {
+    crate::fonts::set_ui_font(font);
     ctx.global_style_mut(|s| s.text_styles = text_styles(font));
 }
 

@@ -51,6 +51,19 @@ fn shown_note(w: &W) -> Option<PathBuf> {
     }
 }
 
+// spec: LAY-040
+#[test]
+fn lay_040_each_panel_about_a_note_names_what_it_shows_while_none_is_open() {
+    let mut w = window("panelnonote", "uipanelnone");
+    let view = |id: &str| crate::config::RightViewCfg { icons: vec![id.into()], active: id.into(), weight: 0 };
+    w.app.cfg.sidebars.right = ["panel:graph", "panel:outline", "panel:outgoing", "panel:backlinks"].map(view).into();
+    w.app.side.layout = crate::sidebar::Layout::from_config(&w.app.cfg);
+    w.hl.frames(&mut w.app, 4);
+    for text in ["its graph", "its sections", "its links", "what links to it"] {
+        assert!(right_has(&w, text), "{text}: {:?}", w.hl.text);
+    }
+}
+
 // spec: EXT-126
 #[test]
 fn ext_126_the_outgoing_links_of_the_ticket_in_the_pane_are_shown_and_follow_the_chosen_ticket() {

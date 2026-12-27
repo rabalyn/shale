@@ -125,13 +125,23 @@ pub(super) fn left_words(paths: &[String], remains: &[Remain]) -> Option<String>
     (!parts.is_empty()).then(|| parts.join(". "))
 }
 
+/// What is said when the vault's own history is done (`rest`) and the versions of held-back files are not.
+pub(super) fn held_left_words(rest: &Outcome, why: &str) -> String {
+    let done = match rest {
+        Outcome::Purged { pushed: true, .. } => "Removed deleted chat messages from the synced history and pushed it, but ",
+        Outcome::Purged { .. } => "Removed deleted chat messages from the file history, but ",
+        _ => "",
+    };
+    format!("{done}the versions of held-back files on this computer could not be cleaned ({why}); the deletions stay queued and are tried again")
+}
+
 /// Is the run over (what it found is settled), or must the deletions be tried again? Only an error and a run that was cut off (it asked, or its last look still finds the text)
 /// are tried again: a deletion that is finished except for paths and versions that could not be cleaned is done, and says so in a lasting report (CHAT-447, CHAT-571).
 pub(super) fn settled(o: &Outcome) -> bool {
     match o {
         Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. } => true,
         Outcome::Left { rest, .. } => settled(rest),
-        Outcome::NeedsConsent(_) | Outcome::Incomplete { .. } | Outcome::Stopped => false,
+        Outcome::NeedsConsent(_) | Outcome::Incomplete { .. } | Outcome::Stopped | Outcome::HeldLeft { .. } => false,
     }
 }
 
@@ -397,8 +407,14 @@ impl ShaleApp {
                 self.toast(msg);
                 self.sync.last_start = None;
             }
+            Ok(Outcome::HeldLeft { rest, why }) => {
+                let msg = held_left_words(&rest, &why);
+                self.sync.purge.status = Some(msg.clone());
+                self.toast(msg);
+                self.sync.last_start = None;
+            }
             Ok(Outcome::Stopped) => {
-                self.sync.purge.status = Some("The removal of deleted chat messages from the history was stopped; nothing was changed and it is tried again later".into());
+                self.sync.purge.status = Some("The removal of deleted chat messages from the history was stopped; it is tried again later".into());
             }
             Ok(Outcome::NeedsConsent(a)) if self.cfg.chat_purge_synced => self.sync.purge.ask = Some(a),
             Ok(Outcome::NeedsConsent(a)) => {

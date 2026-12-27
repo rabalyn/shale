@@ -4,6 +4,7 @@
 
 use super::media::{MediaCache, MediaState};
 use super::*;
+use crate::fonts::BoldText;
 use crate::people::colour::{paint, views, Surface};
 use crate::theme;
 use crate::time as t;
@@ -209,7 +210,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal(|ui| {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { name_colour(&e.sender) })));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(&e.sender.name).bold().color(if e.own { pal.accent } else { name_colour(&e.sender) })));
                         crate::text_select::label(ui, egui::Label::new(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint))).on_hover_text(full_time(e.ts));
                         // a message that cannot be vouched for says so (SEC-052)
                         if let (Some(badge), Some(why)) = (e.shield.badge(), e.shield.words()) {

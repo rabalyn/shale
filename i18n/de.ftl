@@ -1586,3 +1586,9 @@ text-charset-unused = Diese Datei wurde bisher als { $remembered } gelesen, aber
 text-charset-unused-keep = Als { $found } lesen
 text-charset-unused-again = Wieder als { $remembered } lesen
 text-charset-unused-why = nicht als { $remembered } gelesen, wie zuvor gewählt: { $why }
+
+# Die rechte Seitenleiste, wenn keine Notiz offen ist (#1708).
+panel-no-note-links = Öffne eine Notiz, um ihre Links zu sehen.
+panel-no-note-backlinks = Öffne eine Notiz, um zu sehen, was auf sie verweist.
+panel-no-note-sections = Öffne eine Notiz, um ihre Abschnitte zu sehen.
+panel-no-note-graph = Öffne eine Notiz, um ihren Graphen zu sehen.

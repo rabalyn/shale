@@ -9,6 +9,7 @@ use super::state::{AccountRt, ChatState};
 use super::view::Ask;
 use super::{ChatAccountEntry, ChatRef, Encryption, RoomKind, SyncState, TrustState};
 use crate::app::muted;
+use crate::fonts::BoldText;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 
@@ -113,7 +114,7 @@ fn room_badge(ui: &mut Ui, mode: NotifyMode, b: Badge, rects: &mut Vec<(String, 
     let pal = theme::palette();
     if !b.is_empty() {
         let text = RichText::new(b.text()).size(11.5);
-        ui.label(if b.mentions > 0 { text.color(pal.warn).strong() } else { text.color(pal.muted) });
+        ui.label(if b.mentions > 0 { text.color(pal.warn).bold() } else { text.color(pal.muted) });
     }
     if mode == NotifyMode::Mute {
         let r = mute_icon(ui, 12.0, pal.muted).on_hover_text(mode.label());
@@ -164,7 +165,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                 let label = RichText::new(format!("{}{}", if r.kind == RoomKind::Direct { "@ " } else { "# " }, r.name));
                 let b = badge(r);
                 let resp = ui.horizontal(|ui| {
-                    let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.strong() });
+                    let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.bold() });
                     room_badge(ui, r.notify, b, rects, &r.id);
                     if a.notify_saving.contains_key(&r.id) || a.favourite_saving.contains_key(&r.id) {
                         let saving = ui.label(muted("Saving…"));

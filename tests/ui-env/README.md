@@ -124,7 +124,7 @@ on the host as far as the program draws the same fonts:
 
 | Comes from | What |
 |---|---|
-| the binary (the same in both) | the fonts of egui (Ubuntu-Light, the monospace Hack, the emoji fonts) for the interface and the editor, Noto Emoji (`src/theme.rs`), the hand font Virgil, STIX Two Math for formulas, Liberation Serif (PDF and Typst export), Libertinus Serif (Typst) (`assets/fonts/`) |
+| the binary (the same in both) | the fonts of egui (Ubuntu-Light, the monospace Hack, the emoji fonts) for the interface and the editor, Noto Emoji (`src/theme.rs`), Ubuntu Bold for bold text, the hand font Virgil, STIX Two Math for formulas, Liberation Serif (PDF and Typst export), Libertinus Serif (Typst) (`assets/fonts/`) |
 | the system (the image's own) | only a font that something picks **by name**: the fonts of Settings and of a note's font choice, the font lists, and the export's `font` (found by `fontdb` in the system's font folders). The image has DejaVu (Sans, Serif, Mono) and WenQuanYi Micro Hei (the one small CJK font) |
 
 So a recipe that records the default look, a hand-drawn board, math, emoji or the Typst export draws the same glyphs in the fence and on the host. A recipe that picks a

@@ -676,6 +676,8 @@ pub struct DrawingDoc {
     pub camera: Camera,
     pub tool: Tool,
     pub tool_locked: bool,
+    /// a drawing just made takes the tool keys without the pointer over its canvas, until the next mouse press (DRAW-036)
+    pub take_keys: bool,
     pub selection: Vec<String>,
     /// the group a double-click has gone into (DRAW-024); never saved
     entered: Option<String>,
@@ -738,6 +740,7 @@ impl DrawingDoc {
             camera: Camera::default(),
             tool: Tool::Select,
             tool_locked: false,
+            take_keys: false,
             selection: vec![],
             entered: None,
             style: Style::default(),
@@ -1037,9 +1040,7 @@ impl DrawingDoc {
         self.camera.fit_once(rect, || self.scene.bounds());
 
         let typing = ui.ctx().egui_wants_keyboard_input();
-        if !typing && (resp.contains_pointer() || resp.has_focus()) {
-            self.keyboard(ui);
-        }
+        self.keyboard_of_canvas(ui, &resp, typing);
 
         self.camera.wheel(ui, rect, &resp);
         let view = self.camera.view(rect);
