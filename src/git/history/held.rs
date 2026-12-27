@@ -113,7 +113,8 @@ fn withhold(repo: &Repo, opts: &Options, req: &Request, staged: &[PathBuf]) -> R
     guard::hold_back(&repo.git, &repo.vault, &findings)?;
     held_moves::hold_back(&repo.git, &repo.vault, &moves)?;
     let mut out: Vec<PathBuf> = findings.into_iter().map(|f| f.at).collect();
-    out.extend(moves.into_iter().flat_map(|m| [m.from, m.to]));
+    // (the new place is kept when it is part of this commit; one outside it is kept when its own snapshot comes)
+    out.extend(moves.into_iter().flat_map(|m| [staged.contains(&m.to).then_some(m.to), Some(m.from)]).flatten());
     Ok(out)
 }
 
@@ -125,6 +126,8 @@ fn look(repo: &Repo, opts: &Options, req: &Request, staged: &[PathBuf]) -> Resul
     let files: Vec<guard::Changed> = guard::staged(&repo.git, &repo.vault)?.into_iter().filter(|c| staged.contains(&c.0)).collect();
     let findings = guard::findings_from(&|vault, folders| seen::current(vault, folders, req.open.as_ref()), &repo.git, &repo.vault, &opts.private_folders, &files, false);
     let mut moves = held_moves::find(&repo.git, &repo.vault, &findings, &opts.private_folders)?;
+    // (a removal of which the other half is not part of this commit at all)
+    moves.extend(held_moves::outside_the_commit(&repo.git, &repo.vault)?);
     moves.retain(|m| staged.contains(&m.from));
     Ok((findings, moves))
 }

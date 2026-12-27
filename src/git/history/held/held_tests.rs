@@ -171,17 +171,42 @@ fn objects(repo: &Repo) -> String {
     repo.ok(&osv!["rev-list", "--objects", "--all"]).unwrap().text()
 }
 
-/// A picture that only the store of held-back files has, and the deletion that names it.
+/// A text file that only the store of held-back files has, and the deletion that names it.
 fn purge_setup(tag: &str) -> (V, Repo, purge::Redaction) {
     let t = setup(tag);
-    let file = "z_media/scan.png";
-    write(&t.vault, file, "picture of a deleted message");
+    let file = "z_media/export.txt";
+    write(&t.vault, file, "text of a deleted message");
     t.snap(Reason::Save, &[file]);
     let held = find(&t.repo).unwrap();
-    assert!(objects(&held).contains("scan.png"));
+    assert!(objects(&held).contains("export.txt"));
     std::fs::remove_file(t.vault.join(file)).unwrap();
     let red = purge::Redaction { note: "Chats/room.md".into(), event_id: "$event".into(), files: vec![file.into()], ..Default::default() };
     (t, held, red)
+}
+
+// spec: SYNC-245, SYNC-237
+#[test]
+fn sync_245_a_snapshot_of_the_old_name_alone_does_not_send_the_removal_of_a_note_that_moved_into_a_held_place() {
+    let t = setup("held-old-alone");
+    write(&t.vault, "Card.md", "a plain card\n");
+    t.snap(Reason::Save, &["Card.md"]);
+    std::fs::rename(t.vault.join("Card.md"), t.vault.join("Adressbuch.md")).unwrap();
+    std::fs::create_dir_all(t.vault.join("Adressbuch")).unwrap();
+    std::fs::rename(t.vault.join("Adressbuch.md"), t.vault.join("Adressbuch/Card.md")).unwrap();
+    t.snap(Reason::Save, &["Card.md"]);
+    let listed = |t: &V| t.env.git(&t.vault, &["ls-tree", "-r", "--name-only", "HEAD"]);
+    assert!(listed(&t).contains("Card.md"), "the removal waits: {}", listed(&t));
+    // the same when only the content is the same
+    write(&t.vault, "Draft.md", "a draft\n");
+    t.snap(Reason::Save, &["Draft.md"]);
+    std::fs::rename(t.vault.join("Draft.md"), t.vault.join("Adressbuch/Other name.md")).unwrap();
+    t.snap(Reason::Save, &["Draft.md"]);
+    assert!(listed(&t).contains("Draft.md"), "{}", listed(&t));
+    // a plain deletion is committed, also with a copy in the trash
+    write(&t.vault, ".trash/Note.md", "one\n");
+    std::fs::remove_file(t.vault.join("Note.md")).unwrap();
+    t.snap(Reason::Delete, &["Note.md"]);
+    assert!(!listed(&t).lines().any(|l| l == "Note.md"), "{}", listed(&t));
 }
 
 // spec: SYNC-249
@@ -189,7 +214,7 @@ fn purge_setup(tag: &str) -> (V, Repo, purge::Redaction) {
 fn sync_249_a_purge_takes_a_file_out_of_the_store_too() {
     let (t, held, red) = purge_setup("held-purge");
     purge::run(&t.repo, &t.opts(), &TreeLock::default(), &[red], &purge::Consent::No).unwrap();
-    assert!(!objects(&held).contains("scan.png"));
+    assert!(!objects(&held).contains("export.txt"));
 }
 
 // spec: SYNC-249
@@ -199,7 +224,7 @@ fn sync_249_a_store_that_cannot_be_written_is_said_and_the_outcome_of_the_vault_
     write(held.git_dir.as_ref().unwrap(), "refs/heads/main.lock", "");
     let out = purge::run(&t.repo, &t.opts(), &TreeLock::default(), &[red], &purge::Consent::No).unwrap();
     assert!(matches!(&out, purge::Outcome::HeldLeft { rest, .. } if **rest == purge::Outcome::Clean), "{out:?}");
-    assert!(objects(&held).contains("scan.png"));
+    assert!(objects(&held).contains("export.txt"));
 }
 
 // spec: SYNC-249
@@ -220,7 +245,7 @@ fn sync_249_a_stop_while_the_store_is_purged_comes_out_as_stopped() {
     });
     let out = purge::run_with(&t.repo, &t.opts(), &TreeLock::default(), &[red], &purge::Consent::No, &cancel).unwrap();
     assert_eq!(out, purge::Outcome::Stopped);
-    assert!(objects(&held).contains("scan.png"));
+    assert!(objects(&held).contains("export.txt"));
 }
 
 // spec: SYNC-249
@@ -237,7 +262,7 @@ fn sync_249_a_purge_of_the_store_that_was_cut_off_is_finished_by_the_next_run() 
     assert!(purge::finish_stopped(&t.repo, &TreeLock::default()).unwrap().is_empty());
     purge::release_note(&t.repo).unwrap();
     assert!(!purge::note_pending(&t.repo));
-    assert!(!objects(&held).contains("scan.png"));
+    assert!(!objects(&held).contains("export.txt"));
 }
 
 // spec: SYNC-249, SYNC-067

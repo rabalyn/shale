@@ -199,6 +199,38 @@ fn addon_023_in_a_vault_with_git_the_move_is_one_commit_of_all_moved_paths_data_
     assert_eq!(metas.first().map(|m| m.reason), Some(Some(Reason::Move)), "one entry for the move: {metas:?}");
     assert_eq!(metas[0].subject, migrate::COMMIT_SUBJECT);
     assert_eq!(metas.iter().filter(|m| m.reason == Some(Reason::Move)).count(), 1);
+    // the note is mail: its new places hold personal data, so they stay on this computer and the removal of the old places waits (SYNC-236, SYNC-237, SYNC-245)
+    let shown = repo.run_for_test(&["show", "--name-only", "--no-renames", "--format=", "HEAD"]);
+    assert_eq!(shown.lines().filter(|l| !l.is_empty()).collect::<Vec<_>>(), ["Home.md"], "{shown}");
+    let tree = repo.run_for_test(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    let held = history::held::find(&repo).expect("the store of held-back files");
+    let kept = held.run_for_test(&["ls-tree", "-r", "--name-only", "HEAD"]);
+    for (old, new) in [("Mail/2026-12-01 Hello.md", "addons/Mail/2026/11/2026-12-01 Hello.md"), ("z_media/2026/11/att.pdf", "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf")] {
+        assert!(tree.lines().any(|l| l == old) && !tree.lines().any(|l| l == new), "{old} stays in the vault's history, {new} is not in it: {tree}");
+        assert!(kept.lines().any(|l| l == new), "{new} is in the store of held-back files: {kept}");
+        assert!(d.join(new).is_file() && !d.join(old).exists());
+    }
+}
+
+// spec: ADDON-023
+#[test]
+fn addon_023_in_a_vault_with_git_and_a_server_of_ones_own_the_move_is_one_commit_of_all_moved_paths() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-own");
+    let d = old_vault("addons-move-own");
+    let git = |args: &[&str]| assert!(std::process::Command::new("git").arg("-C").arg(&*d).args(["-c", "user.name=T", "-c", "user.email=t@t"]).args(args).envs(hermetic().env.iter().cloned()).status().unwrap().success());
+    git(&["init", "--quiet"]);
+    git(&["add", "-A"]);
+    git(&["commit", "--quiet", "-m", "before"]);
+    crate::git::known::trust(&d).unwrap();
+    crate::git::own_server::turn_on(&hermetic(), &d).unwrap();
+    let mut app = app_on(&d);
+    say_yes(&mut app);
+    app.history.on = true;
+    app.history.fake_now = Some(1_000);
+    let ctx = egui::Context::default();
+    app.addons_move_tick(&ctx);
+    settle(&mut app, &ctx);
+    let repo = history::locate(&hermetic(), &d, &app.usage.places.history).unwrap();
     // the commit holds the old and the new places of the note, of its attachment and of the note that linked to it
     let shown = repo.run_for_test(&["show", "--name-only", "--no-renames", "--format=", "HEAD"]);
     for want in ["Mail/2026-12-01 Hello.md", "addons/Mail/2026/11/2026-12-01 Hello.md", "z_media/2026/11/att.pdf", "addons/Mail/data/2026/11/2026-12-01 Hello files/att.pdf", "Home.md"] {
