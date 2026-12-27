@@ -132,8 +132,10 @@ impl ShaleApp {
         self.trash_view.loaded = false;
     }
 
-    /// The job of the trash has ended. What is on disk decides: only when the file is in the trash do its buffers and tabs go. They were saved
-    /// before the job and could not be edited during it, so nothing typed is lost, and none of them can make the file again.
+    /// The job of the trash has ended. Only when the file is gone and the job says where it is in the trash do its buffers and tabs go.
+    /// They were saved before the job and could not be edited during it, so nothing typed is lost, and none of them can make the file
+    /// again. A file that is gone and not known to be in the trash (a drive that dropped out reads so) counts as not moved: buffers, tabs,
+    /// waiting values and history stay.
     pub(super) fn trash_done(&mut self, tree: &TreeGuard, rel: &Path, result: Result<LinkUpdate, String>, extra: Extra, named: &[Entry], said: Option<String>) {
         let gone = self.vault.as_ref().and_then(|v| there(&v.abs(rel))).map(|there| !there);
         let removed = extra.waiting.is_some();
@@ -146,13 +148,14 @@ impl ShaleApp {
         if let Some(note) = extra.note {
             self.toast(note);
         }
-        if let Err(why) = &result {
+        let moved = gone == Some(true) && extra.went.is_some();
+        if let Some(why) = result.as_ref().err().filter(|_| !moved) {
             self.toast(format!("Could not move to trash: {why}"));
         }
         // a scan that began before brings the file back
         self.rescan.drop_flight();
         match gone {
-            Some(true) => {
+            Some(true) if moved => {
                 if !extra.recorded {
                     self.history_trashed(rel);
                 }
@@ -183,7 +186,7 @@ impl ShaleApp {
             }
             Some(false) => {}
             // where the file is cannot be told: the buffers stay, and no save makes a file for them
-            None => {
+            _ => {
                 let below: Vec<PathBuf> = self.buffer_paths().into_iter().filter(|p| p.starts_with(rel)).collect();
                 if let Some(v) = self.vault.as_mut() {
                     v.unplaced.extend(below);

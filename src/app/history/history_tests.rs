@@ -348,6 +348,41 @@ fn sync_046_a_trash_that_cannot_start_leaves_the_saved_text_waiting_for_its_snap
     assert_eq!(t.messages()[0].paths, ["Note.md"]);
 }
 
+// spec: VAULT-073, VAULT-072, PPL-067, SYNC-046
+#[test]
+fn vault_073_a_file_that_is_gone_but_not_in_the_trash_is_not_followed_as_trashed() {
+    use crate::people::waiting::store;
+    const ANNA: &str = "Adressbuch/Anna.md";
+    let mut t = setup("trash-gone", false);
+    write(&t.vault, ANNA, "Anna\n");
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    t.app.open(Path::new(ANNA), false);
+    let kind = store::Kind::Field { value: "Bonn".into(), against: "x".into() };
+    let record = store::Record { note: PathBuf::from(ANNA), identities: vec![], field: "city".into(), source: "laptop".into(), day: "2026-12-01".into(), kind };
+    let file = t.vault.join(store::add(crate::git::TreeGuard::shared_test(), &t.vault, Path::new("Adressbuch"), &record).unwrap().0);
+    t.app.waiting_read();
+    let named = t.app.waiting_of(Path::new(ANNA));
+    assert_eq!(named.len(), 1);
+    // the file is away when the job gets to it, as when a drive drops out
+    let note = t.vault.join(ANNA);
+    let away = note.clone();
+    t.app.move_job.hook = Some(Box::new(move || std::fs::remove_file(away).unwrap()));
+    t.app.start_trash(Path::new(ANNA), named);
+    t.app.finish_move_job();
+    t.settle();
+    assert!(t.toasted("Could not move to trash"), "{:?}", t.app.toasts);
+    assert!(!t.toasted("to the vault's .trash folder"), "{:?}", t.app.toasts);
+    assert!(file.exists() && !t.app.can_restore_trashed());
+    assert_ne!(t.reasons()[0], Some(Reason::Delete));
+    assert_eq!(t.app.current_path(), Some(PathBuf::from(ANNA)));
+    let doc = t.app.notes.get_mut(Path::new(ANNA)).unwrap();
+    doc.text = "typed\n".into();
+    doc.dirty = true;
+    assert!(t.app.flush_all().is_err());
+    assert!(!note.exists());
+}
+
 // spec: SYNC-040, SYNC-046
 #[test]
 fn a_trashed_note_is_listed_as_deleted_with_its_last_text_and_comes_back_at_its_path_or_a_free_name() {
