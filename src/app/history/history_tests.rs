@@ -383,6 +383,53 @@ fn vault_073_a_file_that_is_gone_but_not_in_the_trash_is_not_followed_as_trashed
     assert!(!note.exists());
 }
 
+// spec: SYNC-245, SYNC-248, SYNC-046, VAULT-073
+#[test]
+fn sync_245_a_held_note_trashed_through_the_job_is_recorded_in_the_store_of_held_back_files_only() {
+    const HELD: &str = "Adressbuch/Berta Beispiel.md";
+    const PERSON: &str = "---\ntype: person\n---\nBerta Beispiel lives at the end of the road\n";
+    let mut t = setup("trash-held", true);
+    write(&t.vault, HELD, PERSON);
+    t.app.vault.as_mut().unwrap().rescan();
+    t.start();
+    // the vault's own history has a commit, the store of held-back files has a version of the note
+    t.app.open(Path::new("Note.md"), false);
+    t.type_into("Note.md", "two\n");
+    t.settle();
+    t.app.open(Path::new(HELD), false);
+    t.type_into(HELD, &format!("{PERSON}first line\n"));
+    t.settle();
+    // saved and not snapshotted yet: the job has to keep this text before it records the deletion
+    t.at(1_010);
+    t.type_into(HELD, &format!("{PERSON}moved to the station\n"));
+    let before = std::fs::read(t.vault.join(HELD)).unwrap();
+    assert!(String::from_utf8_lossy(&before).contains("moved to the station"));
+    t.app.start_trash(Path::new(HELD), Vec::new());
+    t.app.finish_move_job();
+
+    // no frame of the history has run since: all of this is what the job did
+    assert!(!t.vault.join(HELD).exists(), "{:?}", t.app.toasts);
+    let went = t.app.trashed.last().expect("the item is offered");
+    assert_eq!(std::fs::read(t.vault.join(went)).unwrap(), before);
+    let repo = t.repo();
+    let own = || repo.run_for_test(&["log", "--all", "--name-only", "-p", "--format=%B"]);
+    let pushed = own();
+    assert!(pushed.contains("Note.md"), "{pushed}");
+    assert!(!pushed.contains("Berta") && !pushed.contains("end of the road") && !pushed.contains("station"), "{pushed}");
+    let held = history::held::find(&repo).expect("the store of held-back files");
+    let last = history::parse_message(&held.run_for_test(&["log", "-1", "--format=%B"]));
+    assert_eq!(last.reason, Some(Reason::Delete));
+    assert_eq!(last.paths, [HELD]);
+    let gone = history::deleted(&repo, 20).unwrap();
+    let entry = gone.iter().find(|d| d.path == Path::new(HELD)).expect("the deletion is listed");
+    assert_eq!(history::deleted_content(&repo, entry).unwrap(), before);
+
+    // and the window adds nothing to the vault's own history afterwards
+    t.at(2_000);
+    t.settle();
+    assert_eq!(own(), pushed);
+}
+
 // spec: SYNC-040, SYNC-046
 #[test]
 fn a_trashed_note_is_listed_as_deleted_with_its_last_text_and_comes_back_at_its_path_or_a_free_name() {
