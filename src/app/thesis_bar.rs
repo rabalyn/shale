@@ -143,7 +143,7 @@ impl ShaleApp {
     /// file is not a formula SVG.
     pub fn open_formula_on_svg(&mut self, file: &Path) {
         let Some((svg, bytes)) = self.vault.as_ref().and_then(|v| crate::math::svg::open(&v.abs(file))) else {
-            self.toast(format!("{} is not a formula SVG made by Shale.", crate::vault::rel_to_string(file)));
+            self.toast_note(format!("{} is not a formula SVG made by Shale.", crate::vault::rel_to_string(file)), file.to_path_buf());
             return;
         };
         let builder = self.with_uses(FormulaBuilder::new(file.to_path_buf(), Place::on_file(file.to_path_buf(), svg, bytes)));

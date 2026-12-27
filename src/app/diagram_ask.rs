@@ -107,7 +107,11 @@ impl ShaleApp {
         let (_, unkept) = self.rescue_unsaved();
         // (a text that is kept nowhere stays where it is: the person is told, and nothing is closed)
         if let Some(lost) = unkept.first() {
-            self.toast(tr_args("diagram-save-failed", &[("name", lost.name.as_str()), ("why", lost.why.as_str())]));
+            let told = tr_args("diagram-save-failed", &[("name", lost.name.as_str()), ("why", lost.why.as_str())]);
+            match lost.id.strip_prefix("file:") {
+                Some(rel) => self.toast_note(told, std::path::PathBuf::from(rel)),
+                None => self.toast(told),
+            }
             return;
         }
         if question.quit {
@@ -116,7 +120,7 @@ impl ShaleApp {
         } else {
             for rel in &question.rels {
                 self.diagram_tabs.forget(rel);
-                self.toast(tr_args("diagram-closed-kept", &[("name", rel_to_string(rel).as_str())]));
+                self.toast_note(tr_args("diagram-closed-kept", &[("name", rel_to_string(rel).as_str())]), rel.to_path_buf());
             }
         }
     }

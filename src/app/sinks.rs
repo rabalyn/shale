@@ -53,7 +53,7 @@ impl ShaleApp {
         };
         let mine = settings::read(&self.vdata.settings, addon, sink);
         if !mine.enabled {
-            return self.toast(format!("{} is off for this vault: switch it on in Settings → Add-ons → Publishing", decl.name));
+            return self.toast_setting(format!("{} is off for this vault: switch it on in Settings → Add-ons → Publishing", decl.name), "publishing.enabled");
         }
         if let Err(why) = net::net_account(addon, &decl, &mine.values) {
             return self.toast(format!("{}: {why}", decl.name));
@@ -176,7 +176,8 @@ impl ShaleApp {
             let stale = result.as_ref().map(|r| r.result.stale.clone()).unwrap_or_default();
             self.sink_review_pushed(&p.key, &stale);
             if self.vault.as_ref().map(|v| v.root.as_path()) == Some(p.root.as_path()) {
-                self.toast(match &result {
+                let dry_run_done = p.dry_run && result.as_ref().is_ok_and(|r| !r.cancelled && r.result.outcome == shale_source_protocol::SinkOutcome::Done);
+                let told = match &result {
                     Ok(r) if r.cancelled => format!("The push to {} was cancelled", p.key),
                     Ok(r) if r.result.outcome == shale_source_protocol::SinkOutcome::Done => {
                         if p.dry_run {
@@ -187,7 +188,12 @@ impl ShaleApp {
                     }
                     Ok(r) => format!("The push to {} ended: {}", p.key, if r.result.summary.is_empty() { r.result.outcome.as_str().to_string() } else { r.result.summary.clone() }),
                     Err(e) => format!("Pushing to {} failed: {e}", p.key),
-                });
+                };
+                // only Shale's own sentence that names the settings is a link; an add-on's words never are
+                match dry_run_done {
+                    true => self.toast_setting(told, "publishing.enabled"),
+                    false => self.toast(told),
+                }
                 self.addons_app.sinks.last.insert(p.key, Finished { at: now_hhmm(), dry_run: p.dry_run, result });
             }
         }

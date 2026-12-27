@@ -461,7 +461,7 @@ impl ShaleApp {
         match done {
             Ok(done) => Some(Stage::Running { plan, tree, seen, tries: 0, done }),
             Err((why, _)) => {
-                self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&plan.rel).as_str()), ("why", why.as_str())]));
+                self.toast_note(tr_args("move-job-failed", &[("name", rel_to_string(&plan.rel).as_str()), ("why", why.as_str())]), plan.rel.to_path_buf());
                 None
             }
         }
@@ -668,7 +668,7 @@ impl ShaleApp {
         let happened = result.is_ok() || self.vault.as_ref().is_some_and(|v| v.abs(&rel).symlink_metadata().is_err() && v.abs(&to).symlink_metadata().is_ok());
         let why_not = result.as_ref().err().cloned();
         if let Err(why) = &result {
-            self.toast(tr_args("move-job-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]));
+            self.toast_note(tr_args("move-job-failed", &[("name", rel_to_string(&rel).as_str()), ("why", why.as_str())]), rel.to_path_buf());
             self.forget_typed_titles();
         }
         let mut changed = result.unwrap_or_default();
@@ -805,24 +805,26 @@ impl ShaleApp {
 
     pub(super) fn tell_renamed(&mut self, rel: &Path, to: &Path, notice: Option<String>, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         if let Some(m) = rewrite_problems("Renamed", &changed.changed, failed) {
-            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
+            self.say(crate::messages::Message::new(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed))).open(crate::messages::Target::Note(to.to_path_buf())));
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
+            let text = format!("{head}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to));
+            self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(to.to_path_buf())));
         }
     }
 
     pub(super) fn tell_moved(&mut self, rel: &Path, to: &Path, into: &Path, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         if let Some(m) = rewrite_problems("Moved", &changed.changed, failed) {
-            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
+            self.toast_note(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)), to.to_path_buf());
         }
         if !into.as_os_str().is_empty() {
             self.tree.expanded.insert(into.to_path_buf());
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
+        let text = format!("Moved “{name}” to {place}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to));
+        self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(to.to_path_buf())));
     }
 
     /// Drop the move that only waits for the lock: nothing was changed.

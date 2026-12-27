@@ -18,7 +18,8 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 
 ![[notification-banner.webp]]
 
-- A new notification shows a **banner** in the bottom right corner for 8 seconds. Click it to open the item
+- A new notification shows a **banner** in the bottom right corner for 8 seconds (the time is the setting "How long messages stay",
+  and the pointer on it holds it). Click it to open the item
   (it is marked read); the **×** dismisses the banner and leaves the notification in the list.
 - The **bell** shows how many notifications are unread. Click it for the list of the recent ones: newest
   first, unread in bold. Click one to open its item. **Mark all read** reads all of them, **Clear** empties
@@ -27,6 +28,22 @@ message says, and Shale never writes a message's text, a post's text or decrypte
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its
   line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]). A mail opens that message in the [[Mail]] view; several mails of one folder open the folder. A chat message opens its room scrolled to the message ([[Chat]]).
+
+# Messages
+
+Shale answers what you do with a short message in the bottom right corner: a note captured, moved or restored, a
+file exported, something that did not work. It stays for 8 seconds; "How long messages stay" in Settings →
+Notifications sets 2 to 60 seconds or "until I close them". The pointer on a message holds it, **×** closes it.
+
+A message said again while it still shows is shown once, with a count ("×3").
+
+A message that names a note, a file or a setting can be clicked: the whole message, or the underlined names in it
+(Ctrl+click opens in a new tab). "Moved to trash" offers **Restore**. A note that was renamed meanwhile still opens;
+one that is gone says so, and nothing is made.
+
+The bell's window lists the messages under **Messages**, newest first, with their time; the text can be selected and
+copied, and the links work there too. The list holds the last 200 and is gone when Shale closes: it is never written
+to disk, and it adds nothing to the unread number.
 
 # Keys
 

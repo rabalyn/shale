@@ -203,7 +203,7 @@ impl ShaleApp {
         match crate::link_prefix::clashes().into_iter().find(|(owner, _)| owner == ADDON) {
             Some((_, prefix)) => {
                 if !std::mem::replace(&mut self.forge.link_clash_told, true) {
-                    self.toast(tr_args("forge-link-clash", &[("prefix", prefix.as_str())]));
+                    self.toast_setting(tr_args("forge-link-clash", &[("prefix", prefix.as_str())]), "addons.list");
                 }
             }
             None => self.forge.link_clash_told = false,
@@ -218,7 +218,7 @@ impl ShaleApp {
             Some(text) => {
                 if self.forge.link_invalid_told.as_deref() != Some(text) {
                     self.forge.link_invalid_told = Some(text.to_string());
-                    self.toast(tr_args("forge-link-invalid", &[("prefix", text)]));
+                    self.toast_setting(tr_args("forge-link-invalid", &[("prefix", text)]), "addons.list");
                 }
             }
             None => self.forge.link_invalid_told = None,

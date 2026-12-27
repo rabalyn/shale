@@ -24,6 +24,12 @@ pub(in crate::app) fn starter(title: &str) -> String {
     format!("---\ntype: board\n---\n# {title}\n\n## To do\nquery: #todo\n")
 }
 
+/// A message that names two cards: each name is a link to its note (NOTIF-178).
+fn names_two(text: String, one: (String, &Path), two: (String, &Path)) -> crate::messages::Message {
+    let note = |p: &Path| crate::messages::Target::Note(p.to_path_buf());
+    crate::messages::Message::new(text).link(one.0, note(one.1)).link(two.0, note(two.1))
+}
+
 impl ShaleApp {
     /// The view of the boards (BOARD-007), and the peek over it.
     pub(crate) fn boards_view(&mut self, ui: &mut Ui) {
@@ -232,7 +238,7 @@ impl ShaleApp {
             self.edit_note_text(card, &seen, |t| Some(note_props::set_property(t, key, value)));
             let now = self.vault.as_ref().and_then(|v| v.notes.get(card)).map(|n| n.text.clone()).unwrap_or_default();
             if note_props::set_property(&now, key, value) != now {
-                self.toast(format!("“{}” changed in the meantime or cannot be written, so it was not moved", crate::vault::rel_to_string(card)));
+                self.toast_note(format!("“{}” changed in the meantime or cannot be written, so it was not moved", crate::vault::rel_to_string(card)), card.to_path_buf());
                 return false;
             }
         }
@@ -257,28 +263,33 @@ impl ShaleApp {
         let Some(vault) = self.vault.as_ref() else { return };
         let title = |rel: &Path| vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::rel_to_string(rel));
         if blocker == waiting {
-            self.toast(format!("“{}” cannot block itself", title(blocker)));
+            self.toast_note(format!("“{}” cannot block itself", title(blocker)), blocker.to_path_buf());
             return;
         }
         let (Some(key), Some(seen)) = (blockers::key(vault, blocker), vault.notes.get(waiting).map(|n| n.text.clone())) else {
-            self.toast(format!("“{}” and “{}” must both be notes: only a note has a blocked-by line", title(blocker), title(waiting)));
+            let text = format!("“{}” and “{}” must both be notes: only a note has a blocked-by line", title(blocker), title(waiting));
+            let message = names_two(text, (title(blocker), blocker), (title(waiting), waiting));
+            self.say(message);
             return;
         };
         if !vault.notes.contains_key(blocker) {
-            self.toast(format!("“{}” is no note, so it cannot block", title(blocker)));
+            self.toast_note(format!("“{}” is no note, so it cannot block", title(blocker)), blocker.to_path_buf());
             return;
         }
         let Some(new) = blockers::add(&seen, &blockers::link(vault, waiting, blocker), &key) else {
-            self.toast(format!("“{}” is blocked by “{}” already", title(waiting), title(blocker)));
+            let text = format!("“{}” is blocked by “{}” already", title(waiting), title(blocker));
+            let message = names_two(text, (title(waiting), waiting), (title(blocker), blocker));
+            self.say(message);
             return;
         };
         let cycle = Graph::new(vault, &std::collections::HashSet::new()).waits_for(blocker, waiting);
         let (name_blocker, name_waiting) = (title(blocker), title(waiting));
         self.edit_note_text(waiting, &seen, |_| Some(new.clone()));
         if !self.names_blocker(waiting, &key, true) {
-            self.toast(format!("“{name_waiting}” changed in the meantime or cannot be written, so the blocker was not added"));
+            self.toast_note(format!("“{name_waiting}” changed in the meantime or cannot be written, so the blocker was not added"), waiting.to_path_buf());
         } else if cycle {
-            self.toast(format!("“{name_waiting}” now waits for “{name_blocker}”, which already waits for it: a cycle, the cards show “circular”"));
+            let text = format!("“{name_waiting}” now waits for “{name_blocker}”, which already waits for it: a cycle, the cards show “circular”");
+            self.say(names_two(text, (name_waiting, waiting), (name_blocker, blocker)));
         }
     }
 
@@ -294,12 +305,14 @@ impl ShaleApp {
         let Some(vault) = self.vault.as_ref() else { return };
         let (Some(key), Some(seen)) = (blockers::key(vault, blocker), vault.notes.get(waiting).map(|n| n.text.clone())) else { return };
         let Some(new) = blockers::remove(&seen, &key) else {
-            self.toast(format!("“{}” does not name “{}” in its blocked-by line (a hand edit?)", crate::vault::rel_to_string(waiting), crate::vault::rel_to_string(blocker)));
+            let (name, other) = (crate::vault::rel_to_string(waiting), crate::vault::rel_to_string(blocker));
+            let text = format!("“{name}” does not name “{other}” in its blocked-by line (a hand edit?)");
+            self.say(names_two(text, (name, waiting), (other, blocker)));
             return;
         };
         self.edit_note_text(waiting, &seen, |_| Some(new.clone()));
         if !self.names_blocker(waiting, &key, false) {
-            self.toast(format!("“{}” changed in the meantime or cannot be written, so the blocker was not removed", crate::vault::rel_to_string(waiting)));
+            self.toast_note(format!("“{}” changed in the meantime or cannot be written, so the blocker was not removed", crate::vault::rel_to_string(waiting)), waiting.to_path_buf());
         }
     }
 

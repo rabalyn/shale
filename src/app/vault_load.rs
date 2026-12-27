@@ -269,7 +269,7 @@ impl ShaleApp {
             if self.vault_load.tell_unsaved_once() {
                 let file = crate::vault::rel_to_string(&bad);
                 let told = crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]);
-                self.toast(told);
+                self.toast_note(told, bad.to_path_buf());
             }
         }
         true

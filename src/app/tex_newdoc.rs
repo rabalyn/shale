@@ -83,7 +83,7 @@ impl ShaleApp {
         drop(tree);
         let rel = self.create_note_with(folder, name, false, Some(&starter.text));
         if rel.is_some() && !kept.is_empty() {
-            self.toast(format!("Kept the {} that is in the folder already", kept.join(", ")));
+            self.toast_note(format!("Kept the {} that is in the folder already", kept.join(", ")), folder.to_path_buf());
         }
         rel
     }

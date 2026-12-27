@@ -246,6 +246,7 @@ mod media_download;
 mod mermaid;
 #[cfg(test)]
 mod mermaid_editor_ui_tests;
+mod messages;
 #[cfg(test)]
 mod modal_keys_ui_tests;
 mod modal_sources;

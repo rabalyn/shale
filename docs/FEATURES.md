@@ -2464,8 +2464,12 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 - **The bell** in the status bar counts the unread notifications; a click opens the list of the recent ones (newest
   first, unread in bold; a click on one opens its item and reads it; **Mark all read**, **Clear**). The list is kept on
   this computer only, for all vaults, 200 entries or 30 days, and is not part of a vault (NOTIF-021 to NOTIF-028).
-  A **banner** in the bottom right corner shows a new notification for 8 seconds; a click opens the item, the × dismisses
+  A **banner** in the bottom right corner shows a new notification for the time messages stay; a click opens the item, the × dismisses
   the banner only (NOTIF-031 to NOTIF-034).
+- **Messages**: the short messages in the bottom right corner stay for 8 seconds ("How long messages stay": 2 to 60
+  seconds, or until you close them), the pointer holds them and × closes them. One that names a note, file or setting
+  can be clicked, "Moved to trash" offers Restore, and the bell's window lists them all until Shale closes, never on
+  disk (NOTIF-173 to NOTIF-182).
 
   ![The list of notifications](userguide/z_media/screenshots/notifications.webp)
   ![A banner](userguide/z_media/screenshots/notification-banner.webp)

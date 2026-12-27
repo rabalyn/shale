@@ -138,7 +138,7 @@ impl ShaleApp {
         let Some((_, original)) = self.conflict_pair(copy) else { return };
         let name = rel_to_string(&original);
         let Some(text) = self.conflict_text(copy) else {
-            self.toast(format!("“{}” could not be read, so nothing is changed", rel_to_string(copy)));
+            self.toast_note(format!("“{}” could not be read, so nothing is changed", rel_to_string(copy)), copy.to_path_buf());
             return;
         };
         // one hold from the save of what is open to the trash of the copy: a sync cannot get in between (SYNC-013, SYNC-145)
@@ -155,12 +155,12 @@ impl ShaleApp {
         };
         let kept = old.and_then(|old| self.vault.as_ref()?.trash_text(&tree, &original, "before the copy replaced it", &old).ok());
         if kept.is_none() {
-            self.toast(format!("The text of \u{201c}{name}\u{201d} could not be put in the trash first, so nothing is changed"));
+            self.toast_note(format!("The text of \u{201c}{name}\u{201d} could not be put in the trash first, so nothing is changed"), original.to_path_buf());
             return;
         }
         let saved = if let Some(doc) = self.notes.get_mut(&original) {
             if doc.unreadable.is_some() {
-                self.toast(format!("“{name}” could not be read, so it is not changed"));
+                self.toast_note(format!("“{name}” could not be read, so it is not changed"), original.to_path_buf());
                 return;
             }
             self.undo.of(&original).checkpoint(&doc.text);
@@ -178,13 +178,13 @@ impl ShaleApp {
                 Ok(Saved::Written(_)) => true,
                 Ok(Saved::Conflict { .. }) => false,
                 Err(e) => {
-                    self.toast(format!("Could not change “{name}”: {e}"));
+                    self.toast_note(format!("Could not change “{name}”: {e}"), original.to_path_buf());
                     return;
                 }
             }
         };
         if !saved {
-            self.toast(format!("“{name}” could not be saved yet, so the copy stays where it is"));
+            self.toast_note(format!("“{name}” could not be saved yet, so the copy stays where it is"), original.to_path_buf());
             return;
         }
         self.open(&original, false);

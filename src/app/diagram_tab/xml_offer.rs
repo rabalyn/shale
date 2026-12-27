@@ -47,20 +47,20 @@ impl ShaleApp {
     pub(crate) fn open_xml_copy(&mut self, rel: &Path) {
         let name = rel_to_string(rel);
         if self.is_dirty_at(rel) {
-            return self.toast(format!("“{name}” has changes that are not saved: save them first, then open it as a diagram"));
+            return self.toast_note(format!("“{name}” has changes that are not saved: save them first, then open it as a diagram"), rel.to_path_buf());
         }
         let formats = self.diagram_formats();
         let Some(abs) = self.vault.as_ref().map(|v| v.abs(rel)) else { return };
         let limit = formats.all().iter().map(|f| f.decl.limits.max_bytes).max().unwrap_or(0);
         let bytes = match crate::limits::read_capped(&abs, limit) {
             Ok(b) => b,
-            Err(e) => return self.toast(format!("“{name}” was not copied: {e}")),
+            Err(e) => return self.toast_note(format!("“{name}” was not copied: {e}"), rel.to_path_buf()),
         };
         let Some((format, suffix)) = offered(&formats, rel, &bytes).and_then(|f| Some((f, f.decl.new_suffix.clone()?))) else {
-            return self.toast(format!("“{name}” is not a diagram that can be opened now. No file was made."));
+            return self.toast_note(format!("“{name}” is not a diagram that can be opened now. No file was made."), rel.to_path_buf());
         };
         if bytes.len() as u64 > format.decl.limits.max_bytes {
-            return self.toast(format!("“{name}” is too large for {}. No file was made.", format.decl.name));
+            return self.toast_note(format!("“{name}” is too large for {}. No file was made.", format.decl.name), rel.to_path_buf());
         }
         let folder = rel.parent().map(Path::to_path_buf).unwrap_or_default();
         let copy = format!("{}{suffix}", rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default());
@@ -69,10 +69,11 @@ impl ShaleApp {
         drop(tree);
         match made {
             Ok(new) => {
-                self.toast(format!("Made the copy “{}”. “{name}” stays as it was.", rel_to_string(&new)));
+                let text = format!("Made the copy “{}”. “{name}” stays as it was.", rel_to_string(&new));
+                self.say(crate::messages::Message::new(text).link(rel_to_string(&new), crate::messages::Target::Note(new.clone())).link(name.clone(), crate::messages::Target::Note(rel.to_path_buf())));
                 self.open(&new, false);
             }
-            Err(e) => self.toast(format!("Could not make the diagram: {e}")),
+            Err(e) => self.toast_note(format!("Could not make the diagram: {e}"), rel.to_path_buf()),
         }
     }
 }

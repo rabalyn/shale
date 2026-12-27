@@ -1545,3 +1545,15 @@ waiting-keep-list = Keep as it is
 waiting-remove-here = Remove here too
 waiting-keep-person = Keep this person
 waiting-discard = Discard
+
+## Messages (NOTIF-173 to NOTIF-180)
+messages-heading = Messages
+messages-none = Nothing was said yet.
+message-close = Close message
+message-gone = “{ $name }” is not there any more
+message-other-vault = This message belongs to the vault “{ $vault }”: open it to follow the link
+message-restore = Restore
+message-open-paperless = Open in Paperless
+settings-message-stay = How long messages stay
+settings-message-until-closed = until I close them
+message-open-site = Open the website

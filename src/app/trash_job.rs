@@ -83,6 +83,7 @@ impl ShaleApp {
         match gone {
             Some(true) => {
                 self.history_trashed(rel);
+                let first = extra.went.clone();
                 self.trashed.extend(extra.went);
                 self.drop_buffers_below(rel);
                 self.drag.gone(rel);
@@ -93,7 +94,12 @@ impl ShaleApp {
                     t.back.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
                     t.fwd.retain(|b| !b.path().map(|p| p.starts_with(rel)).unwrap_or(false));
                 }
-                self.toast(format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Trash…” to put it back (or “Restore last deleted”)", rel_to_string(rel)));
+                let text = format!("Moved “{}” to the vault's .trash folder. Right-click the empty space in the file list and choose “Trash…” to put it back (or “Restore last deleted”)", rel_to_string(rel));
+                let mut message = crate::messages::Message::new(text);
+                if let Some((trash_rel, orig)) = first.and_then(|t| crate::vault::trash_origin(&t).map(|orig| (t, orig))) {
+                    message = message.link(crate::i18n::tr("message-restore"), crate::messages::Target::Restore { trash_rel, orig });
+                }
+                self.say(message);
                 if let Some(said) = said {
                     self.toast(said);
                 }
@@ -130,7 +136,7 @@ impl ShaleApp {
         };
         self.trash_view.error = None;
         self.trash_view.loaded = false;
-        self.toast(format!("Restored “{}”{again}", rel_to_string(orig)));
+        self.say(crate::messages::Message::new(format!("Restored “{}”{again}", rel_to_string(orig))).open(crate::messages::Target::Note(orig.to_path_buf())));
     }
 }
 
