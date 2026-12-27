@@ -7,6 +7,7 @@ use super::state::{post_key, FeedsState, SocialState};
 use super::viewer::{self, Viewer};
 use super::{thread_ui, FeedRef, MediaKind, Network, Post, SocialAccountEntry};
 use crate::clickable::ComboBoxPointer;
+use crate::fonts::BoldText;
 use crate::image_cache::ImageCache;
 use crate::media;
 use crate::theme;
@@ -399,7 +400,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
-                    if crate::text_select::link(ui, egui::Label::new(RichText::new(p.author.name()).strong().size(crate::fonts::px(14.5)).color(theme::palette().text_strong))).on_hover_text("Open the profile").clicked() {
+                    if crate::text_select::link(ui, egui::Label::new(RichText::new(p.author.name()).bold().size(crate::fonts::px(14.5)).color(theme::palette().text_strong))).on_hover_text("Open the profile").clicked() {
                         open_web(&p.author.profile_url);
                     }
                     let age = age_text(p.created_at, cx.now);

@@ -4,7 +4,7 @@
 
 use crate::markdown::{self, LinkSpan};
 use crate::theme;
-use eframe::egui::{self, text::LayoutJob, Align, Color32, Galley, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, text::LayoutJob, Align, Color32, FontFamily, Galley, Pos2, Rect, Stroke, TextFormat, Vec2};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -667,17 +667,32 @@ fn halign(c: Col) -> Align {
 fn cell_job(text: &str, links: &[(LinkSpan, bool)], base: f32, header: bool) -> (LayoutJob, Spans, Vec<crate::reader::MathAt>) {
     let (mut job, spans, _, mut maths) = crate::reader::cell_painted_people(text, links, base, theme::palette().text);
     if header {
-        for s in &mut job.sections {
-            if s.format.color == theme::palette().text {
-                s.format.color = theme::palette().text_strong;
-                s.format.extra_letter_spacing = 0.3;
-            }
+        for s in job.sections.iter_mut().filter(|s| s.format.color == theme::palette().text) {
+            embolden(&mut s.format);
         }
-        for m in maths.iter_mut().filter(|m| m.color == theme::palette().text) {
+        let plain = crate::fonts::is_shale_bold(&crate::fonts::styled(true, false).family);
+        for m in maths.iter_mut().filter(|m| !plain && m.color == theme::palette().text) {
             m.color = theme::palette().text_strong;
         }
     }
     (job, spans, maths)
+}
+
+/// The format of a header cell's text made bold (CFG-039): in the bold face, else imitated.
+fn embolden(format: &mut TextFormat) {
+    if format.font_id.family == FontFamily::Monospace {
+        format.color = theme::palette().text_strong;
+        format.extra_letter_spacing = 0.3;
+        return;
+    }
+    let italic = format.italics || crate::fonts::bold_italic_of(&format.font_id.family).1;
+    let styled = crate::fonts::styled(true, italic);
+    if !crate::fonts::is_shale_bold(&styled.family) {
+        format.color = theme::palette().text_strong;
+    }
+    format.italics = styled.fake_italic;
+    format.extra_letter_spacing = if styled.fake_bold { 0.3 } else { 0.0 };
+    format.font_id.family = styled.family;
 }
 
 /// The words of a job (split at blanks), each as a job of its own with the formats it had: the
@@ -963,6 +978,7 @@ mod tests {
 
     fn laid(width: f32, aligns: Vec<Col>, header: &[&str], rows: &[&[&str]]) -> Laid {
         let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
         let t = Table { aligns, header: header.iter().map(|s| s.to_string()).collect(), rows: rows.iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect() };
         let mut out = None;
         let mut full = ctx.run_ui(egui::RawInput::default(), |ui| out = Some(layout(ui.ctx(), &t, &Sizes::default(), 15.0, width, &|_| true)));
@@ -1219,6 +1235,7 @@ mod tests {
     #[test]
     fn stored_sizes_set_the_columns_and_the_least_row_heights() {
         let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
         let t = Table { aligns: vec![Col::Left; 2], header: vec!["A".into(), "B".into()], rows: vec![vec!["1".into(), "2".into()]] };
         let run = |sizes: Sizes, width: f32| {
             let mut out = None;

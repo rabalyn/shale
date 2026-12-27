@@ -528,10 +528,10 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         // bold and italic in the font's own faces where it has them (CFG-039)
         let styled = crate::fonts::styled(st.bold && !st.code, st.italic && !st.code);
         let mut f = TextFormat {
-            font_id: if st.code { FontId::new(size * 0.92, FontFamily::Monospace) } else { FontId::new(size, styled.family) },
+            font_id: if st.code { FontId::new(size * 0.92, FontFamily::Monospace) } else { FontId::new(size, styled.family.clone()) },
             color: if st.code {
                 theme::palette().code
-            } else if st.bold {
+            } else if st.bold && !crate::fonts::is_shale_bold(&styled.family) {
                 theme::palette().text_strong
             } else {
                 color
@@ -2345,6 +2345,8 @@ pub(crate) mod tests {
         let text = "before\n\n<!-- shale-table edit=raw cols=200,90 -->\n| Name | Note |\n|---|:-:|\n| `a|b` | [[Notes and links]] |\n\nafter";
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut frame = |events: Vec<Event>| {
             time += 0.05;
@@ -2387,6 +2389,8 @@ pub(crate) mod tests {
     fn read_shapes(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<egui::epaint::ClippedShape>) {
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut last = (None, vec![]);
         for (n, events) in std::iter::repeat_with(Vec::new).take(3).chain(frames).chain(std::iter::repeat_with(Vec::new).take(20)).enumerate() {
@@ -2574,7 +2578,7 @@ pub(crate) mod tests {
         assert_eq!((at("hi").background, at("hi").color), (yellow, Color32::BLACK));
         assert_eq!((at("there").background, at("there").color), (yellow, Color32::from_rgb(255, 0, 0)));
         assert_eq!(at("b ").background, Color32::TRANSPARENT);
-        assert!(at("b ").extra_letter_spacing > 0.0, "bold after the mark is still bold");
+        assert!(crate::fonts::is_shale_bold(&at("b ").font_id.family), "bold after the mark is still bold");
         // the paints say where the colours are, for the PDF
         let hi = job.text.find("hi ").unwrap();
         let there = job.text.find("there").unwrap();
@@ -2716,6 +2720,8 @@ pub(crate) mod tests {
         let text = "Intro\n\n![Sea](https://example.invalid/a.png)\n\n![](https://example.invalid/b.png)\n\ninline ![x](https://example.invalid/c.png) stays a link\n";
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut frame = |events: Vec<Event>, n: usize| {
             let mut last = vec![];
@@ -2761,6 +2767,8 @@ pub(crate) mod tests {
         let text = "Claim[^1] here.\n\n".to_string() + "filler\n".repeat(80).as_str() + "\n[^1]: The body\n    and more\n\n" + "after\n".repeat(40).as_str();
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut frame = |events: Vec<Event>, n: usize| {
             let mut last = vec![];
@@ -2819,10 +2827,11 @@ pub(crate) mod tests {
         assert_eq!((at(&job, "bold").font_id.family, at(&job, "bold").extra_letter_spacing), (fam("system:X:bold"), 0.0));
         assert_eq!((at(&job, "it").font_id.family, at(&job, "it").italics), (fam("system:X:italic"), false));
         assert_eq!(at(&job, "code").font_id.family, FontFamily::Monospace);
-        // Shale's own font has no faces: bold and italic are imitated as before
+        // Shale's own font has a bold face: no spacing and no stronger colour; italic is slanted
         let (job, _, _) = inline_job(line, &[], 15.0, theme::palette().text, false);
-        assert_eq!(at(&job, "bold").font_id.family, FontFamily::Proportional);
-        assert!(at(&job, "bold").extra_letter_spacing > 0.0 && at(&job, "it").italics);
+        let bold = at(&job, "bold");
+        assert_eq!((bold.font_id.family, bold.extra_letter_spacing, bold.color), (fam(theme::BOLD_FONT), 0.0, theme::palette().text));
+        assert!(at(&job, "it").italics);
     }
 
     fn icon_scope(max_width: f32) -> InlinePictures {

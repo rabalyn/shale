@@ -16,6 +16,7 @@ use super::state::{AccountRt, ChatState};
 use super::timeline::TimelineState;
 use super::*;
 use crate::app::muted;
+use crate::fonts::BoldText;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -200,7 +201,7 @@ fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], sh
             for e in entries {
                 let Some(a) = find(&st.accounts, &e.id) else { continue };
                 ui.add_space(8.0);
-                ui.label(RichText::new(&e.user_id).strong());
+                ui.label(RichText::new(&e.user_id).bold());
                 sidebar_pane::status(ui, a);
                 let selected = shown.filter(|c| c.account == e.id).map(|c| c.room.as_str());
                 if let Some(p) = sidebar_pane::tree(ui, a, selected, &filter, &mut rects, &mut sidebar_pane::ListCx { entries, account_attachments, archive: &mut st.archive, asks: &mut menu_asks }) {

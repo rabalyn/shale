@@ -7,6 +7,7 @@
 use crate::app::muted;
 use crate::clickable::CollapsingPointer;
 use crate::config::Config;
+use crate::fonts::BoldText;
 use crate::keys::{Action as KeyAction, Keymap, Scope};
 use crate::link_pages::Rest;
 use crate::mail::compose::Kind;
@@ -639,7 +640,7 @@ impl MailView {
                     for f in &folders {
                         let (total, unread) = self.counts.get(&f.id).copied().unwrap_or((0, 0));
                         let label = self.tree_entry(f).1;
-                        let text = if unread > 0 { RichText::new(format!("{label}  ({unread})")).strong().color(theme::palette().text_strong) } else { RichText::new(label).color(theme::palette().text) };
+                        let text = if unread > 0 { RichText::new(format!("{label}  ({unread})")).bold().color(theme::palette().text_strong) } else { RichText::new(label).color(theme::palette().text) };
                         let (depth, _) = self.tree_entry(f);
                         ui.horizontal(|ui| {
                             ui.add_space(depth as f32 * 12.0);
@@ -701,9 +702,9 @@ impl MailView {
         for (key, label, view, n, warn) in [("drafts", "Drafts", LocalView::Drafts(id.to_string()), drafts, damaged_drafts), ("outbox", "Outbox", LocalView::Outbox(id.to_string()), out, attention)] {
             let text = if n > 0 { format!("{label}  ({n})") } else { label.to_string() };
             let rt = if warn {
-                RichText::new(text).color(theme::palette().link_missing).strong()
+                RichText::new(text).color(theme::palette().link_missing).bold()
             } else if n > 0 {
-                RichText::new(text).strong().color(theme::palette().text_strong)
+                RichText::new(text).bold().color(theme::palette().text_strong)
             } else {
                 RichText::new(text).color(theme::palette().muted)
             };
@@ -1386,6 +1387,18 @@ pub(crate) struct RowState {
     pub folder_prefix: bool,
 }
 
+/// The font of the words of a message row, bold when unread (CFG-039), and whether bold has to be
+/// imitated by drawing the words twice a little apart (a chosen font without a bold face).
+fn row_font(size: f32, unread: bool) -> (egui::FontId, bool) {
+    let mut font = crate::fonts::font(size);
+    if !unread {
+        return (font, false);
+    }
+    let bold = crate::fonts::styled(true, false);
+    font.family = bold.family;
+    (font, bold.fake_bold)
+}
+
 /// Draw one row of a message list; the same row is the sidebar's (LAY-030).
 pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state: RowState, now: i64, rects: &mut Vec<(String, Rect)>) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
@@ -1431,7 +1444,8 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
     let who_dot = crate::people::colour::views::surface(&who);
     let who_text = if cursor { None } else { crate::people::colour::views::text(&who) };
     let name_x = if who_dot.is_some() { x0 + 11.0 } else { x0 };
-    let from_g = p.layout_no_wrap(from, crate::fonts::font(14.0), strong(who_text.unwrap_or(if unread { theme::palette().text_strong } else { theme::palette().text })));
+    let (from_font, twice) = row_font(14.0, unread);
+    let from_g = p.layout_no_wrap(from, from_font, strong(who_text.unwrap_or(if unread { theme::palette().text_strong } else { theme::palette().text })));
     let from_clip = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0, rect.min.y), Pos2::new(date_x - 8.0, rect.max.y)));
     if let Some(s) = who_dot {
         let at = Pos2::new(x0 + 3.5, rect.min.y + 14.0);
@@ -1448,8 +1462,7 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
         rects.push((format!("mail:sender-dot:{i}"), Rect::from_center_size(at, Vec2::splat(8.0))));
     }
     from_clip.galley(Pos2::new(name_x, rect.min.y + 6.0), from_g.clone(), Color32::WHITE);
-    if unread {
-        // bold: the same text once more, a little to the right (the fonts have no bold face)
+    if twice {
         from_clip.galley(Pos2::new(name_x + 0.7, rect.min.y + 6.0), from_g, Color32::WHITE);
     }
     let mut subject = if m.subject.trim().is_empty() { "(no subject)".to_string() } else { m.subject.clone() };
@@ -1475,10 +1488,10 @@ pub(crate) fn paint_message_row(ui: &mut Ui, i: usize, m: &MessageSummary, state
         p.galley(at, g, Color32::WHITE);
         right_edge -= 8.0;
     }
-    let subj_g = p.layout_no_wrap(subject, crate::fonts::font(13.0), strong(if unread { theme::palette().text } else { theme::palette().muted }));
+    let subj_g = p.layout_no_wrap(subject, row_font(13.0, unread).0, strong(if unread { theme::palette().text } else { theme::palette().muted }));
     let subj_clip = p.with_clip_rect(Rect::from_min_max(Pos2::new(x0, rect.min.y), Pos2::new(right_edge, rect.max.y)));
     subj_clip.galley(Pos2::new(x0, rect.min.y + 25.0), subj_g.clone(), Color32::WHITE);
-    if unread {
+    if twice {
         subj_clip.galley(Pos2::new(x0 + 0.6, rect.min.y + 25.0), subj_g, Color32::WHITE);
     }
     resp

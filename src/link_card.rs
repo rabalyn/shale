@@ -2,6 +2,7 @@
 //! in memory ([`Cards`]) and how one is drawn ([`Cards::show`]). It is shown in the frame of the link preview. Nothing here asks an add-on, reads
 //! the clock for the cache (the caller gives the time), writes to disk or logs; every text of an add-on is drawn as plain text, cleaned.
 
+use crate::fonts::BoldText;
 use crate::http_curl::Origin;
 use crate::i18n::{tr, tr_args};
 use crate::link_picture::{self, At, Pictures, Shown};
@@ -279,7 +280,7 @@ pub fn sentence(why: &Why, name: &str) -> String {
 /// The card itself. Every text of the add-on is plain text.
 fn draw(ui: &mut Ui, card: &LinkCard, picture: &Shown, base: f32) {
     let palette = theme::palette();
-    ui.label(RichText::new(plain_name(&card.title)).strong().size(base * 1.15).color(palette.heading));
+    ui.label(RichText::new(plain_name(&card.title)).bold().size(base * 1.15).color(palette.heading));
     let kind: Vec<String> = [&card.kind, &card.state].into_iter().map(|t| plain_name(t)).filter(|t| !t.is_empty()).collect();
     ui.label(RichText::new(kind.join(" · ")).color(palette.muted));
     draw_picture(ui, picture, &card.title);
