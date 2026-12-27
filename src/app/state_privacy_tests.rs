@@ -218,9 +218,9 @@ fn assert_stays_kept_back(mut app: ShaleApp, root: &Path) {
     assert!(!shared.contains("\"Ada Lovelace\"") && shared.contains("\"other\""), "{shared}");
 }
 
-// spec: SYNC-236
+// spec: SYNC-239
 #[test]
-fn sync_236_what_named_a_contact_stays_kept_back_when_the_contact_is_renamed() {
+fn sync_239_what_named_a_contact_stays_kept_back_when_the_contact_is_renamed() {
     let root = vault("held-rename");
     let mut app = with_the_name_as_text(&root);
     app.rename(Path::new(CONTACT), "Ada King").unwrap();
@@ -228,9 +228,9 @@ fn sync_236_what_named_a_contact_stays_kept_back_when_the_contact_is_renamed() {
     assert_stays_kept_back(app, &root);
 }
 
-// spec: SYNC-236
+// spec: SYNC-239
 #[test]
-fn sync_236_what_named_a_contact_stays_kept_back_when_the_contact_is_deleted() {
+fn sync_239_what_named_a_contact_stays_kept_back_when_the_contact_is_deleted() {
     let root = vault("held-delete");
     let mut app = with_the_name_as_text(&root);
     std::fs::remove_file(root.join(CONTACT)).unwrap();
@@ -238,9 +238,9 @@ fn sync_236_what_named_a_contact_stays_kept_back_when_the_contact_is_deleted() {
     assert_stays_kept_back(app, &root);
 }
 
-// spec: SYNC-236
+// spec: SYNC-239
 #[test]
-fn sync_236_what_named_a_contact_stays_kept_back_when_the_type_of_the_contact_is_removed() {
+fn sync_239_what_named_a_contact_stays_kept_back_when_the_type_of_the_contact_is_removed() {
     let root = vault("held-type");
     let mut app = with_the_name_as_text(&root);
     crate::fsutil::write_atomic(&root.join(CONTACT), b"# Met\n\nat work\n").unwrap();
@@ -248,9 +248,9 @@ fn sync_236_what_named_a_contact_stays_kept_back_when_the_type_of_the_contact_is
     assert_stays_kept_back(app, &root);
 }
 
-// spec: SYNC-236
+// spec: SYNC-239
 #[test]
-fn sync_236_a_path_that_was_kept_back_is_let_go_only_for_a_note_that_is_there_and_not_private() {
+fn sync_239_a_path_that_was_kept_back_is_let_go_only_for_a_note_that_is_there_and_not_private() {
     let root = vault("held-path");
     let mut app = app_on(&root);
     app.vdata.state.keep_encoding = vec![CONTACT.to_string()];
