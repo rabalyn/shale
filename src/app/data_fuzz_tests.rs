@@ -522,7 +522,7 @@ impl Sim {
             let unplaced = self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(rel));
             out.push_str(&format!("{}: file on disk {disk:?}, its folder there {folder:?}, unplaced {unplaced}\n", rel.display()));
             if let Some(d) = self.app.notes.get(rel) {
-                out.push_str(&format!("  note: save_error {:?}, unreadable {:?}, base {:?}, text {:?}\n", d.save_error, d.unreadable, d.base, &*d.text));
+                out.push_str(&format!("  note: save_error {:?}, unreadable {:?}, base {:?}, text {:?}\n", d.save_error, d.unreadable, d.base, *d.text));
             }
             if let Some(d) = self.app.text_tabs.get(rel).and_then(|t| t.doc.as_ref()) {
                 out.push_str(&format!("  text file: save_error {:?}, base {:?}, text {:?}\n", d.save_error, d.base, d.text));
