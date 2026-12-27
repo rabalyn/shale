@@ -100,6 +100,11 @@ pub enum Standing {
     Changed,
 }
 
+/// [`check`] that changes nothing: the history asks without taking the notice of a changed address from the sync.
+pub(crate) fn on_now(git: &Git, vault: &Path) -> bool {
+    read(vault).filter(|r| r.on).is_some_and(|r| server(git, vault).is_ok_and(|now| now == r.server))
+}
+
 /// Right before the check is left out: is the switch on **for the addresses git uses now**? Any doubt is [`Standing::Off`].
 pub fn check(git: &Git, vault: &Path) -> Standing {
     let Some(record) = read(vault).filter(|r| r.on) else { return Standing::Off };

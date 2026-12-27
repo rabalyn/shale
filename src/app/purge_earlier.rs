@@ -2,7 +2,7 @@
 //! background, at a quiet moment after the window has been open for a while; one question before anything is changed; a yes cleans exactly the set that was shown. The pure parts
 //! (state, set, digest, words) are `git::purge::{earlier, earlier_state, earlier_words}`; this is the window code: when to start, the jobs, the question, the result.
 
-use super::purge::{left_words, settled, unclear_words};
+use super::purge::{held_left_words, left_words, settled, unclear_words};
 use super::ShaleApp;
 use crate::busy::{self, Cancel, Key};
 use crate::git::purge::earlier::{self, Asked, Asking, Candidates, Expect, Found};
@@ -337,7 +337,14 @@ impl ShaleApp {
                 self.sync.purge.status = Some(msg.clone());
                 self.toast(msg);
             }
-            Outcome::Stopped => self.sync.purge.status = Some("The removal of deleted chat messages from the history was stopped; nothing was changed and you are asked again at the next search".into()),
+            Outcome::Stopped => self.sync.purge.status = Some("The removal of deleted chat messages from the history was stopped; you are asked again at the next search".into()),
+            Outcome::HeldLeft { rest, why } => {
+                let msg = held_left_words(&rest, &why);
+                self.earlier_keep(root, &State::of(Phase::Waiting, &found, now));
+                self.sync.purge.status = Some(msg.clone());
+                self.toast(msg);
+                self.sync.last_start = None;
+            }
         }
     }
 

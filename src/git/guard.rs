@@ -137,11 +137,15 @@ struct Lazy<'a> {
     cell: std::cell::OnceCell<Option<std::sync::Arc<seen::Index>>>,
     vault: &'a Path,
     folders: &'a [String],
+    source: Source<'a>,
 }
+
+/// Where the index comes from: [`seen::index`] for the sync, [`seen::current`] for a snapshot (SYNC-246).
+pub(super) type Source<'a> = &'a dyn Fn(&Path, &[String]) -> Option<std::sync::Arc<seen::Index>>;
 
 impl Lazy<'_> {
     fn index(&self) -> Option<&seen::Index> {
-        self.cell.get_or_init(|| seen::index(self.vault, self.folders)).as_deref()
+        self.cell.get_or_init(|| (self.source)(self.vault, self.folders)).as_deref()
     }
 
     /// The known contacts, or None when the vault cannot be opened: the check is then not complete, and the push is held (SYNC-102), never let through.
@@ -210,13 +214,28 @@ pub(super) struct Links {
 
 impl Links {
     pub(super) fn of(index: &crate::vault::Vault, folders: &[String]) -> Links {
-        let mut unreadable: Vec<String> = index.notes.iter().filter(|(p, n)| n.unreadable.is_some() && !index.is_shadow_copy(p)).map(|(p, _)| crate::vault::rel_to_string(p)).filter(|p| in_any_folder(p, folders)).collect();
-        unreadable.sort();
-        let mut private = index.linked_by(&|rel, text| in_any_folder(&crate::vault::rel_to_string(rel), folders) || private_type(text).is_some());
-        let mut readable = index.linked_by(&|_, _| true);
-        private.retain(|p| no_note(p));
-        readable.retain(|p| no_note(p));
-        Links { private, readable, unreadable }
+        let notes = index.notes.iter().filter(|(p, _)| !index.is_shadow_copy(p));
+        Links::from_notes(notes.map(|(p, n)| (p.as_path(), private_type(&n.text).is_some(), &**n)), folders)
+    }
+
+    /// The links of `notes` `(path, is of a private type, index entry)`, conflict copies left out by the caller; no text is read.
+    pub(super) fn from_notes<'a>(notes: impl Iterator<Item = (&'a Path, bool, &'a crate::vault::NoteIndex)>, folders: &[String]) -> Links {
+        let mut links = Links { private: Default::default(), readable: Default::default(), unreadable: vec![] };
+        for (src, typed, note) in notes {
+            let name = crate::vault::rel_to_string(src);
+            let in_folder = in_any_folder(&name, folders);
+            if note.unreadable.is_some() && in_folder {
+                links.unreadable.push(name);
+            }
+            for to in note.resolved.iter().flatten().filter(|r| *r != src && no_note(r)) {
+                if typed || in_folder {
+                    links.private.insert(to.clone());
+                }
+                links.readable.insert(to.clone());
+            }
+        }
+        links.unreadable.sort();
+        links
     }
 }
 
@@ -369,8 +388,13 @@ pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>, tip: &str) -> Resul
 
 /// Of these files, those that look like personal data and that the person has not checked at this version.
 pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], committed: bool) -> Vec<Finding> {
+    findings_from(&seen::index, git, vault, folders, files, committed)
+}
+
+/// [`findings`] with the index from `source`.
+pub(super) fn findings_from(source: Source, git: &Git, vault: &Path, folders: &[String], files: &[Changed], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
-    let known = Lazy { cell: std::cell::OnceCell::new(), vault, folders };
+    let known = Lazy { cell: std::cell::OnceCell::new(), vault, folders, source };
     let judge = Judge { git, vault, folders, known: &known };
     // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
     let addons = std::cell::OnceCell::new();
