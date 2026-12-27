@@ -247,7 +247,7 @@ impl Form {
     /// * not typed, a new account: none, the missing field is named;
     /// * a credential that is a login of the registry (EXT-194): the login the form has chosen, none chosen is said.
     pub fn call_secret(&self, manifest: &Manifest, registry: &[Login]) -> Result<CallSecret, String> {
-        let name = crate::extension::app::page::title_of(&self.addon);
+        let name = crate::extension::app::page::name_of(&self.addon);
         let decl = manifest.credential.as_ref().ok_or_else(|| format!("{name} has no credential to connect with"))?;
         if let Some(by_login) = manifest.account_schema.iter().flat_map(|s| &s.fields).find(|f| f.kind == FieldKind::Login) {
             return logins::login_of(&self.account, registry).map(|_| CallSecret::Login).ok_or_else(|| format!("{} is required.", by_login.label));

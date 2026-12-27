@@ -440,7 +440,7 @@ impl AddonsApp {
 
     /// What a run of sink `sink` of add-on `addon` needs (EXT-133): the declaration in its manifest, its helper and what the manifest allows it.
     pub fn sink_target(&self, addon: &str, sink: &str) -> Result<(SinkDecl, PathBuf, Capabilities), String> {
-        let name = page::title_of(addon);
+        let name = page::name_of(addon);
         if !self.is_installed(addon) {
             return Err(format!("{name} is not installed"));
         }
@@ -530,7 +530,7 @@ impl AddonsApp {
     /// the host, lazily, through the sandbox; a system that cannot confine it makes the status `Refused` with the reason.
     /// An add-on that is started already is asked to start again, which does nothing while it runs.
     pub fn start(&mut self, id: &str, enabled: &[String], waker: &Waker) -> Result<(), String> {
-        let name = page::title_of(id);
+        let name = page::name_of(id);
         if !self.is_installed(id) {
             return Err(format!("{name} is not installed"));
         }
@@ -550,7 +550,7 @@ impl AddonsApp {
 
     /// Makes the host of add-on `id` and starts it: the part of [`AddonsApp::start`] that waits for nothing.
     fn launch(&mut self, id: &str, waker: &Waker, spool: Arc<Spool>) -> Result<(), String> {
-        let name = page::title_of(id);
+        let name = page::name_of(id);
         let helper = self.env.installer.helper(id).ok_or_else(|| format!("{name} has no program to start"))?;
         let caps = self.capabilities(id).unwrap_or_default();
         let guard = self.watch_folder(id, &name, waker)?;
@@ -644,7 +644,7 @@ impl AddonsApp {
 
     /// Why add-on `id` is held, in words for the person.
     pub(super) fn why_stopped(&self, id: &str) -> String {
-        self.halted.get(id).cloned().unwrap_or_else(|| format!("{} was stopped in Settings → Add-ons", page::title_of(id)))
+        self.halted.get(id).cloned().unwrap_or_else(|| format!("{} was stopped in Settings → Add-ons", page::name_of(id)))
     }
 
     /// What a chat that wants add-on `id` is told while it is held: the watcher's reason (EXT-493), or where to start it (EXT-283).
@@ -811,7 +811,7 @@ impl AddonsApp {
             if status == Status::CrashLoop {
                 if !running.announced {
                     running.announced = true;
-                    notices.extend(banner(&page::title_of(id), &status).map(|b| b.text));
+                    notices.extend(banner(&page::name_of(id), &status).map(|b| b.text));
                 }
             } else {
                 running.announced = false;
