@@ -2308,7 +2308,6 @@ pub fn fuzzy_score_key(q: &str, c: &str) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
-    // spec: PDF-020
     // spec: LINK-086
     #[test]
     fn link_086_the_size_of_an_embed_is_no_label() {
@@ -2323,6 +2322,7 @@ mod tests {
         assert_eq!(shown("[[Note|2024]]"), "2024", "a link that embeds nothing keeps its number");
     }
 
+    // spec: PDF-020
     #[test]
     fn page_break_lines_are_the_obsidian_div_in_its_forms_and_near_misses_are_not() {
         for yes in [
