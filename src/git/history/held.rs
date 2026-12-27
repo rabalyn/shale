@@ -3,7 +3,7 @@
 //! the commit on the pushed branch; the history panel reads both.
 
 use super::{busy, content_at_in, deleted_in, subject, trailers, versions_in, Deleted, Outcome, Reason, Repo, Request, Version};
-use crate::git::{guard, held_moves, names, own_server, seen, Options, TreeGuard};
+use crate::git::{guard, held_moves, known, names, own_server, scan, seen, Options};
 use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::ffi::OsString;
@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 
 /// The folder beside the histories of the vaults without `.git`. Its own, so that no move of a history into a vault's `.git` (SYNC-072) takes these versions along.
 pub(crate) const FOLDER: &str = "held-history";
+/// The key of the repository's own configuration that names the store (`shale.heldHistoryId`, lower case as [`scan::settings`] reads it). Not a file of the vault: that
+/// would travel with the sync, and two devices would fight over one ID.
+const ID_KEY: &str = "shale.heldHistoryId";
 /// How many earlier names of a note are looked up.
 const MAX_NAMES: usize = 32;
 /// Two versions of the two stores this close in time, with the same text, are one.
@@ -20,19 +23,52 @@ pub(crate) fn root() -> PathBuf {
     super::default_root().with_file_name(FOLDER)
 }
 
-/// The store of held-back files of this vault when there is one; writes nothing. None for that store itself and for a copy of a vault whose original keeps the ID.
+/// The ID that the repository of `vault` gives its store; read from the configuration file, so no git is run.
+fn id_of(vault: &Path) -> Option<String> {
+    let name = ID_KEY.to_ascii_lowercase();
+    let found = scan::settings(&known::git_dir(vault)?).into_iter().rev().find(|s| s.name() == name)?;
+    let id = found.value.to_ascii_lowercase();
+    (id.len() == 32 && id.chars().all(|c| c.is_ascii_hexdigit())).then_some(id)
+}
+
+/// The folder of the repository's shared files: the same for every work tree of one repository.
+fn common_dir(vault: &Path) -> Option<PathBuf> {
+    let dir = scan::config_dirs(&known::git_dir(vault)?).into_iter().next()?;
+    Some(dir.canonicalize().unwrap_or(dir))
+}
+
+/// Is the store `dir` that of another repository that is still there with this ID, so that `vault` is a copy of its folder?
+fn owned_elsewhere(dir: &Path, id: &str, vault: &Path) -> bool {
+    let owner = crate::fsutil::read_to_string(dir.join(super::WORKTREE_FILE)).ok().map(|s| PathBuf::from(s.trim()));
+    owner.is_some_and(|o| o.is_dir() && id_of(&o).as_deref() == Some(id) && common_dir(&o) != common_dir(vault))
+}
+
+/// The folder of the store of `vault`; None when it has no ID yet, or has the ID of the folder it was copied from.
+pub(crate) fn folder(vault: &Path) -> Option<PathBuf> {
+    let id = id_of(vault)?;
+    let dir = root().join(&id);
+    (!owned_elsewhere(&dir, &id, vault)).then_some(dir)
+}
+
+/// The store of held-back files of this vault when there is one; writes nothing. None for that store itself.
 pub(crate) fn find(repo: &Repo) -> Option<Repo> {
-    let root = root();
-    let id = super::vault_id(&repo.vault)?;
-    let dir = root.join(&id);
-    if !dir.join("HEAD").exists() || repo.git_dir.as_ref() == Some(&dir) || super::owned_elsewhere(&root, &id, &repo.vault) {
+    let dir = folder(&repo.vault)?;
+    if !dir.join("HEAD").exists() || repo.git_dir.as_ref() == Some(&dir) {
         return None;
     }
     Some(Repo { git: repo.git.clone(), vault: repo.vault.clone(), git_dir: Some(dir) })
 }
 
-fn make(tree: &TreeGuard, repo: &Repo) -> Result<Repo, String> {
-    let dir = super::local_git_dir_held(tree, &repo.vault, &root())?;
+/// The store, made when it is not there. A vault without an ID, and a copy of a folder that keeps it, gets a new one in the repository's own configuration.
+fn make(repo: &Repo) -> Result<Repo, String> {
+    let dir = match folder(&repo.vault) {
+        Some(dir) => dir,
+        None => {
+            let id = super::new_id();
+            repo.git.ok(&repo.vault, &["config".as_ref(), "--local".as_ref(), ID_KEY.as_ref(), id.as_ref()])?;
+            root().join(id)
+        }
+    };
     let held = Repo { git: repo.git.clone(), vault: repo.vault.clone(), git_dir: Some(dir) };
     super::ensure(&held)?;
     Ok(held)
@@ -40,13 +76,13 @@ fn make(tree: &TreeGuard, repo: &Repo) -> Result<Repo, String> {
 
 /// Does a snapshot of this repository ask the check? Its own `.git` (with or without a remote: one may be added later), unless the person switched the check off for
 /// this server (SYNC-239).
-pub(super) fn applies(repo: &Repo) -> bool {
+pub(in crate::git) fn applies(repo: &Repo) -> bool {
     repo.git_dir.is_none() && !own_server::on_now(&repo.git, &repo.vault)
 }
 
 /// The files of the pathspecs `literal` that an ignore rule keeps out of the pushed branch (an excluded held note): their specs are taken out, `git add` would refuse
 /// them. They go to the store of held-back files.
-pub(super) fn ignored(repo: &Repo, literal: &mut Vec<OsString>) -> Result<Vec<PathBuf>, String> {
+pub(in crate::git) fn ignored(repo: &Repo, literal: &mut Vec<OsString>) -> Result<Vec<PathBuf>, String> {
     if literal.is_empty() {
         return Ok(vec![]);
     }
@@ -60,11 +96,11 @@ pub(super) fn ignored(repo: &Repo, literal: &mut Vec<OsString>) -> Result<Vec<Pa
 /// Of the files a snapshot would commit, those that must not reach the pushed branch; they are taken out of the index. The check is the sync's own
 /// ([`guard::findings_from`], [`held_moves::find`]) and reads only these files and the notes that changed since it looked last. When it cannot be made, all of them
 /// are held.
-fn withhold(repo: &Repo, opts: &Options, staged: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+fn withhold(repo: &Repo, opts: &Options, req: &Request, staged: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     if staged.is_empty() {
         return Ok(vec![]);
     }
-    let (findings, moves) = match look(repo, opts, staged) {
+    let (findings, moves) = match look(repo, opts, req, staged) {
         Ok(found) => found,
         Err(e) => {
             tracing::warn!("the personal-data check of a snapshot could not be made, so its files stay on this computer: {e}");
@@ -81,26 +117,36 @@ fn withhold(repo: &Repo, opts: &Options, staged: &[PathBuf]) -> Result<Vec<PathB
     Ok(out)
 }
 
-fn look(repo: &Repo, opts: &Options, staged: &[PathBuf]) -> Result<(Vec<guard::Finding>, Vec<held_moves::HeldRemoval>), String> {
+fn look(repo: &Repo, opts: &Options, req: &Request, staged: &[PathBuf]) -> Result<(Vec<guard::Finding>, Vec<held_moves::HeldRemoval>), String> {
+    #[cfg(test)]
+    if FAIL_CHECK.with(std::cell::Cell::get) {
+        return Err("the test's failing check".into());
+    }
     let files: Vec<guard::Changed> = guard::staged(&repo.git, &repo.vault)?.into_iter().filter(|c| staged.contains(&c.0)).collect();
-    let findings = guard::findings_from(seen::current, &repo.git, &repo.vault, &opts.private_folders, &files, false);
+    let findings = guard::findings_from(&|vault, folders| seen::current(vault, folders, req.open.as_ref()), &repo.git, &repo.vault, &opts.private_folders, &files, false);
     let mut moves = held_moves::find(&repo.git, &repo.vault, &findings, &opts.private_folders)?;
     moves.retain(|m| staged.contains(&m.from));
     Ok((findings, moves))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Set by a test: the check of this thread cannot be made.
+    static FAIL_CHECK: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// What [`keep`] did: the paths the store of held-back files took, and what became of its commit.
 #[derive(Default)]
-pub(super) struct Kept {
+pub(in crate::git) struct Kept {
     pub(super) paths: Vec<PathBuf>,
-    pub(super) outcome: Option<Outcome>,
+    pub(in crate::git) outcome: Option<Outcome>,
 }
 
 /// Takes the files that must stay on this computer out of `staged` and keeps them in their store, `private` (ignored ones) with them. The store comes first: when that
 /// fails, nothing is committed at all. Also gives the request as the message of the pushed commit may tell it: without the paths that only that store has.
-pub(super) fn separate(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request, mut private: Vec<PathBuf>, staged: &mut Vec<PathBuf>) -> Result<(Kept, Request), String> {
-    private.extend(withhold(repo, opts, staged)?);
-    let kept = keep(tree, repo, opts, req, &private)?;
+pub(in crate::git) fn separate(repo: &Repo, opts: &Options, req: &Request, mut private: Vec<PathBuf>, staged: &mut Vec<PathBuf>) -> Result<(Kept, Request), String> {
+    private.extend(withhold(repo, opts, req, staged)?);
+    let kept = keep(repo, opts, req, &private)?;
     staged.retain(|p| !private.contains(p));
     let mut public = req.clone();
     public.paths.retain(|p| staged.iter().any(|s| s.starts_with(p)) || !private.iter().chain(&kept.paths).any(|x| x.starts_with(p)));
@@ -108,7 +154,7 @@ pub(super) fn separate(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Requ
 }
 
 /// Commits the files `private` to the store of held-back files, and what a deletion, rename or move of `req` does to the files that store follows already.
-pub(super) fn keep(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request, private: &[PathBuf]) -> Result<Kept, String> {
+pub(super) fn keep(repo: &Repo, opts: &Options, req: &Request, private: &[PathBuf]) -> Result<Kept, String> {
     let mut paths = private.to_vec();
     if let Some(held) = find(repo) {
         followed(&held, req, &mut paths)?;
@@ -118,13 +164,14 @@ pub(super) fn keep(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request,
     if paths.is_empty() {
         return Ok(Kept::default());
     }
-    let held = make(tree, repo)?;
+    let held = make(repo)?;
     let outcome = commit_kept(&held, opts, req, &paths)?;
     Ok(Kept { paths, outcome: Some(outcome) })
 }
 
 fn followed(held: &Repo, req: &Request, paths: &mut Vec<PathBuf>) -> Result<(), String> {
-    let moving = matches!(req.reason, Reason::Rename | Reason::Move);
+    // (a rename names the old and the new path; the move of a whole add-on names many, none of them the place of another)
+    let moving = matches!(req.reason, Reason::Rename | Reason::Move) && req.paths.len() == 2;
     for p in &req.paths {
         let to = req.paths.get(1).filter(|_| moving && req.paths.first() == Some(p));
         for old in tracked_in(held, p)? {

@@ -975,6 +975,8 @@ pub enum Outcome {
     Left { paths: Vec<String>, remains: Vec<Remain>, rest: Box<Outcome> },
     /// The job was asked to stop while it searched or built (CHAT-573): nothing was changed, the deletions stay queued.
     Stopped,
+    /// The vault's own history is done (`rest`), but the versions of held-back files on this computer could not be cleaned (`why`, SYNC-249): the deletions stay queued.
+    HeldLeft { rest: Box<Outcome>, why: String },
 }
 
 /// Purge the history of the deletions: what no remote has is rewritten at once, what a remote has only with consent.
@@ -987,7 +989,8 @@ pub fn run(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], con
     run_with(repo, opts, tree, reds, consent, &Cancel::default())
 }
 
-/// [`run`] that stops when `cancel` says so, while it searches and builds (CHAT-573): [`Outcome::Stopped`], nothing changed.
+/// [`run`] that stops when `cancel` says so, while it searches and builds (CHAT-573): [`Outcome::Stopped`], nothing changed (a stop while the
+/// second history, of held-back files, is searched comes after the vault's own history is done; the next run finds that one clean).
 pub fn run_with(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], consent: &Consent, cancel: &Cancel) -> Result<Outcome, String> {
     run_checked(repo, opts, tree, reds, consent, cancel, None)
 }
@@ -1007,7 +1010,12 @@ fn run_checked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction],
         Err(e) if e == control::STOPPED => return Ok(Outcome::Stopped),
         other => other?,
     };
-    let out = held_too(repo, opts, tree, reds, cancel, out, &mut remains)?;
+    // (what the vault's own history came to is not lost when the second one fails: it may have been pushed already)
+    let out = match held_too(repo, opts, tree, reds, cancel, out.clone(), &mut remains) {
+        Ok(both) => both,
+        Err(e) if e == control::STOPPED => return Ok(Outcome::Stopped),
+        Err(why) => return Ok(Outcome::HeldLeft { rest: Box::new(out), why }),
+    };
     let refused = targets(reds, &MediaFolder::load(&repo.vault), &addons_of(&repo.vault)).refused;
     if (refused.is_empty() && remains.is_empty()) || !matches!(out, Outcome::Clean | Outcome::Unclear(_) | Outcome::Purged { .. }) {
         return Ok(out);
@@ -1015,8 +1023,7 @@ fn run_checked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction],
     Ok(Outcome::Left { paths: refused, remains, rest: Box::new(out) })
 }
 
-/// The store of held-back files (SYNC-249) loses the same as the vault's own history. It has no remote, so it needs no consent. A stop or an error here is an error of
-/// the run: the deletions stay queued.
+/// The store of held-back files (SYNC-249) loses the same as the vault's own history. It has no remote, so it needs no consent.
 fn held_too(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cancel: &Cancel, out: Outcome, remains: &mut Vec<Remain>) -> Result<Outcome, String> {
     // (a run that waits for consent changes nothing; the one with it cleans both)
     let held = super::history::held::find(repo).filter(|_| !matches!(out, Outcome::NeedsConsent(_)));

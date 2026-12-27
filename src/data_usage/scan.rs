@@ -378,7 +378,7 @@ pub fn outside(p: &Places) -> Vec<Line> {
         });
     }
     // the versions of held-back files of a vault with its own `.git` (SYNC-245): beside the histories, never pushed
-    let held = p.vault.as_ref().and_then(|v| crate::git::history::vault_id(v)).map(|id| p.history.with_file_name(crate::git::history::held::FOLDER).join(id));
+    let held = p.vault.as_ref().and_then(|v| crate::git::history::held::folder(v));
     if let Some(dir) = held.filter(|d| d.is_dir()) {
         lines.push(folder_line(HELD_LABEL, &dir, |_| true));
     }

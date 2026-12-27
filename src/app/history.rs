@@ -16,6 +16,7 @@ use super::{unix_now, ShaleApp};
 use crate::busy::{self, Key};
 use crate::git::history::thin;
 use crate::git::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
+use crate::git::seen::OpenNotes;
 use crate::git::TreeGuard;
 use crate::git::{Git, Options};
 use crate::history::compare::Loaded;
@@ -278,6 +279,12 @@ impl ShaleApp {
         Some((self.sync.git.clone(), root, self.usage.places.history.clone(), self.sync_options()))
     }
 
+    /// The notes of the open vault, for the personal-data check of a snapshot (SYNC-246): the index entries are shared, nothing is read. Only a vault with its own `.git`
+    /// asks the check.
+    pub(crate) fn history_open_notes(&self) -> Option<OpenNotes> {
+        self.vault.as_ref().filter(|v| crate::git::is_repo(&v.root)).map(|v| OpenNotes::of(v, &self.vdata.settings))
+    }
+
     /// A tab closed: when no other tab shows the note, its saved changes are due (SYNC-033).
     pub(crate) fn history_tab_closed(&mut self, rel: &Path) {
         self.history.sched.closed(rel);
@@ -340,7 +347,7 @@ impl ShaleApp {
 
     fn history_start_snapshot(&mut self, ctx: &egui::Context, vault: PathBuf, queued: Queued) {
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
-        let (tree, req, repaint) = (self.sync.tree.clone(), queued.req.clone(), ctx.clone());
+        let (tree, req, repaint) = (self.sync.tree.clone(), queued.req.clone().judged_by(self.history_open_notes()), ctx.clone());
         let job = self.busy.spawn_quiet(
             HISTORY_SNAPSHOT,
             "Saving a version of the changed notes…",
@@ -871,7 +878,8 @@ impl ShaleApp {
                 return Original::Failed;
             }
         };
-        match history::snapshot_held(tree, &repo, &opts, &Request::new(Reason::Save, vec![rel.to_path_buf()])) {
+        let request = Request::new(Reason::Save, vec![rel.to_path_buf()]).judged_by(self.history_open_notes());
+        match history::snapshot_held(tree, &repo, &opts, &request) {
             Ok(Outcome::Committed(_)) => Original::Kept,
             // "unchanged" also answers for a path the history leaves out: only the very bytes in `HEAD` count as kept
             Ok(Outcome::Unchanged) if history_holds_disk(&repo, &root.join(rel), rel) => Original::Kept,
@@ -938,8 +946,9 @@ impl ShaleApp {
             return None;
         }
         let (git, root, hist, opts) = self.history_job_data()?;
+        let request = Request::new(Reason::Save, pending).judged_by(self.history_open_notes());
         Some(Box::new(move |tree: &TreeGuard| {
-            let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &Request::new(Reason::Save, pending)));
+            let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
             result.err().map(|e| format!("Could not keep the history: {e}"))
         }))
     }
@@ -978,7 +987,9 @@ impl ShaleApp {
         }
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
         let Ok(repo) = history::locate(&git, &root, &hist) else { return };
+        let open = self.history_open_notes();
         for req in reqs {
+            let req = req.judged_by(open.clone());
             match history::snapshot(&repo, &opts, &req, &self.sync.tree, EXIT_WAIT) {
                 Ok(Outcome::Busy(_)) => return,
                 Ok(_) => {}

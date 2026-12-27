@@ -721,7 +721,18 @@ pub fn commit_move(tree: &TreeGuard, git: &Git, vault: &Path, opts: &Options, pa
     diff.extend(specs.iter().cloned());
     let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
     let staged = git.ok(vault, &diff)?;
-    let staged_specs: Vec<OsString> = names::paths(&staged.stdout)?.iter().filter(|p| !pair_names.contains(p)).map(|p| names::literal(p)).collect();
+    let mut staged: Vec<PathBuf> = names::paths(&staged.stdout)?.into_iter().filter(|p| !pair_names.contains(p)).collect();
+    // SYNC-245: what the personal-data check holds back stays out of this commit too and goes to the store of held-back files, which comes first
+    let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
+    if history::held::applies(&repo) {
+        // (single files only: a folder that moved would name everything below it that the vault's ignore rules keep out, the add-ons for one, ZAM-011)
+        let private = history::held::ignored(&repo, &mut all_specs(&|p| vault.join(p).is_file()))?;
+        let (kept, _) = history::held::separate(&repo, opts, &history::Request::new(history::Reason::Move, paths.to_vec()), private, &mut staged)?;
+        if let Some(history::Outcome::Busy(why)) = kept.outcome {
+            return Err(why);
+        }
+    }
+    let staged_specs: Vec<OsString> = staged.iter().map(|p| names::literal(p)).collect();
     if staged_specs.is_empty() {
         return Ok(None);
     }

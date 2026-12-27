@@ -45,8 +45,8 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
 # Notes that are held back
 
 In a vault that syncs, the personal-data check keeps some files off the server ([[Git sync]]). Their versions are
-not put into the vault's repository either: they are kept on this computer only, in the folder
-`shale/held-history/<vault id>` of your data folder, and are never uploaded. The history of a note shows both, in the
+not put into the vault's repository either: they are kept on this computer only, below
+`shale/held-history` in your data folder, and are never uploaded. The history of a note shows both, in the
 order of time, and restoring works as for every other version. Once a note is no longer held back, its new versions
 go into the repository again; the older ones stay on this computer. Because these versions exist on one computer only,
 they are not on your other devices, and a backup of the vault folder does not hold them.

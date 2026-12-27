@@ -474,11 +474,19 @@ pub struct Request {
     pub reason: Reason,
     /// The commit a restore went back to.
     pub restored: Option<String>,
+    /// The notes of the open vault, for the personal-data check (SYNC-246); None: the check opens the vault itself.
+    pub(crate) open: Option<crate::git::seen::OpenNotes>,
 }
 
 impl Request {
     pub fn new(reason: Reason, paths: Vec<PathBuf>) -> Request {
-        Request { paths, reason, restored: None }
+        Request { paths, reason, restored: None, open: None }
+    }
+
+    /// The same request, judged with the notes of the open vault.
+    pub(crate) fn judged_by(mut self, open: Option<crate::git::seen::OpenNotes>) -> Request {
+        self.open = open;
+        self
     }
 }
 
@@ -634,6 +642,10 @@ fn busy(e: String) -> Result<Outcome, String> {
 /// lock for the time it runs and gives up after `wait` (then [`Outcome::Busy`]). A local-only
 /// repository is made first ([`ensure`]), with one [`Reason::Initial`] snapshot of the vault.
 pub fn snapshot(repo: &Repo, opts: &Options, req: &Request, tree: &TreeLock, wait: Duration) -> Result<Outcome, String> {
+    // SYNC-246: what the personal-data check knows of the vault is brought up to date before the files are held; under the hold it only compares stamps
+    if held::applies(repo) {
+        let _ = crate::git::seen::current(&repo.vault, &opts.private_folders, req.open.as_ref());
+    }
     let Some(held) = tree.hold_for(wait) else { return Ok(Outcome::Busy("the vault's files are in use".into())) };
     snapshot_held(&held, repo, opts, req)
 }
@@ -690,7 +702,7 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
     let private = if split { held::ignored(repo, &mut plan.literal)? } else { vec![] };
     let specs = plan.all();
     if specs.is_empty() {
-        let kept = if split { held::keep(tree, repo, opts, req, &private)? } else { held::Kept::default() };
+        let kept = if split { held::keep(repo, opts, req, &private)? } else { held::Kept::default() };
         return Ok(kept.outcome.unwrap_or(Outcome::Unchanged));
     }
     let in_vault = repo.git_dir.is_none();
@@ -712,7 +724,7 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
         let pair_names = super::same_name::head_pair_names(&repo.git, &repo.vault)?;
         staged.retain(|p| !pair_names.contains(p));
     }
-    let (kept, public) = if split { held::separate(tree, repo, opts, req, private, &mut staged)? } else { (held::Kept::default(), req.clone()) };
+    let (kept, public) = if split { held::separate(repo, opts, req, private, &mut staged)? } else { (held::Kept::default(), req.clone()) };
     if staged.is_empty() || matches!(kept.outcome, Some(Outcome::Busy(_))) {
         return Ok(kept.outcome.unwrap_or(Outcome::Unchanged));
     }
