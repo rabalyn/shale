@@ -521,10 +521,18 @@ fn installer_command(inst: &Path, policy: &crate::sandbox::Policy, repo: &str, m
     Ok(c)
 }
 
+/// The file in a managed tree that makes a test run its tools confined.
+#[cfg(test)]
+pub(super) const CONFINE_IN_TESTS: &str = "confine-in-tests";
+
 /// The managed TeX Live as an engine: the programs of `root`.
 fn managed_engine(root: &Path) -> Result<Engine, String> {
     let bin = managed_bin_dir(root).ok_or_else(|| "no TeX Live programs were found in the installed folder".to_string())?;
-    Ok(Engine::new(Kind::Managed, bin))
+    let engine = Engine::new(Kind::Managed, bin);
+    // a test's tree with this file runs its tools confined, `tlmgr` through the broker, as a product build does
+    #[cfg(test)]
+    let engine = Engine { confine: root.join(CONFINE_IN_TESTS).exists(), ..engine };
+    Ok(engine)
 }
 
 fn tlmgr_name() -> &'static str {

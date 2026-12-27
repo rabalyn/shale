@@ -814,6 +814,43 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         assert!(std::fs::read_to_string(root.join("tlmgr.args")).unwrap().starts_with(&format!("--repository {a} install ")));
     }
 
+    // spec: SEC-106
+    #[test]
+    fn sec_106_an_update_with_a_redirector_as_repository_downloads_from_the_mirror_it_names() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
+        let data = temp("update-redirector");
+        let (mirror, asked_mirror) = serve_with(|path| {
+            if path == format!("/tlnet/{MIRROR_PROBE}") {
+                Reply::Body(b"0123abcd  texlive.tlpdb\n".to_vec())
+            } else if path == "/tlnet/package" {
+                Reply::Body(b"the package".to_vec())
+            } else {
+                Reply::NotFound
+            }
+        });
+        let (redirect, asked_redirect) = redirector(vec![mirror.clone()]);
+        let root = managed_root(&data);
+        let bin = root.join("bin").join("x86_64-linux");
+        // the tree's own stored repository is the redirector too
+        std::fs::create_dir_all(root.join("tlpkg")).unwrap();
+        std::fs::write(root.join("tlpkg").join("texlive.tlpdb"), format!("name 00texlive.installation\ndepend opt_location:{redirect}\n")).unwrap();
+        std::fs::write(root.join(CONFINE_IN_TESTS), "").unwrap();
+        script(&bin, "lualatex", "exit 0");
+        script(&bin, "biber", "exit 0");
+        script(&bin, "kpsewhich", "for a; do echo /texmf/$a; done");
+        script(&bin, "luaotfload-tool", "exit 0");
+        let tlmgr = "while [ $# -gt 0 ]; do [ \"$1\" = --repository ] && repo=$2; shift; done\n$TEXLIVE_DOWNLOAD_PROGRAM $TEXLIVE_DOWNLOAD_ARGS \"$R/package\" \"$repo/package\" || exit 1";
+        script(&bin, "tlmgr", &format!("{ROOT_SH}{tlmgr}"));
+        let env = Env { data: data.to_path_buf(), repository: redirect.clone(), latex: None };
+        let done = update(&env, &Handle::default(), &|| {}).unwrap();
+        assert_eq!(done, Done { warning: None, mirrors: vec![mirror.clone()] });
+        assert_eq!(std::fs::read_to_string(root.join("package")).unwrap(), "the package", "tlmgr downloaded from the mirror");
+        assert_eq!(paths(&asked_mirror), [format!("/tlnet/{MIRROR_PROBE}"), "/tlnet/package".to_string()]);
+        assert_eq!(paths(&asked_redirect), [format!("/tlnet/{MIRROR_PROBE}")], "the redirector is asked once, to name the mirror");
+    }
+
     // spec: TEX-002
     #[test]
     fn a_mirror_older_than_the_install_is_left_for_a_fresh_one() {
