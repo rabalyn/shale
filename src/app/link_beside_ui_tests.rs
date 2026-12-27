@@ -269,6 +269,26 @@ fn ext_468_the_card_takes_no_click_and_goes_with_the_list() {
     assert!(!w.painted("Card of"), "gone with the pick");
 }
 
+// spec: EXT-531
+#[test]
+fn ext_531_a_high_card_low_in_the_window_moves_up_and_ends_inside_it() {
+    const HIGH: f32 = 560.0;
+    let mut w = W::new("beside-low", "qbk", 2);
+    let fields: Vec<Value> = (1..=14).map(|n| json!({"key": format!("f{n}"), "label": format!("Field {n}"), "text": "value"})).collect();
+    w.script.answer(shale_source_protocol::LINK_CARD, vec![json!({"card": {"title": card(1), "kind": "Device", "fields": fields}})]);
+    w.hl.set_size(Vec2::new(1500.0, HIGH));
+    w.hl.frames(&mut w.app, 4);
+    w.type_text(&"\n".repeat(14));
+    w.hl.frames(&mut w.app, 4);
+    w.type_query();
+    w.until(&card(1));
+    w.hl.frames(&mut w.app, 6);
+    let (beside, list) = (w.area(egui::Id::unique("link-beside")), w.list());
+    assert!(beside.top() < list.top(), "moved up: {beside:?} {list:?}");
+    assert!(beside.bottom() <= HIGH - 8.0 + 1.0, "{beside:?}");
+    assert!(!beside.intersects(list), "{beside:?} {list:?}");
+}
+
 // spec: EXT-468
 #[test]
 fn ext_468_the_pointers_link_preview_does_not_open_beside_the_list() {
