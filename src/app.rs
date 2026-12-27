@@ -5130,6 +5130,7 @@ impl ShaleApp {
         }
         self.vault_load_tick(ui.ctx());
         self.presence.poll();
+        self.vault_cache.poll();
         self.rescan_tick(ui.ctx());
 
         crate::web_images::configure(ui.ctx(), self.cfg.web_images, self.usage.places.web_pictures.clone());

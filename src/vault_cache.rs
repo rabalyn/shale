@@ -4,9 +4,12 @@
 //! `generation` (which every change of the index bumps), the vault itself or the note is another,
 //! never for the next frame of the same state. The backlinks and unlinked mentions leave out the note
 //! itself, so typing in it or saving it does not make them again (PERF-012, `Vault::generation_without`).
+//! The unlinked mentions read the text of every note, so they are searched on a thread (PERF-088).
 
-use crate::vault::Vault;
+use crate::vault::{MentionSearch, Vault};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 
 /// The notes that mention a note: (source, [(line number, line text)]).
@@ -45,10 +48,46 @@ fn state_for(v: &Vault, rel: &Path) -> State {
     (v.uid, v.generation_without(rel))
 }
 
+/// The unlinked mentions of one note in one state of the vault: found, or being searched.
+struct Unlinked {
+    state: State,
+    rel: PathBuf,
+    search: Search,
+}
+
+enum Search {
+    Running(Running),
+    Found(Arc<Mentions>),
+}
+
+/// A search on its thread. Dropping it, for another note or state or with the vault, ends it.
+struct Running {
+    result: Receiver<Result<Result<Mentions, String>, String>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Running {
+    fn start(search: MentionSearch) -> Self {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        let result = crate::jobs::spawn(move || crate::jobs::catch_job(crate::job_failure::Job::Search, || search.run(&flag)), crate::jobs::wake_window);
+        Running { result, cancel }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 pub struct VaultCache {
     backlinks: Option<(State, PathBuf, Arc<Mentions>)>,
-    unlinked: Option<(State, PathBuf, Arc<Mentions>)>,
+    unlinked: Option<Unlinked>,
+    /// how many mention searches were started (tests, PERF-088)
+    #[cfg(test)]
+    searches: usize,
     tasks: Option<(State, Arc<Tasks>, usize)>,
     /// the open tasks of every note but one (or of all, with none), for the state of the lists of that note (PERF-032)
     open_outside: Option<(State, Option<PathBuf>, usize)>,
@@ -93,16 +132,47 @@ impl VaultCache {
         }
     }
 
-    /// The notes that mention the name of `rel` without a link ([`Vault::unlinked_mentions`]).
-    pub fn unlinked(&mut self, v: &Vault, rel: &Path) -> Arc<Mentions> {
-        match &self.unlinked {
-            Some((s, r, m)) if *s == state_for(v, rel) && r == rel => m.clone(),
-            _ => {
-                let m = Arc::new(v.unlinked_mentions(rel));
-                self.unlinked = Some((state_for(v, rel), rel.to_path_buf(), m.clone()));
-                m
-            }
+    /// The notes that mention the name of `rel` without a link ([`Vault::mention_search`]); `None` while they are searched.
+    /// A search starts when the note or the state of the vault is another, and ends the one before (PERF-088).
+    pub fn unlinked(&mut self, v: &Vault, rel: &Path) -> Option<Arc<Mentions>> {
+        let state = state_for(v, rel);
+        if self.unlinked.as_ref().is_some_and(|u| u.state == state && u.rel == rel) {
+            self.poll();
+        } else {
+            let search = match v.mention_search(rel) {
+                Some(s) => {
+                    #[cfg(test)]
+                    {
+                        self.searches += 1;
+                    }
+                    Search::Running(Running::start(s))
+                }
+                None => Search::Found(Arc::default()),
+            };
+            self.unlinked = Some(Unlinked { state, rel: rel.to_path_buf(), search });
         }
+        match &self.unlinked {
+            Some(Unlinked { search: Search::Found(m), .. }) => Some(m.clone()),
+            _ => None,
+        }
+    }
+
+    /// Takes in the result of the search, if it is there. A search that failed found nothing (`jobs::catch_job` reports it).
+    pub fn poll(&mut self) {
+        let Some(u) = self.unlinked.as_mut() else { return };
+        let Search::Running(r) = &u.search else { return };
+        let found = match r.result.try_recv() {
+            Ok(result) => result.and_then(|found| found).unwrap_or_default(),
+            Err(TryRecvError::Disconnected) => Vec::new(),
+            Err(TryRecvError::Empty) => return,
+        };
+        u.search = Search::Found(Arc::new(found));
+    }
+
+    /// A mention search whose result was not taken in yet.
+    #[cfg(test)]
+    pub(crate) fn searching(&self) -> bool {
+        matches!(self.unlinked, Some(Unlinked { search: Search::Running(_), .. }))
     }
 
     /// Every task of the vault ([`Vault::all_tasks`]).
@@ -169,14 +239,24 @@ mod tests {
         (Vault::open(&dir).unwrap(), dir)
     }
 
+    /// The unlinked mentions once their search has ended.
+    fn found(c: &mut VaultCache, v: &Vault, rel: &Path) -> Arc<Mentions> {
+        let mut out = None;
+        crate::ui_test_support::poll_until("the mention search", || {
+            out = c.unlinked(v, rel);
+            out.is_some()
+        });
+        out.expect("poll_until returns when it is there")
+    }
+
     // spec: PERF-001, EDIT-107
     #[test]
     fn perf_001_the_lists_are_made_once_per_vault_state_and_follow_every_change() {
         let (mut v, dir) = vault("once", &[("Alpha.md", "# Alpha\n- [ ] one\n"), ("B.md", "# B\nsee [[Alpha]]\n"), ("C.md", "I like a thing\n")]);
         let mut c = VaultCache::default();
         let a = Path::new("Alpha.md");
-        let (b1, t1, u1) = (c.backlinks(&v, a), c.tasks(&v), c.unlinked(&v, a));
-        assert!(Arc::ptr_eq(&b1, &c.backlinks(&v, a)) && Arc::ptr_eq(&t1, &c.tasks(&v)) && Arc::ptr_eq(&u1, &c.unlinked(&v, a)), "the next frame gets the same lists");
+        let (b1, t1, u1) = (c.backlinks(&v, a), c.tasks(&v), found(&mut c, &v, a));
+        assert!(Arc::ptr_eq(&b1, &c.backlinks(&v, a)) && Arc::ptr_eq(&t1, &c.tasks(&v)) && Arc::ptr_eq(&u1, &found(&mut c, &v, a)), "the next frame gets the same lists");
         assert_eq!((b1.len(), c.open_tasks(&v, None, v.generation), u1.len()), (1, 1, 0));
         // another note is another list
         assert!(!Arc::ptr_eq(&b1, &c.backlinks(&v, Path::new("B.md"))));
@@ -187,7 +267,7 @@ mod tests {
         let (b2, t2) = (c.backlinks(&v, a), c.tasks(&v));
         assert!(!Arc::ptr_eq(&b1, &b2) && !Arc::ptr_eq(&t1, &t2));
         assert_eq!((b2.len(), c.open_tasks(&v, None, v.generation), t2.len()), (2, 2, 3));
-        assert_eq!(c.unlinked(&v, a).iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), [PathBuf::from("C.md")]);
+        assert_eq!(found(&mut c, &v, a).iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(), [PathBuf::from("C.md")]);
         // a change on disk, found by the rescan
         std::fs::write(dir.join("B.md"), "# B\nnothing\n- [ ] three\n").unwrap();
         v.rescan();
@@ -215,17 +295,17 @@ mod tests {
     fn perf_012_typing_in_the_note_keeps_its_lists_also_for_a_link_a_tag_and_a_save() {
         let (mut v, dir) = vault("own", &files3());
         let (mut c, a) = (VaultCache::default(), Path::new("Alpha.md"));
-        let (b0, u0) = (c.backlinks(&v, a), c.unlinked(&v, a));
+        let (b0, u0) = (c.backlinks(&v, a), found(&mut c, &v, a));
         assert_eq!((b0.len(), u0.len()), (1, 1));
         for text in ["# Alpha\nbody x\n", "# Alpha\nbody xy [[D]]\n", "# Alpha\nbody xy [[D]] #tag\n", "# Alpha\n- [ ] task [[Nowhere]]\n"] {
             v.set_note_text(a, text);
-            let (b, u) = (c.backlinks(&v, a), c.unlinked(&v, a));
+            let (b, u) = (c.backlinks(&v, a), found(&mut c, &v, a));
             assert!(Arc::ptr_eq(&b0, &b) && Arc::ptr_eq(&u0, &u), "no search ran for {text:?}");
         }
         // the real save path, with the times it refreshes
         let base = crate::vault::Stamp::of(&std::fs::read_to_string(dir.join(a)).unwrap());
         v.save_checked(crate::git::TreeGuard::shared_test(), a, "# Alpha\nsaved\n", base).unwrap();
-        assert!(Arc::ptr_eq(&b0, &c.backlinks(&v, a)) && Arc::ptr_eq(&u0, &c.unlinked(&v, a)), "a save searches nothing");
+        assert!(Arc::ptr_eq(&b0, &c.backlinks(&v, a)) && Arc::ptr_eq(&u0, &found(&mut c, &v, a)), "a save searches nothing");
         // the tasks follow every key as before
         let t = c.tasks(&v);
         v.set_note_text(a, "# Alpha\n- [ ] more\n");
@@ -238,18 +318,18 @@ mod tests {
         let (mut v, dir) = vault("other", &files3());
         let (mut c, a) = (VaultCache::default(), Path::new("Alpha.md"));
         v.set_note_text(a, "# Alpha\nx\n");
-        let (b0, u0) = (c.backlinks(&v, a), c.unlinked(&v, a));
+        let (b0, u0) = (c.backlinks(&v, a), found(&mut c, &v, a));
         // typing in another note: the list is made again and is right
         v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("D.md"), |_| Some("# D\nAlpha is mentioned and [[Alpha]]\n".into())).unwrap();
-        let (b1, u1) = (c.backlinks(&v, a), c.unlinked(&v, a));
+        let (b1, u1) = (c.backlinks(&v, a), found(&mut c, &v, a));
         assert!(!Arc::ptr_eq(&b0, &b1) && !Arc::ptr_eq(&u0, &u1));
         assert_eq!((b1.len(), u1.len()), (2, 2));
         // typing in A afterwards keeps those lists
         v.set_note_text(a, "# Alpha\nxy\n");
-        assert!(Arc::ptr_eq(&b1, &c.backlinks(&v, a)) && Arc::ptr_eq(&u1, &c.unlinked(&v, a)));
+        assert!(Arc::ptr_eq(&b1, &c.backlinks(&v, a)) && Arc::ptr_eq(&u1, &found(&mut c, &v, a)));
         // a plain key in another note that adds a mention
         v.edit_note(crate::git::TreeGuard::shared_test(), Path::new("B.md"), |_| Some("# B\nsee [[Alpha]] and Alpha\n".into())).unwrap();
-        assert_eq!(c.unlinked(&v, a).len(), 3);
+        assert_eq!(found(&mut c, &v, a).len(), 3);
         // a new note, a deleted note, a renamed note
         v.create_file(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "[[Alpha]]\n").unwrap();
         assert_eq!(c.backlinks(&v, a).len(), 3);
@@ -264,10 +344,10 @@ mod tests {
         std::fs::write(dir.join("C.md"), "nothing\n").unwrap();
         let scan = v.scan_input().run();
         v.apply_scan(scan).unwrap();
-        let before = c.unlinked(&v, Path::new("Zeta.md")).len();
+        let before = found(&mut c, &v, Path::new("Zeta.md")).len();
         std::fs::write(dir.join("C.md"), "talks of Zeta here\n").unwrap();
         v.rescan();
-        assert_eq!(c.unlinked(&v, Path::new("Zeta.md")).len(), before + 1);
+        assert_eq!(found(&mut c, &v, Path::new("Zeta.md")).len(), before + 1);
     }
 
     // spec: PERF-012
@@ -299,21 +379,107 @@ mod tests {
     fn perf_012_a_changed_alias_of_the_note_makes_its_lists_again_and_a_title_keeps_them() {
         let (mut v, _dir) = vault("alias", &[("Alpha.md", "# Alpha\n"), ("B.md", "the Beta thing and Gamma\n")]);
         let (mut c, a) = (VaultCache::default(), Path::new("Alpha.md"));
-        assert_eq!(c.unlinked(&v, a).len(), 0);
+        assert_eq!(found(&mut c, &v, a).len(), 0);
         v.set_note_text(a, "---\naliases: [Beta]\n---\n# Alpha\n");
-        assert_eq!(c.unlinked(&v, a).len(), 1, "the alias is found");
+        assert_eq!(found(&mut c, &v, a).len(), 1, "the alias is found");
         v.set_note_text(a, "---\naliases: [Beta]\n---\n# Alpha typed\n");
-        let kept = c.unlinked(&v, a);
-        assert!(Arc::ptr_eq(&kept, &c.unlinked(&v, a)));
+        let kept = found(&mut c, &v, a);
+        assert!(Arc::ptr_eq(&kept, &found(&mut c, &v, a)));
         v.set_note_text(a, "---\naliases: [Gamma]\n---\n# Alpha typed\n");
-        assert_eq!(c.unlinked(&v, a).len(), 1);
-        assert!(!Arc::ptr_eq(&kept, &c.unlinked(&v, a)));
+        assert_eq!(found(&mut c, &v, a).len(), 1);
+        assert!(!Arc::ptr_eq(&kept, &found(&mut c, &v, a)));
         // the title is shown, never matched: a title that equals a word in B changes neither list
-        let (b, u) = (c.backlinks(&v, a), c.unlinked(&v, a));
+        let (b, u) = (c.backlinks(&v, a), found(&mut c, &v, a));
         v.set_note_text(a, "---\naliases: [Gamma]\ntitle: Beta\n---\n# Alpha typed\n");
         assert_eq!(v.title_property_of(a), Some("Beta"));
-        assert!(Arc::ptr_eq(&b, &c.backlinks(&v, a)) && Arc::ptr_eq(&u, &c.unlinked(&v, a)) && u.len() == 1);
+        assert!(Arc::ptr_eq(&b, &c.backlinks(&v, a)) && Arc::ptr_eq(&u, &found(&mut c, &v, a)) && u.len() == 1);
     }
+    fn paths(m: &Mentions) -> Vec<&Path> {
+        m.iter().map(|(p, _)| p.as_path()).collect()
+    }
+
+    // spec: PERF-088
+    #[test]
+    fn perf_088_the_search_runs_off_the_window_and_starts_once_however_many_frames_ask() {
+        let (v, _dir) = vault("frames", &files3());
+        let (mut c, a) = (VaultCache::default(), Path::new("Alpha.md"));
+        assert!(c.unlinked(&v, a).is_none(), "the asking frame does not wait for the search");
+        assert!(c.searching());
+        assert_eq!(paths(&found(&mut c, &v, a)), [Path::new("C.md")]);
+        assert!(!c.searching());
+        for _ in 0..50 {
+            assert!(c.unlinked(&v, a).is_some());
+        }
+        assert_eq!(c.searches, 1);
+    }
+
+    // spec: PERF-088
+    #[test]
+    fn perf_088_the_result_for_another_note_or_an_older_state_is_thrown_away() {
+        let (mut v, _dir) = vault(
+            "stale",
+            &[
+                (
+                    "Alpha.md", "# Alpha
+",
+                ),
+                (
+                    "Beta.md", "# Beta
+",
+                ),
+                (
+                    "C.md",
+                    "talks of Alpha
+",
+                ),
+                (
+                    "D.md",
+                    "talks of Beta
+",
+                ),
+            ],
+        );
+        let (mut c, a, b) = (VaultCache::default(), Path::new("Alpha.md"), Path::new("Beta.md"));
+        // another note is opened before the first result is taken in
+        assert!(c.unlinked(&v, a).is_none());
+        assert!(c.unlinked(&v, b).is_none());
+        assert_eq!(paths(&found(&mut c, &v, b)), [Path::new("D.md")]);
+        // another note changes before the result is taken in
+        assert!(c.unlinked(&v, a).is_none());
+        v.set_note_text(
+            Path::new("D.md"),
+            "talks of Beta and Alpha
+",
+        );
+        assert!(c.unlinked(&v, a).is_none(), "the search of the older state is not shown");
+        assert_eq!(paths(&found(&mut c, &v, a)), [Path::new("C.md"), Path::new("D.md")]);
+        assert_eq!(c.searches, 4);
+    }
+
+    // spec: PERF-088, PERF-012
+    #[test]
+    fn perf_088_typing_in_the_open_note_starts_no_search_however_large_the_vault() {
+        for notes in [10usize, 200] {
+            let (mut v, _dir) = vault(
+                "typing",
+                &[(
+                    "Alpha.md", "# Alpha
+",
+                )],
+            );
+            for i in 0..notes {
+                v.create_file(crate::git::TreeGuard::shared_test(), Path::new(&format!("n{i}.md")), "Übung\n").unwrap();
+            }
+            let (mut c, a) = (VaultCache::default(), Path::new("Alpha.md"));
+            found(&mut c, &v, a);
+            for key in 0..30 {
+                v.set_note_text(a, &format!("# Alpha\n{key}\n"));
+                assert!(c.unlinked(&v, a).is_some());
+            }
+            assert_eq!(c.searches, 1, "{notes} notes");
+        }
+    }
+
     /// The open tasks the way the task list counts them.
     fn listed_open(v: &Vault) -> usize {
         v.all_tasks().iter().filter(|(_, t)| t.open()).count()
