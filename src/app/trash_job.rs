@@ -74,10 +74,12 @@ impl TrashWork {
 }
 
 impl ShaleApp {
-    /// What the job of the trash of `rel` is given, asked when it starts.
-    pub(super) fn trash_work(&mut self, rel: &Path, named: &[Entry]) -> TrashWork {
-        let keep = self.history_before_trash_later(rel);
-        TrashWork { keep, record: self.history_delete_later(rel), named: named.to_vec(), out: self.move_job.brought() }
+    /// What the job of the trash of `rel` is given, asked when it starts, and the paths whose snapshot it took over: when no thread
+    /// can be started the job is gone, and they are given back.
+    pub(super) fn trash_work(&mut self, rel: &Path, named: &[Entry]) -> (TrashWork, Vec<PathBuf>) {
+        let (taken, keep) = self.history_before_trash_later(rel).map_or((Vec::new(), None), |(taken, keep)| (taken, Some(keep)));
+        let work = TrashWork { keep, record: self.history_delete_later(rel), named: named.to_vec(), out: self.move_job.brought() };
+        (work, taken)
     }
 
     /// Move the file or folder `rel` to the trash. `named`: the waiting values the question before it named (PPL-067).

@@ -407,8 +407,13 @@ impl ShaleApp {
         let base = move_journal::default_base();
         let books = self.vdata.settings.book_folders();
         self.move_job.brought = Brought::default();
+        let mut taken = Vec::new();
         let work = match &plan.tell {
-            Tell::Trashed { named, .. } => Work::Trash(self.trash_work(&rel, named)),
+            Tell::Trashed { named, .. } => {
+                let (work, paths) = self.trash_work(&rel, named);
+                taken = paths;
+                Work::Trash(work)
+            }
             Tell::Restored { .. } => Work::Restore,
             _ => Work::Rename,
         };
@@ -452,6 +457,7 @@ impl ShaleApp {
         match done {
             Ok(done) => Some(Stage::Running { plan, tree, seen, tries: 0, done }),
             Err((why, _)) => {
+                self.history_ask_again(&taken);
                 self.toast_note(tr_args("move-job-failed", &[("name", rel_to_string(&plan.rel).as_str()), ("why", why.as_str())]), plan.rel.to_path_buf());
                 None
             }

@@ -331,6 +331,23 @@ fn ppl_067_a_trash_that_the_end_of_the_program_leaves_running_removes_the_named_
     assert_eq!(t.reasons()[0], Some(Reason::Delete));
 }
 
+// spec: SYNC-046, VAULT-073
+#[test]
+fn sync_046_a_trash_that_cannot_start_leaves_the_saved_text_waiting_for_its_snapshot() {
+    let mut t = setup("trash-no-thread", false);
+    t.start();
+    t.app.open(Path::new("Note.md"), false);
+    t.at(1_010);
+    t.type_into("Note.md", "last text\n");
+    t.app.move_job.no_thread = true;
+    t.app.trash(Path::new("Note.md"));
+    assert!(t.vault.join("Note.md").exists());
+    t.at(1_200);
+    t.settle();
+    assert_eq!(t.messages().len(), 2, "{:?}", t.messages());
+    assert_eq!(t.messages()[0].paths, ["Note.md"]);
+}
+
 // spec: SYNC-040, SYNC-046
 #[test]
 fn a_trashed_note_is_listed_as_deleted_with_its_last_text_and_comes_back_at_its_path_or_a_free_name() {

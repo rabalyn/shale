@@ -936,24 +936,32 @@ impl ShaleApp {
     /// Before a note or folder goes to the trash, the caller holding the tree lock (SYNC-046): the saved
     /// text that no snapshot has yet is snapshotted, now.
     pub(crate) fn history_before_trash(&mut self, tree: &TreeGuard, rel: &Path) {
-        if let Some(why) = self.history_before_trash_later(rel).and_then(|keep| keep(tree)) {
+        if let Some(why) = self.history_before_trash_later(rel).and_then(|(_, keep)| keep(tree)) {
             self.toast(why);
         }
     }
 
     /// [`ShaleApp::history_before_trash`] for the thread that holds the files: what is to be snapshotted is taken now, the snapshot is made
-    /// when the answer is called, which says why when it could not be kept. None: there is nothing to keep.
-    pub(crate) fn history_before_trash_later(&mut self, rel: &Path) -> Option<BeforeTrash> {
+    /// when the answer is called, which says why when it could not be kept. With it the paths that were taken: a caller that cannot call
+    /// the answer gives them back ([`ShaleApp::history_ask_again`]). None: there is nothing to keep.
+    pub(crate) fn history_before_trash_later(&mut self, rel: &Path) -> Option<(Vec<PathBuf>, BeforeTrash)> {
         let pending = self.history.sched.take_under(rel);
         if pending.is_empty() || !self.history_active() {
             return None;
         }
         let (git, root, hist, opts) = self.history_job_data()?;
-        let request = Request::new(Reason::Save, pending).judged_by(self.history_open_notes());
-        Some(Box::new(move |tree: &TreeGuard| {
+        let request = Request::new(Reason::Save, pending.clone()).judged_by(self.history_open_notes());
+        let keep: BeforeTrash = Box::new(move |tree: &TreeGuard| {
             let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
             result.err().map(|e| format!("Could not keep the history: {e}"))
-        }))
+        });
+        Some((pending, keep))
+    }
+
+    /// The snapshot of `paths` was not made: they wait for one as before.
+    pub(crate) fn history_ask_again(&mut self, paths: &[PathBuf]) {
+        let now = self.history.now();
+        self.history.sched.again(paths, now);
     }
 
     /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text
