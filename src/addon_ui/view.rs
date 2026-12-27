@@ -384,11 +384,11 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     if typed != filter {
         app.addon_ui.filters.insert(key.to_string(), typed);
     }
-    carry_out(app, ui.ctx().clone(), view, &addon, &offered, acts);
+    run_acts(app, ui.ctx().clone(), view, &addon, &offered, acts);
 }
 
 /// Does what the person did in the view of a family.
-fn carry_out(app: &mut ShaleApp, ctx: egui::Context, view: &SourceView, addon: &str, offered: &[Action], acts: Vec<Act>) {
+fn run_acts(app: &mut ShaleApp, ctx: egui::Context, view: &SourceView, addon: &str, offered: &[Action], acts: Vec<Act>) {
     for act in acts {
         match act {
             Act::Open(item) => app.actions.push(AppAction::ShowView(View::source(view.source, Payload::new(ViewRef { open: Some(item), note: None })))),
