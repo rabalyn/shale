@@ -664,6 +664,25 @@ threads (`llvmpipe-*`) are listed apart from the program's own; latency numbers 
 time and instructions are the numbers to compare, and every run records the load average. A profile run (`--flame`) is a run
 of its own: its latency numbers are not used.
 
+### The frame log: what Shale itself says about its frames (PERF-081)
+
+`shale --frame-log <new file> <vault>` writes one line for every frame the window draws (also in a `--screenshot` run):
+
+```
+# shale-frame-log 1 clock=monotonic columns=start_ns,app_us,prev_frame_us
+8123456789012,2310,
+8123473456789,1874,4120
+```
+
+- `start_ns`: the start of Shale's part of the frame. With `clock=monotonic` (Linux) it is the clock of `xrig.c`, so the lines
+  can be laid over the key and damage times of the run above; with `clock=start` (macOS, Windows) it counts from the start of the log.
+- `app_us`: Shale's own `logic` and `ui`.
+- `prev_frame_us`: eframe's figure for the **previous** line's frame, with tessellation and painting and without the waits for
+  the display; empty when there is none. After a time the window was hidden it can belong to an older frame.
+
+**Shale draws only when something changes**, so at rest there are next to no lines and "frames per second" is near 0: that is
+right, not a stall. Read the time of a frame, and count frames per key or per action, not per second.
+
 ## How much memory does Shale need? (#1448, DEV-201 to DEV-221)
 
 `scripts/perf-memory/` measures the memory of a real Shale and of everything it starts (add-on helpers, ffmpeg, pandoc, git, a TeX), one change at a
