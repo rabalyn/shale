@@ -1522,8 +1522,8 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
 
 - **Compose** with `c` (or the Compose button), **Reply** `r`, **Reply all** `Shift+R`, **Forward**
   `Shift+F` (also buttons under the message, which also answer to Alt+R, Alt+A, Alt+F and, for the others, Alt+I, Alt+C, Alt+U, Alt+G, Alt+M, Alt+D (not on macOS, where you can bind them); hold Alt to see the letter underlined; `f` is still the flag key). Mail is plain text. To, Cc
-  and Bcc complete from the addresses in your people notes and in the mail you already have (↑ ↓,
-  Tab or a click); the subject, the text and the attachments are below. Attach a file by its path,
+  and Bcc complete from the addresses in your people notes and in the mail you already have (↑ ↓ move the mark,
+  Enter, Tab or a click take it, Esc closes the list and keeps the text); the subject, the text and the attachments are below. Attach a file by its path,
   a file of the vault (also from the media folder) or a **note** (its markdown, as a `.md`
   attachment). A `.md` file from disk (**Choose files…** or a typed path) that holds comments or versions of your own asks first
   what to attach: the note without them or the whole note, with the parts shown and one click to decide; the mail cannot be sent
