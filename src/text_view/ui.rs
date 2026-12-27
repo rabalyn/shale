@@ -292,7 +292,7 @@ struct Layouts<'a> {
 
 /// The key of a layout of `len` bytes (or `len` lines, for the numbers) in this frame.
 fn key_of(ui: &Ui, colours: u64, edits: u64, len: usize, size: f32) -> Key {
-    Key { colours, edits, len, size: size.to_bits(), scale: ui.ctx().pixels_per_point().to_bits(), dark: ui.visuals().dark_mode }
+    Key { colours, edits, len, size: size.to_bits(), scale: ui.ctx().pixels_per_point().to_bits(), palette: theme::generation() }
 }
 
 /// The text box of a file that is edited: the numbers at the left, the text coloured by the colours (moved by the edits the box has made in this
