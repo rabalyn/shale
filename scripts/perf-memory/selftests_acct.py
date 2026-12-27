@@ -959,7 +959,9 @@ def the_workloads_are_built_from_the_state_file_the_keys_and_the_wheel_and_nothi
         import forgeview
 
         forgeview.FeedScroll(env).round(0, [])
-        assert sent == [[f"0 M {env.acct['feed_pointer']}", f"200 W d {env.acct['feed_wheel_clicks']}"]]
+        a = env.acct  # one round is many bursts of the wheel, each with its own time: with one burst 1,000 posts take an hour, 10,000 do not end before the stop time
+        assert sent[0][0] == f"0 M {a['feed_pointer']}" and len(sent) == 1 and a["feed_bursts"] >= 10
+        assert sent[0][1:] == [f"{200 + i * a['feed_burst_ms']} W d {a['feed_wheel_clicks']}" for i in range(a["feed_bursts"])]
         env.p, env.copy = {**env.p, "kind": "zammad"}, seeded("zammad", tmp, tickets_made_here=0)
         write(os.path.join(env.copy["dir"], ".work"), "tokens.env", "AGENT_TOKEN=t-1234\n")
         env.spec["vault_src"] = os.path.join(tmp, "v")

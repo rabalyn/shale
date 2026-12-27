@@ -41,6 +41,8 @@ pub(super) struct Facts {
     pub vault_tags: Vec<(String, usize)>,
     /// what the term of the view found, while it has one (LINK-078, LINK-080)
     pub search: Option<SearchFacts>,
+    /// the years, the notes without a date, the types and the tags of the vault are not filled in yet (PERF-091)
+    pub partial: bool,
 }
 
 /// What a term found in a build (LINK-078, LINK-080): the hits the filters let through, how many of them the limit kept, and how many the filters hid.
@@ -69,7 +71,7 @@ impl Hits<'_> {
 }
 
 /// A note type of the filter's list (LINK-049): its id, its name in the registry and how many notes have it.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub(super) struct TypeFact {
     pub id: String,
     pub name: String,
@@ -122,26 +124,86 @@ pub(super) struct Wanted<'a> {
 /// The graph as it is built: the notes of the years and months that are on (LINK-034) without the ones left out (LINK-030), before
 /// anything is reached through them, then the local graph, then the notes without links when they are off, and only then the limit
 /// of the most linked (LINK-029), so that a filter to one year shows all of that year's notes up to the limit.
+/// A local graph without a term reads only the notes around the open one (PERF-089); its facts about the whole vault are left empty
+/// (`Facts::partial`) until [`vault_facts`] fills them.
 pub(super) fn build(vault: &Vault, want: &Wanted) -> Built {
-    let (mut nodes, edges) = vault.graph(want.show_missing);
+    match want.focus.filter(|_| want.search.is_none()) {
+        Some((focus, depth)) => build_near(vault, want, focus, depth),
+        None => build_whole(vault, want),
+    }
+}
+
+/// [`build`] from the graph of the whole vault: the big graph, a graph with a term, and what [`build_near`] is compared with.
+pub(super) fn build_whole(vault: &Vault, want: &Wanted) -> Built {
+    let (nodes, edges) = vault.graph(want.show_missing);
+    let mut built = build_from(vault, want, nodes, edges);
+    built.facts.vault_tags = vault.all_tags();
+    built
+}
+
+/// The local graph from the notes at most `depth` links from the open one (PERF-089). The reach is taken without the filters and the
+/// notes left out: each of the graphs [`build_nodes`] makes of it (with and without them) keeps to notes that are among these.
+fn build_near(vault: &Vault, want: &Wanted, focus: &Path, depth: usize) -> Built {
+    // the links to the tags count for the walk while every tag shows (LINK-058)
+    let by_tags = want.filter.tags && want.filter.tag_scope == TagScope::All;
+    let (nodes, edges) = vault.graph_near(want.show_missing, focus, depth, by_tags);
+    let mut built = build_from(vault, want, nodes, edges);
+    built.facts.years.clear();
+    built.facts.undated = 0;
+    built.facts.types.clear();
+    built.facts.partial = true;
+    built
+}
+
+/// Set the type of each node and the date it goes by.
+fn classify(vault: &Vault, nodes: &mut [GraphNode], by: DateBy, registry: &Registry) {
     // the type of each note is worked out here, when the graph is built, never when it is drawn (LINK-049)
-    for n in &mut nodes {
+    for n in nodes {
         // the rings go by one date: the day of a node is that one, and the other is dropped, so two builds of one graph are the same graph (LINK-056)
         let modified = n.modified_day.take();
-        if want.by == DateBy::Modified {
+        if by == DateBy::Modified {
             n.day = modified;
         }
         n.ty = match &n.rel {
-            Some(rel) => want.registry.classify(n.kind, false, vault.type_value_of(rel).as_deref()).to_string(),
+            Some(rel) => registry.classify(n.kind, false, vault.type_value_of(rel).as_deref()).to_string(),
             None => crate::note_types::MISSING.to_string(),
         };
     }
+}
+
+fn build_from(vault: &Vault, want: &Wanted, mut nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>) -> Built {
+    classify(vault, &mut nodes, want.by, want.registry);
     // the tags of the notes are read here, once for each build, and only while the graph shows tag nodes (LINK-058)
     let of: Option<TagsOf> = want.filter.tags.then(|| nodes.iter().filter_map(|n| Some((n.key.clone(), vault.tags_of(n.rel.as_ref()?).to_vec()))).filter(|(_, tags)| !tags.is_empty()).collect());
     let want = Wanted { tags: of.as_ref(), ..*want };
-    let mut built = build_nodes(nodes, edges, &want);
-    built.facts.vault_tags = vault.all_tags();
-    built
+    build_nodes(nodes, edges, &want)
+}
+
+/// The facts of the filter that are about the whole vault, whatever note is open: the years, the notes without a date, the types and the tags.
+/// They read every note, so a local graph asks for them only when the filter is shown or one of them is off (PERF-091).
+pub(super) struct VaultFacts {
+    years: Vec<(i32, usize)>,
+    undated: usize,
+    types: Vec<TypeFact>,
+    vault_tags: Vec<(String, usize)>,
+}
+
+pub(super) fn vault_facts(vault: &Vault, show_missing: bool, by: DateBy, registry: &Registry) -> VaultFacts {
+    let (mut nodes, _) = vault.graph(show_missing);
+    classify(vault, &mut nodes, by, registry);
+    let (years, undated) = year_counts(&nodes);
+    VaultFacts { years, undated, types: type_counts(&nodes, registry), vault_tags: vault.all_tags() }
+}
+
+impl Facts {
+    /// Fill in what [`build_near`] left out.
+    pub fn complete(&mut self, all: &VaultFacts) {
+        self.years = all.years.clone();
+        self.undated = all.undated;
+        self.types = all.types.clone();
+        self.vault_tags = all.vault_tags.clone();
+        self.partial = false;
+    }
 }
 
 /// [`build`] from the nodes and links of the vault, whose `ty` is set: the filters, the local graph and the limit (the tests make a graph of
@@ -191,7 +253,7 @@ pub(super) fn build_nodes(nodes: Vec<GraphNode>, edges: Vec<(usize, usize)>, wan
         }
         None => (nodes, edges),
     };
-    let facts = Facts { years, undated, top, types, present, local: want.focus.is_some(), vault_tags: vec![], search };
+    let facts = Facts { years, undated, top, types, present, local: want.focus.is_some(), vault_tags: vec![], search, partial: false };
     Built { nodes, edges, notes, links, total, facts }
 }
 

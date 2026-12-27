@@ -184,6 +184,7 @@ pub(super) fn heading_names() -> Vec<String> {
 }
 
 /// Where the content of a list line starts: (the end of the quote marks, the end of the list marker, is it a list line).
+/// The box of a task, in any state the editor knows, is part of the marker (TPL-088, #1683): the content starts after it.
 pub(super) fn split_prefix(line: &str) -> (usize, usize, bool) {
     let t = line.trim_start_matches([' ', '>']);
     let quote = line.len() - t.len();
@@ -195,7 +196,28 @@ pub(super) fn split_prefix(line: &str) -> (usize, usize, bool) {
     } else {
         return (quote, quote, false);
     };
-    (quote, quote + marker, true)
+    let start = match markdown::parse_task_line(&line[quote..]) {
+        Some((mark, ..)) => {
+            // the mark, the `]` and the blank after it
+            let close = quote + mark + 2;
+            close + usize::from(line[close..].starts_with(' '))
+        }
+        None => quote + marker,
+    };
+    (quote, start, true)
+}
+
+/// Has the list line `line` the box of a task?
+fn boxed(line: &str) -> bool {
+    markdown::parse_task_line(&line[split_prefix(line).0..]).is_some()
+}
+
+/// Where the done stamp at the end of a tick box line starts (`✅ 2026-11-26` with the blank before it, TASK-007), else the length
+/// of `line` (without its `\r`). The stamp is part of the tick: the person's line is what stands before it, and it stays.
+pub(super) fn stamp_start(line: &str) -> usize {
+    let start = split_prefix(line).1;
+    let stamp = markdown::done_stamp(&line[start..]).filter(|r| boxed(line) && line[start..][r.clone()].ends_with(|c: char| c.is_ascii_digit()) && line[start + r.end..].trim().is_empty());
+    stamp.map_or(line.len(), |r| start + r.start)
 }
 
 /// The list lines of `text` that are attendee lines (LINK-043, LINK-044), by line number.
@@ -212,7 +234,7 @@ pub(super) fn attendee_lines(text: &str, names: &[String]) -> Vec<usize> {
 fn person_line(lines: &[String], names: &[String], who: &str) -> Option<usize> {
     attendee_lines(&lines.join("\n"), names).into_iter().find(|i| {
         let line = lines[*i].trim_end_matches('\r');
-        let content = &line[split_prefix(line).1..];
+        let content = &line[split_prefix(line).1..stamp_start(line)];
         // the line the event made is the person and, when there is one, the reply in parentheses: a line that says more is the person's own
         content.starts_with(who) && {
             let rest = &content[who.len()..];
@@ -227,7 +249,7 @@ pub(crate) fn line_exists(text: &str, who: &str) -> bool {
     person_line(&lines, &heading_names(), who).is_some()
 }
 
-/// Add `new` (a line without its marker) at the end of the attendee list of `lines` (TPL-088): after the last line of the first list of attendee lines; else under
+/// Add `new` (a line without its marker) at the end of the attendee list of `lines` (TPL-088), with an open box when that list has tick boxes: after the last line of the first list of attendee lines; else under
 /// an `Attendees` heading; else in a callout titled so; else as an item of the property `attendees`; else under a new heading at the end of the note.
 fn add_line(lines: &mut Vec<String>, new: &str, names: &[String], heading: &str) {
     let cr = if lines.iter().any(|l| l.ends_with('\r')) { "\r" } else { "" };
@@ -240,7 +262,10 @@ fn add_line(lines: &mut Vec<String>, new: &str, names: &[String], heading: &str)
         }
         let (quote, _, _) = split_prefix(lines[last].trim_end_matches('\r'));
         let prefix = lines[last][..quote].to_string();
-        lines.insert(last + 1, format!("{prefix}- {new}{cr}"));
+        // the list has boxes when a line of it on the level of its first one has one: a task nested below a person says nothing
+        let level = split_prefix(&lines[*first]).0;
+        let tick = if lines[*first..=last].iter().any(|l| split_prefix(l).0 == level && boxed(l.trim_end_matches('\r'))) { "[ ] " } else { "" };
+        lines.insert(last + 1, format!("{prefix}- {tick}{new}{cr}"));
         return;
     }
     let under = markdown::find_headings(&text).into_iter().find(|(at, _, title)| *at >= markdown::front_matter_lines(&text) && names.contains(&markdown::heading_plain(title).to_lowercase()));
@@ -282,9 +307,10 @@ pub(crate) fn apply(text: &str, edits: &Edits, removed_word: &str) -> String {
         let line = lines[i].trim_end_matches('\r').to_string();
         let cr = &lines[i][line.len()..];
         let (_, start, _) = split_prefix(&line);
-        let rest = &line[start + who.len()..];
+        let stamp = stamp_start(&line);
+        let rest = &line[start + who.len()..stamp];
         if old_words.iter().any(|w| rest == format!(" ({w})")) {
-            lines[i] = format!("{}{who} ({new_word}){cr}", &line[..start]);
+            lines[i] = format!("{}{who} ({new_word}){}{cr}", &line[..start], &line[stamp..]);
         }
     }
     for (who, how) in &edits.removed {
@@ -293,7 +319,10 @@ pub(crate) fn apply(text: &str, edits: &Edits, removed_word: &str) -> String {
         let cr = lines[i][line.len()..].to_string();
         let (_, start, _) = split_prefix(&line);
         match how {
-            Removal::Strike => lines[i] = format!("{}~~{}~~ ({removed_word}){cr}", &line[..start], &line[start..]),
+            Removal::Strike => {
+                let stamp = stamp_start(&line);
+                lines[i] = format!("{}~~{}~~ ({removed_word}){}{cr}", &line[..start], &line[start..stamp], &line[stamp..]);
+            }
             Removal::Remove => {
                 lines.remove(i);
             }

@@ -363,6 +363,7 @@ mod sinks;
 mod site_export;
 mod social;
 mod source_folders;
+mod spinner;
 #[cfg(test)]
 mod start_dialog_tests;
 mod stitch;

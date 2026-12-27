@@ -44,7 +44,8 @@ pub struct Key {
     pub len: usize,
     pub size: u32,
     pub scale: u32,
-    pub dark: bool,
+    /// [`crate::theme::generation`]: the colours of the palette are in the job (CFG-062)
+    pub palette: u64,
 }
 
 /// One layout kept under its key.
@@ -120,7 +121,7 @@ mod tests {
     use super::*;
 
     fn key(edits: u64) -> Key {
-        Key { colours: 1, edits, len: 10, size: 14, scale: 1, dark: false }
+        Key { colours: 1, edits, len: 10, size: 14, scale: 1, palette: 0 }
     }
 
     // spec: EDIT-315, DEV-130
@@ -153,7 +154,7 @@ mod tests {
             8
         );
         assert_eq!(made, 2, "an edit is one layout more");
-        let other = Key { dark: true, ..key(1) };
+        let other = Key { palette: 1, ..key(1) };
         assert_eq!(
             cache.get(other, || {
                 made += 1;

@@ -9,7 +9,8 @@ created: 2026-11-16T18:29:35+01:00
 
 The right sidebar shows, for the open note: **backlinks** (who links here), **unlinked
 mentions** (the note's name in plain text)mentions** (the note's name or one of its aliases in plain text, [[Notes and links]]), **outgoing links**, the **outline** (headings shown formatted and numbered, as in the editor; a click scrolls to the heading, in the editor or the reading view, see [[Notes and links]]) and a **local
-graph**. The **vault graph** (ribbon) shows the notes: red dots are missing notes (links
+graph**. In a large vault the unlinked mentions can take a moment: the note and its backlinks are
+there at once, and `Searching…` stands under **Unlinked mentions** until the list is. The **vault graph** (ribbon) shows the notes: red dots are missing notes (links
 nobody wrote yet) and green ones are drawings. Links in drawings count too ([[Drawings]]).
 
 **A big vault shows its 500 most linked notes** (in the year rings: its 500 newest notes; the most linked ones are in the force layout). The line above the graph then says how many are hidden ("500 most linked of 1500 notes · 737 links" in place of "500 notes · 737 links"), and **Show all 1500** draws every note; the same button, now **Show only the 500 most linked**, goes back. The local graph in the side panel has the same limit (your open note always stays, and its direct neighbours come before farther notes) and a small "+N hidden" at its lower left. Show-all is a choice of the graph tab, not a setting.

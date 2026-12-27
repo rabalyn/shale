@@ -31,6 +31,8 @@ pub struct Done {
     pub stale: bool,
     /// Notes that are not listed because they are too big or too many.
     pub left_out: usize,
+    /// This device's file in the vault was written.
+    pub wrote: bool,
 }
 
 const NOT_A_KEY: &str = "The kept key of the private notes' trail is not a key";
@@ -90,7 +92,7 @@ pub fn record(git: &Git, vault: &Path, computer: &str, tree: &TreeLock) -> Resul
     local.take(keys.id());
     let generation = folder.generation_of(keys.id()).unwrap_or(0).max(local.generation).max(1);
     if folder.newest() > generation {
-        return Ok(Done { stale: true, left_out: 0 });
+        return Ok(Done { stale: true, left_out: 0, wrote: false });
     }
     let (expected, written_generation, mut trail) = own_trail(vault, &keys, &mut local)?;
     let scan = scan::scan(git, vault, &keys, &local.seen)?;
@@ -100,7 +102,8 @@ pub fn record(git: &Git, vault: &Path, computer: &str, tree: &TreeLock) -> Resul
     let added = append(&mut trail.records, records);
     local.generation = generation;
     local.seen = seen;
-    if added || written_generation != Some(generation) || trail.computer != computer {
+    let wrote = added || written_generation != Some(generation) || trail.computer != computer;
+    if wrote {
         merge::trim(&mut trail.records, today);
         trail.computer = computer.to_string();
         let bytes = format::encode(&keys, &local.device, generation, &trail)?;
@@ -110,7 +113,7 @@ pub fn record(git: &Git, vault: &Path, computer: &str, tree: &TreeLock) -> Resul
     if local != kept {
         local.save(&dir)?;
     }
-    Ok(Done { stale: false, left_out })
+    Ok(Done { stale: false, left_out, wrote })
 }
 
 /// The bytes the checked replace expects, the generation and the content of this device's file.

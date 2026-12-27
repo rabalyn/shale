@@ -2851,6 +2851,8 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
 - **A spinner and what happens.** A running action shows a spinner and a short phrase that names it
   ("Syncing with git…", "Checking file names and links…", "Exporting “Handbook” to PDF…"). Where the work can stop, **Cancel**
   stands next to it; a sync is not stopped half way, so it has none.
+- **A spinner that costs little** (#1674, PERF-082): a ring of 8 dots that moves on 4 times a second, after 10 seconds once a second. It appears
+  only when the work takes longer than a second, and stands still while the window is in the background, minimized or hidden.
 - **No double trigger.** The buttons that start the action (Sync now, Store pictures, PDFs and media with Git LFS, Move existing pictures and PDFs to Git LFS, Check names, Export) are off
   while it runs, and say why when you point at them; a key or the timer cannot start it a second time either.
 - **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (in the

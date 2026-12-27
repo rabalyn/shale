@@ -138,6 +138,11 @@ class ForgeScroll:
         self.env.win.xr([f"0 M {a['forge_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
 
 
+def feed_lines(a):
+    """The xrig script of one round in the Feeds view: `feed_bursts` bursts of the wheel, each with its own time."""
+    return [f"0 M {a['feed_pointer']}"] + [f"{200 + i * a['feed_burst_ms']} W d {a['feed_wheel_clicks']}" for i in range(a["feed_bursts"])]
+
+
 class FeedScroll:
     """The wheel in the Feeds view until the post index has the posts of the seeding or has not grown for `feed_stall_rounds` rounds (a failure: the feed must grow)."""
     finished = True
@@ -147,7 +152,7 @@ class FeedScroll:
 
     def round(self, count, pages):
         a = self.env.acct
-        self.env.win.xr([f"0 M {a['feed_pointer']}", f"200 W d {a['feed_wheel_clicks']}"], 1, wait=60, focus=False)
+        self.env.win.xr(feed_lines(a), 1, wait=60, focus=False)
         self.flat = self.flat + 1 if (count or 0) <= self.best else 0
         self.best = max(self.best, count or 0)
         if self.flat >= a["feed_stall_rounds"]:

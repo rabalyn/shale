@@ -27,7 +27,7 @@ pub mod schedule;
 pub mod trail;
 pub mod wizard;
 
-pub use cycle::{connect, sync, sync_report, Report, SyncFailure};
+pub use cycle::{connect, sync, sync_report, Files, Report, SyncFailure};
 
 /// [`connect`], after the local-only history of the vault was moved into its new `.git`
 /// (SYNC-072, SYNC-073). True: a history was moved. A failure of the move connects nothing and

@@ -605,9 +605,17 @@ impl ShaleApp {
                 self.mention_block(ui, src, lines);
             }
             ui.add_space(10.0);
-            section_header(ui, &format!("Unlinked mentions  {}", um.len()));
-            for (src, lines) in um.iter() {
-                self.mention_block(ui, src, lines);
+            match &um {
+                Some(um) => {
+                    section_header(ui, &format!("Unlinked mentions  {}", um.len()));
+                    for (src, lines) in um.iter() {
+                        self.mention_block(ui, src, lines);
+                    }
+                }
+                None => {
+                    section_header(ui, "Unlinked mentions");
+                    ui.label(muted("Searching…").size(12.5));
+                }
             }
         });
     }

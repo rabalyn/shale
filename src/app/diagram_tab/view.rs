@@ -93,7 +93,7 @@ impl DiagramTab {
         let name = self.rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let mut cancel = false;
         self.note_block(ui, |ui, _| {
-            ui.add(egui::Spinner::new());
+            ui.add(crate::spinner::Spinner::new());
             ui.label(tr_args("diagram-opening", &[("name", name.as_str())]));
             cancel = tool(ui, tr("diagram-cancel"), &tr("diagram-cancel-tip")).clicked();
         });
@@ -304,7 +304,7 @@ impl DiagramTab {
         let view = self.camera.view(rect);
         let none = HashSet::new();
         let Some(shown) = self.shown() else {
-            ui.put(egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(28.0)), egui::Spinner::new());
+            ui.put(egui::Rect::from_center_size(rect.center(), egui::Vec2::splat(28.0)), crate::spinner::Spinner::new());
             return;
         };
         let state = |p: &Picture| shown.pictures.state(p);

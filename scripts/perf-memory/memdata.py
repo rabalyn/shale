@@ -252,8 +252,10 @@ def usable(records):
 
 
 def point_done(recs, retry_failed):
-    """Whether a group needs no more work: it has a complete attempt, and with `retry_failed` the newest complete one has no failed run; a skipped point is done."""
-    if any(r["outcome"] == "skipped" for r in recs):
+    """Whether a group needs no more work: it has a complete attempt, and with `retry_failed` the newest complete one has no failed run; a point whose newest attempt skipped a run and failed in none is
+    done (the second run of a capped point is skipped when the first was not capped, also when the first failed: that one is not done)."""
+    last = [r["outcome"] for r in attempts_of(recs)[-1][1]] if recs else []
+    if "skipped" in last and not (retry_failed and "failed" in last):
         return True
     done = [a for a in attempts_of(recs) if complete(a[1])]
     if not done:

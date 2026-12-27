@@ -44,7 +44,7 @@ fn change(before: &str, after: &str) -> Option<Change> {
 /// What was laid out for the entry shown, kept while it stays the same.
 #[derive(Clone)]
 struct Kept {
-    of: (Entry, Range<usize>, u32),
+    of: (Entry, Range<usize>, u32, (u64, u64)),
     /// the text the entry was applied to; holding it keeps its address from being given to another text
     text: Arc<String>,
     change: Option<(Change, Arc<Galley>)>,
@@ -74,7 +74,8 @@ impl NoteEditor {
         let Some((entry, sel, opened_on)) = popup::previewed(ui.ctx(), self.id, rel, text) else { return };
         let Some(view) = self.view.as_ref() else { return };
         let wrap = view.galley().job.wrap.max_width;
-        let of = (entry, sel.clone(), wrap.to_bits());
+        // the galley holds the colours of the palette and points into the glyph atlas (CFG-062)
+        let of = (entry, sel.clone(), wrap.to_bits(), (theme::generation(), crate::fonts::atlas(ui.ctx())));
         let kept = ui.ctx().data(|d| d.get_temp::<Kept>(kept_id(self.id)));
         let layouts = kept.as_ref().map_or(0, |k| k.layouts);
         let kept = kept.filter(|k| k.of == of && Arc::ptr_eq(&k.text, &opened_on)).unwrap_or_else(|| {

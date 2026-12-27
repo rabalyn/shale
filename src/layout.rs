@@ -490,7 +490,7 @@ impl ShaleApp {
                     // after Cancel or a failure the box is usable again
                     if let Some(name) = self.vault_load.name() {
                         ui.horizontal(|ui| {
-                            ui.add(egui::Spinner::new().size(16.0));
+                            ui.add(crate::spinner::Spinner::new().size(16.0));
                             ui.label(egui::RichText::new(format!("Opening {name}…")).size(16.0).color(theme::palette().text));
                             if ui.button("Cancel").clicked() {
                                 self.vault_load.cancel();

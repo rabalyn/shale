@@ -90,7 +90,7 @@ impl GraphView {
             ui.label(RichText::new(tr("graph-search-addon-off")).size(11.5).color(muted));
         }
         if self.search.pending() {
-            ui.add(egui::Spinner::new().size(12.0)).on_hover_text(tr("graph-search-searching"));
+            ui.add(crate::spinner::Spinner::new().size(12.0)).on_hover_text(tr("graph-search-searching"));
         }
         if self.search.active && self.search.partial {
             ui.label(RichText::new(tr("graph-search-partial")).size(11.5).color(muted)).on_hover_text(tr("graph-search-partial-tip"));

@@ -874,7 +874,7 @@ pub fn bar(ui: &mut Ui, bar: &Bar, filter: &mut Filter, cfg: &mut SearchConfig) 
             }
         }
         if bar.searching {
-            ui.add(egui::Spinner::new().size(12.0)).on_hover_text("Searching…");
+            ui.add(crate::spinner::Spinner::new().size(12.0)).on_hover_text("Searching…");
         }
     });
     changed

@@ -8,7 +8,7 @@ use crate::busy::Key;
 use crate::git::host::diagnose;
 use crate::git::host::test_sync::Problem;
 use crate::git::{self, lfs, Git};
-use crate::gitsync::{self, Report, SyncFailure};
+use crate::gitsync::{self, Files, Report, SyncFailure};
 use crate::vault::rel_to_string;
 use eframe::egui;
 use std::path::{Path, PathBuf};
@@ -26,7 +26,8 @@ impl ShaleApp {
             let r = match rx.try_recv() {
                 Ok(r) => r.unwrap_or_else(|_| Err(SyncFailure::from("the sync stopped with an internal error"))),
                 Err(TryRecvError::Empty) => {
-                    ctx.request_repaint_after(Duration::from_millis(200));
+                    // the job wakes the window when it ends (PERF-085); this is only for a job started before there was a window
+                    ctx.request_repaint_after(Duration::from_secs(1));
                     return;
                 }
                 Err(TryRecvError::Disconnected) => Err(SyncFailure::from("the sync stopped unexpectedly")),
@@ -153,6 +154,8 @@ impl ShaleApp {
                     self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or_else(|| super::names::said(&e), |p| p.words())));
                 }
                 self.sync.last = Some((when, Err(e)));
+                // PERF-086: after a failure nothing is known about the files: the next sync that works scans
+                self.sync.scanned = None;
                 // SYNC-123: what the sync did before it failed is real: the buffers, the settings and the conflict copies follow it
                 if !report.changed.is_empty() || !report.conflicts.is_empty() {
                     self.take_in(root, &report);
@@ -201,10 +204,7 @@ impl ShaleApp {
         drop(tree);
         // the changes of the person and group notes are marked with the day their commit records (PPL-051)
         self.history.groups.seen.incoming(&report.days);
-        if let Some(v) = self.vault.as_mut() {
-            v.rescan();
-        }
-        self.rescan();
+        self.scan_after_sync(root, report);
         self.waiting_after_sync(report.waiting.len());
         let incoming = report.changed.len().saturating_sub(report.conflicts.len());
         let mut msg = vec![];
@@ -222,6 +222,19 @@ impl ShaleApp {
         for f in failures {
             self.toast(f);
         }
+    }
+
+    /// PERF-086: the vault is scanned after a sync, except when the report proves that this sync wrote no file and `HEAD` had not moved since the last one.
+    fn scan_after_sync(&mut self, root: &Path, report: &Report) {
+        let untouched = report.files == Files::Untouched;
+        let scanned = self.sync.scanned.take();
+        if !(untouched && scanned.is_some_and(|(vault, head)| vault == root && head == report.head_before)) {
+            if let Some(v) = self.vault.as_mut() {
+                v.rescan();
+            }
+            self.rescan();
+        }
+        self.sync.scanned = (report.files != Files::Unknown).then(|| (root.to_path_buf(), report.head_after.clone()));
     }
 
     /// One file the sync changed: an open note or drawing with unsaved edits goes to a conflict copy first, then the buffer takes the file (SYNC-013).
