@@ -38,17 +38,17 @@ fn target(dice: &mut Dice) -> String {
 fn text(dice: &mut Dice) -> String {
     let mut front = String::new();
     if !dice.one_in(4) {
-        front += &format!("created: {}-0{}-10\n", 2023 + dice.below(3), 1 + dice.below(9));
+        front.push_str(&format!("created: {}-0{}-10\n", 2023 + dice.below(3), 1 + dice.below(9)));
     }
     if dice.one_in(3) {
-        front += &format!("type: {}\n", ["person", "email"][dice.below(2)]);
+        front.push_str(&format!("type: {}\n", ["person", "email"][dice.below(2)]));
     }
     let mut body = String::new();
     for _ in 0..[0, 1, 1, 2, 3][dice.below(5)] {
-        body += &format!("[[{}]] ", target(dice));
+        body.push_str(&format!("[[{}]] ", target(dice)));
     }
     if dice.one_in(5) {
-        body += &format!("#t{}", dice.below(4));
+        body.push_str(&format!("#t{}", dice.below(4)));
     }
     format!("---\n{front}---\n{body}\n")
 }
