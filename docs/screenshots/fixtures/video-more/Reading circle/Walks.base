@@ -1,0 +1,17 @@
+filters:
+  and:
+    - file.hasTag("walks")
+views:
+  - type: table
+    name: Walks
+    order:
+      - file.name
+      - file.tags
+  - type: table
+    name: Newest first
+    order:
+      - file.name
+      - file.mtime
+    sort:
+      - property: file.name
+        direction: DESC
