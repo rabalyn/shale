@@ -21,7 +21,7 @@ src/app/sync.rs | sync_settings_ui | 143
 src/bases/eval.rs | method | 154
 src/bases/expr.rs | tokenize | 112
 src/bench/compare.rs | compare | 137
-src/calendar/dialog.rs | show_event | 223
+src/calendar/dialog.rs | show_event | 209
 src/calendar/ui.rs | month | 136
 src/calendar/ui.rs | popup_ui | 159
 src/calendar/ui.rs | show | 134
@@ -66,7 +66,7 @@ src/mail/ui.rs | handle | 231
 src/mail/view.rs | handle_keys | 126
 src/mail/view.rs | list_pane | 137
 src/mail/view.rs | reading_pane | 244
-src/mail/view.rs | show | 119
+src/mail/view.rs | show | 115
 src/markdown.rs | find_links | 113
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
@@ -94,8 +94,8 @@ src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105
 src/social/accounts_ui.rs | show | 133
 src/social/compose_ui.rs | edit | 119
-src/social/feed_ui.rs | post_card | 159
-src/social/feed_ui.rs | show | 312
+src/social/feed_ui.rs | post_card | 149
+src/social/feed_ui.rs | show | 303
 src/social/state.rs | poll | 195
 src/social/thread_ui.rs | show | 140
 src/social/viewer.rs | show | 135
