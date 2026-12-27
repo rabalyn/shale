@@ -375,3 +375,18 @@ fn edit_327_the_kept_preview_holds_the_text_it_was_made_from() {
     // or a later text could get its address and be taken for it
     assert!(made_from.upgrade().is_some(), "the text is still held");
 }
+
+// spec: EDIT-471
+#[test]
+fn edit_471_the_menu_turns_a_list_under_the_attendees_heading_into_a_box_and_one_undo_takes_it_back() {
+    let note = "## Attendees\r\n\r\n- [x] [[Ada Roe]] brings cake\r\n  - and a fork\r\n- [ ] [[Ben Roe|Ben]]\r\n\r\nafter\r\n";
+    let mut rig = Rig::new("wrap-list", note);
+    rig.right_click("brings", 0);
+    rig.choose(&label("menu-make-attendees"));
+    assert_eq!(rig.text, "## Attendees\r\n\r\n> [!attendees]\r\n> - [x] [[Ada Roe]] brings cake\r\n>   - and a fork\r\n> - [ ] [[Ben Roe|Ben]]\r\n\r\nafter\r\n");
+    rig.ctrl_z();
+    assert_eq!(rig.text, note, "one step of undo");
+    let mut rig = Rig::new("wrap-none", "## Tasks\n\n- [ ] [[Ada Roe]] brings cake\n");
+    rig.right_click("brings", 0);
+    assert!(!rig.shown(&label("menu-make-attendees")), "not under another heading");
+}

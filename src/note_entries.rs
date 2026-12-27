@@ -14,7 +14,7 @@ pub mod row;
 use row::Picture;
 
 /// The commands of the toolbar that have a definable key (KEY-015).
-pub const BUTTON_KEYS: [(Action, Cmd); 18] = [
+pub const BUTTON_KEYS: [(Action, Cmd); 19] = [
     (Action::NoteBold, Cmd::Bold),
     (Action::NoteItalic, Cmd::Italic),
     (Action::NoteStrike, Cmd::Strike),
@@ -32,6 +32,7 @@ pub const BUTTON_KEYS: [(Action, Cmd); 18] = [
     (Action::NoteWebLink, Cmd::WebLink),
     (Action::NoteEmbed, Cmd::Embed),
     (Action::NoteCarousel, Cmd::Carousel),
+    (Action::NoteAttendees, Cmd::Attendees),
     (Action::NoteClear, Cmd::Clear),
 ];
 
@@ -161,6 +162,7 @@ pub fn of(cmd: Cmd) -> Item {
         Cmd::Embed => (tr("menu-file"), "[!".into()),
         Cmd::Table => (tr("menu-table"), "| --- |".into()),
         Cmd::Carousel => (tr("menu-carousel"), "> [!carousel]".into()),
+        Cmd::Attendees => (tr("menu-attendees"), format!("> [!{}]", crate::callout::attendees::write_word())),
         Cmd::Callout(kind) => (kind.ui_label().to_string(), format!("> [!{}]", callout_word(kind))),
         Cmd::HighlightColour(Some(c)) => (crate::colour_tags::hex(c), String::new()),
         Cmd::FontColour(Some(c)) => (crate::colour_tags::hex(c), String::new()),
@@ -220,7 +222,7 @@ fn typed(prefix: Option<&str>) -> String {
 /// The entries of the insert list in their order (EDIT-331); the callouts are a list of their own. Behind them stands what the
 /// link sources in use can insert (EXT-445): the typed way to it is the prefix and then the key that switches to Download.
 pub fn inserts() -> Vec<Item> {
-    let mut list = vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()];
+    let mut list = vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Attendees), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()];
     list.extend(crate::link_prefix::entries().into_iter().filter_map(|e| {
         let insert = e.insert?;
         let item = Item::new(insert.label, typed(e.prefix.as_deref()), Some(Action::LinkDownload), What::Insert(e.owner));

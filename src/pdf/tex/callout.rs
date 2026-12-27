@@ -1,4 +1,4 @@
-//! Callouts in the LaTeX export (TEX-068, #730): one `tcolorbox` style for each built-in type,
+//! Callouts in the LaTeX export (TEX-068, #730): one `tcolorbox` style for each built-in type and the attendee list,
 //! written once in the preamble of every set, with the fixed print palette of ADR-0044 and the
 //! icon of the type (EDIT-161) drawn as a TikZ path in its title.
 
@@ -47,7 +47,7 @@ fn tikz_path(kind: Kind) -> String {
 /// a box that may break across pages, where a table may (as the one of code).
 pub fn preamble(breakable: bool) -> String {
     let mut t = String::new();
-    for kind in Kind::BUILTIN {
+    for kind in Kind::BUILTIN.into_iter().chain([Kind::Attendees]) {
         let (n, c) = (name(kind), palette::print(kind));
         let _ = writeln!(t, "\\definecolor{{shalecallbar{n}}}{{RGB}}{{{}}}\\definecolor{{shalecalltint{n}}}{{RGB}}{{{}}}\\definecolor{{shalecalltitle{n}}}{{RGB}}{{{}}}", rgb(c.bar), rgb(c.tint), rgb(c.title));
         // 24 units of the grid are 1.2 em; the baseline of the icon is 5 units above its bottom

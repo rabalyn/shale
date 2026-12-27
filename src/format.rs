@@ -31,6 +31,8 @@ pub enum Cmd {
     Table,
     /// a carousel callout with an embed to fill: `> [!carousel]` and `> ![[]]` (EDIT-169)
     Carousel,
+    /// an attendee list with one empty tick box to fill: `> [!attendees]` and `> - [ ] ` (EDIT-467)
+    Attendees,
     /// a callout of a built-in type as a block of its own; a selection becomes its body (EDIT-200)
     Callout(crate::callout::Kind),
     /// a highlight colour; `None` takes the highlight off
@@ -68,6 +70,7 @@ pub fn apply(cmd: Cmd, text: &str, sel: Range<usize>) -> Option<Out> {
         Cmd::Embed => Some(insert(text, sel.end, "[!", 2..2)),
         Cmd::Table => table(text, sel),
         Cmd::Carousel => Some(block_after(text, sel.end, CAROUSEL, Some(CAROUSEL.find("]]").unwrap_or(0)..CAROUSEL.find("]]").unwrap_or(0)))),
+        Cmd::Attendees => Some(attendees(text, sel.end)),
         Cmd::Callout(kind) => Some(callout(text, sel, kind)),
         Cmd::Clear => clear(text, sel),
     }
@@ -956,6 +959,13 @@ pub(crate) fn block_after(text: &str, at: usize, ins: &str, select: Option<Range
 
 fn rule(text: &str, sel: Range<usize>) -> Option<Out> {
     Some(block_after(text, sel.end, "---\n", None))
+}
+
+/// The attendee list of the insert menus: the head line with the vault's word and a line with an empty tick box, which the cursor goes into.
+fn attendees(text: &str, at: usize) -> Out {
+    let block = format!("> [!{}]\n> - [ ] \n", crate::callout::attendees::write_word());
+    let cursor = block.len() - 1;
+    block_after(text, at, &block, Some(cursor..cursor))
 }
 
 /// The block of the carousel button: the callout line and a line with an empty embed, which the cursor goes into.

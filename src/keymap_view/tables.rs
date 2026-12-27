@@ -89,6 +89,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.focus_skip", "Focus: skip"),
     ("global.sidebar_left", "Left sidebar"),
     ("global.sidebar_right", "Right sidebar"),
+    ("note.attendees", "Attendee list"),
     ("note.code", "Inline code"),
     ("note.highlight_colour", "Highlight colour"),
     ("note.font_colour", "Font colour"),

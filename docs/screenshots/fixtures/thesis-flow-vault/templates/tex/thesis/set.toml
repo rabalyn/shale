@@ -1,0 +1,6 @@
+name = "Thesis (KOMA-Script)"
+version = "1.0"
+imported_at = "2026-11-12"
+
+[source]
+kind = "builtin"

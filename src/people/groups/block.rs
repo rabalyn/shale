@@ -26,6 +26,8 @@ pub struct Block {
     pub group: String,
     /// the bytes of all its lines, without the last line break: an appended line goes at `lines.end`
     pub lines: Range<usize>,
+    /// how many quote marks its head line has: 2 for a block inside an attendee list
+    pub depth: usize,
     /// its list lines that have a link, in the order written
     pub items: Vec<Item>,
 }
@@ -59,6 +61,11 @@ fn quoted(line: &str) -> Option<(usize, &str)> {
     Some((at, rest))
 }
 
+/// How many quote marks `line` starts with.
+fn depth_of(line: &str) -> usize {
+    quoted(line).map_or(0, |(at, _)| line[..at].matches('>').count())
+}
+
 /// The first link of `s` that is no embed, with its range in `s`.
 fn first_link(s: &str) -> Option<markdown::LinkSpan> {
     markdown::find_links(s).into_iter().find(|l| !l.embed)
@@ -82,9 +89,10 @@ pub fn find(text: &str) -> Vec<Block> {
             i += 1;
             continue;
         };
-        let mut block = Block { group: group.target, lines: start..start + line.len(), items: vec![] };
+        let depth = depth_of(line);
+        let mut block = Block { group: group.target, lines: start..start + line.len(), depth, items: vec![] };
         let mut j = i + 1;
-        while j < lines.len() && quoted(lines[j].1).is_some() {
+        while j < lines.len() && depth_of(lines[j].1) >= depth {
             let (s, l) = lines[j];
             block.lines.end = s + l.len();
             if let Some((c_at, c)) = quoted(l) {

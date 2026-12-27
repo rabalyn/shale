@@ -300,6 +300,7 @@ impl ShaleApp {
     /// it is saved (DATA-003). Everything is compared with the state of now: a result of a scan
     /// that started before a save or before the vault changed does not overwrite either.
     fn apply_outcome(&mut self, outcome: Outcome) {
+        self.release_unplaced();
         let Some(v) = self.vault.as_mut() else { return };
         let Some(changed) = v.apply_scan(outcome.scan) else { return };
         // the files the scan lists: the hash index drops what is gone and notes what other programs added or changed (IMP-100)
@@ -330,6 +331,19 @@ impl ShaleApp {
             }
         }
         self.empty_vanished_tabs();
+    }
+
+    /// The mark that keeps a save from making a file (VAULT-072) goes once it protects nothing: no buffer has the path, or a file is
+    /// there again and the buffer holds nothing unsaved, so it is a note like any other from here on. Left set, it would refuse every
+    /// later save of a note that was deleted elsewhere.
+    fn release_unplaced(&mut self) {
+        let Some(v) = self.vault.as_ref().filter(|v| !v.unplaced.is_empty()) else { return };
+        let buffers: HashSet<PathBuf> = self.buffer_paths().into_iter().collect();
+        let settled = |p: &&PathBuf| !buffers.contains(*p) || (!self.is_dirty_at(p) && v.abs(p).symlink_metadata().is_ok());
+        let free: Vec<PathBuf> = v.unplaced.iter().filter(settled).cloned().collect();
+        if let Some(v) = self.vault.as_mut().filter(|_| !free.is_empty()) {
+            v.unplaced.retain(|p| !free.contains(p));
+        }
     }
 
     /// The index was swapped or read during a move, so the next scan finds nothing new: every open buffer without unsaved edits takes

@@ -110,6 +110,25 @@ Either way it is one undo step. The entry is off in a table cell (the tooltip sa
 
 ![[editor-callout-menu.webp]]
 
+# Attendee lists
+
+A list of the people of a meeting, where a tick means "present":
+
+```
+> [!attendees]
+> - [x] [[Ada Lovelace]]
+> - [ ] [[Bob Stone]]
+```
+
+The box shows "1 of 2 present" at the right of its title. A ticked person has a green tick; a person not ticked is written a little faint, and nobody is struck through. The count is only shown, never written into the note. These ticks are **no tasks**: they are in no task list, board or count. A tick box anywhere else, also under a heading "Attendees", is an ordinary task.
+
+- **Make one**: "Attendee list" in the Insert menu (formatting toolbar or right-click), in the command palette (no default key; bind `note.attendees`), or type `> [!att`.
+- **Add person**: the button in the title row asks for a person and adds a line at the end of the box.
+- **An existing list**: right-click a tick list of people under an "Attendees" heading and choose **Turn into attendee list**. Nothing is turned by itself.
+- Shale writes into the box for you: the meeting examples, **Update from event** ([[Templates]]) and a group of people ([[Tags and people]]). A note that only has the older list under the heading keeps being updated there.
+
+Other programs show the box as an ordinary callout. If you prefer another word, such as `presence` or `anwesend`, add it under **Settings → Vault → Words for attendee lists** and pick which word Shale writes. `attendees` always works. Removing a word only changes how such boxes look; no note is rewritten.
+
 # Folding changes the file
 
 A callout with a fold mark can be folded in the [[Reading view]] and in the [[Editor]]. In the reading view click its title (or focus it and press Enter or Space); in the editor click the chevron at the start of its title line, or the dimmed `…` line that stands for a folded body.
