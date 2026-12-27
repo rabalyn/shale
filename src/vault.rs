@@ -14,7 +14,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 mod diagrams;
+mod mentions;
 pub use diagrams::Found;
+pub use mentions::MentionSearch;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
@@ -2921,56 +2923,6 @@ impl Vault {
                 out.extend(n.resolved.iter().flatten().filter(|r| *r != src).cloned());
             }
         }
-        out
-    }
-
-    /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
-    pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
-        let Some(f) = self.file(rel) else { return vec![] };
-        let names: Vec<String> = std::iter::once(f.display_name()).chain(self.aliases_of(rel).iter().cloned()).map(|n| name_key(&n)).filter(|n| n.len() >= 3).collect();
-        if names.is_empty() {
-            return vec![];
-        }
-        let mut out = Vec::new();
-        for (src, n) in &self.notes {
-            if src == rel || self.is_shadow_copy(src) {
-                continue;
-            }
-            // most notes do not have the name anywhere: one pass over an ASCII text finds that out
-            if n.text.is_ascii() {
-                let lower = n.text.to_ascii_lowercase();
-                if !names.iter().any(|name| lower.contains(name.as_str())) {
-                    continue;
-                }
-            }
-            let link_ranges: Vec<_> = n.links.iter().map(|l| l.range.clone()).collect();
-            let mut lines = Vec::new();
-            for (li, (off, line)) in markdown::lines_with_offsets(&n.text).into_iter().enumerate() {
-                let lower = name_key(line);
-                let hit = if lower.len() != line.len() {
-                    // non-ASCII case folding or normalisation changed lengths; fall back to a simple contains check
-                    names.iter().any(|name| lower.contains(name.as_str())) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len())
-                } else {
-                    names.iter().any(|name| {
-                        let mut start = 0;
-                        while let Some(p) = lower[start..].find(name.as_str()) {
-                            if !link_ranges.iter().any(|r| r.contains(&(off + start + p))) {
-                                return true;
-                            }
-                            start += p + name.len();
-                        }
-                        false
-                    })
-                };
-                if hit {
-                    lines.push((li, line.trim().to_string()));
-                }
-            }
-            if !lines.is_empty() {
-                out.push((src.clone(), lines));
-            }
-        }
-        out.sort_by_cached_key(|(p, _)| sort_key(p));
         out
     }
 
