@@ -870,6 +870,7 @@ fn edit_340_a_file_that_changed_its_encoding_is_shown_as_it_is_and_written_only_
     let mut w = W::new("unused", "# Host\n");
     let utf8 = "Gr\u{f6}\u{df}e\n".as_bytes();
     std::fs::write(w.dir.join("words.txt"), utf8).unwrap();
+    w.app.rescan();
     w.app.vdata.state.text_charsets.insert("words.txt".into(), "Windows-1252".into());
     w.open_text("words.txt");
     assert_eq!(w.doc("words.txt").text, "Gr\u{f6}\u{df}e\n");
