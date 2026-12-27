@@ -2834,6 +2834,9 @@ impl ShaleApp {
             }
         }
         self.open(&rel, false);
+        if let Some(d) = self.drawings.get_mut(&rel) {
+            d.take_keys = true;
+        }
     }
 
     /// Open `rel` with the heading on `line` at the top of the view, in the mode the tab is in:
