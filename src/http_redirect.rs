@@ -327,7 +327,7 @@ mod tests {
                 None => (answer(200), None),
             })
         };
-        let r = follow(&plan, &ENV, &mut send);
+        let r = follow(&plan, env, &mut send);
         (r, seen)
     }
 

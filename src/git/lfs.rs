@@ -575,7 +575,7 @@ fn object_of(media: &Path, p: &Pointer) -> PathBuf {
 
 /// Stream the object `from` into `to`, and fail when its size or SHA-256 is not the one of the pointer `p`.
 fn copy_checked(mut from: std::fs::File, to: &mut impl std::io::Write, p: &Pointer) -> std::io::Result<()> {
-    use std::io::{Read, Write};
+    use std::io::Read;
     let mut hash = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
     let (mut block, mut size) = (vec![0u8; 64 * 1024], 0u64);
     loop {
