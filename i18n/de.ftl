@@ -1592,3 +1592,5 @@ panel-no-note-links = Öffne eine Notiz, um ihre Links zu sehen.
 panel-no-note-backlinks = Öffne eine Notiz, um zu sehen, was auf sie verweist.
 panel-no-note-sections = Öffne eine Notiz, um ihre Abschnitte zu sehen.
 panel-no-note-graph = Öffne eine Notiz, um ihren Graphen zu sehen.
+# a link to a page of a file, as the Links panel and a caption name it (LINK-088)
+link-file-page = { $name }, Seite { $page }

@@ -84,10 +84,27 @@ impl LinkSpan {
         }
         match &self.heading {
             Some(h) if self.target.is_empty() => h.clone(),
+            // a view option of a file is no heading: the file is named, with its page where one is asked (LINK-088)
+            Some(h) if (self.embed || self.target.to_ascii_lowercase().ends_with(".pdf")) && is_view_option(h) => match view_value(h, "page") {
+                Some(page) => crate::i18n::tr_args("link-file-page", &[("name", self.target.as_str()), ("page", &page.to_string())]),
+                None => self.target.clone(),
+            },
             Some(h) => format!("{} > {}", self.target, h),
             None => self.target.clone(),
         }
     }
+}
+
+/// Is what stands after the `#` of a link only what an embed asks of its view (`page=3`,
+/// `page=3&height=400`, PDF-045), and so no heading of the file (LINK-088)?
+pub fn is_view_option(heading: &str) -> bool {
+    heading.split('&').all(|part| part.split_once('=').is_some_and(|(k, _)| view_value(part, k.trim()).is_some() && ["page", "height"].iter().any(|known| k.trim().eq_ignore_ascii_case(known))))
+}
+
+/// The number that the view option `key` of `heading` gives.
+fn view_value(heading: &str, key: &str) -> Option<u32> {
+    let found = heading.split('&').filter_map(|part| part.split_once('=')).find(|(k, _)| k.trim().eq_ignore_ascii_case(key));
+    found.and_then(|(_, v)| v.trim().parse::<u32>().ok())
 }
 
 impl LinkSpan {
@@ -2316,10 +2333,22 @@ mod tests {
         assert_eq!(shown("![[a.png|300x200]]"), "a.png");
         assert_eq!(shown("> ![[a.png|360]]"), "a.png", "a slide of a carousel");
         assert_eq!(shown("![[a.png|My picture|300]]"), "My picture");
-        assert_eq!(shown("![[doc.pdf#page=2|300]]"), "doc.pdf > page=2");
+        assert_eq!(shown("![[doc.pdf#page=2|300]]"), "doc.pdf, page 2");
         assert_eq!(shown("![alt|300](a.png)"), "alt");
         assert_eq!(shown("![300](a.png)"), "300", "in Markdown's form a number alone is the alt text");
         assert_eq!(shown("[[Note|2024]]"), "2024", "a link that embeds nothing keeps its number");
+    }
+
+    // spec: LINK-088
+    #[test]
+    fn link_088_a_view_option_is_no_heading() {
+        let shown = |t: &str| find_links(t).remove(0).display();
+        assert_eq!(shown("![[File.pdf#height=580]]"), "File.pdf");
+        assert_eq!(shown("![[File.pdf#page=3&height=580]]"), "File.pdf, page 3");
+        assert_eq!(shown("[[File.pdf#page=3]]"), "File.pdf, page 3");
+        assert_eq!(shown("![[plan.drawio#height=300]]"), "plan.drawio");
+        assert_eq!(shown("[[Note#height=300]]"), "Note > height=300", "a link to a note may name such a heading");
+        assert_eq!(shown("![[Note#Pages = 3]]"), "Note > Pages = 3", "words are a heading");
     }
 
     // spec: PDF-020

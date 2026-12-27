@@ -1594,3 +1594,5 @@ panel-no-note-links = Open a note to see its links.
 panel-no-note-backlinks = Open a note to see what links to it.
 panel-no-note-sections = Open a note to see its sections.
 panel-no-note-graph = Open a note to see its graph.
+# a link to a page of a file, as the Links panel and a caption name it (LINK-088)
+link-file-page = { $name }, page { $page }
