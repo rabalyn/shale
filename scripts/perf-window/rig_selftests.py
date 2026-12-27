@@ -121,7 +121,7 @@ def the_window_is_as_large_as_the_screen_and_a_wrong_size_is_void():
     assert "start" in measure.size_problem("1280x840", "1360x840", "1360x840") and "unreadable" in measure.size_problem("1360x840", None, "1360x840")
 
 
-# spec: DEV-127
+# spec: DEV-127, DEV-237
 def compare_refuses_runs_of_different_window_sizes():
     with tempfile.TemporaryDirectory() as d:
         for i, size in enumerate(("1360x840", "1280x840")):

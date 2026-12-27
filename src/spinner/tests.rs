@@ -22,7 +22,8 @@ fn run(end: f64, adjust: impl Fn(&mut RawInput), mut draw: impl FnMut(&mut Ui, f
     while at < end && pictures.len() < MOST {
         let mut raw = RawInput { time: Some(at), ..Default::default() };
         adjust(&mut raw);
-        let out = ctx.run_ui(raw, |ui| draw(ui, at));
+        let mut out = ctx.run_ui(raw, |ui| draw(ui, at));
+        out.textures_delta.clear();
         let dots = out.shapes.iter().filter(|s| matches!(s.shape, Shape::Circle(_))).count();
         pictures.push(Picture { at, dots });
         let delay = out.viewport_output[&ViewportId::ROOT].repaint_delay.as_secs_f64();
