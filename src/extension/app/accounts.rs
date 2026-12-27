@@ -4,7 +4,7 @@
 
 use super::device::{self, Devices};
 use super::grant::WriteGrant;
-use super::page::name_of;
+use super::page::{name_of, title_of};
 use super::queue::{Entry, Work};
 use super::runs::{Given, RunCall};
 use super::scheduler::{Done, Outcome, Target};
@@ -104,7 +104,7 @@ pub(super) fn sync_writing(busy: &crate::busy::Busy, writing: &mut BTreeMap<Stri
             writing.remove(id);
             continue;
         };
-        let label = format!("Writing the notes of {}: {done} of {total}", name_of(id));
+        let label = format!("Writing the notes of {}: {done} of {total}", title_of(id));
         match writing.get(id) {
             Some(task) => task.relabel(label),
             None => {
@@ -139,7 +139,7 @@ impl AddonsApp {
         }
         self.installed().into_iter().filter(|s| s.id != id).find_map(|s| {
             let other = self.env.installer.manifest(&s.id)?;
-            collide::between(&own, other.layouts()).map(|why| format!("its note layout collides with the one of {}: {why}", name_of(&s.id)))
+            collide::between(&own, other.layouts()).map(|why| format!("its note layout collides with the one of {}: {why}", title_of(&s.id)))
         })
     }
 
@@ -387,7 +387,7 @@ impl AddonsApp {
     /// wrong, or there is no secret to use ([`Form::call_secret`]); nothing about the account stays behind, and nothing goes to the running add-on.
     pub(super) fn form_call(&self) -> Result<RunCall, String> {
         let form = self.form.as_ref().ok_or("There is no form.")?;
-        let manifest = self.manifest(&form.addon).ok_or_else(|| format!("{} is not installed any more.", name_of(&form.addon)))?;
+        let manifest = self.manifest(&form.addon).ok_or_else(|| format!("{} is not installed any more.", title_of(&form.addon)))?;
         let runner = self.runner();
         runner.up(&form.addon)?;
         if let Some(why) = form.call_problem(&manifest) {
@@ -553,7 +553,7 @@ impl AddonsApp {
         self.removals.retain(|(id, account, answer)| match answer.wait(Duration::ZERO) {
             None => true,
             Some(Err(e)) if DeviceStore::new(data_root, id, &[]).is_forgotten(account) => {
-                notices.push(format!("{}: some files of the removed account are still on this computer ({}); Shale tries again when the add-on starts", name_of(id), e.message));
+                notices.push(format!("{}: some files of the removed account are still on this computer ({}); Shale tries again when the add-on starts", title_of(id), e.message));
                 false
             }
             Some(_) => false,
@@ -824,7 +824,7 @@ impl AddonsApp {
     fn prune_account(&mut self, account: &Account, job: &Prune, vault: &Path, start_error: Option<&str>, waker: &Waker) -> Result<(), String> {
         let id = job.addon;
         if !self.hosts.contains_key(id) && !self.is_preparing(id) {
-            return Err(start_error.map_or_else(|| format!("{} is not running", name_of(id)), str::to_string));
+            return Err(start_error.map_or_else(|| format!("{} is not running", title_of(id)), str::to_string));
         }
         if let Some(why) = self.scheduler.prune_refusal(id, &account.id) {
             return Err(why.to_string());
@@ -844,7 +844,7 @@ impl AddonsApp {
     pub(super) fn begin_prune(&mut self, account: &Account, job: &Prune, vault: &Path, waker: &Waker) -> Result<(), String> {
         let id = job.addon;
         let addons_folder = self.addons_folder_for(vault);
-        let running = self.hosts.get(id).ok_or_else(|| format!("{} is not running", name_of(id)))?;
+        let running = self.hosts.get(id).ok_or_else(|| format!("{} is not running", title_of(id)))?;
         running.services.bind(Some(vault), &addons_folder);
         let requester = running.host.requester();
         let manifest = self.env.installer.manifest(id);

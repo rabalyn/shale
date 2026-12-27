@@ -31,6 +31,15 @@ pub fn name_of(id: &str) -> String {
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
 }
 
+/// The names the manifests of the add-ons that ship with Shale give them, where a capital letter does not make the name from the id.
+const WRITTEN: [(&str, &str); 7] = [("caldav", "CalDAV"), ("dokuwiki", "DokuWiki"), ("drawio", "draw.io"), ("forge", "Forges"), ("latex", "LaTeX"), ("netbox", "NetBox"), ("xwiki", "XWiki")];
+
+/// The name of add-on `id` for a title, a button or a message (EXT-232): as it is written ("CalDAV"), else [`name_of`]. Never for a folder or a
+/// file, which keep the name they were made with.
+pub fn title_of(id: &str) -> String {
+    WRITTEN.iter().find(|(i, _)| *i == id).map_or_else(|| name_of(id), |(_, name)| (*name).to_string())
+}
+
 /// The name in the texts of an add-on's page (EXT-232): the `name` of its manifest, else the one made from the id. Never the name of a folder.
 pub fn shown_name(manifest_name: Option<&str>, id: &str) -> String {
     manifest_name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| name_of(id), str::to_string)

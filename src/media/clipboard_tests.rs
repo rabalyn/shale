@@ -89,10 +89,44 @@ fn media_033_a_menu_paste_counts_without_a_key_and_without_an_event() {
     let mut watch = Watch::default();
     request_paste(&ctx);
     watch.arrive(&ctx, &mut raw(vec![]), &reader());
+    assert_eq!(claim_files(&ctx), None, "egui's answer is not due yet");
+    watch.arrive(&ctx, &mut raw(vec![]), &reader());
     assert!(claim_files(&ctx).is_some());
     // and only once
     assert_eq!(watch.arrive(&ctx, &mut raw(vec![]), &reader()), None);
     assert_eq!(claim_files(&ctx), None);
+}
+
+// spec: MEDIA-033
+#[test]
+fn media_033_a_requested_paste_is_answered_once() {
+    // eframe's order: the frame after the request has no event, the one after that has egui's answer
+    let png = || Event::PasteImage(Arc::new(ColorImage::filled([1, 1], Color32::BLUE)));
+    let cases: [(&str, Reader, Option<Event>); 4] = [("text", Reader::none(), Some(Event::Paste("x".into()))), ("picture", picture_reader(), Some(png())), ("a picture egui cannot read", picture_reader(), None), ("files", reader(), None)];
+    for (what, reader, answer) in cases {
+        let ctx = Context::default();
+        let mut watch = Watch::default();
+        request_paste(&ctx);
+        let (mut pastes, mut files) = (0, 0);
+        let frames = [vec![], answer.into_iter().collect(), vec![], vec![]];
+        for events in frames {
+            let mut frame = raw(events);
+            assert_eq!(watch.arrive(&ctx, &mut frame, &reader), None, "{what}: something was there to paste");
+            pastes += frame.events.iter().filter(|e| matches!(e, Event::Paste(_) | Event::PasteImage(_))).count();
+            files += usize::from(claim_files(&ctx).is_some());
+        }
+        assert_eq!((pastes, files), if what == "files" { (0, 1) } else { (1, 0) }, "{what}: one key press pastes once");
+    }
+}
+
+// spec: MEDIA-033
+#[test]
+fn media_033_a_requested_paste_of_an_empty_clipboard_says_so_once() {
+    let ctx = Context::default();
+    let mut watch = Watch::default();
+    request_paste(&ctx);
+    let said: Vec<_> = (0..4).filter_map(|_| watch.arrive(&ctx, &mut raw(vec![]), &Reader::none())).collect();
+    assert_eq!(said, [NOTHING.to_string()]);
 }
 
 #[test]

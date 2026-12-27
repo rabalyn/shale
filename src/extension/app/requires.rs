@@ -2,7 +2,7 @@
 //! uses, so another device of the person offers them; where one is missing or switched off the vault says so with a button
 //! and loses nothing (its notes are plain Markdown). Nothing installs or switches on without a click.
 
-use super::page::name_of;
+use super::page::title_of;
 use crate::vault_state::VaultSettings;
 
 /// Adds add-on `id` to the vault's `requires` list, which stays sorted and has no id twice; whether the list changed (then the
@@ -61,7 +61,7 @@ pub fn needs<'a>(required: impl IntoIterator<Item = &'a str>, installed: &[Strin
         } else {
             continue;
         };
-        out.push(Needs { id: id.to_string(), name: name_of(id), fix });
+        out.push(Needs { id: id.to_string(), name: title_of(id), fix });
     }
     out
 }

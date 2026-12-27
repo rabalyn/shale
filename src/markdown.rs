@@ -71,10 +71,16 @@ pub struct LinkSpan {
 }
 
 impl LinkSpan {
-    /// The text shown to the reader (alias, or the target).
+    /// The text shown to the reader (alias, or the target). The size of an embed (`|360`,
+    /// `|300x200`) is no label (LINK-086): the words before it are, else the target.
     pub fn display(&self) -> String {
         if let Some(a) = &self.alias {
-            return a.clone();
+            if self.embed_width().is_none() {
+                return a.clone();
+            }
+            if let Some((words, _)) = a.rsplit_once('|').filter(|(w, _)| !w.trim().is_empty()) {
+                return words.trim().to_string();
+            }
         }
         match &self.heading {
             Some(h) if self.target.is_empty() => h.clone(),
@@ -2303,6 +2309,20 @@ pub fn fuzzy_score_key(q: &str, c: &str) -> Option<i32> {
 #[cfg(test)]
 mod tests {
     // spec: PDF-020
+    // spec: LINK-086
+    #[test]
+    fn link_086_the_size_of_an_embed_is_no_label() {
+        let shown = |t: &str| find_links(t).remove(0).display();
+        assert_eq!(shown("![[z_media/harbour.png|360]]"), "z_media/harbour.png");
+        assert_eq!(shown("![[a.png|300x200]]"), "a.png");
+        assert_eq!(shown("> ![[a.png|360]]"), "a.png", "a slide of a carousel");
+        assert_eq!(shown("![[a.png|My picture|300]]"), "My picture");
+        assert_eq!(shown("![[doc.pdf#page=2|300]]"), "doc.pdf > page=2");
+        assert_eq!(shown("![alt|300](a.png)"), "alt");
+        assert_eq!(shown("![300](a.png)"), "300", "in Markdown's form a number alone is the alt text");
+        assert_eq!(shown("[[Note|2024]]"), "2024", "a link that embeds nothing keeps its number");
+    }
+
     #[test]
     fn page_break_lines_are_the_obsidian_div_in_its_forms_and_near_misses_are_not() {
         for yes in [

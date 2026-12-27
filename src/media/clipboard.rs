@@ -60,8 +60,8 @@ fn asked_id() -> Id {
     Id::unique("shale-paste-asked")
 }
 
-/// Ask for a paste as Ctrl+V does (a menu's Paste, vim's `p`): egui answers in the next frame, and a mark says that an answer is due even when
-/// there is no event.
+/// Ask for a paste as Ctrl+V does (a menu's Paste, vim's `p`): a mark says that an answer is due even when there is no event. eframe carries
+/// out the request after it has painted the next frame, so egui's answer is in the input of the frame after that one.
 pub fn request_paste(ctx: &Context) {
     ctx.data_mut(|d| d.insert_temp(asked_id(), true));
     ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaste);
@@ -78,6 +78,8 @@ pub struct Watch {
     down: bool,
     /// a paste event came for the press
     answered: bool,
+    /// a requested paste whose answer is due in this frame: nothing is read and nothing is said before
+    due: bool,
 }
 
 const NOTHING: &str = "There is nothing on the clipboard that can be pasted here. A file that has no path of its own (an attachment in another program) cannot be pasted: save it first.";
@@ -85,7 +87,8 @@ const NOTHING: &str = "There is nothing on the clipboard that can be pasted here
 impl Watch {
     /// Look at the frame's input before any widget does. Returns a message to show, and offers files to the widgets.
     pub fn arrive(&mut self, ctx: &Context, raw: &mut RawInput, reader: &Reader) -> Option<String> {
-        let asked = ctx.data_mut(|d| d.remove_temp::<bool>(asked_id())).unwrap_or(false);
+        let requested = ctx.data_mut(|d| d.remove_temp::<bool>(asked_id())).unwrap_or(false);
+        let due = std::mem::take(&mut self.due);
         let (mut had_event, mut swallowed) = (false, false);
         for e in &raw.events {
             match e {
@@ -113,7 +116,13 @@ impl Watch {
                 _ => {}
             }
         }
-        if !(had_event || swallowed || asked) {
+        // the frame right after the request has no answer yet: deciding now would say "nothing to paste" for a paste that is on its way, or
+        // put a picture in twice (ours now, egui's in the next frame)
+        if requested && !had_event {
+            self.due = true;
+            ctx.request_repaint();
+        }
+        if !(had_event || swallowed || due) {
             return None;
         }
         let files = (reader.files)();

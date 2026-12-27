@@ -19,7 +19,7 @@
 //! Every registration is taken back when the add-on is switched off or removed, and nothing a registry stored for it is
 //! touched (EXT-050).
 
-use super::page::name_of;
+use super::page::title_of;
 use crate::addon_ui::family_notes::NoteScope;
 use crate::addon_ui::register::{Facets, Registered};
 use crate::addon_ui::view::OpenItem;
@@ -150,7 +150,7 @@ fn index_handles() -> &'static Mutex<HashMap<String, &'static IndexHandle>> {
 fn handle_for(addon: &str) -> &'static IndexHandle {
     let mut handles = lock(index_handles());
     handles.entry(addon.to_string()).or_insert_with(|| {
-        let name = name_of(addon);
+        let name = title_of(addon);
         Box::leak(Box::new(IndexHandle { addon: addon.to_string(), group: leak_str(&name), name, index: Mutex::new(Index::new()), open: Mutex::new(None), scope: Mutex::new((String::new(), None)), own: Mutex::new(None) }))
     })
 }
@@ -577,7 +577,7 @@ impl Wired {
 
     /// Registers the caches the add-on reported, takes back the ones it does not report any more, and hands each its size.
     fn sync_caches(&mut self, requester: Requester) {
-        let owner = name_of(&self.id);
+        let owner = title_of(&self.id);
         for c in self.caches.list() {
             let handle = cache_handle(&c.key);
             *lock(&handle.link) = Some(Link { requester: requester.clone(), bytes: c.bytes, refresh: Arc::clone(&self.refresh) });
@@ -610,7 +610,7 @@ impl Wired {
             Some(s) => s,
             None => {
                 let group = n.source.name().replace(['-', '_'], " ");
-                let label = if n.source.name() == "notify" { name_of(&self.id) } else { format!("{}: {group}", name_of(&self.id)) };
+                let label = if n.source.name() == "notify" { title_of(&self.id) } else { format!("{}: {group}", title_of(&self.id)) };
                 let desc = NotifySource {
                     key: n.source.clone(),
                     label: leak_str(&label),

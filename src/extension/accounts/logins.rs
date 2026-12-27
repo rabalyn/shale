@@ -48,7 +48,7 @@ pub fn removal_blocked(addons: &Map<String, Value>, id: &str) -> Option<String> 
     if users.is_empty() {
         return None;
     }
-    let list: Vec<String> = users.iter().map(|(addon, name)| format!("{name} ({})", crate::extension::app::page::name_of(addon))).collect();
+    let list: Vec<String> = users.iter().map(|(addon, name)| format!("{name} ({})", crate::extension::app::page::title_of(addon))).collect();
     Some(format!("This login is used by {}. Remove those accounts or give them another login first.", list.join(", ")))
 }
 

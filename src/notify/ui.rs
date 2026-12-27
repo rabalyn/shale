@@ -119,7 +119,8 @@ impl ShaleApp {
 
     /// The cards in the bottom right corner above the toasts (NOTIF-031 to NOTIF-034).
     pub(crate) fn paint_banners(&mut self, ctx: &egui::Context) {
-        if self.notify.banners.is_empty() {
+        // a card is never drawn over the open list of the bell (NOTIF-186)
+        if self.notify.banners.is_empty() || self.notify.popup_open {
             return;
         }
         let screen = ctx.content_rect();

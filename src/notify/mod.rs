@@ -515,8 +515,11 @@ impl Notifier {
         let note = system::note_of(&n);
         self.recent.entries.push(n);
         if !self.hushed(source) {
-            let stay = crate::messages::stay(self.policy.message_seconds).map(|s| i64::try_from(s.as_secs()).unwrap_or(i64::MAX));
-            self.banners.push(Banner { id, until: stay.map_or(i64::MAX, |s| now.saturating_add(s)), held: None });
+            // the open list of the bell shows it, so it gets no card, now or after the list is closed (NOTIF-186)
+            if !self.popup_open {
+                let stay = crate::messages::stay(self.policy.message_seconds).map(|s| i64::try_from(s.as_secs()).unwrap_or(i64::MAX));
+                self.banners.push(Banner { id, until: stay.map_or(i64::MAX, |s| now.saturating_add(s)), held: None });
+            }
             self.ring(source);
             if self.policy.system.applies(self.window_focused) {
                 (self.system)(note);
