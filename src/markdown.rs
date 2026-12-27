@@ -97,7 +97,7 @@ impl LinkSpan {
 
 /// Is what stands after the `#` of a link only what an embed asks of its view (`page=3`,
 /// `page=3&height=400`, PDF-045), and so no heading of the file (LINK-088)?
-pub fn is_view_option(heading: &str) -> bool {
+fn is_view_option(heading: &str) -> bool {
     heading.split('&').all(|part| part.split_once('=').is_some_and(|(k, _)| view_value(part, k.trim()).is_some() && ["page", "height"].iter().any(|known| k.trim().eq_ignore_ascii_case(known))))
 }
 
