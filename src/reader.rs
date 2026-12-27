@@ -144,6 +144,8 @@ pub(crate) struct Nested {
     id: egui::Id,
     /// the body of an attendee list (EDIT-469): its tick boxes say who is present and are no tasks
     attends: bool,
+    /// inside a callout: a tick box gets an outline that stands out from the tint (EDIT-469)
+    boxed: bool,
 }
 
 impl Extras<'_> {
@@ -1373,7 +1375,8 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 // the body is a piece of the note: what it asks for is told in the offsets of the note
                 let from = lines[d.body.start].0;
                 let body = &text[from..lines[d.body.end].0.saturating_sub(1).max(from)];
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends: nested.is_some_and(|n| n.attends) }), ..Default::default() };
+                let inner =
+                    Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends: nested.is_some_and(|n| n.attends), boxed: nested.is_some_and(|n| n.boxed) }), ..Default::default() };
                 let (mut from_title, mut from_body) = (None, None);
                 details::show(
                     ui,
@@ -1398,7 +1401,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 let own = c.kind == crate::callout::Kind::Attendees;
                 // a group block inside an attendee list is part of it (PPL-042)
                 let attends = own || (c.word.eq_ignore_ascii_case("group") && nested.is_some_and(|n| n.attends));
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends }), ..Default::default() };
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends, boxed: true }), ..Default::default() };
                 let mut from_body = None;
                 let mut attend = own.then(|| crate::callout::view::Attend { count: crate::callout::attendees::count_label(text, c, lang), button: extras.formula_menu, add: false });
                 let flipped = crate::callout::view::show(ui, id, c, (lang, base), attend.as_mut(), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
@@ -1662,7 +1665,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 }
                 ui.add_space(base * 0.2);
             } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line).filter(|_| !attends || crate::callout::attendees::presence(line).is_some()) {
-                let row = task_row(ui, (line, rest, indent), (off + check, done, attends), base, (&line_links, &links, site.as_ref()), &mut out);
+                let row = task_row(ui, (line, rest, indent), (off + check, done, attends, nested.is_some_and(|n| n.boxed)), base, (&line_links, &links, site.as_ref()), &mut out);
                 if nested.is_none() && ui.rect_contains_pointer(row.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
                 }
@@ -1717,7 +1720,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
 fn task_row(
     ui: &mut Ui,
     (line, rest, indent): (&str, &str, f32),
-    (offset, done, attends): (usize, bool, bool),
+    (offset, done, attends, boxed): (usize, bool, bool, bool),
     base: f32,
     (line_links, links, site): (&[(LinkSpan, bool)], &Links, Option<&Site>),
     out: &mut Option<ReaderAction>,
@@ -1731,11 +1734,14 @@ fn task_row(
         }
         let mut d = done;
         let tick = ui.scope(|ui| {
-            if attends {
-                let good = theme::palette().good;
+            if boxed {
+                let p = theme::palette();
                 let w = &mut ui.visuals_mut().widgets;
                 for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-                    v.fg_stroke.color = good;
+                    v.bg_stroke = egui::Stroke::new(1.0, p.muted);
+                    if attends {
+                        v.fg_stroke.color = p.good;
+                    }
                 }
             }
             ui.checkbox(&mut d, "")
