@@ -321,9 +321,10 @@ fn cycle(git: &Git, vault: &Path, opts: &Options, tree: &TreeLock, report: &mut 
         same_name::refuse_result(git, vault, local.as_deref(), remote_tip.as_deref())?;
         if let Some(theirs) = remote_tip {
             if local.as_deref() != Some(theirs.as_str()) {
+                // SYNC-238: before anything commits or writes a file
+                stop_at_kept_files(git, vault, Heads { local: local.as_deref(), theirs: &theirs }, report)?;
                 commit_clashes(git, vault, opts, tree, &ident, &held, Heads { local: local.as_deref(), theirs: &theirs })?;
                 let local = rev(git, vault, "HEAD")?;
-                stop_at_kept_files(git, vault, Heads { local: local.as_deref(), theirs: &theirs }, report)?;
                 tracing::info_span!("flow.git_sync.integrate", peer = "git").in_scope(|| integrate(git, vault, opts, &ident, Heads { local: local.as_deref(), theirs: &theirs }, tree, report))?;
                 // another machine may have set LFS up (SYNC-019)
                 tracing::info_span!("flow.git_sync.lfs_guard", peer = "git").in_scope(|| lfs::guard(git, vault))?;
