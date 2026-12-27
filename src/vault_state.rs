@@ -1336,6 +1336,8 @@ pub struct VaultData {
     pub tree: TreeHandle,
     /// The file that keeps settings changed at an earlier exit, taken over by [`take_rescued`](VaultData::take_rescued): removed when they are saved.
     rescued: Option<PathBuf>,
+    /// The repository of the vault was told to ignore the file of this device (SYNC-235): once is enough while the vault is open.
+    excluded: bool,
 }
 
 /// The vault's [`TreeLock`](crate::git::TreeLock) in a [`VaultData`] (which is `Debug`, the lock is not).
@@ -1410,6 +1412,7 @@ impl VaultData {
             notices: Vec::new(),
             tree: TreeHandle::default(),
             rescued: None,
+            excluded: false,
         };
         (d, problems)
     }
@@ -1531,8 +1534,17 @@ impl VaultData {
         }
         let before = shared.bytes.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
         let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.value, before };
-        self.state_existed |= save(&path, &next, device.writable)?;
+        self.state_existed |= self.save_device(&path, &next, device.writable)?;
         Ok(())
+    }
+
+    /// Write the file of this device. Git is told to ignore it first (SYNC-235); a repository that comes later is found at a later
+    /// write, or when a sync starts.
+    fn save_device(&mut self, path: &Path, next: &DeviceState, writable: bool) -> std::io::Result<bool> {
+        if !self.excluded && Self::private_state_path(&self.root).starts_with(&self.root) {
+            self.excluded = crate::git::exclude::private_state(&self.root);
+        }
+        save(path, next, writable)
     }
 
     /// Write the session state (the open files and the cursor change all the time, NAV-041); the settings file is not touched. What
@@ -1560,7 +1572,7 @@ impl VaultData {
                 }
                 let before = on_disk.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
                 let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.clone(), before };
-                save(&path, &next, device.writable)?;
+                self.save_device(&path, &next, device.writable)?;
             }
         }
         self.state_existed |= save(&state_path, &shared, self.state_writable)?;

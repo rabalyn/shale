@@ -838,6 +838,7 @@ pub mod askpass_channel;
 mod confine;
 pub mod credentials;
 pub mod detect;
+pub mod exclude;
 pub mod guard;
 pub mod history;
 pub mod holding;

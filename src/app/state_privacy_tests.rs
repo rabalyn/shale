@@ -3,7 +3,7 @@
 use super::ShaleApp;
 use crate::git::guard;
 use crate::git::Git;
-use crate::vault_state::{NothingPrivate, VaultData};
+use crate::vault_state::{NothingPrivate, Privacy, VaultData};
 use std::path::{Path, PathBuf};
 
 const CONTACT: &str = "Crew/Ada Lovelace.md";
@@ -201,4 +201,39 @@ fn sync_231_the_list_of_contacts_is_built_again_only_when_a_contact_note_changes
     app.vault.as_mut().unwrap().rescan();
     app.save_vault_state().unwrap();
     assert_eq!(app.state_privacy.builds, 2);
+}
+
+/// Everything is private.
+struct AllPrivate;
+
+impl Privacy for AllPrivate {
+    fn file(&self, _: &str) -> bool {
+        true
+    }
+    fn text(&self, _: &str) -> bool {
+        false
+    }
+    fn addons(&self) -> bool {
+        true
+    }
+}
+
+// spec: SYNC-235
+#[test]
+fn sync_235_the_private_file_is_excluded_when_it_is_written_and_an_exclude_that_cannot_be_written_does_not_stop_the_save() {
+    for unwritable in [false, true] {
+        let root = vault(if unwritable { "exclude-no" } else { "exclude" });
+        // the least that makes a folder a git folder for this
+        std::fs::create_dir_all(root.join(".git/info")).unwrap();
+        crate::fsutil::write_atomic(&root.join(".git/HEAD"), b"ref: refs/heads/main\n").unwrap();
+        let exclude = root.join(".git/info/exclude");
+        if unwritable {
+            std::fs::create_dir(&exclude).unwrap();
+        }
+        let mut data = VaultData::load(&root).0;
+        data.state.keep_encoding = vec![CONTACT.to_string()];
+        data.save_state_checked(&AllPrivate).unwrap();
+        assert!(device_text(&root).contains(CONTACT));
+        assert_eq!(crate::fsutil::read_to_string(&exclude).is_ok_and(|t| t.contains("**/.shale/state-private*")), !unwritable);
+    }
 }
