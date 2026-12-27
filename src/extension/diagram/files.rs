@@ -133,7 +133,8 @@ fn why_not_opened(dir: &Path, name: &str, e: &std::io::Error) -> String {
     }
     match fs::symlink_metadata(dir.join(name)) {
         Err(_) => format!("the add-on left no file {name}"),
-        Ok(m) if m.file_type().is_symlink() => format!("{name} is a link or not a file"),
+        // (Windows does not open a folder at all, where the other systems open it and ask the open file: the same words either way)
+        Ok(m) if !m.is_file() => format!("{name} is a link or not a file"),
         Ok(_) => format!("{name} could not be opened ({e})"),
     }
 }

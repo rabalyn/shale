@@ -295,7 +295,7 @@ fn sec_071_a_curl_version_that_cannot_be_read_is_told_with_the_exit_status_and_t
     let e = check_version_run(&"signal: 6", b"", b"").unwrap_err();
     assert!(e.ends_with("(curl --version ended with signal: 6 and wrote no error)"), "{e}");
     let long = check_version_run(&"exit status: 2", b"", "\u{e4}".repeat(5000).as_bytes()).unwrap_err();
-    assert_eq!(long.matches('\u{e4}').count(), 300, "the beginning only");
+    assert_eq!(long.matches('\u{e4}').count(), 1200, "the beginning only");
     let old = check_version_run(&"exit status: 0", b"curl 7.1.0 libcurl/7.1.0", b"noise").unwrap_err();
     assert!(old.contains("too old") && !old.contains("noise"), "{old}");
     assert_eq!(check_version_run(&"exit status: 0", b"curl 8.5.0 libcurl/8.5.0", b""), Ok(()));

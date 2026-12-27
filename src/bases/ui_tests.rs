@@ -143,6 +143,9 @@ fn query_046_an_embed_and_a_base_block_draw_a_view_in_the_note_and_the_note_keep
     let host = "# Host\n\n![[Tasks.base#Open]]\n\nbetween\n\n```base\nviews:\n  - type: table\n    name: Everything\n    order:\n      - status\n```\n\nafter\n";
     let mut w = W::new("embed", host);
     w.reading();
+    // each block is searched on its own thread: wait for the column of the one and a row of the other
+    w.shows("Urgency");
+    w.shows("Done Task");
     w.shows("Task Two");
     assert!(w.painted("Task One") && w.painted("Urgency"), "the named view of the embedded file: {:?}", w.hl.text);
     assert!(w.painted("Finished") || w.painted("Done Task"), "the base block holds a base with no filter: every note: {:?}", w.hl.text);
