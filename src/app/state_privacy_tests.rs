@@ -107,7 +107,7 @@ fn sync_234_a_state_file_another_program_changed_is_taken_with_the_private_entri
     open_all(&mut app);
     app.save_vault_state().unwrap();
     // another device: one note open, and the encoding of the harmless note forgotten
-    let theirs = r#"{"version": 1, "panes": [{"tabs": [{"file": "Work/Second.md"}], "active": 0}], "tabs": [{"file": "Work/Second.md"}]}"#;
+    let theirs = r#"{"version": 2, "panes": [{"tabs": [{"file": "Work/Second.md"}], "active": 0}], "tabs": [{"file": "Work/Second.md"}]}"#;
     crate::fsutil::write_atomic(&VaultData::state_path(&root), theirs.as_bytes()).unwrap();
     let (data, _) = VaultData::load(&root);
     let open: Vec<String> = tabs(&data).concat();
@@ -156,7 +156,7 @@ fn sync_232_without_a_vault_to_judge_by_the_synced_file_is_not_written() {
 fn sync_230_an_old_state_file_gives_up_its_private_entries_at_the_first_save() {
     let root = vault("old");
     std::fs::create_dir_all(root.join(".shale")).unwrap();
-    let old = format!("{{\"version\": 1, \"tabs\": [{{\"file\": \"{HARMLESS}\"}}, {{\"file\": \"{CONTACT}\"}}], \"text_charsets\": {{\"{CONTACT}\": \"windows-1252\"}}, \"someday\": \"Ada Lovelace\"}}");
+    let old = format!("{{\"version\": 2, \"tabs\": [{{\"file\": \"{HARMLESS}\"}}, {{\"file\": \"{CONTACT}\"}}], \"text_charsets\": {{\"{CONTACT}\": \"windows-1252\"}}, \"someday\": \"Ada Lovelace\"}}");
     crate::fsutil::write_atomic(&VaultData::state_path(&root), old.as_bytes()).unwrap();
     let mut app = app_on(&root);
     app.remember_open_files();
@@ -185,6 +185,83 @@ fn sync_230_a_renamed_private_note_is_renamed_on_this_device_only() {
     assert!(device.contains("Crew/Ada King.md") && !device.contains("Lovelace.md"), "{device}");
 }
 
+/// A state with the contact's name as free text, saved once; the app on it.
+fn with_the_name_as_text(root: &Path) -> ShaleApp {
+    let mut app = app_on(root);
+    open_all(&mut app);
+    app.vdata.state.recent_tags = vec!["Ada Lovelace".to_string(), "plan".to_string()];
+    app.save_vault_state().unwrap();
+    assert_nothing_named(&shared_text(root));
+    app
+}
+
+/// The name is still nowhere in the synced file, at this save and at the next start, and still here.
+fn assert_stays_kept_back(mut app: ShaleApp, root: &Path) {
+    app.save_vault_state().unwrap();
+    let shared = shared_text(root);
+    assert!(!shared.contains("\"Ada Lovelace\""), "{shared}");
+    assert!(shared.contains("\"open\"") && shared.contains("\"plan\""), "{shared}");
+    drop(app);
+    let mut again = app_on(root);
+    assert_eq!(again.vdata.state.tree_filters["files"], ["Ada Lovelace", "open"]);
+    assert_eq!(again.vdata.state.recent_tags, ["Ada Lovelace", "plan"]);
+    again.save_vault_state().unwrap();
+    let shared = shared_text(root);
+    assert!(!shared.contains("\"Ada Lovelace\""), "{shared}");
+    // another device wrote the synced file: what is put back beside it is still held
+    crate::fsutil::write_atomic(&VaultData::state_path(root), br#"{"version": 2, "recent_tags": ["other"]}"#).unwrap();
+    drop(again);
+    let mut third = app_on(root);
+    assert!(third.vdata.state.recent_tags.contains(&"Ada Lovelace".to_string()));
+    third.save_vault_state().unwrap();
+    let shared = shared_text(root);
+    assert!(!shared.contains("\"Ada Lovelace\"") && shared.contains("\"other\""), "{shared}");
+}
+
+// spec: SYNC-236
+#[test]
+fn sync_236_what_named_a_contact_stays_kept_back_when_the_contact_is_renamed() {
+    let root = vault("held-rename");
+    let mut app = with_the_name_as_text(&root);
+    app.rename(Path::new(CONTACT), "Ada King").unwrap();
+    app.remember_open_files();
+    assert_stays_kept_back(app, &root);
+}
+
+// spec: SYNC-236
+#[test]
+fn sync_236_what_named_a_contact_stays_kept_back_when_the_contact_is_deleted() {
+    let root = vault("held-delete");
+    let mut app = with_the_name_as_text(&root);
+    std::fs::remove_file(root.join(CONTACT)).unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    assert_stays_kept_back(app, &root);
+}
+
+// spec: SYNC-236
+#[test]
+fn sync_236_what_named_a_contact_stays_kept_back_when_the_type_of_the_contact_is_removed() {
+    let root = vault("held-type");
+    let mut app = with_the_name_as_text(&root);
+    crate::fsutil::write_atomic(&root.join(CONTACT), b"# Met\n\nat work\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    assert_stays_kept_back(app, &root);
+}
+
+// spec: SYNC-236
+#[test]
+fn sync_236_a_path_that_was_kept_back_is_let_go_only_for_a_note_that_is_there_and_not_private() {
+    let root = vault("held-path");
+    let mut app = app_on(&root);
+    app.vdata.state.keep_encoding = vec![CONTACT.to_string()];
+    app.save_vault_state().unwrap();
+    assert_nothing_named(&shared_text(&root));
+    crate::fsutil::write_atomic(&root.join(CONTACT), b"# Met\n").unwrap();
+    app.vault.as_mut().unwrap().rescan();
+    app.save_vault_state().unwrap();
+    assert!(shared_text(&root).contains(CONTACT), "the note is there and is private no more");
+}
+
 // spec: SYNC-231
 #[test]
 fn sync_231_the_list_of_contacts_is_built_again_only_when_a_contact_note_changes() {
@@ -192,15 +269,15 @@ fn sync_231_the_list_of_contacts_is_built_again_only_when_a_contact_note_changes
     let mut app = app_on(&root);
     app.save_vault_state().unwrap();
     app.save_vault_state().unwrap();
-    assert_eq!(app.state_privacy.builds, 1);
+    assert_eq!(app.sync.privacy.builds, 1);
     crate::fsutil::write_atomic(&root.join("Work/New.md"), b"new\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     app.save_vault_state().unwrap();
-    assert_eq!(app.state_privacy.builds, 1, "no contact note changed");
+    assert_eq!(app.sync.privacy.builds, 1, "no contact note changed");
     crate::fsutil::write_atomic(&root.join("Crew/Grace Hopper.md"), b"---\ntype: person\n---\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     app.save_vault_state().unwrap();
-    assert_eq!(app.state_privacy.builds, 2);
+    assert_eq!(app.sync.privacy.builds, 2);
 }
 
 /// Everything is private.
@@ -214,6 +291,9 @@ impl Privacy for AllPrivate {
         false
     }
     fn addons(&self) -> bool {
+        true
+    }
+    fn holds(&self, _: &str) -> bool {
         true
     }
 }

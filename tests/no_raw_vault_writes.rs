@@ -46,6 +46,7 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
         "std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;",
         "the folder of a file that comes back after a pull that did not finish, whose path went through `vault::write_path` just before; the file itself is made with `create_new`",
     ),
+    ("src/git/exclude.rs", "std::fs::create_dir_all(&info)?;", "`info` in the git folder, not a file of the vault, after `ensure_no_links`"),
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 
@@ -228,6 +229,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/vault/move_journal.rs", "write_record", "writes the journal of a move into the data folder of the computer, never into a vault (VAULT-075)"),
     ("src/extension/sink/run.rs", "push", "only the folders of the run, in the data folder of the computer; what goes into the vault is written under `files_of`"),
     ("src/extension/launch.rs", "retire_old_places", "moves and removes the core's own files in the data folder of the computer, never a vault"),
+    ("src/git/exclude.rs", "add_line", "writes `info/exclude` in the git folder, not a file of the working tree; written only while it is unchanged"),
     ("src/git/staged.rs", "drop", "removes the temporary index in the git folder, not a file of the working tree"),
     ("src/addons/layout_note/files.rs", "keep", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/addons/layout_note/files.rs", "put_picked", "only reached from functions that hold the guard: `files::place`"),

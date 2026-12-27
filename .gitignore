@@ -19,6 +19,7 @@ lcov.info
 # the user guide vault: what Shale writes when it is opened
 /docs/userguide/.shale/state.json
 /docs/userguide/.shale/tag-words.json
+/docs/userguide/.shale/state-private.json
 /docs/userguide/.trash/
 /tests/tex-env/cache/
 
