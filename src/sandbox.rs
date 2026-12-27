@@ -161,7 +161,18 @@ impl Support {
 /// What this system can do (SEC-061). Looked at once per run of Shale.
 pub fn support() -> Support {
     static SUPPORT: std::sync::OnceLock<Support> = std::sync::OnceLock::new();
-    SUPPORT.get_or_init(imp::support).clone()
+    SUPPORT.get_or_init(|| with_tex_exception(imp::support(), cfg!(windows))).clone()
+}
+
+/// What the support line says on Windows (SEC-061, SEC-106): the programs there that keep a network of their own.
+pub const TEX_EXCEPTION: &str = "on Windows the TeX installer's tools connect by themselves";
+
+/// `support` with that exception named, when the system is Windows (`windows`).
+pub fn with_tex_exception(mut support: Support, windows: bool) -> Support {
+    if windows {
+        support.how = format!("{}; {TEX_EXCEPTION}", support.how);
+    }
+    support
 }
 
 /// How a program is started: the program and its first arguments (on macOS `sandbox-exec -p <profile> <program>`,

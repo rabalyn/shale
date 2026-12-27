@@ -137,6 +137,34 @@ pub(crate) fn same_host(a: &Origin, b: &Origin) -> bool {
     a.host == b.host && (a.port == b.port || (a.scheme == "http" && b.scheme == "https" && a.port == 80 && b.port == 443))
 }
 
+/// Under [`Grant::server_alone_is_local`] a host that is not the account's own server must be a public one (SEC-105).
+fn server_alone_local(grant: &Grant, origin: &Origin, env: &Env) -> Result<(), String> {
+    let Some(what_to_do) = grant.local_refusal().filter(|_| netguard::enforced()) else { return Ok(()) };
+    let ips = netguard::own_addresses(&origin.host, origin.port, env.resolve)?;
+    if ips.iter().all(|ip| netguard::is_public(*ip)) {
+        return Ok(());
+    }
+    Err(format!("{} is an address on this computer or its network and not the server itself, so Shale does not reach it. {what_to_do}", origin.label()))
+}
+
+/// Whether the redirect from `origin` to `to` is made. Where the person can allow it, the question is posted.
+fn may_go(grant: &Grant, who: &str, origin: &Origin, to: &Origin, resends: bool, download: bool) -> Result<(), HttpError> {
+    if origin.scheme == "https" && to.scheme == "http" {
+        return Err(refuse(who, to, HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into())));
+    }
+    if same_host(origin, to) || (!resends && grant.permits(&to.host, to.port)) {
+        return Ok(());
+    }
+    if download && !resends && grant.follows_public_downloads() {
+        // followed to the public internet only (`hop_pin` of a stranger), and nobody is asked
+        return if to.scheme == "https" && to.port == 443 { Ok(()) } else { Err(refuse(who, to, HttpError::Plain(format!("the server sent the download on to {}, which Shale follows only to https at port 443", to.label())))) };
+    }
+    let ask = HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin.clone()), to: Box::new(to.clone()), with_body: resends };
+    // the window asks the person (SEC-066); a request with no window (a background sync) just fails with the words
+    crate::connector_hosts::post(grant.key(), &ask);
+    Err(refuse(who, to, ask))
+}
+
 /// The request as the caller describes it.
 pub struct Plan<'a> {
     pub method: &'a str,
@@ -197,6 +225,9 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
     let mut first: Option<Target> = None;
     let mut hops = 0;
     loop {
+        if !own {
+            server_alone_local(grant, &origin, env).map_err(|e| refuse(&who, &origin, HttpError::Plain(e)))?;
+        }
         let pin = hop_pin(&origin, !own, env).map_err(|e| refuse(&who, &origin, e))?;
         check_class(&mut first, pin.target, &origin).map_err(|e| refuse(&who, &origin, e))?;
         let started = std::time::Instant::now();
@@ -214,21 +245,11 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
         let next = http_curl::without_user_info(&http_curl::resolve(&url, &next));
         // the words of the refusal can name the address; a signed address carries its secret in the query (EXT-418), so the address is left out of them
         let to = http_curl::check_url(&next).map_err(|e| format!("the server redirected to an address that is not allowed: {}", e.replace(next.trim(), "the address")))?;
-        if origin.scheme == "https" && to.scheme == "http" {
-            return Err(refuse(&who, &to, HttpError::Plain("the server sent the request on from https to plain http; Shale does not follow that".into())));
-        }
         let to_get = r.status == 303 || (matches!(r.status, 301 | 302) && method == "POST");
         let resends = !to_get && (!body.is_empty() || upload.is_some());
+        let download = plan.method == "GET" && plan.body.is_empty() && plan.upload.is_none();
+        may_go(grant, &who, &origin, &to, resends, download)?;
         let same = same_host(&origin, &to);
-        if !same && (resends || !grant.permits(&to.host, to.port)) {
-            let ask = HttpError::NeedsApproval { connector: grant.connector(), from: Box::new(origin), to: Box::new(to), with_body: resends };
-            // the window asks the person (SEC-066); a request with no window (a background sync) just fails with the words
-            crate::connector_hosts::post(grant.key(), &ask);
-            if let HttpError::NeedsApproval { to, .. } = &ask {
-                refuse(&who, to, &ask);
-            }
-            return Err(ask);
-        }
         if to_get {
             method = "GET";
             body = "";
@@ -525,6 +546,60 @@ mod tests {
         };
         follow(&plan, &env, &mut send).unwrap();
         assert_eq!(seen, [("https://alias.example/".to_string(), true)]);
+    }
+
+    /// A download of an LFS object: the server is `a.example`, which may hand the file over elsewhere.
+    fn downloads() -> Grant {
+        two().keyed("redir-lfs.example").public_downloads().server_alone_is_local("Let the server deliver the files.")
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_a_download_is_followed_to_any_public_https_host_without_login() {
+        let (r, seen) = run(&downloads(), "GET", "https://a.example/x", "", &[(302, "https://c.example/z?sig=1")], true);
+        r.unwrap();
+        assert_eq!((seen[1].0.as_str(), seen[0].1, seen[1].1), ("https://c.example/z?sig=1", true, false), "{seen:?}");
+        assert!(crate::connector_hosts::pending().is_none_or(|q| q.key != "redir-lfs.example"), "no question");
+        // ten hops and no more
+        let hop = (302, "https://c.example/again");
+        let (r, seen) = run(&downloads(), "GET", "https://a.example/x", "", &[hop; MAX_REDIRECTS + 1], true);
+        assert!(r.is_err_and(|e| e.to_string().contains("too many times")));
+        assert_eq!(seen.len(), MAX_REDIRECTS + 1);
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_a_download_is_not_followed_to_a_private_address_plain_http_or_another_port() {
+        crate::netguard::ENFORCE.with(|e| e.set(true));
+        for (location, words) in [("https://lan.example/z", "lan.example is an address on this computer or its network"), ("http://c.example/z", "plain http"), ("https://c.example:8443/z", "only to https at port 443")] {
+            let (r, seen) = run(&downloads(), "GET", "https://a.example/x", "", &[(302, location)], true);
+            let said = r.unwrap_err().to_string();
+            assert!(said.contains(words), "{location}: {said}");
+            assert_eq!(seen.len(), 1, "{location}: nothing is sent there");
+        }
+        assert!(crate::connector_hosts::pending().is_none_or(|q| q.key != "redir-lfs.example"), "no question");
+        // the first hop too: an address of a batch answer
+        let (r, seen) = run(&downloads().extra("lan.example", &[443]), "GET", "https://lan.example/z", "", &[], true);
+        let said = r.unwrap_err().to_string();
+        assert!(said.contains("lan.example") && said.contains("Let the server deliver the files."), "{said}");
+        assert!(seen.is_empty(), "{seen:?}");
+        // the server itself may be on the local network
+        let own = Grant::new().own("lan.example", &[443]).server_alone_is_local("x");
+        let (r, seen) = run(&own, "GET", "https://lan.example/z", "", &[], true);
+        r.unwrap();
+        assert_eq!(seen.len(), 1);
+        crate::netguard::ENFORCE.with(|e| e.set(false));
+    }
+
+    // spec: SEC-105
+    #[test]
+    fn sec_105_the_public_download_does_not_open_a_redirect_for_a_body_or_another_grant() {
+        for (grant, method, body) in [(downloads(), "POST", "body"), (downloads(), "PUT", "body"), (two(), "GET", "")] {
+            let (r, seen) = run(&grant, method, "https://a.example/x", body, &[(307, "https://c.example/z")], true);
+            assert!(matches!(r, Err(HttpError::NeedsApproval { .. })), "{method}: {r:?}");
+            assert_eq!(seen.len(), 1);
+        }
+        crate::connector_hosts::resolve_all();
     }
 
     // spec: SEC-077

@@ -508,7 +508,7 @@ fn sec_105_the_headers_of_an_action_are_not_sent_where_a_redirect_leads() {
     let grant = crate::grant::Grant::new().own("127.0.0.1", &[port(&base)]).extra("127.0.0.1", &[port(&other)]);
     let account = crate::http_curl::Account { url: base.clone(), username: "ada".into(), password: Secret::new("pw") };
     let headers = ["X-Ticket: t1".to_string()];
-    let answer = crate::http_curl::request_scoped(&format!("{base}/here"), &headers, &account, crate::http_curl::Payload::Json(""), &grant);
+    let answer = crate::http_curl::request_scoped(&format!("{base}/here"), &headers, &account, crate::http_curl::Payload::Json(""), &grant, &Default::default());
     // a POST that becomes a GET is refused, so only a GET goes on
     assert!(answer.is_err(), "{answer:?}");
     let folder = test_dir::TestDir::new("lfs-scoped");
@@ -517,9 +517,207 @@ fn sec_105_the_headers_of_an_action_are_not_sent_where_a_redirect_leads() {
     let (base, handle) = mock_http_with(1, move |_, _, _, _| (302, location.clone(), String::new()));
     let grant = crate::grant::Grant::new().own("127.0.0.1", &[port(&base)]).extra("127.0.0.1", &[port(&other)]);
     let to = folder.join("got");
-    crate::http_curl::request_scoped(&format!("{base}/here"), &headers, &account, crate::http_curl::Payload::Get { to: &to, max: 100 }, &grant).unwrap();
+    crate::http_curl::request_scoped(&format!("{base}/here"), &headers, &account, crate::http_curl::Payload::Get { to: &to, max: 100 }, &grant, &Default::default()).unwrap();
     let seen = seen.lock().unwrap();
     assert!(!seen.is_empty() && !seen.contains("x-ticket") && !seen.contains("authorization"), "{seen}");
     handle.join().unwrap();
     other_handle.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_extraheader_goes_to_the_server_alone_and_yields_to_a_header_of_the_answer() {
+    let Some(mut f) = fixture("lfs-extra") else { return };
+    let config = f.env.folder("home").join("config");
+    std::fs::write(&config, "[http]\n\textraheader = X-Gate: person\n").unwrap();
+    f.env.git.env.push(("GIT_CONFIG_GLOBAL".into(), config.into_os_string()));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let note = seen.clone();
+    let (storage, storage_handle) = mock_http_with(1, move |_, _, headers, _| {
+        note.lock().unwrap().push(headers.to_ascii_lowercase());
+        (200, String::new(), CONTENT.to_string())
+    });
+    let note = seen.clone();
+    let base = Arc::new(Mutex::new(String::new()));
+    let own = base.clone();
+    let second = "the second file";
+    let (url, handle) = mock_http_with(2, move |_, path, headers, _| {
+        note.lock().unwrap().push(headers.to_ascii_lowercase());
+        if path.ends_with("/objects/batch") {
+            let base = own.lock().unwrap().clone();
+            let (a, b) = (pointer(CONTENT), pointer(second));
+            let there = format!(r#"{{"download":{{"href":"{storage}/object"}}}}"#);
+            let here = format!(r#"{{"download":{{"href":"{base}/object","header":{{"X-Gate":"answer"}}}}}}"#);
+            let body = format!(r#"{{"objects":[{{"oid":"{}","size":{},"actions":{there}}},{{"oid":"{}","size":{},"actions":{here}}}]}}"#, a.oid, a.size, b.oid, b.size);
+            (200, String::new(), body)
+        } else {
+            (200, String::new(), second.to_string())
+        }
+    });
+    *base.lock().unwrap() = url.clone();
+    f.fetch(server_at(&url), [wanted(CONTENT, "a.mp3"), wanted(second, "b.mp3")].concat()).unwrap();
+    let seen = seen.lock().unwrap();
+    // batch, the storage, the server's own action
+    assert!(seen[0].contains("x-gate: person"), "{}", seen[0]);
+    assert!(!seen[1].contains("x-gate"), "{}", seen[1]);
+    assert!(seen[2].contains("x-gate: answer") && !seen[2].contains("x-gate: person"), "{}", seen[2]);
+    handle.join().unwrap();
+    storage_handle.join().unwrap();
+}
+
+/// An https server on this computer with a certificate of its own, for `n` connections. It answers `body` and counts the
+/// requests that arrive (none where the certificate is refused). The authority to trust comes with it.
+#[cfg(unix)]
+fn tls_server(n: usize, body: String) -> (String, String, std::thread::JoinHandle<usize>) {
+    use rustls::pki_types::{PrivateKeyDer, PrivatePkcs8KeyDer};
+    use std::io::{BufRead, BufReader, Read, Write};
+    let made = rcgen::generate_simple_self_signed(vec!["127.0.0.1".to_string()]).unwrap();
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let config = rustls::ServerConfig::builder_with_provider(provider).with_safe_default_protocol_versions().unwrap().with_no_client_auth().with_single_cert(vec![made.cert.der().clone()], key).unwrap();
+    let config = Arc::new(config);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("https://127.0.0.1:{}", l.local_addr().unwrap().port());
+    let handle = std::thread::spawn(move || {
+        let mut asked = 0;
+        for _ in 0..n {
+            let (socket, _) = crate::test_net::accept(&l).unwrap();
+            let mut tls = BufReader::new(rustls::StreamOwned::new(rustls::ServerConnection::new(config.clone()).unwrap(), socket));
+            let (mut line, mut length) = (String::new(), 0);
+            while tls.read_line(&mut line).is_ok_and(|read| read > 0) && line != "\r\n" {
+                if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                    length = v.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            if line != "\r\n" {
+                continue;
+            }
+            asked += 1;
+            let _ = tls.read_exact(&mut vec![0; length]);
+            let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = tls.get_mut().write_all(answer.as_bytes());
+            tls.get_mut().conn.send_close_notify();
+            let _ = tls.get_mut().flush();
+        }
+        asked
+    });
+    (url, made.cert.pem(), handle)
+}
+
+/// A path as a value of a configuration file.
+#[cfg(unix)]
+fn in_config(path: &Path) -> String {
+    format!("\"{}\"", path.display().to_string().replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+// spec: SEC-105
+#[cfg(unix)]
+#[test]
+fn sec_105_a_certificate_that_does_not_pass_is_refused_whatever_sslverify_says() {
+    let Some(mut f) = fixture("lfs-cert") else { return };
+    let home = f.env.folder("home");
+    let config = home.join("config");
+    f.env.git.env.push(("GIT_CONFIG_GLOBAL".into(), config.clone().into_os_string()));
+    f.env.git(&f.vault, &["init", "--quiet"]);
+    let off = "[http]\n\tsslVerify = false\n";
+    std::fs::write(&config, off).unwrap();
+    let (base, pem, handle) = tls_server(2, one(CONTENT, ""));
+    let authority = home.join("authority.pem");
+    std::fs::write(&authority, pem).unwrap();
+    // an authority that only the repository names is not trusted
+    f.env.git(&f.vault, &["config", "http.sslCAInfo", authority.to_str().unwrap()]);
+    let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("unchecked certificate") && error.contains("http.sslCAInfo") && error.contains("(curl error 60)"), "{error}");
+    assert_eq!(f.stored(CONTENT), None);
+    // the person's own names it: the server works, although the check is switched off in the settings
+    std::fs::write(&config, format!("{off}\tsslCAInfo = {}\n", in_config(&authority))).unwrap();
+    f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    assert_eq!(handle.join().unwrap(), 1, "the refused connection carried no request");
+}
+
+// spec: SEC-105
+#[cfg(unix)]
+#[test]
+fn sec_105_the_client_key_does_not_go_to_a_host_that_the_answer_names() {
+    let Some(mut f) = fixture("lfs-client-cert") else { return };
+    let home = f.env.folder("home");
+    let config = home.join("config");
+    f.env.git.env.push(("GIT_CONFIG_GLOBAL".into(), config.clone().into_os_string()));
+    let (storage, pem, storage_handle) = tls_server(1, CONTENT.to_string());
+    let authority = home.join("authority.pem");
+    std::fs::write(&authority, pem).unwrap();
+    // no certificate and no key: a request that is given them fails before anything is sent
+    let junk = home.join("junk.pem");
+    std::fs::write(&junk, "junk").unwrap();
+    let (authority, junk) = (in_config(&authority), in_config(&junk));
+    std::fs::write(&config, format!("[http]\n\tsslCAInfo = {authority}\n\tsslCert = {junk}\n\tsslKey = {junk}\n")).unwrap();
+    let answer = one(CONTENT, &action("download", &format!("{storage}/object")));
+    let (base, handle) = mock_http_with(1, move |_, _, _, _| (200, String::new(), answer.clone()));
+    f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    assert_eq!(f.stored(CONTENT).as_deref(), Some(CONTENT));
+    handle.join().unwrap();
+    assert_eq!(storage_handle.join().unwrap(), 1);
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_a_file_address_elsewhere_on_the_local_network_is_refused() {
+    let Some(f) = fixture("lfs-local") else { return };
+    crate::netguard::ENFORCE.with(|e| e.set(true));
+    let answering = |name: &str, href: &str| {
+        let answer = one(CONTENT, &action(name, href));
+        mock_http_with(1, move |_, _, _, _| (200, String::new(), answer.clone()))
+    };
+    for (href, host) in [("https://192.168.1.5/object", "192.168.1.5"), ("http://127.0.0.1:1/object", "127.0.0.1:1")] {
+        let (base, handle) = answering("download", href);
+        let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+        assert!(error.contains("a.mp3") && error.contains(host) && error.contains("SERVE_DIRECT"), "{error}");
+        assert_eq!((f.stored(CONTENT), f.left_over()), (None, 0));
+        handle.join().unwrap();
+    }
+    f.keep(CONTENT, CONTENT);
+    let (base, handle) = answering("upload", "https://192.168.1.5/object");
+    let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("nothing was pushed") && error.contains("192.168.1.5") && error.contains("proxy_download"), "{error}");
+    assert_eq!(f.stored(CONTENT).as_deref(), Some(CONTENT), "nothing local is touched");
+    // the same words at every run, so a background sync names the problem once
+    let (base_again, handle_again) = answering("upload", "https://192.168.1.5/object");
+    assert_eq!(f.send(server_at(&base_again), wanted(CONTENT, "a.mp3")).unwrap_err(), error);
+    crate::netguard::ENFORCE.with(|e| e.set(false));
+    handle.join().unwrap();
+    handle_again.join().unwrap();
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_expired_ssh_headers_are_asked_for_once_more() {
+    let Some(mut f) = fixture("lfs-ssh-expired") else { return };
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let note = seen.clone();
+    // the first request of the first run is refused, then every request of the second run
+    let (base, handle) = mock_http_with(4, move |_, _, headers, _| {
+        let mut seen = note.lock().unwrap();
+        seen.push(headers.lines().find(|l| l.to_ascii_lowercase().starts_with("authorization:")).unwrap_or_default().to_string());
+        if seen.len() == 2 {
+            (200, String::new(), one(CONTENT, ""))
+        } else {
+            (401, String::new(), String::new())
+        }
+    });
+    let script = f.env.folder("bin").join("fake-ssh");
+    // the header holds the number of the process, so each call of ssh gives another one
+    crate::test_exec::write_script(&script, &format!("#!/bin/sh\nprintf '{{\"href\":\"{base}\",\"header\":{{\"Authorization\":\"t%s\"}}}}' \"$$\"\n"));
+    f.env.git.env.push(("GIT_SSH_COMMAND".into(), format!("'{}'", script.display()).into()));
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(script.parent().map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&path))).unwrap();
+    f.env.git.env.push(("PATH".into(), path));
+    let ssh = || server::classify("ssh://git@localhost:2222/a/b.git", true).unwrap_or_else(|e| panic!("{e}"));
+    f.send(ssh(), wanted(CONTENT, "a.mp3")).unwrap();
+    let error = f.send(ssh(), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("did not accept the login"), "{error}");
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 4);
+    assert!(seen[0] != seen[1] && seen[2] != seen[3], "ssh is asked again: {seen:?}");
+    handle.join().unwrap();
 }

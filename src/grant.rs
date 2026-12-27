@@ -35,6 +35,12 @@ pub struct Grant {
     /// the path of the account's address, without a trailing slash; empty when the address is only the server
     #[serde(default)]
     base_path: String,
+    /// a download may be redirected to any public `https` host at port 443 without a question ([`Grant::public_downloads`])
+    #[serde(default)]
+    public_downloads: bool,
+    /// set: only the account's own server may be on this computer or its network; the words say what the person can do
+    #[serde(default)]
+    local_refusal: Option<String>,
 }
 
 /// A host as the grant compares it; text that is no host (a number-like text such as `2130706433`, a zone id, a broken
@@ -58,6 +64,28 @@ impl Grant {
     /// (SEC-050), and no login goes along.
     pub fn any() -> Grant {
         Grant { any: true, ..Grant::default() }
+    }
+
+    /// A `GET` without a body that is redirected to a public `https` host at port 443 is followed without a question, as a
+    /// stranger's: no login, no header of the request (SEC-105, the download of an LFS object).
+    pub fn public_downloads(mut self) -> Grant {
+        self.public_downloads = true;
+        self
+    }
+
+    pub fn follows_public_downloads(&self) -> bool {
+        self.public_downloads
+    }
+
+    /// Refuse every address on this computer or its network that is not the account's own server, saying `what_to_do`
+    /// (SEC-105).
+    pub fn server_alone_is_local(mut self, what_to_do: &str) -> Grant {
+        self.local_refusal = Some(what_to_do.to_string());
+        self
+    }
+
+    pub fn local_refusal(&self) -> Option<&str> {
+        self.local_refusal.as_deref()
     }
 
     /// Name the connector or account (a display name for messages: "Zammad of the office").

@@ -343,6 +343,18 @@ Shale therefore speaks the LFS batch API itself through its confined `curl`, whi
 - What `git-lfs` can do and Shale's transfer does not: a custom transfer agent (`lfs.customtransfer`,
   `lfs.standalonetransferagent`), the pure ssh transfer of git-lfs 3, and resuming inside a file. A repository that needs a
   custom agent gets an error that says so.
+- **A redirected download** (decided by the orchestrator, owner to confirm): the `GET` of an object is followed to any
+  public `https` host at port 443 without a question. The batch answer can name any public host already, nothing secret goes
+  along (no login, no header of the action), and the content is checked by its hash. GitLab with object storage works this
+  way, and a background sync must not stop there. Uploads, verify and batch keep the rules of SEC-066. It is a property of
+  the grant that only the LFS download sets (`Grant::public_downloads`).
+- **What git's configuration says about the server** is honoured where it is safe: the certificate authority and client
+  certificate of the person's and the system's configuration (#1034), and `http.extraheader`.
+- **Certificates are always checked** (decided by the owner, 2026-12-27): `http.sslVerify=false` and `GIT_SSL_NO_VERIFY`
+  are not honoured. The way for a server with its own certificate is `http.sslCAInfo`.
+- **Only the LFS server itself may be local** (decided by the owner, 2026-12-27): a file address on another machine of the
+  local network, or on this computer, than the server is refused. A server with object storage next to it has to deliver
+  the files itself.
 
 **Spike, TeX Live 2026.** `install-tl` and `tlmgr` download with perl's LWP, then curl, wget or aria2c. With
 `TEXLIVE_DOWNLOAD_PROGRAM` and `TEXLIVE_DOWNLOAD_ARGS` both set, they use that program alone for every file, LWP included.

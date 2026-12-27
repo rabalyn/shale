@@ -761,6 +761,16 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
     assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
 }
 
+// spec: SEC-061, SEC-106
+#[test]
+fn sec_106_on_windows_the_support_line_names_the_tex_installer() {
+    use crate::sandbox::{with_tex_exception, Support, TEX_EXCEPTION};
+    let made = |windows| with_tex_exception(Support { files: true, network: true, how: "AppContainer".into(), missing: None }, windows).describe();
+    assert!(made(true).contains(TEX_EXCEPTION), "{}", made(true));
+    assert_eq!(made(false), "confined (AppContainer)");
+    assert_eq!(crate::sandbox::support().describe().contains(TEX_EXCEPTION), cfg!(windows));
+}
+
 // spec: SEC-061, SEC-105
 #[test]
 fn sec_105_the_support_line_names_no_exception_of_the_network() {

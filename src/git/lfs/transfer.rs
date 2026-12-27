@@ -3,15 +3,19 @@
 //! cannot give stops the upload.
 
 use super::batch::{self, Action, Answered};
+use super::config;
 use super::login::{self, Login};
-use super::server::{self, Server};
+use super::server::{self, Server, SshRemote};
 use super::*;
 use crate::grant::Grant;
-use crate::http_curl::{request_scoped, Account, BytesResponse, Payload};
+use crate::http_curl::{request_scoped, Account, BytesResponse, Payload, Tls};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One file to move: its pointer and the name a person knows it by.
 pub(super) type Wanted = (Pointer, String);
+
+/// What the person can do about a file address on the local network that is not the server's (SEC-105).
+const DELIVER_ITSELF: &str = "Let the Git LFS server deliver the files itself: switch off direct delivery from the storage (SERVE_DIRECT in Forgejo or Gitea), or switch on proxy_download in GitLab.";
 
 /// The LFS server of one transfer, with the login as far as it is known.
 struct Session<'a> {
@@ -23,44 +27,81 @@ struct Session<'a> {
     user: Option<String>,
     account: Account,
     grant: Grant,
+    /// the certificate files of the person and the system for `base`
+    tls: Tls,
+    /// the header of `http.extraheader`, for the server's own host and port
+    extra: Vec<String>,
+    /// the check of certificates is switched off in git's settings (it is made all the same)
+    unchecked: bool,
+    /// an ssh remote and the operation, to ask for new headers when `headers` expired
+    ssh: Option<(SshRemote, String)>,
     /// a login that the server has not been asked with successfully yet
     filled: Option<Login>,
 }
 
 impl<'a> Session<'a> {
     fn open(git: &'a Git, vault: &'a Path, server: Server, operation: &str) -> Result<Session<'a>, String> {
+        let mut ssh = None;
         let (base, headers, user, password) = match server {
             Server::Http(web) => (web.base, Vec::new(), web.user, web.password),
             Server::Ssh(remote) => {
                 let answer = super::ssh::authenticate(git, vault, &remote, operation)?;
                 let (href, headers) = answer.map_or((None, Vec::new()), |a| (a.href, a.headers));
-                (href.unwrap_or(remote.fallback), headers, None, None)
+                let base = href.unwrap_or_else(|| remote.fallback.clone());
+                ssh = Some((remote, operation.to_string()));
+                (base, headers, None, None)
             }
             Server::Folder => return Err("a folder remote has no LFS server".to_string()),
         };
         crate::http_curl::check_url(&base).map_err(|e| format!("the Git LFS server cannot be used: {e}"))?;
         server::no_agent(git, vault, &base)?;
-        let grant = crate::http_curl::server_grant("Git LFS server", &base)?;
+        let grant = crate::http_curl::server_grant("Git LFS server", &base)?.server_alone_is_local(DELIVER_ITSELF);
+        let tls = config::certificates(git, vault, &base)?;
+        let extra = config::extra_headers(git, vault, &base)?;
+        let unchecked = config::check_off(git, vault, &base);
         let username = password.as_ref().and(user.clone()).unwrap_or_default();
         let account = Account { url: base.clone(), username, password: password.unwrap_or_default() };
-        Ok(Session { git, vault, base, headers, user, account, grant, filled: None })
+        Ok(Session { git, vault, base, headers, user, account, grant, tls, extra, unchecked, ssh, filled: None })
     }
 
-    fn batch(&mut self, operation: &str, objects: &[Pointer], branch: Option<&str>) -> Result<Vec<Option<Answered>>, String> {
-        let url = format!("{}/objects/batch", self.base);
+    /// One request; a refused certificate is said as such when the check was switched off.
+    fn request(&self, url: &str, headers: &[String], payload: Payload, grant: &Grant) -> Result<BytesResponse, String> {
+        request_scoped(url, headers, &self.account, payload, grant, &self.tls).map_err(|e| config::certificate_words(String::from(e), self.unchecked))
+    }
+
+    fn batch_headers(&self) -> Vec<String> {
         let mut headers = vec![format!("Accept: {}", batch::MEDIA_TYPE), format!("Content-Type: {}", batch::MEDIA_TYPE)];
         headers.extend(self.headers.iter().cloned());
-        let body = batch::request(operation, objects, branch);
-        let post = |acct: &Account| -> Result<BytesResponse, String> { Ok(request_scoped(&url, &headers, acct, Payload::Json(&body), &self.grant)?) };
-        let mut answer = post(&self.account)?;
-        let signed = self.headers.iter().any(|h| h.to_ascii_lowercase().starts_with("authorization:"));
-        if answer.status == 401 && !signed {
+        config::add_missing(&mut headers, &self.extra);
+        headers
+    }
+
+    /// The batch request; at a `401` it is made once more, with new headers over ssh or with the login of the person.
+    fn post_batch(&mut self, url: &str, body: &str) -> Result<BytesResponse, String> {
+        let headers = self.batch_headers();
+        let answer = self.request(url, &headers, Payload::Json(body), &self.grant)?;
+        if answer.status != 401 {
+            return Ok(answer);
+        }
+        if let Some((remote, operation)) = self.ssh.as_ref().filter(|_| !self.headers.is_empty()) {
+            // the headers of `git-lfs-authenticate` expire
+            let again = super::ssh::authenticate(self.git, self.vault, remote, operation)?;
+            self.headers = again.map_or_else(Vec::new, |a| a.headers);
+        } else if headers.iter().any(|h| h.to_ascii_lowercase().starts_with("authorization:")) {
+            return Ok(answer);
+        } else {
             let login = login::fill(self.git, self.vault, &self.base, self.user.as_deref())?;
             self.account.username = login.username.clone();
             self.account.password = login.password.clone();
             self.filled = Some(login);
-            answer = post(&self.account)?;
         }
+        self.request(url, &self.batch_headers(), Payload::Json(body), &self.grant)
+    }
+
+    fn batch(&mut self, operation: &str, objects: &[Pointer], branch: Option<&str>) -> Result<Vec<Option<Answered>>, String> {
+        let url = format!("{}/objects/batch", self.base);
+        let body = batch::request(operation, objects, branch);
+        let answer = self.post_batch(&url, &body)?;
         if let Some(login) = self.filled.take() {
             match answer.status {
                 200 => login::approve(self.git, self.vault, &login),
@@ -86,9 +127,13 @@ impl<'a> Session<'a> {
         if matches!(payload, Payload::Put { .. }) && action.href.split(['?', '#']).next().is_some_and(|path| path.ends_with('/')) {
             return Err("the Git LFS server named an upload address that ends in “/”".to_string());
         }
+        let mut headers = headers.to_vec();
+        if self.grant.is_own(&origin.host, origin.port) {
+            config::add_missing(&mut headers, &self.extra);
+        }
         let grant = self.grant.clone();
-        let grant = if matches!(payload, Payload::Get { .. }) { grant.extra(&origin.host, &[origin.port]) } else { grant.data_to(&origin.host, &[origin.port]) };
-        let answer = request_scoped(&action.href, headers, &self.account, payload, &grant)?;
+        let grant = if matches!(payload, Payload::Get { .. }) { grant.extra(&origin.host, &[origin.port]).public_downloads() } else { grant.data_to(&origin.host, &[origin.port]) };
+        let answer = self.request(&action.href, &headers, payload, &grant)?;
         match answer.status {
             200..=299 => Ok(answer),
             status => Err(format!("the server answered {status}")),

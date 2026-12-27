@@ -21,7 +21,7 @@ use std::process::Stdio;
 use zeroize::{Zeroize, Zeroizing};
 
 mod file;
-pub(crate) use file::{request_scoped, Payload};
+pub(crate) use file::{request_scoped, Payload, Tls};
 
 #[derive(Clone, PartialEq)]
 pub struct Account {
@@ -411,7 +411,9 @@ fn plain_upload(upload: Upload) -> Result<(), String> {
 
 /// The curl command of a request: its arguments hold no user name, password, header or body (they
 /// arrive on standard input, `-K -`, SEC-002), and `-q` comes first so that `~/.curlrc` is ignored.
-fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url: &str, target: crate::sandbox::Target, file: FileIo) -> Result<std::process::Command, String> {
+fn curl_command(max_time: &str, max_bytes: u64, method: &str, url: &str, target: crate::sandbox::Target, file: FileIo, tls: &Tls) -> Result<std::process::Command, String> {
+    // a local http server may redirect to http; the final address is checked by the caller
+    let protos = if url.to_ascii_lowercase().starts_with("http://") { "=http,https" } else { "=https" };
     // the sandbox (SEC-060): the system and the certificates to read and no home, nothing to write (the answer goes to
     // standard output), only the port of `url` (and of the proxy) to connect to, no redirect (SEC-051) and a clean environment
     #[cfg(test)]
@@ -419,7 +421,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     #[cfg(not(test))]
     let test_ca: Vec<std::path::PathBuf> = Vec::new();
     // the file of an upload is read by curl itself (named in the configuration on standard input)
-    let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(file.read()).collect();
+    let reads: Vec<&std::path::Path> = test_ca.iter().map(std::path::PathBuf::as_path).chain(file.read()).chain(tls.reads()).collect();
     // curl has no network and no resolver and goes through the connection broker's endpoint, which resolves, checks and pins the name
     // itself (SEC-067, SEC-071)
     let (output_dir, file_bytes) = match file {
@@ -440,6 +442,7 @@ fn curl_command(protos: &str, max_time: &str, max_bytes: u64, method: &str, url:
     ]);
     curl.args(crate::sandbox::curl::proxy_args(&endpoint));
     file.args(&mut curl);
+    tls.args(&mut curl)?;
     // tests only: trust the test environment's certificate authority (tests/caldav-env/, CALENV-002)
     #[cfg(test)]
     if let Some(ca) = TEST_CA.lock().unwrap().as_ref() {
@@ -552,13 +555,11 @@ fn push_payload(cfg: &mut String, body: &str, body_file: Option<&BodyFile>, uplo
 /// With `tail` (EXT-418) only the last `tail` bytes of the body are kept while it is read, and the length of the whole body is `tail_of` of the answer; `max_bytes` still
 /// ends a longer answer.
 pub(crate) fn request_hop(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>) -> Result<(BytesResponse, Option<String>), String> {
-    request_hop_to(hop, headers, acct, max_bytes, tail, None)
+    request_hop_to(hop, headers, acct, max_bytes, tail, None, &Tls::default())
 }
 
-/// [`request_hop`] whose body of the answer can go into the file `sink` (at most `max_bytes`) in place of memory.
-fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>, sink: Option<&std::path::Path>) -> Result<(BytesResponse, Option<String>), String> {
-    let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
-    let origin = check_url(url)?;
+/// What a request must not hold: it would end a line of curl's configuration or be read as more than it says.
+fn check_hop(method: &str, body: &str, headers: &[&str], acct: &Account) -> Result<(), String> {
     if !method.chars().all(|c| c.is_ascii_uppercase()) || method.is_empty() {
         return Err(format!("bad request method {method:?}"));
     }
@@ -571,6 +572,14 @@ fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, ma
     if acct.password.expose().contains('\0') || body.contains('\0') {
         return Err("the password or the event contains a NUL character".into());
     }
+    Ok(())
+}
+
+/// [`request_hop`] whose body of the answer can go into the file `sink` (at most `max_bytes`) in place of memory, with the certificate files `tls`.
+fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, max_bytes: u64, tail: Option<usize>, sink: Option<&std::path::Path>, tls: &Tls) -> Result<(BytesResponse, Option<String>), String> {
+    let http_redirect::Hop { method, url, body, upload, pin, .. } = *hop;
+    let origin = check_url(url)?;
+    check_hop(method, body, headers, acct)?;
     // the config holds the password, the body and the headers (tokens): sized ahead so that it never
     // reallocates, and zeroed when dropped (SEC-017)
     let room = 2 * (acct.username.len() + acct.password.len() + body.len() + headers.iter().map(|h| h.len()).sum::<usize>()) + 40 * (headers.len() + 3);
@@ -589,8 +598,6 @@ fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, ma
         quote_into(&mut cfg, &[h]);
         cfg.push('\n');
     }
-    // a local http server may redirect to http; the final address is checked below
-    let protos = if origin.scheme == "http" { "=http,https" } else { "=https" };
     let streams = sink.is_some() || matches!(upload, Some(Upload::Stream { .. }));
     let max_time = if streams {
         "86400"
@@ -611,7 +618,7 @@ fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, ma
     // which the person asked for with one click and which is one request (EXT-418)
     let mut again = repeatable(method) && tail.is_none();
     let (out, whole) = loop {
-        let mut curl = curl_command(protos, max_time, max_bytes, method, url, pin.target, file)?;
+        let mut curl = curl_command(max_time, max_bytes, method, url, pin.target, file, tls)?;
         let (out, whole) = run_curl(&mut curl, cfg.as_bytes(), printed, tail)?;
         if again && out.status.code().is_some_and(|code| lost_without_answer(code, &out.stdout)) {
             again = false;
@@ -635,7 +642,7 @@ fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, ma
             // is exit 52 after a large body, that a server may have left unread): ask once more without a body, which it has nothing to leave unread
             // of, so the refusal is told as a refusal and not as a broken connection (EXT-084)
             if (matches!(code, 18 | 55 | 56) || (code == 52 && (upload.is_some() || body.len() >= RESET_BODY))) && !acct.username.is_empty() && (!body.is_empty() || upload.is_some()) {
-                if let Some(refusal) = refusal_probe(hop, acct) {
+                if let Some(refusal) = refusal_probe(hop, acct, tls) {
                     return Ok(refusal);
                 }
             }
@@ -644,6 +651,11 @@ fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, ma
         }
         None => return Err("curl was stopped before it got an answer".into()),
     }
+    parsed_answer(out, url, max_bytes, whole)
+}
+
+/// The answer of a run of curl that ended well, and the address its `Location` header names.
+fn parsed_answer(out: std::process::Output, url: &str, max_bytes: u64, whole: Option<u64>) -> Result<(BytesResponse, Option<String>), String> {
     // the answer can hold a token (the OAuth2 endpoint): wiped when this function is done
     let raw = Zeroizing::new(out.stdout);
     let stderr = || String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -773,9 +785,9 @@ fn feed_and_finish_keep(mut child: std::process::Child, input: &[u8], max_bytes:
 /// The answer of a `GET` without a body to the address of `hop` with the same login, when it is a `401` or `403`: the
 /// refusal that a reset connection hid from the request itself. Nothing else is returned (not an answer that is a success, whose
 /// body would be a different one than the request's).
-fn refusal_probe(hop: &http_redirect::Hop, acct: &Account) -> Option<(BytesResponse, Option<String>)> {
+fn refusal_probe(hop: &http_redirect::Hop, acct: &Account, tls: &Tls) -> Option<(BytesResponse, Option<String>)> {
     let probe = http_redirect::Hop { method: "GET", body: "", upload: None, ..*hop };
-    let answer = request_hop(&probe, &[], acct, 64 << 10, None).ok()?;
+    let answer = request_hop_to(&probe, &[], acct, 64 << 10, None, None, tls).ok()?;
     matches!(answer.0.status, 401 | 403).then_some(answer)
 }
 
@@ -1210,7 +1222,7 @@ pub(crate) mod tests {
         use crate::sandbox::Target;
         let args = |c: &std::process::Command| c.get_args().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>();
         for (url, target) in [("https://nas.lan:5232/", Target::Private), ("http://127.0.0.1:1/", Target::Loopback)] {
-            let cmd = curl_command("=https", "30", 1000, "PROPFIND", url, target, FileIo::No).unwrap();
+            let cmd = curl_command("30", 1000, "PROPFIND", url, target, FileIo::No, &Tls::default()).unwrap();
             assert!(!args(&cmd).iter().any(|a| a == "--resolve"), "{:?}", args(&cmd));
             assert!(args(&cmd).iter().any(|a| a.starts_with("socks5h://localhost/")), "{:?}", args(&cmd));
         }
@@ -1267,7 +1279,7 @@ pub(crate) mod tests {
     #[cfg(unix)]
     #[test]
     fn the_curl_command_has_no_secret_in_it_and_ignores_the_curlrc() {
-        let cmd = curl_command("=https", "30", 1000, "PROPFIND", "https://dav.example.com/cal/", crate::sandbox::Target::Public, FileIo::No).unwrap();
+        let cmd = curl_command("30", 1000, "PROPFIND", "https://dav.example.com/cal/", crate::sandbox::Target::Public, FileIo::No, &Tls::default()).unwrap();
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
         // (on macOS and Windows the sandbox's own arguments and the program, curl or curl.exe, come before)
         let q = args.iter().position(|a| a == "-q").expect("-q is there");
