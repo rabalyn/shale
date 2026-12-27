@@ -219,6 +219,7 @@ sinks shared
 site_export feature
 social feature
 source_folders shared
+spinner shared
 stitch shared
 svg_safe base
 syntax base

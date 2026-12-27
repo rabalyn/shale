@@ -182,7 +182,7 @@ fn list(ui: &mut Ui, salt: &str, f: &SchemaField, value: &mut Value, mut row_ui:
                         r.pressed = Some(i);
                     }
                     if running {
-                        ui.spinner();
+                        ui.add(crate::spinner::Spinner::new());
                     }
                 });
             }
@@ -309,7 +309,7 @@ fn form_ui(ui: &mut Ui, f: &mut Form, manifest: &shale_source_protocol::Manifest
             actions.push(Action::CancelForm);
         }
         if f.busy() {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
         }
     });
 }
@@ -359,7 +359,7 @@ fn account_actions(ui: &mut Ui, f: &Form, manifest: &shale_source_protocol::Mani
                 actions.push(Action::PressButton(a.id.clone()));
             }
             if running {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
             }
         }
     });

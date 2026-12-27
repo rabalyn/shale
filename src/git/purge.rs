@@ -1607,6 +1607,11 @@ fn write_json(path: &Path, note: &RebaseNote) -> Result<(), String> {
     crate::fsutil::write_atomic(path, &serde_json::to_vec(note).map_err(|e| e.to_string())?).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 
+/// A purge or a rebase that was cut off left its note: [`recover`] or [`recover_rebase`] may write files (PERF-086). A note that cannot be looked for counts as there.
+pub fn left_over(repo: &Repo) -> Result<bool, String> {
+    Ok(note_pending(repo) || rebase_note(repo)?.try_exists().unwrap_or(true))
+}
+
 /// A rebase of `adopt` that was cut off (the program ended in the middle of it) is undone: what the person may have written since is kept first
 /// (`incoming::save_edits`: copies on disk, text with markers in the git folder, all checked), then the tree goes back to the commit the rebase
 /// started from and the rebase is aborted (both checked). Without a rebase in progress the note is simply stale. The tree lock is taken here.

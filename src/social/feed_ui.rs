@@ -94,7 +94,7 @@ pub(super) fn spinner_button(ui: &mut Ui, text: impl Into<egui::WidgetText>, fil
     let r = ui.add_enabled(enabled && !busy, button);
     let spinner = busy.then(|| {
         let at = Rect::from_center_size(egui::pos2(r.rect.left() + pad + BUTTON_SPINNER / 2.0, r.rect.center().y), egui::Vec2::splat(BUTTON_SPINNER));
-        egui::Spinner::new().size(BUTTON_SPINNER).paint_at(ui, at);
+        crate::spinner::Spinner::new().size(BUTTON_SPINNER).paint_at(ui, at);
         at
     });
     (r, spinner)
@@ -759,7 +759,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
                     retry_feeds = r.clicked();
                 }
                 _ => {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                 }
             }
             let checking = feed.as_ref().and_then(|f| st.timelines.get(&(aid.clone(), f.id.clone()))).map(|t| t.checking).unwrap_or(false);

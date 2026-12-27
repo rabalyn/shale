@@ -339,7 +339,7 @@ impl CalendarView {
         let mut action = None;
         match tool {
             HeaderTool::Spinner => {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
             }
             HeaderTool::Undo => {
                 let what = store.undo_title().unwrap_or_default();

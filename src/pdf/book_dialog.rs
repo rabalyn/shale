@@ -364,7 +364,7 @@ impl BookExport {
         }
         if let Some((done, total)) = self.progress() {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0));
+                ui.add(crate::spinner::Spinner::new().size(14.0));
                 rec("working", ui.label(muted(&format!("Laying out the book: {done} of {total} notes. Cancel stops it."))));
             });
         }

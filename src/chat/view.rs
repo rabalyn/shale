@@ -482,7 +482,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
             return false;
         }
         ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new());
+            ui.add(crate::spinner::Spinner::new());
             ui.label(muted("Loading messages…"));
         });
         return false;
@@ -526,7 +526,7 @@ fn history_row(ui: &mut Ui, tl: &TimelineState, cx: &mut Cx) {
         }
         Pagination::Loading => {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0));
+                ui.add(crate::spinner::Spinner::new().size(14.0));
                 ui.label(muted("Loading earlier messages…"));
             });
         }

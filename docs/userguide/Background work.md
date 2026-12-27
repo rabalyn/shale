@@ -12,6 +12,9 @@ and you cannot start it twice by accident.
 
 - **A spinner and a phrase** next to the button or in the dialog: "Syncing with git…", "Checking
   file names and links…", "Exporting “Handbook” to PDF…".
+- **The spinner** is a ring of dots that moves on in steps. It appears only when something takes longer
+  than a second, moves more slowly after ten seconds, and stands still while the Shale window is in the
+  background, so that waiting costs little power.
 - **A vault is opened in the background.** At start, or when you open or create a vault, the start screen
   shows a spinner and "Opening ‹folder›…" with **Cancel** while Shale reads the notes; the window with
   your notes appears when it is done. Cancel drops the load and you can pick another vault. A vault that

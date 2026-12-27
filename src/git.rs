@@ -603,9 +603,11 @@ pub(crate) fn temp_excludes() -> Vec<String> {
 /// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
 /// the next cycle finds it settled. It gives names back, so it is a write in the vault: the caller holds the lock on the vault's files and says so with
 /// `tree` (SYNC-146).
-pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<(), String> {
+/// True when it renamed a file back or made a copy of one (PERF-086).
+pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<bool, String> {
     tree.covers(vault).map_err(|e| e.to_string())?;
     let s = crate::vault::settle_hidden(tree, vault, std::time::SystemTime::now());
+    let wrote = s.renames > 0 || !s.told.is_empty();
     crate::device_local::tell(s.told);
     // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
     // may hold a note under a hidden name, and the sync stops. The check of git counts an error as tracked.
@@ -622,7 +624,7 @@ pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn 
     if s.young {
         return Err("a file of the vault is being renamed or was left half renamed a moment ago; the sync waits for the next cycle".into());
     }
-    Ok(())
+    Ok(wrote)
 }
 
 pub(crate) fn literal_exclude(rel: &Path) -> OsString {

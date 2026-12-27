@@ -51,7 +51,7 @@ fn form_ui(ui: &mut Ui, f: &mut LoginForm, actions: &mut Vec<Action>) {
             actions.push(Action::Cancel);
         }
         if f.busy() {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
         }
     });
 }

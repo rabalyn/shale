@@ -167,7 +167,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
         if v.download.as_ref().is_some_and(|d| !d.running) {
             download_link = Some(paint_download_link(ui, &painter, Pos2::new(end + 6.0, top + 29.0), x1, id));
         } else if v.busy && v.download.is_some() {
-            egui::Spinner::new().size(12.0).paint_at(ui, Rect::from_min_size(Pos2::new(end + 6.0, top + 30.0), Vec2::splat(12.0)));
+            crate::spinner::Spinner::new().size(12.0).paint_at(ui, Rect::from_min_size(Pos2::new(end + 6.0, top + 30.0), Vec2::splat(12.0)));
         }
     }
     if download_link.is_some_and(|l| l.clicked()) {
@@ -303,7 +303,7 @@ pub fn show_not_downloaded(ui: &mut Ui, media: &MediaPlayer, abs: &Path) -> Opti
         .horizontal(|ui| {
             crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{name}: {}", n.line())).color(if failed { theme::palette().link_missing } else { theme::palette().muted })));
             if n.running {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
             } else {
                 clicked = ui.link("Download").clicked();
             }

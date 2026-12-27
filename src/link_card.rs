@@ -244,7 +244,7 @@ impl Cards {
         }
         if view.asking {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label(RichText::new(tr_args("link-card-asking", &[("name", &name)])).color(theme::palette().muted));
             });
         }

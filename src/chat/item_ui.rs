@@ -683,7 +683,7 @@ fn picture(ui: &mut Ui, cx: &mut Cx, a: &Attachment) {
             None => drop(placeholder(ui, Vec2::new(size.x, size.y.min(60.0)), |ui| drop(crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} is not a picture", a.name)).color(pal.muted)))))),
         },
         MediaState::Loading => {
-            let r = placeholder(ui, size, |ui| drop(ui.add(egui::Spinner::new())));
+            let r = placeholder(ui, size, |ui| drop(ui.add(crate::spinner::Spinner::new())));
             cx.out.rects.push((format!("picture-loading:{}", a.source.0), r));
         }
         MediaState::Failed(why) => {
@@ -721,7 +721,7 @@ fn file_controls(ui: &mut Ui, cx: &mut Cx, a: &Attachment, event_id: &str) {
                 }
             }
             Some(MediaState::Loading) => {
-                ui.add(egui::Spinner::new().size(12.0));
+                ui.add(crate::spinner::Spinner::new().size(12.0));
                 crate::text_select::label(ui, egui::Label::new(RichText::new("Downloading…").size(12.0).color(pal.muted)));
             }
             Some(MediaState::Failed(why)) => {

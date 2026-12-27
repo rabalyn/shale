@@ -798,7 +798,7 @@ fn body(ui: &mut Ui, w: &mut Wizard, cx: &Cx, managed: &mut ManagedState, gitcfg
                     // the test is one real sync, a task of its own (JOB-011)
                     if !busy::ui::status(ui, &cx.busy, &GIT_SYNC) {
                         ui.horizontal(|ui| {
-                            ui.spinner();
+                            ui.add(crate::spinner::Spinner::new());
                             ui.label("Syncing…");
                         });
                     }

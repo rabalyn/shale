@@ -339,7 +339,7 @@ fn message(ui: &mut egui::Ui, pic: Rect, words: &str, key: &str, rects: &mut Vec
 
 fn spinner(ui: &mut egui::Ui, ctx: &egui::Context, pic: Rect, rects: &mut Vec<(String, Rect)>) {
     let r = Rect::from_center_size(pic.center(), Vec2::splat(28.0));
-    egui::Spinner::new().size(28.0).color(Color32::WHITE).paint_at(ui, r);
+    crate::spinner::Spinner::new().size(28.0).color(Color32::WHITE).paint_at(ui, r);
     rects.push(("viewer:spinner".into(), r));
     ctx.request_repaint_after(std::time::Duration::from_millis(100));
 }
