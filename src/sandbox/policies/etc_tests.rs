@@ -106,19 +106,31 @@ fn sec_101_the_entries_of_each_policy_are_listed_in_full_for_linux_and_macos() {
 
 // spec: SEC-101
 #[test]
+fn sec_101_the_version_query_of_curl_reads_one_more_file_on_macos_and_writes_nothing() {
+    let _plain = without_scan();
+    let (other, mac) = (crate::sandbox::curl::version_policy(false), crate::sandbox::curl::version_policy(true));
+    let more: Vec<&PathBuf> = mac.read.iter().filter(|p| !other.read.contains(p)).collect();
+    assert_eq!(more, [Path::new("/private/etc/ssl/openssl.cnf")]);
+    assert_eq!((mac.read.len(), &mac.write), (other.read.len() + 1, &other.write));
+    assert_eq!(other.read, crate::sandbox::policies::narrow_version_query(Path::new("curl")).read);
+}
+
+// spec: SEC-101
+#[test]
 fn sec_101_every_policy_of_curl_and_git_reads_its_entries_and_never_etc_or_a_folder_above_it() {
     let _plain = without_scan();
     let dir = test_dir::TestDir::new("etc-policies");
     let g = git_policies(&dir);
     let curl = curl_with(&fetch("https://example.org/"), &|_| None);
-    let version = crate::sandbox::policies::narrow_version_query(Path::new("curl"));
+    let version = crate::sandbox::curl::version_policy(cfg!(target_os = "macos"));
     let base = ["ld.so.cache", "ld.so.preload", "ld-musl-x86_64.path", "ld-musl-aarch64.path", "locale.alias", "localtime"];
     let tls = TLS_NAMES;
     let plus = |more: &[&str]| -> BTreeSet<String> { base.iter().chain(more).map(|s| s.to_string()).collect() };
     let ssh_only = ["ssh/ssh_config", "ssh/ssh_config.d", "ssh/ssh_known_hosts", "ssh/ssh_known_hosts2", "ssh/crypto.conf", "ssh/crypto", "passwd", "group", "nsswitch.conf"];
     let lookup = ["resolv.conf", "hosts", "nsswitch.conf", "host.conf", "gai.conf", "services"];
     assert_eq!(below_etc(&curl), plus(&tls), "curl download");
-    assert_eq!(below_etc(&version), plus(&[]), "curl version");
+    // Apple's curl reads the settings of its TLS library to say which version it is
+    assert_eq!(below_etc(&version), plus(if cfg!(target_os = "macos") { &["ssl/openssl.cnf"] } else { &[] }), "curl version");
     assert_eq!(below_etc(&g.local), plus(&["gitconfig", "gitattributes"]), "git local");
     assert_eq!(below_etc(&g.probe), plus(&[]), "git probe");
     assert_eq!(below_etc(&g.web), plus(&[&["gitconfig", "gitattributes"][..], &tls[..]].concat()), "git over http");
