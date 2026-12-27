@@ -4,6 +4,7 @@
 
 use super::file;
 use crate::encoding::Charset;
+use crate::i18n::tr_args;
 use crate::scheduler::Retry;
 use crate::vault::Stamp;
 use std::io::Read;
@@ -53,6 +54,33 @@ impl Eol {
 /// The line end new lines get on this system; CR is the system's on none.
 pub const NATIVE: Eol = if cfg!(windows) { Eol::Crlf } else { Eol::Lf };
 
+/// The bytes of the file `abs`, at most one more than an edited file may have.
+pub fn read_bytes(abs: &Path) -> Result<Vec<u8>, String> {
+    let file = crate::fsutil::open_read(abs).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::new();
+    file.take(file::MAX_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// Do the bytes say clearly that they are not in the set `set` (EDIT-340)? A byte order mark of another set; UTF-8 with characters
+/// outside ASCII when the set is another one; and for UTF-16 a text without any NUL byte.
+fn speaks_against(bytes: &[u8], set: Charset) -> bool {
+    let mark = match bytes {
+        [0xef, 0xbb, 0xbf, ..] => Some(Charset::Utf8),
+        [0xff, 0xfe, ..] => Some(Charset::Utf16Le),
+        [0xfe, 0xff, ..] => Some(Charset::Utf16Be),
+        _ => None,
+    };
+    if let Some(mark) = mark {
+        return mark != set;
+    }
+    let utf8_words = !bytes.is_ascii() && std::str::from_utf8(bytes).is_ok();
+    if matches!(set, Charset::Utf16Le | Charset::Utf16Be) {
+        return !bytes.is_empty() && (utf8_words || !bytes.contains(&0));
+    }
+    set != Charset::Utf8 && utf8_words
+}
+
 /// The open buffer of a text file that can be edited.
 pub struct TextDoc {
     /// the text being edited: line feeds only, no byte order mark
@@ -86,6 +114,9 @@ pub struct TextDoc {
     pub was: Option<Charset>,
     /// the file as it was read is in the history (or the history is off): the first save does not keep it again (EDIT-315)
     pub original_kept: bool,
+    /// the set remembered for the file does not fit its bytes (EDIT-340): the text is shown as detected and nothing is written
+    /// until the person chose
+    pub unused: Option<Charset>,
 }
 
 /// A buffer as it is written: the bytes, and the end of each line of the text.
@@ -95,12 +126,27 @@ pub struct Rendered {
 }
 
 impl TextDoc {
-    /// The buffer of the file `abs` read in the character set that fits it, or the reason it is read-only (EDIT-315).
-    pub fn open(abs: &Path, force: Option<Charset>) -> Result<TextDoc, String> {
-        let file = crate::fsutil::open_read(abs).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        file.take(file::MAX_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|e| e.to_string())?;
-        TextDoc::parse(&bytes, force)
+    /// The buffer of the file `abs` read in the character set that fits it, or the reason it is read-only (EDIT-315). `remembered`
+    /// is the set chosen for the file before, `chosen_for` what the file held when the person chose it in this session (EDIT-340).
+    pub fn open(abs: &Path, remembered: Option<Charset>, chosen_for: Option<Stamp>) -> Result<TextDoc, String> {
+        TextDoc::parse_remembered(&read_bytes(abs)?, remembered, chosen_for)
+    }
+
+    /// [`TextDoc::parse`] with a remembered set: used when the person chose it for exactly these bytes, or when the bytes decode
+    /// with it and nothing speaks against it; else the file is read as detected and the buffer says so ([`TextDoc::unused`]).
+    pub fn parse_remembered(bytes: &[u8], remembered: Option<Charset>, chosen_for: Option<Stamp>) -> Result<TextDoc, String> {
+        let Some(set) = remembered else { return TextDoc::parse(bytes, None) };
+        if chosen_for == Some(Stamp::of_bytes(bytes)) {
+            return TextDoc::parse(bytes, Some(set));
+        }
+        if !speaks_against(bytes, set) {
+            if let Ok(doc) = TextDoc::parse(bytes, Some(set)) {
+                return Ok(doc);
+            }
+        }
+        let mut doc = TextDoc::parse(bytes, None).map_err(|why| tr_args("text-charset-unused-why", &[("remembered", set.name()), ("why", why.as_str())]))?;
+        doc.unused = Some(set);
+        Ok(doc)
     }
 
     /// The text of `bytes`, its character set and whether it has a byte order mark. `force` reads the file in that set instead of the
@@ -170,6 +216,7 @@ impl TextDoc {
             retry: Retry::default(),
             was: None,
             original_kept: false,
+            unused: None,
         })
     }
 
@@ -246,6 +293,9 @@ impl TextDoc {
 
     /// Write the file in UTF-8 from now on (the offer after a character the set cannot hold): the next save writes it so.
     pub fn use_utf8(&mut self) {
+        if self.unused.is_some() {
+            return;
+        }
         if self.charset != Charset::Utf8 {
             self.was = Some(self.charset);
         }
@@ -256,6 +306,9 @@ impl TextDoc {
 
     /// Convert the line ends of the whole file at the next save, which makes the file edited.
     pub fn convert_to(&mut self, end: Eol) {
+        if self.unused.is_some() {
+            return;
+        }
         self.convert = Some(end);
         self.dirty = true;
         self.last_edit = crate::scheduler::now();
