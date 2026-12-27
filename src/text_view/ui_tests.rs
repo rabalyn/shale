@@ -883,7 +883,7 @@ fn edit_340_a_file_that_changed_its_encoding_is_shown_as_it_is_and_written_only_
     let button = w.hl.find_label(&mut w.app, "Read as UTF-8");
     w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 3);
-    assert!(w.app.vdata.state.text_charsets.get("words.txt").is_none());
+    assert!(!w.app.vdata.state.text_charsets.contains_key("words.txt"));
     assert!(w.doc("words.txt").unused.is_none() && !w.painted("was read as"));
     assert_eq!(w.on_disk("words.txt"), utf8);
 }
@@ -899,7 +899,8 @@ fn edit_340_the_check_runs_again_after_an_outside_change_and_the_remembered_set_
     let changed = "caf\u{e9} au lait\n".as_bytes();
     std::fs::write(w.dir.join("latin.txt"), changed).unwrap();
     w.takes_in_the_new_read("latin.txt", &before);
-    assert_eq!((w.doc("latin.txt").text.as_str(), w.doc("latin.txt").unused), ("caf\u{e9} au lait\n", Some(crate::encoding::Charset::Windows1252)));
+    assert_eq!(w.doc("latin.txt").text, "caf\u{e9} au lait\n");
+    assert_eq!(w.doc("latin.txt").unused, Some(crate::encoding::Charset::Windows1252));
     let button = w.hl.find_label(&mut w.app, "Read as Windows-1252 again");
     w.hl.click(&mut w.app, button.center(), PointerButton::Primary);
     w.hl.frames(&mut w.app, 3);
