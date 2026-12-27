@@ -336,6 +336,7 @@ impl ShaleApp {
 
     /// Settings → Add-ons → Sync: what stays on this device, and what is said about it.
     pub(crate) fn private_settings_ui(&mut self, ui: &mut Ui) {
+        crate::settings::anchor::anchor(ui, "sync.own_server", |ui| self.own_server_ui(ui));
         crate::settings::anchor::anchor(ui, "sync.ignore", |ui| self.ignore_settings_ui(ui));
         crate::settings::anchor::anchor(ui, "sync.trail", |ui| self.trail_settings_ui(ui));
     }

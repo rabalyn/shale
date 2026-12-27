@@ -295,6 +295,28 @@ fn parse_raw(out: &[u8]) -> Result<Vec<Changed>, String> {
     Ok(v)
 }
 
+/// The files of the combined raw diff of merge commits (`log --merges -c --raw -z --no-abbrev`): those that differ from every parent, with the version of the merge.
+fn parse_merged(out: &[u8]) -> Result<Vec<Changed>, String> {
+    let unreadable = || "git's list of what the merge commits changed could not be read, so nothing was sent".to_string();
+    let mut v = vec![];
+    let mut it = out.split(|b| *b == 0).filter(|s| !s.is_empty());
+    while let (Some(meta), Some(path)) = (it.next(), it.next()) {
+        let meta = String::from_utf8_lossy(meta);
+        let meta = meta.trim_start();
+        let parents = meta.chars().take_while(|c| *c == ':').count();
+        let fields: Vec<&str> = meta.trim_start_matches(':').split_whitespace().collect();
+        // a mode per parent and the result's, the same of the blobs, then the status letters
+        if parents == 0 || fields.len() != 2 * (parents + 1) + 1 {
+            return Err(unreadable());
+        }
+        let (mode, blob, status) = (fields[parents], fields[2 * parents + 1], fields[2 * parents + 2]);
+        if mode != "160000" && mode != "000000" {
+            v.push((names::path_of(path)?, blob.to_string(), status.chars().all(|c| c == 'A')));
+        }
+    }
+    Ok(v)
+}
+
 /// The files staged for the next commit.
 pub fn staged(git: &Git, vault: &Path) -> Result<Vec<Changed>, String> {
     let o = git.ok(vault, args!["diff", "--cached", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM"])?;
@@ -303,7 +325,8 @@ pub fn staged(git: &Git, vault: &Path) -> Result<Vec<Changed>, String> {
 
 /// Every version of a file that the commits the remote does not have add or change (`log --raw` over `base..HEAD`, all
 /// of the history when the remote has no branch). A file that a later commit deleted or changed is listed with the
-/// version that is pushed, because the push sends every commit, not only the last tree.
+/// version that is pushed, because the push sends every commit, not only the last tree. What a merge commit itself brings in (a resolved text) is listed too,
+/// unless one of the other commits or the remote's tip already holds that very content. `tip` is the commit that will be pushed (SYNC-236).
 ///
 /// **What the remote's tip already has is left out (#1476):** when `base` is given, a version whose path and blob id are exactly an entry (a blob, no submodule) of the tip's tree is not listed,
 /// because the push sends the remote nothing it does not hold (a bad merge of an older device deleted a private note, the sync brought it back as it was, and the person approved
@@ -311,10 +334,13 @@ pub fn staged(git: &Git, vault: &Path) -> Result<Vec<Changed>, String> {
 /// every version of the commits is judged by itself (private text in one commit and the tip's text again in the next: the first stays). The paths are compared as bytes (SYNC-140), never as shown.
 /// The third field (new) is worked out from the full list before anything is left out. When the tip's tree cannot be read or parsed nothing is left out and no error is given: the
 /// list is then the one of before, so the check is never weaker than it was.
-pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>) -> Result<Vec<Changed>, String> {
-    let range = base.map_or_else(|| "HEAD".to_string(), |b| format!("{b}..HEAD"));
-    let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range])?;
+pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>, tip: &str) -> Result<Vec<Changed>, String> {
+    let range = base.map_or_else(|| tip.to_string(), |b| format!("{b}..{tip}"));
+    let o = git.ok(vault, args!["log", "--no-merges", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", "--diff-filter=AM", range.as_str()])?;
     let mut v = parse_raw(&o.stdout)?;
+    let m = git.ok(vault, args!["log", "--merges", "-c", "--format=", "--raw", "-z", "--no-abbrev", "--no-renames", range.as_str()])?;
+    let sent: std::collections::HashSet<String> = v.iter().map(|(_, blob, _)| blob.clone()).collect();
+    v.extend(parse_merged(&m.stdout)?.into_iter().filter(|(_, blob, _)| !sent.contains(blob)));
     // a file one of these commits adds is new in this push, every version of it, also one that a later commit changed (the remote does not have the file)
     let added: std::collections::HashSet<PathBuf> = v.iter().filter(|(_, _, new)| *new).map(|(p, _, _)| p.clone()).collect();
     for (p, _, new) in &mut v {
@@ -390,6 +416,11 @@ pub fn hold_back(git: &Git, vault: &Path, held: &[Finding]) -> Result<(), String
     a.extend(held.iter().map(|f| names::literal(&f.at)));
     let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &a).map(|_| ())
+}
+
+/// The sentence the sync says when files stay here and the rest was sent (SYNC-236).
+pub fn kept_here(files: usize) -> String {
+    format!("{files} file(s) that may hold personal data stay on this computer until you check them (Settings → Add-ons → Sync)")
 }
 
 /// The sentence the sync says when it did not push (SYNC-092).

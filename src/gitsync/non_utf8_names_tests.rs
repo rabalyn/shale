@@ -377,7 +377,7 @@ fn sync_140_such_a_file_that_looks_like_personal_data_is_held_approved_under_its
     put(&a, name, &format!("{PERSON}two\n"));
     let r = env.sync(&a);
     assert_eq!(r.blocked.len(), 1, "{r:?}");
-    assert!(!r.pushed);
+    assert!(r.pushed, "the new version stays here");
 }
 
 // spec: SYNC-140, SYNC-092, SYNC-095

@@ -432,10 +432,17 @@ pub(crate) fn check_config(git: &Git, vault: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// `git lfs push origin <branch>`: explicit, so it works with git hooks turned off.
-pub(crate) fn push(git: &Git, vault: &Path, branch: &str) -> Result<(), String> {
+/// `git lfs push origin <ref>`: explicit, so it works with git hooks turned off. The ref points at the very commit that was
+/// checked and is pushed next (SYNC-236), so the media of a commit that came later do not go.
+pub(crate) fn push(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
     check_config(git, vault)?;
-    git.ok(vault, args!["lfs", "push", REMOTE, format!("refs/heads/{branch}")]).map(|_| ())
+    let name = "refs/shale/pushing";
+    git.ok(vault, args!["update-ref", name, tip])?;
+    let sent = git.ok(vault, args!["lfs", "push", REMOTE, name]).map(|_| ());
+    if let Err(e) = git.ok(vault, args!["update-ref", "-d", name]) {
+        tracing::warn!("{name} could not be removed: {e}");
+    }
+    sent
 }
 
 /// What an LFS pointer file says.

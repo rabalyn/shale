@@ -368,6 +368,7 @@ mod book_asks;
 mod book_asks_tests;
 #[cfg(test)]
 mod handover_tests;
+mod held_sync;
 pub(crate) mod history;
 mod history_ui;
 pub(crate) mod ignore_ui;

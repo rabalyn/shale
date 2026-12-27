@@ -33,7 +33,7 @@ fn addon_025_a_note_below_the_addons_folder_is_held_by_its_place_and_one_taken_o
     write(&v, "Dragged ticket.md", "---\ntype: zammad-ticket\n---\nT\n");
     let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
     let r = sync_with(&env, &v, &o);
-    assert!(!r.pushed);
+    assert!(r.pushed, "the rest is sent");
     let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
     why.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
@@ -54,7 +54,7 @@ fn addon_039_a_chat_note_outside_the_addons_folder_is_held_from_the_push_until_i
     write(&v, "Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", "---\ntype: chat-archive\n---\nprivate\n");
     let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
     let r = sync_with(&env, &v, &o);
-    assert!(!r.pushed);
+    assert!(r.pushed, "the rest is sent");
     assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), vec![("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md", guard::Why::Kind("chat-archive".into()))]);
     assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
     // after the move the note is below the addons folder, and the folder rule covers it
@@ -80,22 +80,22 @@ fn addon_039_a_chat_note_below_the_addons_folder_whose_rule_is_off_is_pushed_as_
 
 // spec: SYNC-092, ZAM-082
 #[test]
-fn a_file_in_a_personal_folder_is_held_back_and_the_push_does_not_happen() {
+fn a_file_in_a_personal_folder_is_held_back_and_the_rest_is_pushed() {
     let env = Env::new("guard-folder");
     let remote = env.bare();
     let v = env.vault("vault", &remote);
     write(&v, "Note.md", "a note\n");
     write(&v, "Adressbuch/Max Mustermann.md", "---\ntype: person\n---\nMax\n");
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed, "nothing is pushed while a file waits for the check");
+    assert!(r.pushed, "a held file does not stop the rest (SYNC-236)");
     assert_eq!(r.blocked.len(), 1);
     assert_eq!(r.blocked[0].path, "Adressbuch/Max Mustermann.md");
     assert_eq!(r.blocked[0].why, guard::Why::Folder("Adressbuch".into()));
     assert!(!r.blocked[0].committed, "the file is held back from the commit");
-    assert!(r.summary().contains("push held back"), "{}", r.summary());
-    // the rest is committed locally, the held-back file is not, and the remote has nothing
+    assert!(r.summary().contains("stay on this computer"), "{}", r.summary());
+    // the rest is committed and sent, the held-back file is neither
     assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Note.md"]);
-    assert!(remote_files(&env, &remote).is_empty());
+    assert_eq!(remote_files(&env, &remote), vec!["Note.md"]);
     assert!(v.join("Adressbuch/Max Mustermann.md").exists(), "the file itself stays where it is");
 }
 
@@ -109,7 +109,7 @@ fn dms_063_the_record_of_downloaded_paperless_documents_is_held_back_like_a_pers
     write(&v, ".shale/paperless.json", "{\"version\": 1, \"files\": []}\n");
     let o = Options { private_folders: vec![crate::git::ignore::PAPERLESS_RECORD.into()], ..env.opts("test") };
     let r = sync_with(&env, &v, &o);
-    assert!(!r.pushed, "nothing is pushed while the record waits for the check");
+    assert!(r.pushed, "the note is sent, the record is not");
     assert_eq!(r.blocked.len(), 1);
     assert_eq!(r.blocked[0].path, ".shale/paperless.json");
     assert_eq!(r.blocked[0].why, guard::Why::Folder(".shale/paperless.json".into()));
@@ -127,7 +127,8 @@ fn a_note_of_a_private_type_outside_the_folders_is_held_back_too() {
     let r = sync_with(&env, &v, &opts(&env));
     assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["Mail/Re Offer.md"]);
     assert_eq!(r.blocked[0].why, guard::Why::Kind("email".into()));
-    assert!(!r.pushed);
+    assert!(r.pushed);
+    assert_eq!(remote_files(&env, &remote), vec!["Plain.md"]);
 }
 
 // spec: SYNC-092
@@ -166,7 +167,7 @@ fn push_anyway_is_remembered_for_the_version_and_asked_again_after_the_file_chan
     write(&v, "Adressbuch/Max.md", "Max, version two\n");
     let r = sync_with(&env, &v, &o);
     assert_eq!(r.blocked.len(), 1, "a changed file is asked about again");
-    assert!(!r.pushed);
+    assert!(r.pushed, "nothing new to send, and the new version stays here");
     // the remote still has version one only
     assert_eq!(env.git(&remote, &["show", "main:Adressbuch/Max.md"]), "Max, version one");
 
@@ -279,8 +280,8 @@ fn a_note_outside_every_private_folder_with_an_iban_is_held_push_anyway_lets_it_
     assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["Garden/Pay.md"]);
     assert_eq!(r.blocked[0].why, guard::Why::Found(crate::personal_data::Kind::Iban, 2));
     assert!(!r.blocked[0].why.words().contains("DE89"), "the value is never in the words");
-    assert!(!r.pushed);
-    assert!(remote_files(&env, &remote).is_empty());
+    assert!(r.pushed);
+    assert_eq!(remote_files(&env, &remote), vec!["Plain.md"]);
     guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(r.blocked.is_empty() && r.pushed);
@@ -288,7 +289,8 @@ fn a_note_outside_every_private_folder_with_an_iban_is_held_push_anyway_lets_it_
     write(&v, "Garden/Pay.md", "Pay the carpenter\nto DE89 3704 0044 0532 0130 00 now\n");
     let r = sync_with(&env, &v, &o);
     assert_eq!(r.blocked.len(), 1, "a changed note is asked about again");
-    assert!(!r.pushed);
+    assert!(r.pushed);
+    assert!(!env.git(&remote, &["show", "main:Garden/Pay.md"]).ends_with("now please"), "the changed version stays here");
 }
 
 // spec: ADDON-036, SYNC-092, ZAM-082
@@ -306,7 +308,8 @@ fn addon_036_a_media_file_that_any_private_note_links_is_held_wherever_it_lies()
     }
     let o = Options { private_folders: vec!["addons".into()], ..env.opts("test") };
     let r = sync_with(&env, &v, &o);
-    assert!(!r.pushed, "nothing is pushed while a file waits for the check");
+    assert!(r.pushed);
+    assert_eq!(remote_files(&env, &remote), vec!["Note.md", "z_media/public.pdf", "z_media/unlinked.pdf"]);
     let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
     why.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(
@@ -355,7 +358,8 @@ fn sync_102_the_push_check_looks_for_known_contacts_in_notes_text_files_and_file
     write(&v, "Docs/list.csv", "name,mail\nBob,bob@example.org\n");
     write(&v, "Docs/Ada Lovelace contract.png", "not really a picture");
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed);
+    assert!(r.pushed);
+    assert_eq!(remote_files(&env, &remote), vec!["Clean.md"]);
     let why = |p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| f.why.clone());
     assert_eq!(why("Meeting.md"), Some(guard::Why::Found(Kind::KnownContact, 1)));
     assert_eq!(why("Docs/list.csv"), Some(guard::Why::Found(Kind::Email, 2)));
@@ -394,7 +398,7 @@ fn data_026_a_marked_mail_and_a_marked_saved_chat_are_held_back_and_a_marked_com
     let mut why: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
     why.sort_by(|a, b| a.0.cmp(&b.0));
     assert_eq!(why, vec![("Chat/ada.test/Dev/2026-11/Dev 2026-11-27.md".to_string(), guard::Why::Kind("chat-archive".into())), ("Mail/Re Offer.md".to_string(), guard::Why::Kind("email".into()))]);
-    assert!(!r.pushed);
+    assert!(r.pushed);
     assert_eq!(env.git(&v, &["ls-files"]).lines().collect::<Vec<_>>(), vec!["Plain.md"]);
     // a marked note that is already committed: the blob is what is checked
     let env = Env::new("guard-mark-blob");
@@ -438,7 +442,7 @@ fn sync_141_a_known_name_with_an_umlaut_is_found_in_a_windows_1252_note_and_text
     write_bytes(&v, "Brief.md", b"Hans M\xfcller called.\n");
     write_bytes(&v, "Docs/list.csv", b"name,mail\nHans M\xfcller,x\n");
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed);
+    assert!(remote_files(&env, &remote).iter().all(|f| f != "Brief.md" && f != "Docs/list.csv"));
     let why = |r: &Report, p: &str| r.blocked.iter().find(|f| f.path == p).map(|f| (f.why.clone(), f.committed));
     assert_eq!(why(&r, "Brief.md"), Some((guard::Why::Found(Kind::KnownContact, 1), false)));
     assert_eq!(why(&r, "Docs/list.csv"), Some((guard::Why::Found(Kind::KnownContact, 2), false)));
@@ -482,7 +486,8 @@ fn sync_141_a_file_that_cannot_be_read_as_text_is_held_named_allowed_for_that_bl
     write(&v, "Plain.md", "nothing here\n");
     // the break: in `classify` turn the `Err` of `personal_data::file_text` into "nothing found": the files go through unchecked
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed);
+    assert!(r.pushed);
+    assert_eq!(remote_files(&env, &remote), vec!["Plain.md"]);
     let mut held: Vec<(String, guard::Why)> = r.blocked.iter().map(|f| (f.path.clone(), f.why.clone())).collect();
     held.sort_by(|a, b| a.0.cmp(&b.0));
     let mut want: Vec<String> = files.iter().map(|(n, _)| n.to_string()).collect();
@@ -503,7 +508,7 @@ fn sync_141_a_file_that_cannot_be_read_as_text_is_held_named_allowed_for_that_bl
     write_bytes(&v, "Damaged.md", &other);
     let r = sync_with(&env, &v, &opts(&env));
     assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), [("Damaged.md", guard::Why::Found(Kind::Unread, 0))]);
-    assert!(!r.pushed);
+    assert!(r.pushed, "the changed version stays here");
     // the same, in a commit that is not pushed yet
     let env = Env::new("guard-unread-blob");
     let v = env.folder("vault");
@@ -581,7 +586,7 @@ fn sync_141_a_new_unlinked_picture_is_held_while_a_private_note_cannot_be_read_a
     write(&v, ".hidden/pic.png", "picture");
     // the break: in `findings` take out `.or_else(|| maybe_linked(p, *new))`: the new picture goes through
     let r = sync_with(&env, &v, &o);
-    assert!(!r.pushed);
+    assert!(r.pushed);
     let got = held(&r);
     let why = |p: &str| got.iter().find(|(f, _)| f == p).map(|(_, w)| w.clone());
     assert_eq!(why("z_media/new.png"), Some(guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into())));
@@ -601,12 +606,8 @@ fn sync_141_a_new_unlinked_picture_is_held_while_a_private_note_cannot_be_read_a
     guard::approve(crate::git::TreeGuard::shared_test(), &v, &one).unwrap();
     let r = sync_with(&env, &v, &o);
     assert!(!held(&r).iter().any(|(p, _)| p == "z_media/new.png"), "{:?}", held(&r));
-    assert!(!r.pushed, "the note and the private picture still wait");
-    // another version of the picture is another blob: it is held again, now at the push (the addition is in an unpushed commit)
-    write(&v, "z_media/new.png", "picture changed");
-    let r = sync_with(&env, &v, &o);
-    let f = r.blocked.iter().find(|f| f.path == "z_media/new.png").expect("held again");
-    assert!(f.committed && f.why == guard::Why::LinkedUnknown("addons/Zammad/Bad.md".into()), "{f:?}");
+    assert!(r.pushed && remote_files(&env, &remote).contains(&"z_media/new.png".to_string()), "the approved picture goes, the others still wait");
+    assert!(!remote_files(&env, &remote).contains(&"z_media/private.png".to_string()));
 }
 
 // spec: SYNC-141, #1487
@@ -672,7 +673,7 @@ fn sync_141_a_picture_added_in_one_unpushed_commit_and_changed_in_a_later_one_is
     write(&v, "z_media/new.png", "second");
     sync_with(&env, &v, &o);
     // the break: in `unpushed` take out the loop that sets `new` from `added`: the second version (status M) is not held
-    let files = guard::unpushed(&env.git, &v, None).unwrap();
+    let files = guard::unpushed(&env.git, &v, None, "HEAD").unwrap();
     let pics: Vec<&guard::Changed> = files.iter().filter(|(p, _, _)| p == Path::new("z_media/new.png")).collect();
     assert_eq!(pics.len(), 2);
     assert!(pics.iter().all(|(_, _, new)| *new));
@@ -742,7 +743,7 @@ fn sync_092_a_version_in_an_earlier_commit_is_held_although_a_later_commit_has_t
     write(&v, "Secret.md", TIP_SECRET);
     commit_all(&env, &v, "the tip's text again");
     // the break: in `guard::unpushed` judge the files by the last tree of `HEAD` (leave out every version of a path whose last version is the tip's): the first version is sent
-    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    let files = guard::unpushed(&env.git, &v, Some(&tip), "HEAD").unwrap();
     assert_eq!(files.len(), 1, "{files:?}");
     assert_eq!(files[0].0, PathBuf::from("Secret.md"));
     assert_ne!(files[0].1, env.git(&v, &["rev-parse", &format!("{tip}:Secret.md")]), "the version that is listed is not the tip's");
@@ -763,16 +764,16 @@ fn sync_092_a_version_that_is_the_tips_is_left_out_and_the_new_flag_is_worked_ou
     write(&v, "Other.md", "other\n");
     commit_all(&env, &v, "back");
     // the break: in `guard::unpushed` take the `retain` out: the note of the tip is listed again
-    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    let files = guard::unpushed(&env.git, &v, Some(&tip), "HEAD").unwrap();
     assert_eq!(files.iter().map(|(p, _, _)| p.clone()).collect::<Vec<_>>(), vec![PathBuf::from("Other.md")]);
     // a later version of the note: it stays, and it is new in this push because an earlier commit of it (the one that brought it back) added it again (the flag comes from the full list)
     write(&v, "Secret.md", "---\ntype: email\n---\na later version\n");
     commit_all(&env, &v, "later");
     // the break: in `guard::unpushed` work the `added` set out after the `retain` (the later version is then marked as a change, not as new)
-    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    let files = guard::unpushed(&env.git, &v, Some(&tip), "HEAD").unwrap();
     assert_eq!(files.iter().map(|(p, _, new)| (p.clone(), *new)).collect::<Vec<_>>(), vec![(PathBuf::from("Other.md"), true), (PathBuf::from("Secret.md"), true)]);
     // no tip (the remote has no branch): the whole history is listed, nothing is left out
-    let all = guard::unpushed(&env.git, &v, None).unwrap();
+    let all = guard::unpushed(&env.git, &v, None, "HEAD").unwrap();
     assert!(all.iter().any(|(p, _, _)| p == Path::new("Secret.md")), "{all:?}");
 }
 
@@ -787,10 +788,10 @@ fn sync_092_a_tip_whose_tree_cannot_be_read_leaves_the_list_whole_and_gives_no_e
     commit_all(&env, &v, "back");
     let blob = env.git(&v, &["rev-parse", "HEAD:Secret.md"]);
     // a git that works leaves the note out (it is the tip's own)
-    assert!(guard::unpushed(&env.git, &v, Some(&tip)).unwrap().is_empty());
+    assert!(guard::unpushed(&env.git, &v, Some(&tip), "HEAD").unwrap().is_empty());
     let refusing = super::no_loss_fault_tests::refusing_git(&env, &env.folder("refusing"), " ls-tree ");
     // the break: in `guard::unpushed` put a `?` behind `tree_entries(…)` in the place of the `if let Ok` (an error comes back), or clear the list when the tree cannot be read (the note is let through)
-    let files = guard::unpushed(&refusing, &v, Some(&tip)).unwrap();
+    let files = guard::unpushed(&refusing, &v, Some(&tip), "HEAD").unwrap();
     assert_eq!(files, vec![(PathBuf::from("Secret.md"), blob, true)]);
 }
 
@@ -813,7 +814,7 @@ fn sync_092_two_names_that_are_shown_alike_are_told_apart_by_their_bytes() {
     std::fs::write(v.join(&other), TIP_SECRET).unwrap();
     commit_all(&env, &v, "the other name");
     // the break: in `guard::unpushed` compare the shown text of the paths (`names::show`) instead of the paths: the other name is taken for the tip's
-    let files = guard::unpushed(&env.git, &v, Some(&tip)).unwrap();
+    let files = guard::unpushed(&env.git, &v, Some(&tip), "HEAD").unwrap();
     assert_eq!(files, vec![(other, blob, true)]);
 }
 
@@ -837,7 +838,7 @@ fn sync_102_a_contact_note_that_cannot_be_read_holds_the_files_that_nothing_else
     write(&v, ".hidden/pic.png", "picture");
     // the break: in `list_reason` take out the test `of_the_sync(p)` (or use `dotted(p)`: the picture in the hidden folder is let through), or in `findings` take out the `list_reason` step: the files of the sync are held, or the ordinary ones are let through
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed);
+    assert!(r.pushed, "the files of the sync are sent");
     let unread = || guard::Why::ContactUnread("Adressbuch/Anna Schmidt.md".into());
     assert_eq!(
         held(&r),
@@ -879,7 +880,7 @@ fn sync_102_a_list_of_contacts_that_was_cut_holds_an_ordinary_file_and_not_a_fil
     let _limit = KnownSource::limit_on_this_thread(1);
     // the break: in `list_reason` give the cut list no reason (the old `None` of `LazyKnown::get` is gone): the ordinary files go through
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed);
+    assert!(r.pushed, "the files of the sync are sent");
     let cut = guard::Why::Found(Kind::Unread, 0);
     assert_eq!(held(&r), vec![("Adressbuch/Anna Schmidt.md".to_string(), guard::Why::Folder("Adressbuch".into())), ("Docs/picture.png".to_string(), cut.clone()), ("Note.md".to_string(), cut)]);
     guard::approve(crate::git::TreeGuard::shared_test(), &v, &r.blocked).unwrap();
@@ -896,6 +897,7 @@ fn ppl_061_the_push_check_holds_a_waiting_file_of_a_private_book_as_the_book() {
     write(&v, "Note.md", "a note\n");
     write(&v, "Adressbuch/.waiting/0123.json", "{\"value\": \"Bonn\"}");
     let r = sync_with(&env, &v, &opts(&env));
-    assert!(!r.pushed);
+    assert!(r.pushed);
+    assert_eq!(remote_files(&env, &remote), vec!["Note.md"]);
     assert_eq!(r.blocked.iter().map(|f| (f.path.as_str(), f.why.clone())).collect::<Vec<_>>(), vec![("Adressbuch/.waiting/0123.json", guard::Why::Folder("Adressbuch".into()))]);
 }

@@ -1554,12 +1554,26 @@ impl VaultData {
         if self.root.as_os_str().is_empty() || !self.state_writable {
             return Ok(());
         }
-        self.write_split(privacy).map_err(state_error)
+        let shared = split(&self.state, privacy);
+        self.write_split(shared).map_err(state_error)
     }
 
-    fn write_split(&mut self, privacy: &dyn Privacy) -> std::io::Result<()> {
+    /// Write the whole session state to `state.json`: the person said the server of the sync is theirs (SYNC-241). Returns
+    /// without writing under the same conditions as [`save_state_checked`](Self::save_state_checked).
+    pub fn save_state_whole(&mut self) -> Result<(), String> {
+        if self.root.as_os_str().is_empty() || !self.state_writable {
+            return Ok(());
+        }
+        self.write_split(self.state.clone()).map_err(state_error)
+    }
+
+    /// Can `state.json` be written at all (a file of a newer Shale cannot)?
+    pub fn state_can_be_written(&self) -> bool {
+        self.state_writable
+    }
+
+    fn write_split(&mut self, shared: VaultState) -> std::io::Result<()> {
         let state_path = self.checked(Self::state_path(&self.root))?;
-        let shared = split(&self.state, privacy);
         let private = shared != self.state;
         let path = self.checked(Self::private_state_path(&self.root))?;
         let device = load::<DeviceState>(&path);

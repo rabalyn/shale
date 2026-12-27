@@ -96,6 +96,9 @@ pub struct SyncState {
     pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
     /// The report of the last sync that worked (the wizard's test sync tells it in words, SYNC-058).
     pub last_report: Option<Report>,
+    /// The vault that report belongs to, and (held file, note that links to it) of it (NOTIF-184).
+    pub(crate) report_root: Option<PathBuf>,
+    pub(crate) held_links: Vec<(PathBuf, PathBuf)>,
     /// The vault and the commit its files were last scanned for after a sync that left them alone; None: the next sync scans (PERF-086).
     pub(crate) scanned: Option<(PathBuf, Option<String>)>,
     /// The "Turn on sync" wizard, the detection of shared folders and the move out (SYNC-047…SYNC-063).
@@ -157,6 +160,8 @@ impl SyncState {
         self.last_start = None;
         self.last = None;
         self.last_report = None;
+        self.report_root = None;
+        self.held_links.clear();
         self.facts = Default::default();
         self.lfs = lfs::Status::default();
         self.setup.forget_vault();

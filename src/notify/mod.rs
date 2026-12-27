@@ -392,6 +392,17 @@ impl Notifier {
         self.recent.seen.get(key).is_none_or(|t| self.now() - t >= KEEP_SECS)
     }
 
+    /// Remember that `key` was told now; true when it was not in the last 30 days (NOTIF-184).
+    pub(crate) fn remember(&mut self, key: String) -> bool {
+        let new = self.is_new(&key);
+        if new {
+            let now = self.now();
+            self.recent.seen.insert(key, now);
+            self.dirty = true;
+        }
+        new
+    }
+
     /// The one entry point (NOTIF-001). `in_view`: the item's place is showing in the active tab
     /// while the window has the focus (NOTIF-008): it is dropped.
     pub fn post(&mut self, inc: Incoming, in_view: bool) {

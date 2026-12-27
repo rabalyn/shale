@@ -2,7 +2,7 @@
 //! (`git::guard`), so nothing is read from the disk and the vault is not opened again at a save (#1665).
 
 use super::ShaleApp;
-use crate::git::guard;
+use crate::git::{guard, own_server};
 use crate::personal_data::{Known, KnownSource};
 use crate::vault::{rel_to_string, Vault};
 use crate::vault_state::{Privacy, VaultSettings};
@@ -105,9 +105,19 @@ impl ShaleApp {
         let Some(vault) = self.vault.as_ref().filter(|v| v.root == self.vdata.root) else {
             return self.vdata.save_state();
         };
+        let root = vault.root.clone();
+        // SYNC-241: with "this server is mine" nothing is left out
+        if own_server::is_on(&root) {
+            return self.vdata.save_state_whole();
+        }
         let known = self.state_privacy.known(vault, &self.vdata.settings);
         let addons = crate::addons::path::check_addons_name(&self.vdata.settings.addons_folder).map(|p| rel_to_string(p.as_path())).unwrap_or_default();
-        self.vdata.save_state_checked(&Rule { vault, folders, addons, known })
+        self.vdata.save_state_checked(&Rule { vault, folders, addons, known })?;
+        // SYNC-243: the file is the filtered one again, so the sync may take it
+        if self.vdata.state_can_be_written() {
+            own_server::resaved(&root)?;
+        }
+        Ok(())
     }
 
     /// The vault changed since the state was judged: what is private may have changed with it.

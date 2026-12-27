@@ -617,6 +617,8 @@ Shale itself writes `created` and `modified` (full ISO 8601 times) into every Ma
 | `sinks.xwiki.push.user` | empty (the user name of the password login; the password is in the keyring, put there by "Save the password" or `shale publish xwiki --password-stdin`) | Settings → Add-ons → XWiki, "User name" |
 | `sinks.xwiki.push.rules` | nothing is chosen (the same keys as `publish`: `all_notes`, `include_folders`, `include_tags`, `exclude_folders`, `exclude_tags`, `exclude_notes`, `private_types`; a note's own `xwiki: true` or `false` wins) | Settings → Add-ons → XWiki, "Notes to push" (the lists, "All notes" and the private kinds) |
 
+**This server is mine: sync private notes too** (Settings → Add-ons → Sync, off) is no key of the settings file: it is kept on this device for the vault and the address of its server, and is never synced ([[Git sync#A server of your own]]).
+
 Not settings of the file but part of the vault and synced with it: the vault's `.gitignore` (edited in Settings → Add-ons → Sync, "What is not synced", [[Git sync]]: Shale's rules for personal data are a block in it, a rule turned off is a line `# off: …`) and `.shale/push-checked.json` (the files you let through with "Push anyway (I checked)": path and the id git gives that version of the file).
 
 Settings → Add-ons → Sync starts with **Turn on sync…** ([[Turn on sync]]), which sets up the history, a folder another app syncs, or a git server; the
