@@ -15,6 +15,7 @@ disk in the run folder, and the sampler reads it from inside the user namespace 
     and measured until the room's notes are written.
 Every run proves its work (counts reached, files written) and a point never says `ok` for nothing done. Pictures of the display go to `--series`.
 """
+import json
 import os
 import shlex
 import shutil
@@ -83,8 +84,22 @@ def prepare(env):
             drivers.write_state(env.vault, [first], active=1 if env.plan["feeds"] or env.plan["views"] else 0, feeds=env.plan["feeds"], views=env.plan["views"])
     install_tools(env)
     env.expect = env.plan["expect"]
+    if p["kind"] == "xwiki":
+        env.expect = {**env.expect, "space": own_space(env.vault, f"{env.expect['space']}{int(time.time())}")}
     if env.expect["sign"] in syncwatch.COUNTED and env.expect["count"] <= 0:
         raise RuntimeError(f"the expected count of the {env.p['kind']} sync is {env.expect['count']}: a run that expects nothing would measure nothing, so it is not started")
+
+
+def own_space(vault, space):
+    """The XWiki sink of the run's vault pushes below `space`, a space of this run alone: the kept server still has the pages of the runs before, and Shale refuses to
+    replace pages that this vault did not make. Returns the space."""
+    path = os.path.join(vault, ".shale", "settings.json")
+    with open(path) as f:
+        cfg = json.load(f)
+    cfg["sinks"]["xwiki"]["push"]["space"] = space
+    with open(path, "w") as f:
+        json.dump(cfg, f, indent=2)
+    return space
 
 
 def install_tools(env):

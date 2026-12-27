@@ -267,16 +267,22 @@ def four_separate_performance_cores_are_picked_by_the_topology_and_every_process
         assert checks.check_affinity(ms, [10], "0,2,4,6") == 3
         write(os.path.join(fp.root, "11"), "status", "Name:\tx\nCpus_allowed_list:\t0-27\n")
         try:
-            checks.check_affinity(ms, [10], "0,2,4,6")
+            checks.check_affinity(ms, [10], "0,2,4,6", again_s=0)
             raise AssertionError("a helper on every core")
         except checks.CheckFailed as e:
             assert "1 of 3 processes" in str(e) and "helper:matrix" in str(e)
         write(os.path.join(fp.root, "11"), "status", "Name:\tx\n")  # unreadable list
         try:
-            checks.check_affinity(ms, [10], "0,2,4,6")
+            checks.check_affinity(ms, [10], "0,2,4,6", again_s=0)
             raise AssertionError("no list")
         except checks.CheckFailed as e:
             assert "unreadable" in str(e)
+        # a program that sets its processors between the two looks (the `taskset` that starts the export) is not wrong
+        real, checks.time.sleep = checks.time.sleep, lambda _s: write(os.path.join(fp.root, "11"), "status", "Name:\tx\nCpus_allowed_list:\t0,2,4,6\n")
+        try:
+            assert checks.check_affinity(ms, [10], "0,2,4,6") == 3
+        finally:
+            checks.time.sleep = real
 
 
 # spec: DEV-219
