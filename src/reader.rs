@@ -471,6 +471,23 @@ pub(crate) fn cell_painted_people(line: &str, links: &[(LinkSpan, bool)], size: 
     painted(line, links, size, base_color, false, true, true)
 }
 
+/// The web links and event links of a line as link spans whose target is the address.
+fn web_spans(line: &str) -> Vec<(LinkSpan, bool)> {
+    crate::link_preview::links_in(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect()
+}
+
+/// The pointer on a link to a calendar event (CAL-056): its title and time as a tooltip, and a click follows it.
+fn follow_event(ui: &Ui, resp: &egui::Response, address: &str, out: &mut Option<ReaderAction>) {
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    resp.clone().on_hover_ui_at_pointer(|ui| {
+        crate::event_link::hover_ui(ui, address);
+        ui.label(egui::RichText::new(crate::i18n::tr("calendar-link-hint")).small().color(theme::palette().muted));
+    });
+    if resp.clicked() || resp.middle_clicked() {
+        *out = Some(ReaderAction::OpenUrl(address.to_string()));
+    }
+}
+
 /// What a link to a person looks like (PPL-013): the link span `l` of a line (`ok`: the note exists) points to a person with a colour in
 /// the vault's snapshot `people` (`colour::with_colours()`, `None` when nobody has a colour). The reading view draws the look; the spans of
 /// [`inline_painted`] carry the link (`LinkSpan::target`, as written), which is all an export needs to ask the same of its own colours.
@@ -576,8 +593,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         f
     };
     // web links ride along as link spans whose target is the URL
-    let web: Vec<(LinkSpan, bool)> =
-        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect();
+    let web = web_spans(line);
     let b = line.as_bytes();
     let mut i = 0;
     // the text appended since the last look and the colours it was given
@@ -1030,6 +1046,8 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
             ui.ctx().data_mut(|d| d.insert_temp(jump_id(), (kind, label.to_string())));
             ui.ctx().request_repaint();
         }
+    } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::event_link::is_address(&l.target)) {
+        follow_event(ui, resp, &l.target, out);
     } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::lists::is_web_url(&l.target)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)

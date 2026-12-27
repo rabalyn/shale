@@ -182,7 +182,8 @@ fn gate_text(text: &str) -> Result<Gated, String> {
         (text.to_string(), 0)
     };
     match strict(&own) {
-        Ok(text) => Ok(Gated { text, left }),
+        // a link to a calendar event is nothing for the other side: its words go (CAL-056)
+        Ok(text) => Ok(Gated { text: crate::event_link::drop_links(&text).into_owned(), left }),
         Err(Refusal::Open(sign)) => {
             let at = line_in_original(text, |t| crate::markdown::comments::unclosed(t).map(|(line, _)| line)).map(|l| format!(" in line {l}")).unwrap_or_default();
             Err(format!("the comment that starts with {sign}{at} is never closed, so Shale cannot tell what is private: close it, or put the sign in code"))

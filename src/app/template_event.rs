@@ -4,12 +4,15 @@
 
 use super::template_event_people::{apply, line_exists, Decisions, Edits, Q};
 use super::{ShaleApp, View};
-use crate::calendar::meeting::{self, MeetingEvent, Person, Reply};
+use crate::calendar::join;
+use crate::calendar::meeting::{self, Attachment, MeetingEvent, Person, Reply};
+use crate::event_link;
 use crate::i18n::{tr, tr_args};
 use crate::import::people::Contacts;
 use crate::palette::event::SEARCH_DAYS;
 use crate::palette::{Answer, EventList, EventPick, EventRow, Step};
 use crate::templates::event::{self, EventValues, Invitee};
+use crate::templates::event_details::{self, More};
 use crate::templates::merge::{self, Plan};
 use crate::templates::{plain_name, Flow, Stamp};
 use crate::time as t;
@@ -53,6 +56,52 @@ pub(super) fn code_words(code: &str) -> Vec<String> {
         "declined" => crate::i18n::tr_all("tpl-event-reply-declined"),
         "tentative" => crate::i18n::tr_all("tpl-event-reply-tentative"),
         _ => crate::i18n::tr_all("tpl-event-reply-none"),
+    }
+}
+
+/// What `{{event:details}}` says of the occurrence `m` beyond the single values (TPL-108, TPL-109).
+fn event_more(m: &MeetingEvent) -> More {
+    let e = &m.event;
+    let join = join::link(e).and_then(event_link::written_address).unwrap_or_default();
+    let url = event_link::written_address(&e.url).filter(|u| *u != join);
+    let date = m.recurring.then(|| t::civil_from_days(m.day));
+    More {
+        when: crate::calendar::ui::span_text(m.start, m.end, m.all_day),
+        zone: zone_span(m),
+        address: event_link::address(&e.uid, date).unwrap_or_default(),
+        links: url.into_iter().collect(),
+        join,
+        organizer_name: meeting::organizer(e).map(|p| p.shown().to_string()).unwrap_or_default(),
+        repeats: e.rrule.as_deref().map(crate::calendar::ui::rrule_text).unwrap_or_default(),
+        status: Some(e.status.trim().to_ascii_lowercase()).filter(|s| matches!(s.as_str(), "tentative" | "cancelled" | "confirmed")).unwrap_or_default(),
+        categories: e.categories.iter().map(|c| event_link::one_line(c)).filter(|c| !c.is_empty()).collect(),
+        attachments: meeting::attachments(e).into_iter().filter_map(|a| written_attachment(&a)).collect(),
+    }
+}
+
+/// An attachment as a note writes it: a web address, or the name of a file; nothing else.
+fn written_attachment(a: &Attachment) -> Option<String> {
+    match a {
+        Attachment::Address(address) => event_link::written_address(address).map(|a| format!("<{a}>")),
+        Attachment::Name(name) => Some(event_link::inert(name)).filter(|n| !n.is_empty()),
+    }
+}
+
+/// The times of a timed event on the clock of its own zone, when that reads otherwise than the person's.
+fn zone_span(m: &MeetingEvent) -> String {
+    let e = &m.event;
+    let Some(zone) = e.tzid.as_deref().filter(|z| !m.all_day && !e.floating && t::zone_known(z)) else { return String::new() };
+    let ((day, from), (end_day, to)) = (t::utc_to_zoned(zone, m.start), t::utc_to_zoned(zone, m.end));
+    if (day, from) == t::utc_to_local(m.start) && (end_day, to) == t::utc_to_local(m.end) {
+        return String::new();
+    }
+    let zone = event_link::one_line(zone);
+    if (day, end_day) == (t::utc_to_local(m.start).0, day) {
+        format!("{zone}: {} – {}", t::hhmm(from), t::hhmm(to))
+    } else if day == end_day {
+        format!("{zone}: {} · {} – {}", t::long_date(day), t::hhmm(from), t::hhmm(to))
+    } else {
+        format!("{zone}: {} {} – {} {}", t::long_date(day), t::hhmm(from), t::long_date(end_day), t::hhmm(to))
     }
 }
 
@@ -131,6 +180,7 @@ impl ShaleApp {
             description: e.description.clone(),
             url: e.url.clone(),
             calendar: m.calendar.clone(),
+            more: event_more(m),
         }
     }
 
@@ -245,17 +295,20 @@ impl ShaleApp {
         let mut qs: Vec<Q> = plan.questions().into_iter().map(Q::Key).collect();
         qs.extend(people.added.iter().cloned().map(Q::Added));
         qs.extend(people.removed.iter().cloned().map(Q::Removed));
+        let details = event::detail_changes(&text, &current);
+        qs.extend(details.iter().cloned().map(Q::Detail));
         if qs.is_empty() {
             self.toast(tr("tpl-event-update-nothing"));
         }
         let title = tr_args("tpl-event-update-title", &[("title", m.event.summary.as_str())]);
         let note = note.to_path_buf();
-        self.ask_update(title, qs, summary, Box::new(move |app, decisions| app.put_event_update(&note, &plan, &decisions, &people, &current)));
+        self.ask_update(title, qs, summary, Box::new(move |app, decisions| app.put_event_update(&note, &plan, &decisions, (&people, &details), &current)));
     }
 
     /// The questions of "Update from event" are answered: the keys that were overwritten, the lines of the people, and the new stamp and snapshot, as one
     /// undo step (TPL-080). The reply of a person who is still invited is written into their line without a question (TPL-088).
-    fn put_event_update(&mut self, note: &Path, plan: &Plan, decisions: &Decisions, people: &event::PeopleChange, current: &EventValues) {
+    fn put_event_update(&mut self, note: &Path, plan: &Plan, decisions: &Decisions, changes: (&event::PeopleChange, &[event_details::Change]), current: &EventValues) {
+        let (people, details) = changes;
         let Some(text) = self.notes.get(note).map(|d| d.text.clone()) else { return };
         let line_of = |p: &Invitee| format!("{} ({})", p.who, code_word(&p.reply));
         let edits = Edits {
@@ -265,6 +318,7 @@ impl ShaleApp {
         };
         let merged = merge::apply(&text, plan, &decisions.keys);
         let edited = apply(&merged, &edits, &tr("tpl-event-removed"));
+        let edited = event_details::apply(&edited, details, &decisions.details, &event::read_snapshot(&text).details);
         let new = event::refreshed(&edited, current);
         if new == text {
             return;

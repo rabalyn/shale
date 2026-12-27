@@ -301,6 +301,7 @@ mod drops_prove_tests;
 mod drops_tests;
 mod editor_menu_pick;
 pub(crate) mod engine_check;
+mod event_links;
 mod events;
 #[cfg(test)]
 mod events_tests;
@@ -4540,7 +4541,7 @@ impl ShaleApp {
                 Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
-                Action::OpenUrl(url) => crate::opener::open_url(&url).unwrap_or_else(|e| self.toast(e)),
+                Action::OpenUrl(url) => self.open_address(&url),
                 Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
                 Action::CreateLinkedNote { name, from, cursor } => self.create_linked_note(&name, &from, cursor),

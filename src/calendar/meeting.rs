@@ -89,6 +89,41 @@ pub fn attendees(e: &Event) -> Vec<Person> {
     out
 }
 
+/// An `ATTACH` of an event (TPL-108).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Attachment {
+    /// as written; the caller takes web addresses only
+    Address(String),
+    /// the file name of data held in the event, which is never decoded
+    Name(String),
+}
+
+/// Most attachments of one event that are named.
+const MAX_ATTACHMENTS: usize = 20;
+
+/// The attachments of the event's own lines: an address, or the file name of inline data.
+pub fn attachments(e: &Event) -> Vec<Attachment> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < e.src.len() && out.len() < MAX_ATTACHMENTS {
+        let (name, params, value) = ics::split_line(&e.src[i]);
+        if name == "BEGIN" {
+            i = ics::block_end(&e.src, i);
+            continue;
+        }
+        if name == "ATTACH" {
+            let param = |key: &str| params.iter().find(|(k, _)| k == key).map(|(_, v)| v.as_str());
+            if param("VALUE").is_some_and(|v| v.eq_ignore_ascii_case("BINARY")) || param("ENCODING").is_some_and(|v| v.eq_ignore_ascii_case("BASE64")) {
+                out.extend(["FILENAME", "X-FILENAME", "X-APPLE-FILENAME"].iter().find_map(|k| param(k)).map(|n| Attachment::Name(n.to_string())));
+            } else {
+                out.push(Attachment::Address(value.to_string()));
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
 /// The organizer of `e`, none when it has none. The organizer has no reply of its own.
 pub fn organizer(e: &Event) -> Option<Person> {
     let (name, address) = split_person(&e.organizer);

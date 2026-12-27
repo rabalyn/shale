@@ -99,6 +99,12 @@ The add-on sends your password only to the server of the login. If that server s
 - **Meeting notes.** A note made from an event with a template that uses `{{event:…}}` (see [[Templates]]) is linked to it:
   the popup of the event shows **Meeting note**, which opens the note. The command **Update from event** brings changes of the
   event into the note, asking for each property.
+- **Join** link: when an event has a meeting link that is not its **Link**, the card shows it in a row **Join**.
+- **Links to an event.** **Copy link** on the card of an event gives a link like
+  `[Standup · Mon, 14 Dec 2026](shale://event/…)` to paste into a note; `{{event:details}}` writes one into the **When**
+  line. A click shows the event in the calendar of the right sidebar (without one, in the calendar tab), in the month,
+  week or day view that is set, and opens its card. The link works in Shale only: exports, mail and chat get its words
+  without the link. If the event is not in any calendar that is switched on, Shale goes to its day and says so.
 - **Declined events.** An event you declined is left out of the box that asks for an event in a template and is struck
   through in its planner. It counts as declined only when every address of yours that was invited declined: the user name of
   a CalDAV account, when it is an e-mail address, and the addresses you add under Settings → Add-ons → CalDAV → "Your other

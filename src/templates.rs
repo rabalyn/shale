@@ -26,6 +26,7 @@ mod assist_front;
 pub mod capture;
 mod escape;
 pub mod event;
+pub mod event_details;
 pub mod example_texts;
 pub mod examples;
 mod expand;
