@@ -23,6 +23,16 @@ pub(super) struct At {
     download: bool,
     /// the rows of the list of notes or of people
     names: Names,
+    /// the person goes to the end of an attendee list, not to the caret (EDIT-468)
+    attendee: Option<Attendee>,
+}
+
+/// The attendee list a picked person is added to.
+struct Attendee {
+    /// a byte of its head line when it was asked for
+    head: usize,
+    /// what is written before the link, set by the first frame
+    lead: String,
 }
 
 /// The place a pick is written at, with what stood there when the list was opened.
@@ -97,7 +107,7 @@ impl LinkAssist {
         self.ext.close();
         self.dms.open = false;
         self.dms.flip = false;
-        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new(), download: false, names: Names::default() });
+        self.at = Some(At { owner: owner.to_string(), place: None, query: String::new(), download: false, names: Names::default(), attendee: None });
     }
 
     /// [`LinkAssist::ask_at`] with Download chosen: what "insert from" a source calls (EXT-445).
@@ -105,6 +115,15 @@ impl LinkAssist {
         self.ask_at(owner);
         if let Some(at) = self.at.as_mut() {
             at.download = true;
+        }
+    }
+
+    /// Asks for the list of people for the attendee list whose head line holds byte `head`: the pick is added at the end of that
+    /// box (EDIT-468), and nothing is written without one.
+    pub fn ask_attendee(&mut self, head: usize) {
+        self.ask_at(PEOPLE);
+        if let Some(at) = self.at.as_mut() {
+            at.attendee = Some(Attendee { head, lead: String::new() });
         }
     }
 
@@ -138,7 +157,18 @@ impl LinkAssist {
                 place
             }
             None => {
-                let place = self.selected_place(ui, note, text);
+                let place = match at.attendee.as_mut() {
+                    Some(a) => {
+                        let line = text.as_bytes().iter().take(a.head).filter(|b| **b == b'\n').count();
+                        let Some((end, lead)) = crate::callout::attendees::person_place(text, line) else {
+                            self.close_at(ui, true);
+                            return (false, Some(EditorAction::Say(crate::i18n::tr("attendees-box-gone"))));
+                        };
+                        a.lead = lead;
+                        Place::new(note, text, end..end)
+                    }
+                    None => self.selected_place(ui, note, text),
+                };
                 at.query = text[place.range.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
                 at.place = Some(place.clone());
                 place
@@ -161,7 +191,7 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         if let Some(picked) = picked {
-            let written = self.write_at(ui, text, &place, picked);
+            let written = self.write_at(ui, text, (&place, at.attendee.as_ref().map(|a| a.lead.as_str())), picked);
             self.close_at(ui, true);
             return written;
         }
@@ -224,9 +254,10 @@ impl LinkAssist {
         (keyed.or(clicked).and_then(|i| self.dms.rows.get(i).cloned()).map(Chosen::Document), rect)
     }
 
-    /// Writes the link of a pick in place of the selection, as one step of undo; nothing when the text at the place is not what it was.
-    fn write_at(&mut self, ui: &Ui, text: &mut String, place: &Place, picked: Chosen) -> (bool, Option<EditorAction>) {
-        if !place.unchanged(text) {
+    /// Writes the link of a pick in place of the selection, as one step of undo; nothing when the text at the place is not what it
+    /// was. `lead`: the pick is a person of an attendee list, written behind it, when the box is still there.
+    fn write_at(&mut self, ui: &Ui, text: &mut String, (place, lead): (&Place, Option<&str>), picked: Chosen) -> (bool, Option<EditorAction>) {
+        if !place.unchanged(text) || lead.is_some_and(|lead| !crate::callout::attendees::takes_person(text, place.range.start, lead)) {
             return (false, Some(EditorAction::Say(crate::i18n::tr("link-at-changed"))));
         }
         let selected = Some(&text[place.range.clone()]).filter(|s| !s.trim().is_empty()).map(str::to_string);
@@ -260,7 +291,10 @@ impl LinkAssist {
             }
         };
         let before = text.clone();
-        let link = markdown::fit_to_row(text, place.range.start, &link).into_owned();
+        let link = match lead {
+            Some(lead) => format!("{lead}{link}"),
+            None => markdown::fit_to_row(text, place.range.start, &link).into_owned(),
+        };
         text.replace_range(place.range.clone(), &link);
         let end = markdown::byte_to_char(text, place.range.start + link.len());
         // what has to be made is made after the link is written, as with a pick in the typed list

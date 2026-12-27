@@ -79,8 +79,8 @@ fn person() -> String {
 fn meeting() -> String {
     // the calendar event fills the name, the properties, the callout and the notes (TPL-085); with "No event" the name is the date and "Meeting", and so is the heading
     let body = format!(
-        "# {{{{event:title}}}}\n\n> [!info] {{{{event:start:HH:mm}}}} – {{{{event:end:HH:mm}}}}\n> {{{{event:location}}}}\n\n## {}\n\n- {{{{event:attendees}}}}\n\n## {}\n\n## {}\n\n{{{{event:description}}}}\n\n## {}\n\n## {}\n\n- [ ] {{{{cursor}}}}\n",
-        plain(tr("example-h-attendees")),
+        "# {{{{event:title}}}}\n\n> [!info] {{{{event:start:HH:mm}}}} – {{{{event:end:HH:mm}}}}\n> {{{{event:location}}}}\n\n> [!{}]\n> - [ ] {{{{event:attendees}}}}\n\n## {}\n\n## {}\n\n{{{{event:description}}}}\n\n## {}\n\n## {}\n\n- [ ] {{{{cursor}}}}\n",
+        crate::callout::attendees::write_word(),
         plain(tr("example-h-agenda")),
         plain(tr("example-h-notes")),
         plain(tr("example-h-decisions")),
@@ -169,7 +169,7 @@ fn meeting_notes() -> String {
 }
 
 fn attendees() -> String {
-    let body = format!("## {}\n\n- {{{{people:{}}}}}\n{{{{cursor}}}}\n", plain(tr("example-h-attendees")), plain(tr("example-label-attendees")));
+    let body = format!("> [!{}]\n> - [ ] {{{{people:{}}}}}\n\n{{{{cursor}}}}\n", crate::callout::attendees::write_word(), plain(tr("example-label-attendees")));
     doc(&drop_in(None), &[], &body)
 }
 

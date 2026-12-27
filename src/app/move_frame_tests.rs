@@ -417,6 +417,20 @@ fn vault_073_a_trash_that_answers_an_error_or_nothing_after_the_file_went_is_fol
 
 // spec: VAULT-073
 #[test]
+fn vault_073_the_item_of_a_lost_trash_job_is_offered_by_restore_last_deleted() {
+    let mut w = note("trash-lost-restore");
+    let before = files(&w);
+    w.app.move_job.after = Some(Box::new(|| panic!("the job is lost")));
+    w.app.trash(Path::new(NOTE));
+    assert!(w.app.can_restore_trashed(), "{:?}", w.app.toasts);
+    w.app.restore_trashed();
+    later(&mut w);
+    assert_eq!(files(&w), before);
+    assert_eq!(fs::read_to_string(w.dir.join(NOTE)).unwrap(), "the target\n");
+}
+
+// spec: VAULT-073
+#[test]
 fn vault_073_the_end_of_the_program_while_a_note_goes_to_the_trash_does_not_make_it_again() {
     let mut w = note("trash-end");
     focus(&mut w);

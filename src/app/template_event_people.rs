@@ -3,9 +3,11 @@
 //! The text part is a pure function of the note: the lines the snapshot knows are found by the person's link or name on an attendee line (LINK-043,
 //! LINK-044); any other line is the person's own and is never touched.
 
-use super::person_link::{attendee_list_line, callout_attendee_line, under_attendee_heading};
+use super::person_link::{attendee_list_line, callout_attendee_line};
 use super::template_merge::merge_choice_options;
 use super::ShaleApp;
+use crate::callout::attendees::{person_place, under_heading};
+use crate::callout::Kind;
 use crate::i18n::{tr, tr_args};
 use crate::markdown;
 use crate::palette::{self, Answer, Step};
@@ -225,7 +227,7 @@ pub(super) fn attendee_lines(text: &str, names: &[String]) -> Vec<usize> {
     let front = markdown::front_matter_lines(text);
     text.split('\n')
         .enumerate()
-        .filter(|(i, line)| if *i < front { attendee_list_line(text, *i) } else { split_prefix(line).2 && callout_attendee_line(text, *i, names).unwrap_or_else(|| under_attendee_heading(text, *i, names)) })
+        .filter(|(i, line)| if *i < front { attendee_list_line(text, *i) } else { split_prefix(line).2 && callout_attendee_line(text, *i, names).unwrap_or_else(|| under_heading(text, *i, names)) })
         .map(|(i, _)| i)
         .collect()
 }
@@ -249,9 +251,21 @@ pub(crate) fn line_exists(text: &str, who: &str) -> bool {
     person_line(&lines, &heading_names(), who).is_some()
 }
 
-/// Add `new` (a line without its marker) at the end of the attendee list of `lines` (TPL-088), with an open box when that list has tick boxes: after the last line of the first list of attendee lines; else under
+/// Add `new` (a line without its marker) to the first attendee list box of `lines` (TPL-106): into an empty line of it, else as a new open line at its end. False without one.
+fn add_to_box(lines: &mut Vec<String>, new: &str) -> bool {
+    let text = lines.join("\n");
+    let Some(head) = crate::callout::model::find(&text).into_iter().find(|c| c.kind == Kind::Attendees).map(|c| c.lines.start) else { return false };
+    let Some((at, lead)) = person_place(&text, head) else { return false };
+    *lines = format!("{}{lead}{new}{}", &text[..at], &text[at..]).split('\n').map(str::to_string).collect();
+    true
+}
+
+/// Add `new` (a line without its marker) at the end of the attendee list of `lines` (TPL-088), with an open box when that list has tick boxes: in an attendee list box; else after the last line of the first list of attendee lines; else under
 /// an `Attendees` heading; else in a callout titled so; else as an item of the property `attendees`; else under a new heading at the end of the note.
 fn add_line(lines: &mut Vec<String>, new: &str, names: &[String], heading: &str) {
+    if add_to_box(lines, new) {
+        return;
+    }
     let cr = if lines.iter().any(|l| l.ends_with('\r')) { "\r" } else { "" };
     let text = lines.join("\n");
     let found = attendee_lines(&text, names);

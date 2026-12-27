@@ -59,9 +59,9 @@ fn divs(text: &str, lang: crate::thesis::Lang, level: usize) -> String {
         };
         let t = palette::print(c.drawn_kind());
         let style = format!("Shale callout {} on {} level {level}", palette::hex(t.bar).trim_start_matches('#'), palette::hex(t.tint).trim_start_matches('#'));
-        let inner = divs(&super::model::body(text, c).text, lang, level + 1);
+        let inner = divs(&body_to_show(text, c), lang, level + 1);
         // a div has a blank line before it and after it
-        out.push_str(&format!("\n::: {{custom-style=\"{style}\"}}\n**{}**\n\n{}\n:::\n\n", c.shown_title(lang), inner.trim_end()));
+        out.push_str(&format!("\n::: {{custom-style=\"{style}\"}}\n**{}**\n\n{}\n:::\n\n", super::attendees::export_title(text, c, lang), inner.trim_end()));
         n = c.lines.end;
     }
     // the last line of `lines_with_offsets` is the empty one after the final newline, or the last line: either way one newline too many
@@ -69,6 +69,19 @@ fn divs(text: &str, lang: crate::thesis::Lang, level: usize) -> String {
         out.pop();
     }
     out
+}
+
+/// The body of `c` as an export without boxes of its own shows it: the ticks of an attendee list are marks, not tasks (EDIT-469).
+pub(crate) fn body_to_show(text: &str, c: &Callout) -> String {
+    let body = super::model::body(text, c).text;
+    // a group block inside an attendee list is part of it
+    let in_box = || super::model::find(text).iter().any(|b| b.kind == Kind::Attendees && b.lines.contains(&c.lines.start));
+    let attends = c.kind == Kind::Attendees || (c.word.eq_ignore_ascii_case("group") && in_box());
+    if attends {
+        super::attendees::readable(&body)
+    } else {
+        body
+    }
 }
 
 /// `text` with the marks of the callouts taken off: a line of a body loses one `>` for each callout

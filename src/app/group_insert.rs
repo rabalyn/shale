@@ -4,6 +4,7 @@
 
 use super::template_people::{group_notes, group_step};
 use super::{ShaleApp, View};
+use crate::callout::attendees;
 use crate::i18n::tr;
 use crate::palette::{Flow, Step};
 use crate::people::groups::insert::{self, How};
@@ -47,6 +48,13 @@ impl ShaleApp {
             Some(c) => tab.editor.selection_bytes(c, &doc),
             None => doc.len()..doc.len(),
         };
+        // all people picked with the cursor in an attendee list go into the list (PPL-042, EDIT-469)
+        let listed = (how == How::People).then(|| attendees::box_at(&doc, replace.start).and_then(|head| attendees::group_place(&doc, head, &text))).flatten();
+        if let Some((replace, body)) = listed {
+            let cursor = body.len();
+            let at = InsertAt { root, note: note.to_path_buf(), replace, seen: std::sync::Arc::new(doc.to_string()) };
+            return self.put_template(at, body, cursor, None);
+        }
         // a block starts a line and ends one, wherever the cursor is
         let body = match how {
             How::Link => text,

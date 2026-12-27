@@ -424,6 +424,7 @@ fn context_label(e: Entry) -> String {
         Entry::HeadingDeeper => tr("menu-heading-deeper"),
         Entry::Caption => tr("menu-caption"),
         Entry::MakeCarousel => tr("menu-make-carousel"),
+        Entry::MakeAttendees => tr("menu-make-attendees"),
         _ => tr("menu-another-slide"),
     }
 }
@@ -437,6 +438,7 @@ fn context_syntax(text: &str, at: usize, e: Entry) -> String {
         Entry::QuoteLine => "> ".into(),
         Entry::NestedCallout => "> > [!note]".into(),
         Entry::MakeCarousel => "> [!carousel]".into(),
+        Entry::MakeAttendees => format!("> [!{}]", crate::callout::attendees::write_word()),
         Entry::AnotherItem => "- ".into(),
         Entry::Marker(m) => Insertion::Marker(m).typed(),
         Entry::Block(b) => Insertion::Block(b).typed(),
