@@ -536,7 +536,8 @@ class Run:
         subprocess.run(["cp", "-a", "--reflink=auto", a.vault, vault], check=True)
         import scenarios_ui
 
-        self.notes = scenarios_ui.pick_notes(vault)
+        # the links table (DEV-238) has a vault of its own shape: its case note is named by the runner
+        self.notes = {"case": a.opts["note"]} if a.scenario.startswith("links-") else scenarios_ui.pick_notes(vault)
         self.result["notes"] = {k: v for k, v in self.notes.items() if k != "twenty"}
         a.opts["layout"] = scenarios_ui.layout_for(a.scenario, a.opts)
         layout_cfg = scenarios_ui.layout_config(a.opts["layout"])
@@ -783,6 +784,10 @@ class Run:
             self.result["frame_log"] = framelog.read(self.frame_log, spans)
             metrics.require(self.result["frame_log"]["frames"] > 0, "the frame log has no frame in the measured phases")
         self.result["summary"] = metrics.summarise(self.result["phases"])
+        if self.a.scenario.startswith("links-"):
+            offset = time.clock_gettime(time.CLOCK_BOOTTIME) - time.monotonic()  # memsample's clock against the phases'
+            cost = (lambda span: framelog.read(self.frame_log, [span])) if self.frame_log else (lambda span: None)
+            self.result["actions"] = {p["name"]: metrics.action_record(p, metrics.phase_memory(self.mem.series, self.mem.t_first, offset, p["t0_ns"], p["t1_ns"]), cost((p["t0_ns"], p["t1_ns"]))) for p in self.result["phases"]}
 
     def finish(self):
         for s in (getattr(self, "sampler", None), self.mem):
@@ -860,10 +865,11 @@ def main():
     sub.add_parser("selftest")
     a = ap.parse_args()
     sys.path.insert(0, HERE)
+    import scenarios_links
     import scenarios_ui
 
     scenarios_ui.M = sys.modules[__name__]
-    SCENARIOS = scenarios_ui.SCENARIOS
+    SCENARIOS = {**scenarios_ui.SCENARIOS, **scenarios_links.SCENARIOS}
     if a.cmd == "selftest":
         return selftest()
     if a.cmd == "summarize":

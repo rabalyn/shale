@@ -647,6 +647,7 @@ display:
 | one run: idle, typing, navigating, graph | `scripts/perf-window/measure.py run --binary B --vault V --out-dir D --label L --scenario type-short [--display xvfb\|kwin] [--cores 8-11] [--opt layout=r3cal] [--flame NAME]` |
 | the speed and CPU baseline (#1668, DEV-237): all runs, resumable | `scripts/perf-window/baseline.py run --out DIR --binary B [--addons DIR] [--deadline "YYYY-MM-DD HH:MM"] [--check-only] [--retry-failed] [--no-frame-log]` |
 | what is done and what failed; the tables | `scripts/perf-window/baseline.py status --out DIR`, `baseline.py report --out DIR` |
+| notes with many links and backlinks (#1673, DEV-238) | `scripts/perf-window/baseline.py run --table links --out DIR --binary B [--cases out-10 ...] [--repeats 1]`; `status` and `report` take `--table links` too |
 | a table of a result file | `scripts/perf-window/measure.py summarize D/*.json` |
 | its own tests (no display needed) | `bash scripts/test-perf-window.sh` |
 
@@ -709,6 +710,16 @@ once on all cores and once with Shale on 4 slow cores (the stand-in for a weak c
   not counted.
 - **memory**: PSS of Shale and every program it starts, sampled every second (peak and end, total, Shale, children), and
   the kernel's VmHWM, which also sees a short peak.
+
+### Links and backlinks (#1673, DEV-238)
+
+`--table links` asks whether anything grows with the number of links although only a screenful of the note is visible. One
+vault of 10,116 notes (`links_vault.py OUT`) holds every case, so its size is not a second variable. A case is one start of
+Shale with three measured actions (open and settle, scroll to the end and back, type 10 s), the four notes with many
+backlinks are renamed too, each in a fresh copy of the vault. The right sidebar shows outgoing links, backlinks and the
+local graph. Read `report/links.md` row by row from 10 to 10,000, and each links-out row against its control note (the same
+words without brackets): what grows in both comes from the length of the text, what grows only with links is a finding and
+gets its own issue. The three repeats are estimated at about 140 minutes (`--check-only` lists the runs and the estimate).
 
 ## How much memory does Shale need? (#1448, DEV-201 to DEV-221)
 
