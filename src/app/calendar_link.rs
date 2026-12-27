@@ -21,11 +21,11 @@ impl AddonLink for HostLink {
     }
 
     fn accounts(&self) -> Vec<CalendarAccount> {
-        self.0.accounts_of(Family::Icalendar).into_iter().map(|(addon, account)| CalendarAccount { addon_name: crate::extension::app::page::title_of(&addon), addon, account: account.id, name: account.name }).collect()
+        self.0.accounts_of(Family::Icalendar).into_iter().map(|(addon, account)| CalendarAccount { addon_name: crate::extension::app::page::name_of(&addon), addon, account: account.id, name: account.name }).collect()
     }
 
     fn unavailable(&self, addon: &str) -> Option<Unavailable> {
-        let name = crate::extension::app::page::title_of(addon);
+        let name = crate::extension::app::page::name_of(addon);
         let args = [("name", name.as_str())];
         self.0.down(addon).map(|down| match down {
             Down::NotInstalled => Unavailable { note: tr_args("calendar-addon-missing", &args), addon: addon.to_string(), button: tr_args("addon-page-missing-button", &args) },

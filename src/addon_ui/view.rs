@@ -22,7 +22,7 @@ use super::tree::item::Item;
 use crate::app::{handle_reader_action, muted, Action as AppAction, ShaleApp, View};
 use crate::extension::accounts;
 use crate::extension::app::matching;
-use crate::extension::app::page::{name_of, title_of};
+use crate::extension::app::page::name_of;
 use crate::extension::services::actions;
 use crate::extension::services::folders::AccountFolders;
 use crate::extension::services::index::ItemRef;
@@ -57,7 +57,7 @@ pub struct OpenItem {
 /// The title of the tab: the add-on's name and what the family is called (`Zammad Tickets`).
 pub fn title(_: &ShaleApp, view: &SourceView) -> String {
     let key = view.source.key();
-    format!("{} {}", title_of(key.addon()), panels::kind_named(key.name()).title())
+    format!("{} {}", name_of(key.addon()), panels::kind_named(key.name()).title())
 }
 
 /// What the person did in the frame.
@@ -213,7 +213,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
     let filter = app.addon_ui.filters.get(key.as_str()).cloned().unwrap_or_default();
     let shown = if listed.tree.is_some() { Vec::new() } else { family_notes::filtered(&listed.rows, &filter.to_lowercase(), LIST_LIMIT) };
     let mut typed = filter.clone();
-    let heading = format!("{} {title}", title_of(key.addon()));
+    let heading = format!("{} {title}", name_of(key.addon()));
     let mut open: Option<PathBuf> = None;
     let mut chosen: Option<Choice> = None;
     if let Some(data) = &listed.tree {
@@ -234,7 +234,7 @@ fn draw_notes(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView, title: &str, l
             "Nothing matches the filter.".to_string()
         };
         let words = filter.to_lowercase();
-        let (family_word, addon_name) = (key.name().to_string(), title_of(key.addon()));
+        let (family_word, addon_name) = (key.name().to_string(), name_of(key.addon()));
         let params =
             Params { salt: key.as_str(), items: &items, revision, words: &words, typed: data.typed, vault: data.vault, today: today.ymd, family: &family_word, addon: &addon_name, empty: &empty, can_clear: chips && !data.items.is_empty() };
         let Some(vault) = app.vault.as_ref() else { return };
@@ -302,7 +302,7 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let (addon, family) = (key.addon().to_string(), key.name().to_string());
     let kind = panels::kind_named(&family);
     let Some(handle) = app.addons_app.index(&addon) else {
-        theme::hint(ui, format!("{} is switched off. Turn it on in Settings → Add-ons to see its {}.", title_of(&addon), kind.title().to_lowercase()));
+        theme::hint(ui, format!("{} is switched off. Turn it on in Settings → Add-ons to see its {}.", name_of(&addon), kind.title().to_lowercase()));
         return;
     };
     if let Some(listed) = family_rows(app, &addon, &family, key.as_str()) {
@@ -330,7 +330,7 @@ pub fn draw(app: &mut ShaleApp, ui: &mut Ui, view: &SourceView) {
     let mut acts: Vec<Act> = Vec::new();
     let mut typed = filter.clone();
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(format!("{} {}", title_of(&addon), kind.title())).strong());
+        ui.label(egui::RichText::new(format!("{} {}", name_of(&addon), kind.title())).strong());
         ui.add(egui::TextEdit::singleline(&mut typed).hint_text("Filter").desired_width(180.0).id_salt(("addon-filter", key.as_str())));
         if composes && crate::clickable::pointer(ui.button("New")).on_hover_text("Write a new item").clicked() {
             acts.push(Act::Compose);
@@ -404,7 +404,7 @@ pub fn open(app: &mut ShaleApp, arg: &Payload) {
     let family = app.addons_app.index(addon).and_then(|h| h.with(|index| index.get(&item.account, &item.collection, &item.id).map(|i| i.family.as_str().to_string())));
     match family.and_then(|f| Key::new(addon, &f).ok()).and_then(|k| ViewSource::of_key(&k)) {
         Some(source) => app.show_view(View::source(source, Payload::new(ViewRef { open: Some(item.clone()), note: None })), false),
-        None => app.toast(format!("That item of {} is not there any more.", title_of(addon))),
+        None => app.toast(format!("That item of {} is not there any more.", name_of(addon))),
     }
 }
 

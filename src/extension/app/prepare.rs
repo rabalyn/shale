@@ -3,7 +3,7 @@
 //! a start is remembered and not repeated, a stop drops it, syncs and retentions wait in the line (EXT-412), and a removed account
 //! is noted and forgotten once the thread is done. One add-on has at most one such thread.
 
-use super::page::title_of;
+use super::page::name_of;
 use super::queue::Work;
 use super::AddonsApp;
 use crate::chat::Waker;
@@ -46,7 +46,7 @@ pub(super) fn ready(data_root: &Path, id: &str, manifest: Option<&Manifest>) -> 
     crate::extension::launch::retire_old_places(data_root, id);
     let spool =
         if is_chat(id, manifest) { crate::extension::chat::link::spool_for(id, &crate::extension::launch::exchange_dir(data_root, id)) } else { Spool::new(&crate::extension::launch::host_dir(data_root, id).join("spool")).map(Arc::new) };
-    spool.map_err(|e| format!("{} could not be started: its spool folder: {e}", title_of(id)))
+    spool.map_err(|e| format!("{} could not be started: its spool folder: {e}", name_of(id)))
 }
 
 /// Whether the start has slow work to do first. In doubt it has.
@@ -83,7 +83,7 @@ impl AddonsApp {
         }
         let manifest = self.env.installer.manifest(id);
         if !has_work(&self.env.data_root, id, manifest.as_ref()) {
-            crate::extension::takeover::refusal(&self.env.data_root, id, manifest.as_ref()).map_err(|e| format!("{} is not started: {e}", title_of(id)))?;
+            crate::extension::takeover::refusal(&self.env.data_root, id, manifest.as_ref()).map_err(|e| format!("{} is not started: {e}", name_of(id)))?;
             let spool = ready(&self.env.data_root, id, manifest.as_ref())?;
             return self.launch(id, waker, spool);
         }
@@ -103,11 +103,11 @@ impl AddonsApp {
                 let _ = gate.lock().unwrap_or_else(|e| e.into_inner()).recv();
             }
             // what an older version of the add-on wrote itself moves to the core's store before the new one starts (EXT-489)
-            let result = crate::extension::takeover::before_start(&root, &addon, manifest.as_ref()).map_err(|e| format!("{} is not started: {e}", title_of(&addon))).and_then(|()| ready(&root, &addon, manifest.as_ref()));
+            let result = crate::extension::takeover::before_start(&root, &addon, manifest.as_ref()).map_err(|e| format!("{} is not started: {e}", name_of(&addon))).and_then(|()| ready(&root, &addon, manifest.as_ref()));
             let _ = send.send(result);
             waker();
         };
-        std::thread::Builder::new().name("extension-start".into()).spawn(work).map_err(|e| format!("{} could not be started: {e}", title_of(id)))?;
+        std::thread::Builder::new().name("extension-start".into()).spawn(work).map_err(|e| format!("{} could not be started: {e}", name_of(id)))?;
         Ok(done)
     }
 
@@ -132,7 +132,7 @@ impl AddonsApp {
             .filter_map(|(id, p)| match p.done.try_recv() {
                 Ok(result) => Some((id.clone(), result)),
                 Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some((id.clone(), Err(format!("{} could not be started", title_of(id))))),
+                Err(TryRecvError::Disconnected) => Some((id.clone(), Err(format!("{} could not be started", name_of(id))))),
             })
             .collect();
         for (id, result) in done {
@@ -151,7 +151,7 @@ impl AddonsApp {
             }
             let store = DeviceStore::new(&self.env.data_root, &id, &[]);
             if p.removed.iter().any(|a| store.is_forgotten(a) || store.is_removed(a)) {
-                notices.push(format!("{}: some files of the removed account are still on this computer; Shale tries again when the add-on starts", title_of(&id)));
+                notices.push(format!("{}: some files of the removed account are still on this computer; Shale tries again when the add-on starts", name_of(&id)));
             }
             let Some(wish) = p.wish else { continue };
             let root = self.vault.as_ref().map(|(root, _)| root);

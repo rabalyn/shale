@@ -11,7 +11,7 @@
 use super::engine::{self, OwnBook};
 use crate::busy::{Busy, Job, Key};
 use crate::chat::Waker;
-use crate::extension::app::page::title_of;
+use crate::extension::app::page::name_of;
 use crate::extension::app::scheduler::{Done, Outcome};
 use crate::git::TreeLock;
 use crate::vault::Vault;
@@ -205,7 +205,7 @@ impl Matching {
                 continue;
             }
             let (root, books, families, w, tree) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone(), self.tree.clone());
-            let label = format!("Matching the {} contacts with your address book…", title_of(&c.addon));
+            let label = format!("Matching the {} contacts with your address book…", name_of(&c.addon));
             if let Some(job) = busy.spawn_quiet(
                 MATCH.with(&c.addon),
                 label,
@@ -235,7 +235,7 @@ impl Matching {
                 Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => Err("it stopped without a result".to_string()),
             };
             self.jobs.remove(&addon);
-            let name = title_of(&addon);
+            let name = name_of(&addon);
             match result {
                 Ok(report) => {
                     tick.changed |= report.changed > 0;

@@ -130,18 +130,3 @@ fn ext_087_an_add_on_is_shown_by_the_name_of_its_manifest_else_by_its_id_as_writ
     assert_eq!(addon_name(None, "git-sync"), "git-sync");
     assert_eq!(addon_name(Some("   "), "paper"), "paper");
 }
-
-// spec: EXT-232
-#[test]
-fn ext_232_a_title_writes_the_add_on_as_its_manifest_does() {
-    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
-    let mut read = 0;
-    for dir in std::fs::read_dir(crates).unwrap().flatten().filter(|d| d.file_name().to_string_lossy().starts_with("shale-addon-")) {
-        let Ok(text) = std::fs::read_to_string(dir.path().join("manifest.toml")) else { continue };
-        let value = |key: &str| text.lines().take_while(|l| !l.starts_with('[')).find_map(|l| l.strip_prefix(key)?.trim_start().strip_prefix('=').map(|v| v.trim().trim_matches('"').to_string()));
-        let (id, name) = (value("id").unwrap(), value("name").unwrap());
-        assert_eq!(super::title_of(&id), name, "{id}");
-        read += 1;
-    }
-    assert!(read > 5, "the manifests were found");
-}

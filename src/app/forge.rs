@@ -41,7 +41,7 @@ pub(crate) fn forge_accounts(addons: &serde_json::Map<String, serde_json::Value>
 /// The note and the button for the forge add-on when it cannot be used: none when it can (the Matrix precedent, EXT-186).
 pub(crate) fn forge_note(down: Option<crate::extension::app::runs::Down>) -> Option<AddonNote> {
     use crate::extension::app::runs::Down;
-    let name = crate::extension::app::page::title_of(ADDON);
+    let name = crate::extension::app::page::name_of(ADDON);
     let args = [("name", name.as_str())];
     let (note, button) = match down? {
         Down::NotInstalled => (tr_args("forge-addon-missing", &args), tr_args("addon-page-missing-button", &args)),

@@ -5,7 +5,7 @@
 //! cannot start is dropped, or fails with the words, and the next one of the add-on gets its turn in the same frame.
 
 use super::accounts::Prune;
-use super::page::title_of;
+use super::page::name_of;
 use super::queue::{Entry, Retentions, Work, LEFT_WAITING, RETENTION_OFF};
 use super::scheduler::{Done, Outcome, PruneDone};
 use super::{AddonsApp, RunEnv};
@@ -46,7 +46,7 @@ impl AddonsApp {
         for id in self.queue.addons() {
             // an add-on that is not installed, not switched on or stopped by the person never gets something started by the queue (EXT-283)
             if !self.is_installed(&id) || !enabled.contains(&id) || self.is_stopped_by_person(&id) {
-                let why = format!("the retention did not begin: {} is not installed, is switched off or was stopped", title_of(&id));
+                let why = format!("the retention did not begin: {} is not installed, is switched off or was stopped", name_of(&id));
                 for entry in self.queue.take_where(|e| e.addon == id) {
                     self.drop_entry(entry, &why);
                 }

@@ -152,7 +152,7 @@ impl ShaleApp {
     pub(crate) fn addon_compose_begin(&mut self, ctx: &egui::Context, addon: &str) {
         match self.addons_app.actions_of(addon).iter().find(|a| a.id == COMPOSE_ACTION).cloned() {
             Some(action) => self.addon_action_begin(ctx, addon, action, None),
-            None => self.toast(format!("{} has no form to write with.", crate::extension::app::page::title_of(addon))),
+            None => self.toast(format!("{} has no form to write with.", crate::extension::app::page::name_of(addon))),
         }
     }
 

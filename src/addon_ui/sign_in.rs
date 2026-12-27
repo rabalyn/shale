@@ -16,7 +16,7 @@
 
 use crate::app::{Modal, ShaleApp};
 use crate::dialog::Dialog;
-use crate::extension::app::page::title_of;
+use crate::extension::app::page::name_of;
 use crate::extension::host::{Pending, Requester};
 use crate::extension::services::sign_in::{start_request, Answer, SignIn, View};
 use crate::modal_sources::ModalSource;
@@ -288,7 +288,7 @@ pub fn draw(app: &mut ShaleApp, ctx: &Context, state: &mut dyn Any) -> bool {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
     let mut acts: Vec<Act> = Vec::new();
-    let title = format!("Sign in to {}", title_of(&d.addon));
+    let title = format!("Sign in to {}", name_of(&d.addon));
     let resp = Dialog::new(("addon-sign-in", d.addon.clone()), title).width(480.0).show(ctx, |ui| {
         if let Some(why) = d.failed.clone() {
             theme::problem(ui, why);
@@ -333,7 +333,7 @@ impl ShaleApp {
             return;
         }
         let Some(source) = Key::new(addon, super::register::SIGN_IN).ok().and_then(|k| ModalSource::of_key(&k)) else {
-            self.toast(format!("{} has no sign-in, or is switched off.", title_of(addon)));
+            self.toast(format!("{} has no sign-in, or is switched off.", name_of(addon)));
             return;
         };
         match self.addon_invoke(ctx, addon, &start_request(account)) {
