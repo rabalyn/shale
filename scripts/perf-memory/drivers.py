@@ -27,6 +27,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, "scripts", "perf-window"))
 import measure  # noqa: E402  (the window rig: Rig, xr_run, build_xrig, keysym)
 import winsize  # noqa: E402
+from gitlocal import GIT_ENV, SAFE_PATH, local_remote, remote_tip, trust_repo  # noqa: E402,F401  (shared with perf-window)
 
 
 ADDON_POINTS = ("typst", "latex", "xwiki", "dokuwiki", "caldav", "zammad", "forge", "matrix")
@@ -36,10 +37,8 @@ ACCOUNT_DRIVERS = ("acct-sync", "acct-cli", "acct-archive", "acct-joint")
 # `unshare-kwin` (H4): kwin starts its Xwayland only when /tmp/.X11-unix belongs to root or to it, and the machine's folder of root is nobody's in a user namespace: a folder of its own
 PLACES = {"unshare": ["unshare", "-rn"], "podman": ["podman", "unshare"],
           "unshare-kwin": ["unshare", "-rnm", "sh", "-c", 'mount -t tmpfs -o mode=1777 tmpfs /tmp/.X11-unix && exec "$@"', "sh"]}
-SAFE_PATH = "/usr/local/bin:/usr/bin:/bin"
 EDITOR_BODY = (700, 330)  # the body of the editor in the 1360 x 840 window (scenarios_ui.EDITOR_BODY)
 GRAPH_BUTTON = (22, 207)  # the ribbon's graph button of the 1360 x 840 window (scenarios_ui.RIBBON)
-GIT_ENV = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0", "PATH": SAFE_PATH}
 
 
 class Skipped(Exception):
@@ -149,25 +148,6 @@ def write_profile(run_dir, p):
         with open(path, "w") as f:
             f.write(text)
         os.chmod(path, 0o600)
-
-
-def local_remote(run_dir, vault):
-    """B1: a bare repository in the run folder as the vault's `origin` (an absolute folder path is a valid remote, SYNC-004), holding the vault's history already: a first
-    push of the whole generated vault is stopped by Shale's check for personal data (SYNC-092), as it should be. The tip that was put there."""
-    remote = os.path.join(run_dir, "remote.git")
-    env = {**GIT_ENV, "HOME": run_dir}
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", remote], check=True, env=env)
-    if subprocess.run(["git", "-C", vault, "remote", "add", "origin", remote], env=env, capture_output=True).returncode != 0:  # a vault that was kept from an earlier run has an origin already
-        subprocess.run(["git", "-C", vault, "remote", "set-url", "origin", remote], check=True, env=env)
-    if subprocess.run(["git", "-C", vault, "rev-parse", "-q", "--verify", "HEAD"], env=env, capture_output=True).returncode == 0:  # a vault without a commit has nothing to put there
-        subprocess.run(["git", "-C", vault, "push", "-q", "--set-upstream", "origin", "HEAD:main"], check=True, env=env)
-    return remote_tip(run_dir)
-
-
-def remote_tip(run_dir):
-    """The commit of `main` in the run's bare remote ("" when it has none)."""
-    out = subprocess.run(["git", "--git-dir", os.path.join(run_dir, "remote.git"), "rev-parse", "-q", "--verify", "refs/heads/main"], capture_output=True, text=True, env={**GIT_ENV, "HOME": run_dir})
-    return out.stdout.strip()
 
 
 def dir_size(path):
@@ -357,19 +337,6 @@ def note_files(vault, n):
                 if len(out) >= n:
                     return out
     return out
-
-
-def trust_repo(data_dir, vault, as_path=None):
-    """The answer "Use git sync" for the vault's `.git`, as Shale stores it (SYNC-076, src/git/known.rs): `<data>/shale/git-trust/<sha256 of the
-    canonical path, 16 bytes in hex>.json` = path, identity of `.git` (`unix:<dev>:<inode>`), trusted, and the digest of the risky settings
-    (SHA-256 of the empty list: a repository made by `git init` with a remote has none). Without it Shale asks and runs no sync."""
-    path = as_path or os.path.realpath(vault)  # `as_path`: where Shale sees the vault (`/vault` in a container); the identity of `.git` is read where the harness sees it
-    st = os.stat(os.path.join(vault, ".git"))
-    folder = os.path.join(data_dir, "shale", "git-trust")
-    os.makedirs(folder, exist_ok=True)
-    name = hashlib.sha256(path.encode()).hexdigest()[:32]
-    with open(os.path.join(folder, name + ".json"), "w") as f:
-        json.dump({"path": path, "git": f"unix:{st.st_dev}:{st.st_ino}", "trusted": True, "risk": hashlib.sha256(b"").hexdigest()}, f)
 
 
 def install_tex_set(vault):

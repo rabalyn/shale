@@ -3,7 +3,7 @@
  * followed to the next painted frame without anything inside the program. It works for any program, so the same
  * measure applies to old versions.
  *
- *   xrig -d :99 -p PID -s script -o out.log [-t TAIL_SECS] [-w WAIT_SECS] [-f]
+ *   xrig -d :99 (-p PID | -F PIDFILE) -s script -o out.log [-t TAIL_SECS] [-w WAIT_SECS] [-f] [-R x,y,w,h] [-I]
  *
  * -p   find the top-level window whose _NET_WM_PID is PID (waits up to -w seconds, default 60)
  * -s   a script, one action per line, `<ms since start> <action> ...`:
@@ -14,9 +14,14 @@
  *        G <x1> <y1> <x2> <y2>   drag with button 1 from the first point to the second
  *        W <up|down> <n>         n wheel steps at the pointer
  *        L <label>               only a mark in the log
+ *        H                       write a signature of the region (`H <ns> <32 hashes>`): one hash per horizontal band
  *        P <file.ppm>            save a picture of the window (to see that the program shows what it should)
  *        F <window|root|none>    set the input focus (to see what a program does when it is not focused)
  *      A script can be empty: then the run only watches for -t seconds.
+ * -F   watch the whole screen from before the program starts (#1668): write `R <t0>` at once, then wait for the program's id
+ *      in PIDFILE and for its mapped window (`V <ns>`, then the `W` line); times count from the `R`
+ * -R   the region (window coordinates) of the signatures `H` and `I`; default the whole window
+ * -I   write a signature of the region after frames (at most every 30 ms) as `I <ns> <32 hashes>`
  * -f   focus the window first and put the pointer in it
  * -t   keep watching this many seconds after the last action (default 1)
  *
@@ -100,6 +105,32 @@ static KeyCode resolve(KeySym ks) {
 }
 
 /* phase 0: press and release; 1: press only; 2: release only (to see which of the two the program paints for) */
+/* 32 hashes (FNV-1a), one per horizontal band of the region of `d`, as one log line */
+static void signature(FILE *log, char tag, long long t0, Drawable d, const int *r) {
+    Window root_w;
+    int x, y;
+    unsigned int w, h, border, depth;
+    if (!XGetGeometry(dpy, d, &root_w, &x, &y, &w, &h, &border, &depth)) return;
+    int rx = r[0], ry = r[1];
+    int rw = r[2] > 0 && rx + r[2] < (int)w ? r[2] : (int)w - rx;
+    int rh = r[3] > 0 && ry + r[3] < (int)h ? r[3] : (int)h - ry;
+    if (rw <= 0 || rh < 32) return;
+    long long ts = now_ns() - t0;
+    XImage *im = XGetImage(dpy, d, rx, ry, rw, rh, AllPlanes, ZPixmap);
+    if (!im) return;
+    fprintf(log, "%c %lld", tag, ts);
+    for (int b = 0; b < 32; b++) {
+        unsigned long long sum = 1469598103934665603ULL;
+        for (int row = rh * b / 32; row < rh * (b + 1) / 32; row++) {
+            const unsigned char *p = (const unsigned char *)im->data + (size_t)row * im->bytes_per_line;
+            for (int i = 0; i < rw * im->bits_per_pixel / 8; i++) sum = (sum ^ p[i]) * 1099511628211ULL;
+        }
+        fprintf(log, " %llx", sum);
+    }
+    fprintf(log, "\n");
+    XDestroyImage(im);
+}
+
 static void key(KeySym ks, unsigned mods, unsigned phase) {
     KeyCode kc = XKeysymToKeycode(dpy, ks);
     int shift = 0;
@@ -126,9 +157,11 @@ typedef struct {
 
 int main(int argc, char **argv) {
     const char *disp = NULL, *script = NULL, *out = NULL;
-    int pid = -1, tail = 1, wait = 60, focus = 0;
+    int pid = -1, tail = 1, wait = 60, focus = 0, every_frame = 0;
+    const char *pidfile = NULL;
+    int region[4] = {0, 0, 0, 0};
     int o;
-    while ((o = getopt(argc, argv, "d:p:s:o:t:w:f")) != -1) {
+    while ((o = getopt(argc, argv, "d:p:s:o:t:w:fF:R:I")) != -1) {
         switch (o) {
         case 'd': disp = optarg; break;
         case 'p': pid = atoi(optarg); break;
@@ -137,11 +170,16 @@ int main(int argc, char **argv) {
         case 't': tail = atoi(optarg); break;
         case 'w': wait = atoi(optarg); break;
         case 'f': focus = 1; break;
+        case 'F': pidfile = optarg; break;
+        case 'R':
+            if (sscanf(optarg, "%d,%d,%d,%d", &region[0], &region[1], &region[2], &region[3]) != 4) return 2;
+            break;
+        case 'I': every_frame = 1; break;
         default: return 2;
         }
     }
-    if (!out || pid < 0) {
-        fprintf(stderr, "usage: xrig -d :N -p PID [-s script] -o out [-t secs] [-w secs] [-f]\n");
+    if (!out || (pid < 0 && !pidfile)) {
+        fprintf(stderr, "usage: xrig -d :N (-p PID | -F pidfile) [-s script] -o out [-t secs] [-w secs] [-f] [-R x,y,w,h] [-I]\n");
         return 2;
     }
     dpy = XOpenDisplay(disp);
@@ -150,7 +188,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     Window root = DefaultRootWindow(dpy);
-    for (int i = 0; i < wait * 10 && !found; i++) {
+    for (int i = 0; i < wait * 10 && !found && !pidfile; i++) {
         found = search(root, pid);
         if (!found && i >= 20) {
             any_state = 1;
@@ -158,7 +196,7 @@ int main(int argc, char **argv) {
         }
         if (!found) usleep(100000);
     }
-    if (!found) {
+    if (!found && !pidfile) {
         fprintf(stderr, "xrig: no window of pid %d\n", pid);
         return 1;
     }
@@ -169,9 +207,11 @@ int main(int argc, char **argv) {
     }
     FILE *log = fopen(out, "w");
     if (!log) return 1;
+    setvbuf(log, NULL, _IOLBF, 0);
+    Window watched = pidfile ? root : found;
     XWindowAttributes at;
-    XGetWindowAttributes(dpy, found, &at);
-    Damage dm = XDamageCreate(dpy, found, XDamageReportRawRectangles);
+    XGetWindowAttributes(dpy, watched, &at);
+    Damage dm = XDamageCreate(dpy, watched, XDamageReportRawRectangles);
     (void)dm;
     XSync(dpy, False);
 
@@ -234,8 +274,14 @@ int main(int argc, char **argv) {
         XSync(dpy, False);
     }
     long long t0 = now_ns();
-    fprintf(log, "W %lu %d %d %d %d %lld\n", found, at.x, at.y, at.width, at.height, t0);
-    int next = 0;
+    if (pidfile) {
+        fprintf(log, "R %lld\n", t0);
+        signature(log, 'H', t0, watched, region);
+    } else {
+        fprintf(log, "W %lu %d %d %d %d %lld\n", found, at.x, at.y, at.width, at.height, t0);
+    }
+    int next = 0, dirty = 0;
+    long long last_sig = 0;
     long long end_ms = nl ? lines[nl - 1].at_ms + tail * 1000LL : tail * 1000LL;
     for (;;) {
         long long t = (now_ns() - t0) / 1000000;
@@ -302,6 +348,8 @@ int main(int argc, char **argv) {
                     fclose(pf);
                 }
                 if (im) XDestroyImage(im);
+            } else if (act == 'H') {
+                signature(log, 'H', t0, watched, region);
             } else if (act == 'F') {
                 char w[16] = "";
                 sscanf(l->text + 1, "%15s", w);
@@ -313,9 +361,29 @@ int main(int argc, char **argv) {
             }
             XFlush(dpy);
         }
+        if (pidfile && !found) {
+            FILE *pf = fopen(pidfile, "r");
+            if (pf) {
+                if (fscanf(pf, "%d", &pid) != 1) pid = -1;
+                fclose(pf);
+            }
+            if (pid > 0) found = search(root, pid);
+            if (found) {
+                XWindowAttributes w;
+                XGetWindowAttributes(dpy, found, &w);
+                fprintf(log, "V %lld\n", now_ns() - t0);
+                fprintf(log, "W %lu %d %d %d %d %lld\n", found, w.x, w.y, w.width, w.height, t0);
+            }
+        }
+        if (every_frame && dirty && now_ns() - last_sig >= 30000000LL) {
+            signature(log, 'I', t0, watched, region);
+            last_sig = now_ns();
+            dirty = 0;
+        }
         if (t >= end_ms && next >= nl) break;
         long long wait_ms = next < nl ? lines[next].at_ms - t : end_ms - t;
         if (wait_ms > 50) wait_ms = 50;
+        if (every_frame && dirty && wait_ms > 30) wait_ms = 30;
         if (wait_ms < 0) wait_ms = 0;
         if (!XPending(dpy)) {
             struct pollfd p = {ConnectionNumber(dpy), POLLIN, 0};
@@ -329,9 +397,11 @@ int main(int argc, char **argv) {
                 XDamageNotifyEvent *d = (XDamageNotifyEvent *)&e;
                 fprintf(log, "D %lld %d %d %d %d\n", ts, d->area.x, d->area.y, d->area.width, d->area.height);
                 XDamageSubtract(dpy, d->damage, None, None);
+                dirty = 1;
             }
         }
     }
+    if (every_frame && dirty) signature(log, 'I', t0, watched, region);
     fclose(log);
     return 0;
 }

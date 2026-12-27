@@ -40,10 +40,13 @@ def main():
 
 
 def table(out_dir, names, scenario):
+    sizes = set()
     rows = []
     for n in names:
         for f in sorted(glob.glob(os.path.join(out_dir, f"{n}-r*-{scenario}-*.json"))):
             d = json.load(open(f))
+            w = d.get("window") or {}
+            sizes.add((w.get("start"), w.get("end")))
             p = next((p for p in d["phases"] if p["name"].startswith("type-")), None)
             if not p:
                 rows.append((n, d.get("error"), None))
@@ -56,6 +59,8 @@ def table(out_dir, names, scenario):
                 "main_Minstr_per_key": round(pm.get("instructions", 0) / k / 1e6, 1) if pm else None, "all_Minstr_per_key": round(pa.get("instructions", 0) / k / 1e6, 1) if pa else None,
                 "frames_per_key": p.get("frames_per_key"), "first_ms_median": p["key_latency"]["first_ms"]["median"] if p["key_latency"]["first_ms"] else None,
                 "p95": p["key_latency"]["first_ms"]["p95"] if p["key_latency"]["first_ms"] else None, "load": d.get("loadavg_start"), "text_ok": d.get("text_arrived", {}).get("on_disk")}, f))
+    if len(sizes) > 1:
+        raise SystemExit(f"compare.py: the runs have windows of different sizes, they cannot be compared: {sorted(sizes, key=str)}")
     out = []
     for n in names:
         rs = [r for r in rows if r[0] == n and isinstance(r[1], dict)]
