@@ -82,6 +82,15 @@ impl ShaleApp {
                 let place = if own { "in the git repository of the vault (the .git folder)".to_string() } else { format!("on this computer, outside the vault, in {}", self.usage.places.history.display()) };
                 theme::hint(ui, format!("Versions are kept {place}. Nothing is written into the vault except a small file .shale/history-id."));
                 theme::hint(ui, thinning_note(!own));
+                if own {
+                    theme::hint(
+                        ui,
+                        format!(
+                            "Versions of files that the personal-data check holds back are kept on this computer only, in {}, and are never uploaded.",
+                            self.usage.places.history.with_file_name(crate::git::history::held::FOLDER).display()
+                        ),
+                    );
+                }
             }
         }
         let timing = ui.horizontal_wrapped(|ui| {

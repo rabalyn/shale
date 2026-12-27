@@ -27,6 +27,8 @@
 //! git directory (`HEAD` on `main`, `objects/`, `refs/`, `config` with `core.bare=false` and
 //! `core.autocrlf=false`) plus a file `worktree` with the vault folder it belongs to. Git runs with
 //! `--git-dir=<it> --work-tree=<vault>`.
+//!
+//! A vault with `.git` has a second history of that kind for the files the personal-data check holds back ([`held`], SYNC-245).
 
 use super::{ensure_idle, names, Git, Options, Out, TreeLock};
 use crate::git::TreeGuard;
@@ -420,12 +422,17 @@ fn local_git_dir_with(vault: &Path, history_root: &Path, write: impl Fn(&str) ->
         }
     };
     // a copy has the ID of a folder that is still there, and gets a new one (a new ID is not taken)
-    let owner = |id: &str| crate::fsutil::read_to_string(history_root.join(id).join(WORKTREE_FILE)).ok().map(|s| PathBuf::from(s.trim()));
-    if owner(&id).is_some_and(|o| !same_folder(&o, vault) && o.is_dir() && vault_id(&o).as_deref() == Some(id.as_str())) {
+    if owned_elsewhere(history_root, &id, vault) {
         id = new_id();
         write(&id)?;
     }
     Ok(history_root.join(id))
+}
+
+/// Is `<history_root>/<id>` the history of another folder that is still there with this ID (so `vault` is a copy of it)?
+fn owned_elsewhere(history_root: &Path, id: &str, vault: &Path) -> bool {
+    let owner = crate::fsutil::read_to_string(history_root.join(id).join(WORKTREE_FILE)).ok().map(|s| PathBuf::from(s.trim()));
+    owner.is_some_and(|o| !same_folder(&o, vault) && o.is_dir() && vault_id(&o).as_deref() == Some(id))
 }
 
 fn write_id(tree: &TreeGuard, vault: &Path, id: &str) -> Result<(), String> {
@@ -678,9 +685,13 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
             g.extend(held_specs.iter().cloned());
         }
     }
+    // SYNC-245: what the personal-data check holds back goes to a second history, never to the branch that is pushed
+    let split = held::applies(repo);
+    let private = if split { held::ignored(repo, &mut plan.literal)? } else { vec![] };
     let specs = plan.all();
     if specs.is_empty() {
-        return Ok(Outcome::Unchanged);
+        let kept = if split { held::keep(tree, repo, opts, req, &private)? } else { held::Kept::default() };
+        return Ok(kept.outcome.unwrap_or(Outcome::Unchanged));
     }
     let in_vault = repo.git_dir.is_none();
     if in_vault {
@@ -689,20 +700,8 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
         groups.push(&plan.literal);
         super::staged::keep(tree, &repo.git, &repo.vault, &groups)?;
     }
-    if !plan.literal.is_empty() {
-        let mut a = osv!["add", "-A", "--"].to_vec();
-        a.extend(plan.literal.iter().cloned());
-        if let Err(e) = repo.ok(&a) {
-            return busy(e);
-        }
-    }
-    for g in &plan.globs {
-        let mut a = osv!["add", "-A", "--"].to_vec();
-        a.extend(g.iter().cloned());
-        let o = repo.run(&a)?;
-        if !o.ok && !o.stderr.contains("did not match any files") {
-            return busy(format!("git add: {}", o.stderr));
-        }
+    if let Some(early) = add(repo, &plan)? {
+        return Ok(early);
     }
     let mut d = osv!["diff", "--cached", "--name-only", "--no-renames", "-z", "--"].to_vec();
     d.extend(specs);
@@ -713,11 +712,12 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
         let pair_names = super::same_name::head_pair_names(&repo.git, &repo.vault)?;
         staged.retain(|p| !pair_names.contains(p));
     }
-    if staged.is_empty() {
-        return Ok(Outcome::Unchanged);
+    let (kept, public) = if split { held::separate(tree, repo, opts, req, private, &mut staged)? } else { (held::Kept::default(), req.clone()) };
+    if staged.is_empty() || matches!(kept.outcome, Some(Outcome::Busy(_))) {
+        return Ok(kept.outcome.unwrap_or(Outcome::Unchanged));
     }
-    let paths: Vec<String> = if req.reason == Reason::Initial { vec![] } else { req.paths.iter().map(|p| crate::vault::rel_to_string(p)).collect() };
-    let mut msg = subject(req);
+    let paths: Vec<String> = if req.reason == Reason::Initial { vec![] } else { public.paths.iter().map(|p| crate::vault::rel_to_string(p)).collect() };
+    let mut msg = subject(&public);
     if in_vault {
         msg = format!("{}{msg}{}", opts.commit_prefix, opts.commit_suffix);
     }
@@ -735,6 +735,26 @@ fn commit(tree: &TreeGuard, repo: &Repo, opts: &Options, req: &Request) -> Resul
     }
     let head = repo.ok(&osv!["rev-parse", "HEAD"])?.text();
     Ok(Outcome::Committed(head))
+}
+
+/// `git add -A` of the plan; the outcome when the snapshot ends here.
+fn add(repo: &Repo, plan: &Plan) -> Result<Option<Outcome>, String> {
+    if !plan.literal.is_empty() {
+        let mut a = osv!["add", "-A", "--"].to_vec();
+        a.extend(plan.literal.iter().cloned());
+        if let Err(e) = repo.ok(&a) {
+            return busy(e).map(Some);
+        }
+    }
+    for g in &plan.globs {
+        let mut a = osv!["add", "-A", "--"].to_vec();
+        a.extend(g.iter().cloned());
+        let o = repo.run(&a)?;
+        if !o.ok && !o.stderr.contains("did not match any files") {
+            return busy(format!("git add: {}", o.stderr)).map(Some);
+        }
+    }
+    Ok(None)
 }
 
 /// One version of a note (SYNC-043).
@@ -778,6 +798,14 @@ fn line_count(field: &[u8]) -> Option<u32> {
 /// that did not change the file (a merge) is not a version.
 pub fn versions(repo: &Repo, path: &Path, limit: usize) -> Result<Vec<Version>, String> {
     let _flow = tracing::info_span!("flow.history_versions", peer = "git").entered();
+    match held::find(repo) {
+        Some(held) => held::versions(repo, &held, path, limit),
+        None => versions_in(repo, path, limit),
+    }
+}
+
+/// [`versions`] of this one repository.
+fn versions_in(repo: &Repo, path: &Path, limit: usize) -> Result<Vec<Version>, String> {
     if repo.run(&osv!["rev-parse", "--verify", "--quiet", "HEAD"])?.stdout.is_empty() {
         return Ok(vec![]); // nothing committed yet
     }
@@ -808,6 +836,11 @@ pub fn versions(repo: &Repo, path: &Path, limit: usize) -> Result<Vec<Version>, 
 
 /// The file `path` as it was at `commit` (SYNC-043).
 pub fn content_at(repo: &Repo, commit: &str, path: &Path) -> Result<Vec<u8>, String> {
+    content_at_in(repo, commit, path).or_else(|e| held::find(repo).and_then(|held| content_at_in(&held, commit, path).ok()).ok_or(e))
+}
+
+/// [`content_at`] of this one repository.
+fn content_at_in(repo: &Repo, commit: &str, path: &Path) -> Result<Vec<u8>, String> {
     if commit.starts_with('-') {
         return Err("not a commit".into());
     }
@@ -828,6 +861,14 @@ pub struct Deleted {
 /// first, at most `limit`, from the last 5000 commits (SYNC-040).
 pub fn deleted(repo: &Repo, limit: usize) -> Result<Vec<Deleted>, String> {
     let _flow = tracing::info_span!("flow.history_deleted", peer = "git").entered();
+    match held::find(repo) {
+        Some(held) => held::deleted(repo, &held, limit),
+        None => deleted_in(repo, limit),
+    }
+}
+
+/// [`deleted`] of this one repository.
+fn deleted_in(repo: &Repo, limit: usize) -> Result<Vec<Deleted>, String> {
     if repo.run(&osv!["rev-parse", "--verify", "--quiet", "HEAD"])?.stdout.is_empty() {
         return Ok(vec![]);
     }
@@ -979,6 +1020,7 @@ impl Schedule {
     }
 }
 
+pub(crate) mod held;
 pub mod thin;
 
 #[cfg(test)]

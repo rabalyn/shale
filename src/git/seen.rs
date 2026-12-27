@@ -89,6 +89,54 @@ pub(super) fn index(vault: &Path, folders: &[String]) -> Option<Arc<Index>> {
     Some(index)
 }
 
+/// The vault of a snapshot, kept open (SYNC-246): a save changes a note every time, so [`index`] would read the whole vault for every snapshot.
+struct Live {
+    rules: Rules,
+    vault: Vault,
+    generation: u64,
+    index: Arc<Index>,
+}
+
+static LIVE: Mutex<Vec<Live>> = Mutex::new(Vec::new());
+
+/// The index for a snapshot: the first call opens the vault, every later one reads only the notes whose stamp changed. Weaker than [`index`] where a stamp does not
+/// vouch for a file: a change it misses is still found by the check before the push, which stops it.
+pub(super) fn current(vault: &Path, folders: &[String]) -> Option<Arc<Index>> {
+    let settings = crate::vault_state::VaultData::load(vault).0.settings;
+    let rules = Rules { vault: vault.to_path_buf(), folders: folders.to_vec(), books: settings.book_folders(), limit: crate::personal_data::KnownSource::limit() };
+    let build = |v: &Vault| Arc::new(Index { known: Known::of_vault(v, &settings), links: Links::of(v, folders) });
+    let kept = {
+        let mut live = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+        live.iter().position(|l| l.rules.vault == rules.vault).map(|at| live.swap_remove(at))
+    };
+    let live = match kept.filter(|l| l.rules == rules) {
+        Some(mut live) => {
+            let _read = live.vault.rescan().len();
+            #[cfg(test)]
+            count(0, _read, 0);
+            if live.vault.generation != live.generation {
+                live.index = build(&live.vault);
+                live.generation = live.vault.generation;
+            }
+            live
+        }
+        None => {
+            let opened = Vault::open(vault).ok()?;
+            #[cfg(test)]
+            count(1, opened.notes.len(), 0);
+            Live { rules, index: build(&opened), generation: opened.generation, vault: opened }
+        }
+    };
+    let index = Arc::clone(&live.index);
+    let mut all = LIVE.lock().unwrap_or_else(PoisonError::into_inner);
+    // only the vault of the last snapshot stays open (the tests run many side by side)
+    if !cfg!(test) {
+        all.clear();
+    }
+    all.push(live);
+    Some(index)
+}
+
 fn keep(memo: Memo) {
     let mut memos = MEMOS.lock().unwrap_or_else(PoisonError::into_inner);
     // only the vault judged last is remembered (the tests run many side by side)

@@ -243,7 +243,7 @@ pub(crate) enum Original {
 /// Are the bytes of the file `abs` (the vault's `rel`) what `HEAD` holds for it? A missing file, a missing path in `HEAD` and an error are no.
 fn history_holds_disk(repo: &Repo, abs: &Path, rel: &Path) -> bool {
     let Ok(disk) = crate::fsutil::read(abs) else { return false };
-    history::content_at(repo, "HEAD", rel).is_ok_and(|head| head == disk)
+    history::content_at(repo, "HEAD", rel).is_ok_and(|head| head == disk) || history::held::holds(repo, rel, &disk)
 }
 
 /// The snapshot before a file goes to the trash, to be made under the lock of the files.

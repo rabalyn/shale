@@ -137,11 +137,15 @@ struct Lazy<'a> {
     cell: std::cell::OnceCell<Option<std::sync::Arc<seen::Index>>>,
     vault: &'a Path,
     folders: &'a [String],
+    source: Source,
 }
+
+/// Where the index comes from: [`seen::index`] for the sync, [`seen::current`] for a snapshot (SYNC-246).
+pub(super) type Source = fn(&Path, &[String]) -> Option<std::sync::Arc<seen::Index>>;
 
 impl Lazy<'_> {
     fn index(&self) -> Option<&seen::Index> {
-        self.cell.get_or_init(|| seen::index(self.vault, self.folders)).as_deref()
+        self.cell.get_or_init(|| (self.source)(self.vault, self.folders)).as_deref()
     }
 
     /// The known contacts, or None when the vault cannot be opened: the check is then not complete, and the push is held (SYNC-102), never let through.
@@ -369,8 +373,13 @@ pub fn unpushed(git: &Git, vault: &Path, base: Option<&str>, tip: &str) -> Resul
 
 /// Of these files, those that look like personal data and that the person has not checked at this version.
 pub fn findings(git: &Git, vault: &Path, folders: &[String], files: &[Changed], committed: bool) -> Vec<Finding> {
+    findings_from(seen::index, git, vault, folders, files, committed)
+}
+
+/// [`findings`] with the index from `source`.
+pub(super) fn findings_from(source: Source, git: &Git, vault: &Path, folders: &[String], files: &[Changed], committed: bool) -> Vec<Finding> {
     let checked = Checked::load(vault);
-    let known = Lazy { cell: std::cell::OnceCell::new(), vault, folders };
+    let known = Lazy { cell: std::cell::OnceCell::new(), vault, folders, source };
     let judge = Judge { git, vault, folders, known: &known };
     // the vault's addons folder, read once and only when a note is looked at (ADDON-039)
     let addons = std::cell::OnceCell::new();

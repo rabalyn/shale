@@ -10,6 +10,7 @@ use super::build::{clear_temp, move_refs};
 use super::control::{self, Point};
 use super::report::{Reason, Remain};
 use super::{commit_refs, exec_ok, gc, os, Repo, APPLIED, REMOTE};
+use crate::git::history::held;
 use crate::git::{TreeGuard, TreeLock};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -71,6 +72,10 @@ pub(super) fn recovery_file(repo: &Repo) -> Result<PathBuf, String> {
 
 /// Is the note of a stopped run there? A file test, no program is started: this is asked every time a run starts, also when nothing is queued.
 pub fn note_pending(repo: &Repo) -> bool {
+    pending_in(repo) || held::find(repo).is_some_and(|h| pending_in(&h))
+}
+
+fn pending_in(repo: &Repo) -> bool {
     let dir = repo.git_dir.clone().unwrap_or_else(|| repo.vault.join(".git"));
     if dir.is_dir() {
         return dir.join(FILE).exists();
@@ -344,7 +349,14 @@ pub(super) fn settle_note(repo: &Repo, file: &Path, note: &mut Recovery, remains
 
 /// The report of the remains is written: the note of the run goes (none is fine).
 pub fn release_note(repo: &Repo) -> Result<(), String> {
-    if !note_pending(repo) {
+    if let Some(h) = held::find(repo) {
+        release_in(&h)?;
+    }
+    release_in(repo)
+}
+
+fn release_in(repo: &Repo) -> Result<(), String> {
+    if !pending_in(repo) {
         return Ok(());
     }
     remove_note(repo, &recovery_file(repo)?)
@@ -353,7 +365,15 @@ pub fn release_note(repo: &Repo) -> Result<(), String> {
 /// Finish what a stopped run left, at the start of every run (and of a sync, with less, see [`recover`]): the remains are the old blobs that git keeps; they stay in the note until
 /// [`release_note`]. Nothing is searched before this is done. Costs a file test when there is no note.
 pub fn finish_stopped(repo: &Repo, tree: &TreeLock) -> Result<Vec<Remain>, String> {
-    if !note_pending(repo) {
+    let mut remains = finish_in(repo, tree)?;
+    if let Some(h) = held::find(repo) {
+        super::merge_remains(&mut remains, &finish_in(&h, tree)?);
+    }
+    Ok(remains)
+}
+
+fn finish_in(repo: &Repo, tree: &TreeLock) -> Result<Vec<Remain>, String> {
+    if !pending_in(repo) {
         return Ok(vec![]);
     }
     let guard = lock(tree)?;
@@ -412,6 +432,14 @@ pub(super) fn abandon(repo: &Repo, file: &Path, note: &Recovery) -> Result<(), S
 /// vault (SYNC-145). **A sync with nothing to recover takes none**: the note is looked for first, a file test, and only when it is there the lock is waited for and the note is read
 /// **again under it** (it may be gone or changed meanwhile); the guard is held until the work, the removal of the note included, is done. True when it rolled back.
 pub fn recover(repo: &Repo, tree: &TreeLock) -> Result<bool, String> {
+    let held = match held::find(repo) {
+        Some(h) => recover_in(&h, tree)?,
+        None => false,
+    };
+    Ok(recover_in(repo, tree)? || held)
+}
+
+fn recover_in(repo: &Repo, tree: &TreeLock) -> Result<bool, String> {
     if matches!(read_note(&recovery_file(repo)?)?, Seen::None) {
         return Ok(false);
     }

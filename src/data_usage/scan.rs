@@ -377,8 +377,16 @@ pub fn outside(p: &Places) -> Vec<Line> {
             None => Line { label: "File history of this vault".into(), path: Some(p.history.clone()), ..Default::default() },
         });
     }
+    // the versions of held-back files of a vault with its own `.git` (SYNC-245): beside the histories, never pushed
+    let held = p.vault.as_ref().and_then(|v| crate::git::history::vault_id(v)).map(|id| p.history.with_file_name(crate::git::history::held::FOLDER).join(id));
+    if let Some(dir) = held.filter(|d| d.is_dir()) {
+        lines.push(folder_line(HELD_LABEL, &dir, |_| true));
+    }
     lines
 }
+
+/// The label of the line of the history of held-back files (USE-025).
+pub const HELD_LABEL: &str = "History of held-back files";
 
 /// The media that the vault's notes link from outside it: the files that are there, each once, with
 /// their size, and how many are not (USE-026). None when the vault has no outside links.

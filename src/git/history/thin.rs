@@ -244,6 +244,10 @@ pub fn thin(repo: &Repo, tree: &TreeLock, wait: Duration, now: u64) -> Result<Ou
 
 /// [`thin`] when a run is due (SYNC-070); a vault's own repository gives [`Outcome::Skipped`].
 pub fn run_if_due(repo: &Repo, tree: &TreeLock, wait: Duration, now: u64) -> Result<Outcome, String> {
+    // the store of held-back files (SYNC-249) is thinned like every history in the data folder
+    if let Some(held) = super::held::find(repo) {
+        run_if_due(&held, tree, wait, now)?;
+    }
     if repo.git_dir.is_none() {
         return Ok(Outcome::Skipped);
     }

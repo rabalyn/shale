@@ -2787,6 +2787,9 @@ installer and `tlmgr` connect to the mirror only (SEC-060).
 
 ## File history
 
+- The versions of files that the personal-data check holds back are kept on this computer only, in a second
+  history in the data folder that is never uploaded; the history panel shows them with all others (SYNC-245
+  to SYNC-249). A version committed before the file was held is not rewritten: the push stops for it.
 - Shale keeps earlier versions of notes and drawings, with or without a git server, and a note can go back to
   one. A version is a git commit ("snapshot"): made when a note or drawing is saved (at most one per note
   every 10 minutes while typing, then `history.coalesce_minutes`), when it has had no change for a minute
