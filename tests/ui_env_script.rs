@@ -281,7 +281,7 @@ fn dev_114_the_mail_stack_forwards_localhost_18080_to_its_provider_and_nothing_e
     // the mail stack: one port, to the name the stack has on the network; the other stacks add nothing
     assert_eq!(var(&["run", "--stacks", "mail", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
     assert_eq!(var(&["run", "--stacks", "mail caldav", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=18080=oauth:18080"));
-    assert_eq!(var(&["run", "--stacks", "caldav forgejo", "--", "x"]), None);
+    assert_eq!(var(&["run", "--stacks", "caldav forgejo", "--", "x"]).as_deref(), Some("UI_ENV_FORWARD=13000=forgejo:3000"));
     assert_eq!(var(&["run", "--", "x"]), None, "no stack, no forwarder");
     // the container starts the forwarder on its own loopback only, before the program, and stops if the tool is missing
     let out = dry(&dir, &shale, &["run", "--stacks", "mail", "--", "x"]);

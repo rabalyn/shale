@@ -119,6 +119,8 @@ stack_forward() {
         paperless) echo "18100=paperless:8000" ;;
         zammad) echo "18095=zammad:8080" ;;
         netbox) echo "18120=netbox:8080" ;;
+        # (the forge names its items with its own plain http address, and a link to them is only offered when the account uses the same, FRG-212)
+        forgejo) echo "13000=forgejo:3000" ;;
         xwiki) echo "18190=xwiki:8080" ;;
         *) echo "" ;;
     esac

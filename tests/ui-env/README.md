@@ -45,7 +45,7 @@ stack, not the ones published on `127.0.0.1`.
 | `mail` | `mailpit` | `8025` web and API |
 | `mail` | `oauth` | `18080` (the pretend provider's issuer is the address it is asked at, and Dovecot asks it at `http://localhost:18080`: use `localhost:18080` inside the fence, see below; there is no browser, a token is seeded, `tests/ui/README.md`) |
 | `caldav` | `radicale` | `5232` HTTPS |
-| `forgejo` | `forgejo` | `3000` HTTP, `3443` HTTPS (a TLS front with the stack's own CA, DEV-170), `2222` SSH (its `ROOT_URL` is `http://127.0.0.1:13000/`, so clone links it prints point there) |
+| `forgejo` | `forgejo` | `3000` HTTP, `3443` HTTPS (a TLS front with the stack's own CA, DEV-170), `2222` SSH (its `ROOT_URL` is `http://127.0.0.1:13000/`, so clone links it prints point there; the plain port is also forwarded as `127.0.0.1:13000`, see below, so the address of an item is the account's own, FRG-212) |
 | `paperless` | `paperless` | `8000` HTTP (published on the host as `127.0.0.1:18100`; forwarded as `localhost:18100`, see below) |
 | `zammad` | `zammad` (the container `zammad-nginx`) | `8080` HTTP (host `127.0.0.1:18095`; forwarded as `localhost:18095`) |
 | `xwiki` | `xwiki` | `8080` HTTP (host `127.0.0.1:18190`; forwarded as `localhost:18190`) |

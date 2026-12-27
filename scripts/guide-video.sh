@@ -41,7 +41,7 @@ set -euo pipefail
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 root=$(cd "$here/.." && pwd -P)
 shots="$root/docs/screenshots"
-recipes="$shots/videos.conf"
+recipes="${SHALE_GUIDE_VIDEO_RECIPES:-$shots/videos.conf}"  # another recipe file: one whose secrets are generated per take
 
 # the two reports need no program, ffmpeg or display (DEV-175, DEV-176)
 case "${1:-}" in --coverage | --stale) exec "$here/guide-video-report.sh" "$@" ;; esac
