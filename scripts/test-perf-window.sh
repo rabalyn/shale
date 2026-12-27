@@ -3,6 +3,7 @@
 # note format of the Zammad add-on; the rig's own parts (keys, frames, parsing) pass their self test; the X helper compiles
 # (when the X development files are there). Needs no display and starts no program.
 #   bash scripts/test-perf-window.sh
+# spec: DEV-127, DEV-237, DEV-238
 set -u
 HERE="$(cd "$(dirname "$0")" && pwd)/perf-window"
 TMP=$(mktemp -d)

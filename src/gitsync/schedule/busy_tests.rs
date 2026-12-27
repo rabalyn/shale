@@ -127,9 +127,10 @@ fn perf_085_a_running_sync_asks_for_no_more_than_one_picture_a_second() {
     let ctx = egui::Context::default();
     // the first passes of a new context ask for pictures of their own
     for _ in 0..3 {
-        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
     }
-    let out = ctx.run_ui(egui::RawInput::default(), |ui| app.git_sync_tick(ui.ctx()));
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| app.git_sync_tick(ui.ctx()));
+    out.textures_delta.clear();
     assert_eq!(out.viewport_output[&egui::ViewportId::ROOT].repaint_delay, Duration::from_secs(1));
     drop(end);
 }

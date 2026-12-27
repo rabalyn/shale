@@ -180,7 +180,7 @@ fn dev_145_the_recording_gets_the_recipe_the_event_log_with_content_the_result_a
     for want in [format!("--record {take}/video.webm"), "--size 1920x1080".into(), format!("--result {take}/result.json"), format!("--events {take}/events.jsonl --events-content"), "--keys pace:step=".into()] {
         assert!(args.contains(&want), "{want} in {args}");
     }
-    assert!(!args.contains("--record-limit"), "a recipe without `limit` keeps the default");
+    assert!(args.contains("--record-limit 120"), "the recipe's `limit`: {args}");
     let env = log.lines().find_map(|l| l.strip_prefix("env ")).unwrap();
     let home = s.dir.join("home");
     assert!(!env.contains(home.to_str().unwrap()), "the person's home is not the profile of the take: {env}");

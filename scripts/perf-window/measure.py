@@ -934,9 +934,9 @@ def selftest():
     assert busy_after([(i * 20_000_000, 0) for i in range(50)], 0)["tail_s"] == 0.0
     assert stats([1, 2, 3])["median"] == 2
     sys.modules.setdefault("measure", sys.modules[__name__])
-    import selftests
+    import rig_selftests
 
-    print(f"selftest ok ({selftests.main()} more tests)")
+    print(f"selftest ok ({rig_selftests.main()} more tests)")
 
 
 if __name__ == "__main__":

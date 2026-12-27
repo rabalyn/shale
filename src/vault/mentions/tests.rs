@@ -56,7 +56,7 @@ fn slow(keys: &[String], n: &NoteIndex) -> Vec<(usize, String)> {
 fn vault(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
     let dir = test_dir::TestDir::new(&format!("mentions-{tag}"));
     for (p, t) in files {
-        std::fs::write(dir.join(p), t).unwrap();
+        crate::fsutil::write_atomic(&dir.join(p), t.as_bytes()).unwrap();
     }
     (Vault::open(&dir).unwrap(), dir)
 }

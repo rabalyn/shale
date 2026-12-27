@@ -22,7 +22,8 @@ fn run(end: f64, adjust: impl Fn(&mut RawInput), mut draw: impl FnMut(&mut Ui, f
     while at < end && pictures.len() < MOST {
         let mut raw = RawInput { time: Some(at), ..Default::default() };
         adjust(&mut raw);
-        let out = ctx.run_ui(raw, |ui| draw(ui, at));
+        let mut out = ctx.run_ui(raw, |ui| draw(ui, at));
+        out.textures_delta.clear();
         let dots = out.shapes.iter().filter(|s| matches!(s.shape, Shape::Circle(_))).count();
         pictures.push(Picture { at, dots });
         let delay = out.viewport_output[&ViewportId::ROOT].repaint_delay.as_secs_f64();
@@ -165,7 +166,7 @@ fn job_043_no_source_uses_egui_s_spinner_or_an_animated_progress_bar() {
     assert!(files.len() > 100);
     let mut found = Vec::new();
     for file in files.iter().filter(|f| !f.starts_with(&own) && **f != src.join("spinner.rs")) {
-        let text = std::fs::read_to_string(file).expect("a source file");
+        let text = crate::fsutil::read_to_string(file).expect("a source file");
         for (n, line) in text.lines().enumerate().filter(|(_, l)| !l.trim_start().starts_with("//")) {
             let imported = line.trim_start().starts_with("use ") && line.contains("egui") && line.contains("Spinner");
             if imported || line.contains("egui::Spinner") || line.contains(".spinner()") || line.contains(".animate(true)") {
