@@ -1092,8 +1092,6 @@ pub struct ShaleApp {
     /// When the session state was looked at, what was written then, and whether it may have moved since: the window
     /// wakes to look again only then (PERF-021).
     pub(crate) state_tick: (Instant, Option<crate::vault_state::VaultState>, bool),
-    /// What is needed to tell what of the state is private (SYNC-231).
-    pub(crate) state_privacy: state_privacy::StatePrivacy,
     /// How long a save at an exit or a leave waits for the vault's tree lock (30 seconds; a test makes it short).
     pub(crate) tree_wait: Duration,
     /// The end of the program, by a close or by the system (DATA-038).
@@ -1589,7 +1587,6 @@ impl ShaleApp {
             sweep_retry: Default::default(),
             wakes: crate::scheduler::Scheduler::default(),
             state_tick: (crate::scheduler::now(), None, false),
-            state_privacy: Default::default(),
             tree_wait: sync::TREE_WAIT,
             program_end: Default::default(),
             close_hold: Default::default(),

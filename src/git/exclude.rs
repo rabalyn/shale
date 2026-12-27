@@ -84,8 +84,15 @@ mod tests {
     }
 
     fn run(dir: &Path, args: &[&str]) -> String {
-        let args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
-        let out = git().run(dir, &args).unwrap();
+        run_in(dir, dir, args)
+    }
+
+    /// Git for the folder `repo`, started in `root`: git may write below the folder it is started in only, and a linked work tree
+    /// or a separate git folder writes beside its own.
+    fn run_in(root: &Path, repo: &Path, args: &[&str]) -> String {
+        let mut args: Vec<&OsStr> = args.iter().map(OsStr::new).collect();
+        args.splice(0..0, [OsStr::new("-C"), repo.as_os_str()]);
+        let out = git().run(root, &args).unwrap();
         assert!(out.ok, "git {args:?}: {}", out.stderr);
         out.text()
     }
@@ -96,11 +103,11 @@ mod tests {
     }
 
     /// The vault with a note and the private file; what a plain `git add -A` in `repo` takes.
-    fn added(repo: &Path, vault: &Path) -> String {
+    fn added(root: &Path, repo: &Path, vault: &Path) -> String {
         put(&vault.join("Note.md"), b"n\n");
         put(&vault.join(".shale/state-private.json"), b"{}\n");
-        run(repo, &["add", "-A"]);
-        run(repo, &["ls-files"])
+        run_in(root, repo, &["add", "-A"]);
+        run_in(root, repo, &["ls-files"])
     }
 
     // spec: SYNC-235
@@ -116,7 +123,7 @@ mod tests {
         assert_eq!(new, [old, b"\r\n", LINE.as_bytes(), b"\r\n"].concat());
         assert!(private_state(&d));
         assert_eq!(crate::fsutil::read(&path).unwrap(), new);
-        assert_eq!(added(&d, &d).trim(), "Note.md");
+        assert_eq!(added(&d, &d, &d).trim(), "Note.md");
     }
 
     // spec: SYNC-235
@@ -127,17 +134,17 @@ mod tests {
         std::fs::create_dir_all(&main).unwrap();
         run(&main, &["init", "--quiet"]);
         run(&main, &["commit", "--quiet", "--allow-empty", "-m", "start"]);
-        run(&main, &["worktree", "add", "--quiet", "-b", "other", "../tree"]);
+        run_in(&d, &main, &["worktree", "add", "--quiet", "-b", "other", "../tree"]);
         assert!(private_state(&tree));
         assert!(crate::fsutil::read_to_string(main.join(".git/info/exclude")).unwrap().contains(LINE));
-        assert_eq!(added(&tree, &tree).trim(), "Note.md");
+        assert_eq!(added(&d, &tree, &tree).trim(), "Note.md");
 
         let (vault, kept) = (d.join("vault"), d.join("kept.git"));
         std::fs::create_dir_all(&vault).unwrap();
-        run(&vault, &["init", "--quiet", "--separate-git-dir", "../kept.git"]);
+        run_in(&d, &vault, &["init", "--quiet", "--separate-git-dir", "../kept.git"]);
         assert!(private_state(&vault));
         assert!(crate::fsutil::read_to_string(kept.join("info/exclude")).unwrap().contains(LINE));
-        assert_eq!(added(&vault, &vault).trim(), "Note.md");
+        assert_eq!(added(&d, &vault, &vault).trim(), "Note.md");
     }
 
     // spec: SYNC-235
@@ -148,7 +155,7 @@ mod tests {
         let vault = d.join("a").join("notes");
         std::fs::create_dir_all(&vault).unwrap();
         assert!(private_state(&vault));
-        assert_eq!(added(&d, &vault).trim(), "a/notes/Note.md");
+        assert_eq!(added(&d, &d, &vault).trim(), "a/notes/Note.md");
     }
 
     // spec: SYNC-235

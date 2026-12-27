@@ -1533,7 +1533,7 @@ impl VaultData {
             return Ok(());
         }
         let before = shared.bytes.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
-        let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.value, before };
+        let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.value, before, held: device.value.held };
         self.state_existed |= self.save_device(&path, &next, device.writable)?;
         Ok(())
     }
@@ -1554,8 +1554,7 @@ impl VaultData {
         if self.root.as_os_str().is_empty() || !self.state_writable {
             return Ok(());
         }
-        let shared = split(&self.state, privacy);
-        self.write_split(shared).map_err(state_error)
+        self.write_split(Some(privacy)).map_err(state_error)
     }
 
     /// Write the whole session state to `state.json`: the person said the server of the sync is theirs (SYNC-241). Returns
@@ -1564,7 +1563,7 @@ impl VaultData {
         if self.root.as_os_str().is_empty() || !self.state_writable {
             return Ok(());
         }
-        self.write_split(self.state.clone()).map_err(state_error)
+        self.write_split(None).map_err(state_error)
     }
 
     /// Can `state.json` be written at all (a file of a newer Shale cannot)?
@@ -1572,20 +1571,25 @@ impl VaultData {
         self.state_writable
     }
 
-    fn write_split(&mut self, shared: VaultState) -> std::io::Result<()> {
+    /// `None`: nothing is left out; the record of what was kept back stays, for when the check runs again (SYNC-239).
+    fn write_split(&mut self, privacy: Option<&dyn Privacy>) -> std::io::Result<()> {
         let state_path = self.checked(Self::state_path(&self.root))?;
-        let private = shared != self.state;
         let path = self.checked(Self::private_state_path(&self.root))?;
         let device = load::<DeviceState>(&path);
+        let (shared, held) = match privacy {
+            Some(p) => split(&self.state, p, &device.value.held),
+            None => (self.state.clone(), device.value.held.clone()),
+        };
+        let private = shared != self.state;
         if private || device.existed {
             let on_disk = crate::fsutil::read(&state_path).ok();
-            let same = device.existed && device.value.full == self.state && device.value.written == shared && on_disk.as_deref() == Some(to_bytes(&shared).as_slice());
+            let same = device.existed && device.value.full == self.state && device.value.written == shared && device.value.held == held && on_disk.as_deref() == Some(to_bytes(&shared).as_slice());
             if !same {
                 if !device.writable && private {
                     return Err(std::io::Error::other(format!("{} cannot be written, so the synced state is left as it is", path.display())));
                 }
                 let before = on_disk.as_deref().map(crate::digest::sha256_hex).unwrap_or_default();
-                let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.clone(), before };
+                let next = DeviceState { version: DeviceState::CURRENT, full: self.state.clone(), written: shared.clone(), before, held };
                 self.save_device(&path, &next, device.writable)?;
             }
         }

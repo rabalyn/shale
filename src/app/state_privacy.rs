@@ -95,6 +95,10 @@ impl Privacy for Rule<'_> {
     fn addons(&self) -> bool {
         true
     }
+
+    fn holds(&self, path: &str) -> bool {
+        self.vault.file(Path::new(path)).is_some()
+    }
 }
 
 impl ShaleApp {
@@ -110,7 +114,7 @@ impl ShaleApp {
         if own_server::is_on(&root) {
             return self.vdata.save_state_whole();
         }
-        let known = self.state_privacy.known(vault, &self.vdata.settings);
+        let known = self.sync.privacy.known(vault, &self.vdata.settings);
         let addons = crate::addons::path::check_addons_name(&self.vdata.settings.addons_folder).map(|p| rel_to_string(p.as_path())).unwrap_or_default();
         self.vdata.save_state_checked(&Rule { vault, folders, addons, known })?;
         // SYNC-243: the file is the filtered one again, so the sync may take it
@@ -122,6 +126,6 @@ impl ShaleApp {
 
     /// The vault changed since the state was judged: what is private may have changed with it.
     pub(crate) fn state_privacy_moved(&self) -> bool {
-        self.vault.as_ref().is_some_and(|v| self.state_privacy.seen != Some((v.uid, v.generation)))
+        self.vault.as_ref().is_some_and(|v| self.sync.privacy.seen != Some((v.uid, v.generation)))
     }
 }

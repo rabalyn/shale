@@ -5,7 +5,7 @@
 use super::{to_bytes, SavedPane, SavedTab, VaultState, Versioned};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The file of this device beside `state.json` (SYNC-230).
 pub const PRIVATE_STATE_FILE: &str = "state-private.json";
@@ -19,6 +19,8 @@ pub trait Privacy {
     fn text(&self, text: &str) -> bool;
     /// The folders below the addons folder are private.
     fn addons(&self) -> bool;
+    /// The vault has a file at `path`: the one positive reason by which a path that was kept back is let go.
+    fn holds(&self, path: &str) -> bool;
 }
 
 /// A check for which nothing is private, for the tests of what a save writes.
@@ -36,6 +38,9 @@ impl Privacy for NothingPrivate {
     fn addons(&self) -> bool {
         false
     }
+    fn holds(&self, _: &str) -> bool {
+        true
+    }
 }
 
 /// `state-private.json`: what this device had, and what of it went into `state.json`.
@@ -49,6 +54,63 @@ pub struct DeviceState {
     pub written: VaultState,
     /// the SHA-256 of `state.json` as it was before that write, empty when there was none: a cut between the two writes leaves it
     pub before: String,
+    /// what was kept back: it stays back while it is in the state unchanged
+    pub held: Held,
+}
+
+/// What was kept back once. A name is only known while the contact is there, so what named it must not be judged again.
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
+#[serde(default)]
+pub struct Held {
+    /// free text (tags, filter chips, headings, search words, remembered folders): there is no reason to ever let it go
+    pub texts: BTreeSet<String>,
+    /// paths: let go when the vault has the file and it is not private
+    pub paths: BTreeSet<String>,
+}
+
+/// One split: what the check says, what was held before, and what is held now.
+struct Judge<'a> {
+    p: &'a dyn Privacy,
+    before: &'a Held,
+    now: Held,
+}
+
+impl Judge<'_> {
+    fn text(&mut self, text: &str) -> bool {
+        let private = !text.is_empty() && (self.before.texts.contains(text) || self.p.text(text));
+        if private {
+            self.now.texts.insert(text.to_string());
+        }
+        private
+    }
+
+    fn path(&mut self, path: &str) -> bool {
+        let private = self.p.file(path) || self.p.text(path) || (self.before.paths.contains(path) && !self.p.holds(path));
+        if private {
+            self.now.paths.insert(path.to_string());
+        }
+        private
+    }
+
+    /// Every text of `value`, one by one (all of them, so that each is remembered), then the whole of it.
+    fn value<T: Serialize>(&mut self, value: &T) -> bool {
+        let value = serde_json::to_value(value).unwrap_or_default();
+        let mut private = false;
+        for text in strings(&value) {
+            private |= self.text(text);
+        }
+        private || self.text(&value.to_string())
+    }
+}
+
+/// The texts in `value` (not the names of its fields).
+fn strings(value: &Value) -> Vec<&str> {
+    match value {
+        Value::String(s) => vec![s],
+        Value::Array(a) => a.iter().flat_map(strings).collect(),
+        Value::Object(o) => o.values().flat_map(strings).collect(),
+        _ => Vec::new(),
+    }
 }
 
 impl Versioned for DeviceState {
@@ -57,17 +119,20 @@ impl Versioned for DeviceState {
     fn step(_: &mut Map<String, Value>, _: u64) {}
 }
 
-/// The part of `full` that may be synced.
-pub fn split(full: &VaultState, p: &dyn Privacy) -> VaultState {
+/// The part of `full` that may be synced, and what of it is held back from now on. `before`: what was held back by the last save.
+pub fn split(full: &VaultState, p: &dyn Privacy, before: &Held) -> (VaultState, Held) {
     let mut shared = full.clone();
-    split_tabs(&mut shared, full, p);
-    split_lists(&mut shared, p);
-    split_values(&mut shared, p);
-    // the last look: what the sync's check finds in the whole file keeps everything here
+    let mut j = Judge { p, before, now: Held::default() };
+    split_tabs(&mut shared, full, &mut j);
+    split_lists(&mut shared, &mut j);
+    split_values(&mut shared, &mut j);
+    // the last look: what the sync's check finds only in the whole file keeps everything here
     if p.text(&text_of(&shared)) {
-        return VaultState { version: full.version, ..VaultState::default() };
+        let value = serde_json::to_value(&shared).unwrap_or_default();
+        j.now.texts.extend(strings(&value).into_iter().map(str::to_string));
+        return (VaultState { version: full.version, ..VaultState::default() }, j.now);
     }
-    shared
+    (shared, j.now)
 }
 
 fn text_of<T: Serialize>(value: &T) -> String {
@@ -84,8 +149,11 @@ fn has_unknown(t: &SavedTab) -> bool {
         || t.unlinked.as_ref().is_some_and(|x| !x.other.is_empty())
 }
 
-fn private_tab(t: &SavedTab, p: &dyn Privacy) -> bool {
-    has_unknown(t) || t.file.as_deref().is_some_and(|f| p.file(f)) || t.board.as_deref().is_some_and(|f| p.file(f)) || p.text(&text_of(t))
+fn private_tab(t: &SavedTab, j: &mut Judge) -> bool {
+    let file = t.file.as_deref().is_some_and(|f| j.path(f));
+    let board = t.board.as_deref().is_some_and(|f| j.path(f));
+    let rest = j.value(&SavedTab { file: None, board: None, ..t.clone() });
+    has_unknown(t) || file || board || rest
 }
 
 /// Which of `len` places is nearest to `at`, the left one of two.
@@ -94,11 +162,11 @@ fn nearest(kept: &[usize], at: usize) -> usize {
 }
 
 /// The tabs without the private ones; a pane without tabs is left out; the open tab and the focused pane are the nearest that are left.
-fn split_tabs(shared: &mut VaultState, full: &VaultState, p: &dyn Privacy) {
+fn split_tabs(shared: &mut VaultState, full: &VaultState, j: &mut Judge) {
     let mut panes: Vec<SavedPane> = Vec::new();
     let mut from: Vec<usize> = Vec::new();
     for (i, pane) in full.panes.iter().enumerate() {
-        let kept: Vec<usize> = (0..pane.tabs.len()).filter(|&k| !private_tab(&pane.tabs[k], p)).collect();
+        let kept: Vec<usize> = (0..pane.tabs.len()).filter(|&k| !private_tab(&pane.tabs[k], j)).collect();
         if kept.is_empty() && !pane.tabs.is_empty() {
             continue;
         }
@@ -109,54 +177,60 @@ fn split_tabs(shared: &mut VaultState, full: &VaultState, p: &dyn Privacy) {
     shared.focused_pane = nearest(&from, full.focused_pane);
     shared.tabs = match panes.first() {
         Some(first) => first.tabs.clone(),
-        None if full.panes.is_empty() => full.tabs.iter().filter(|t| !private_tab(t, p)).cloned().collect(),
+        None if full.panes.is_empty() => full.tabs.iter().filter(|t| !private_tab(t, j)).cloned().collect(),
         None => Vec::new(),
     };
     shared.panes = panes;
 }
 
-/// The lists and maps that name notes, tags and filters.
-fn split_lists(s: &mut VaultState, p: &dyn Privacy) {
-    let named = |path: &str| p.file(path) || p.text(path);
-    s.folds.retain(|path, keys| !named(path) && !p.text(&text_of(keys)));
-    s.keep_line_ends.retain(|path| !named(path));
-    s.keep_encoding.retain(|path| !named(path));
-    s.text_charsets.retain(|path, set| !named(path) && !p.text(set));
-    s.recent_tags.retain(|tag| !p.text(tag));
-    split_views(&mut s.tree_folds, p);
-    split_views(&mut s.tree_filters, p);
+/// The lists and maps that name notes, tags and filters. (Every part of an entry is judged, so that each is remembered.)
+fn split_lists(s: &mut VaultState, j: &mut Judge) {
+    s.folds.retain(|path, keys| {
+        let (path, keys) = (j.path(path), j.value(keys));
+        !(path || keys)
+    });
+    s.keep_line_ends.retain(|path| !j.path(path));
+    s.keep_encoding.retain(|path| !j.path(path));
+    s.text_charsets.retain(|path, set| {
+        let (path, set) = (j.path(path), j.text(set));
+        !(path || set)
+    });
+    s.recent_tags.retain(|tag| !j.text(tag));
+    split_views(&mut s.tree_folds, j);
+    split_views(&mut s.tree_filters, j);
 }
 
 /// The folds or chips of the tree views: a private entry is left out, and a view with nothing left goes with it.
-fn split_views(views: &mut BTreeMap<String, Vec<String>>, p: &dyn Privacy) {
+fn split_views(views: &mut BTreeMap<String, Vec<String>>, j: &mut Judge) {
     views.retain(|view, list| {
-        if p.text(view) {
-            return false;
-        }
+        let private = j.text(view);
         let had = list.len();
-        list.retain(|x| !p.text(x));
-        had == 0 || !list.is_empty()
+        list.retain(|x| !j.text(x));
+        !private && (had == 0 || !list.is_empty())
     });
 }
 
 /// The single values, and what this version does not know (kept here).
-fn split_values(s: &mut VaultState, p: &dyn Privacy) {
+fn split_values(s: &mut VaultState, j: &mut Judge) {
     // (both folders are relative to a folder below the addons folder)
     for folder in [&mut s.last_import_folder, &mut s.last_social_folder] {
-        if !folder.is_empty() && (p.addons() || p.text(folder)) {
+        if !folder.is_empty() && (j.p.addons() || j.text(folder)) {
             folder.clear();
         }
     }
-    if !s.last_own_folder.is_empty() && (p.file(&s.last_own_folder) || p.text(&s.last_own_folder)) {
-        s.last_own_folder.clear();
+    if !s.last_own_folder.is_empty() {
+        let (private, named) = (j.p.file(&s.last_own_folder), j.text(&s.last_own_folder));
+        if private || named {
+            s.last_own_folder.clear();
+        }
     }
     for text in [&mut s.latex_export.set, &mut s.latex_export.kind] {
-        if !text.is_empty() && p.text(text) {
+        if j.text(text) {
             text.clear();
         }
     }
     for colour in [&mut s.highlight_colour, &mut s.font_colour] {
-        if colour.as_deref().is_some_and(|c| p.text(c)) {
+        if colour.as_deref().is_some_and(|c| j.text(c)) {
             *colour = None;
         }
     }
