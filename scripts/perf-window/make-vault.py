@@ -47,6 +47,7 @@ FIRST = ["Anna", "Max", "Jürgen", "Sabine", "Jörg", "Ümit", "Käthe", "Björn
          "Matthias", "Renate", "Hans", "Claudia", "Markus", "Ines", "Volker"]
 LAST = ["Müller", "Schäfer", "Böhm", "Köhler", "Schröder", "Weiß", "Groß", "Hoffmann", "Wagner", "Becker", "Schulz", "Fuchs",
         "Jäger", "Lüders", "Ostermann", "Krüger", "Neumann", "Zimmermann", "Hartmann", "Brandt"]
+PLAIN_NAMES = len(FIRST) * len(LAST)  # how many different people `person` can name
 COMPANIES = ["Kunde GmbH", "Müller & Söhne", "Bäckerei Schröder", "Stadtwerke Süd", "Ärztehaus Nord", "Öko-Markt eG", "Fuchs Logistik"]
 STATES = ["open", "new", "pending reminder", "closed"]
 PRIOS = ["1 low", "2 normal", "3 high"]
@@ -277,6 +278,8 @@ def make(out, seed=1104, notes=1500, tickets_share=0.6, link_target=2000, repo=F
     seen = set()
     while len(people) < n_contacts:
         nm = g.person()
+        if n_contacts > PLAIN_NAMES and len(people) >= PLAIN_NAMES // 2:
+            nm += f"-{r.choice(LAST)}"  # a double name: a large vault has more people than the lists have plain names
         if nm in seen:
             continue
         seen.add(nm)

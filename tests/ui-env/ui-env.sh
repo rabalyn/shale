@@ -301,6 +301,14 @@ run_container() {
 }
 
 # ---- run -------------------------------------------------------------------------------------------------------------------
+# The folders of the connection broker that a Shale of an earlier run left in the runtime folder of the profile $1 when it was ended hard. A
+# computer starts with an empty runtime folder; here it stays on disk, and the process numbers of a new container are those of the last one,
+# so a Shale that names its folder by its number finds the old one (DEV-206).
+clear_endpoints() {
+    if [ -L "$1/run" ]; then return 0; fi
+    rm -rf -- "$1"/run/shale-broker-*
+}
+
 # --profile DIR: the folder is made when it is missing (not in a dry run), must be empty or carry the marker of an earlier run, and is
 # marked; it passes the same refusals as any mount (deny_mount_source). Sets profile_dir.
 use_profile() {
@@ -314,6 +322,7 @@ use_profile() {
     if [ -z "$dry" ]; then
         mkdir -p -m 0700 -- "$real"
         : > "$real/$PROFILE_MARKER"
+        clear_endpoints "$real"
     fi
     profile_dir=$real
 }
