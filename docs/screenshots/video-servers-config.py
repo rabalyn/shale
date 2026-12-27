@@ -84,7 +84,8 @@ def forge():
         for title, text in [("Panel in room A1|22/224 stays dark", "Since Monday. The power supply is on."),
                             ("Show the next booking on the panel", "One line below the room name.")]:
             request(repo + "/issues", {"title": title, "body": text}, user=FORGE_USER)
-    config = ('[[addons.forge.accounts]]\nid = "code"\nname = "Team forge"\nurl = "http://127.0.0.1:13000"\nfolder = "Forge"\nkind = "forgejo"\n'
+    # the Forges icon starts hidden: a ribbon that names it shows it
+    config = ('[sidebars]\nribbon = ["files", "forge"]\n\n[[addons.forge.accounts]]\nid = "code"\nname = "Team forge"\nurl = "http://127.0.0.1:13000"\nfolder = "Forge"\nkind = "forgejo"\n'
               'repos = [{ name = "shale/room-tech" }]\nsync_on_start = true\nsync_hours = 1\n')
     return config, f"shale-addon/forge|code|token|{forge_token(['read:issue', 'read:repository', 'read:user'])}\n"
 
@@ -111,7 +112,7 @@ def sync():
     env = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "GIT_TERMINAL_PROMPT": "0",
            "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.extraHeader", "GIT_CONFIG_VALUE_0": header}
     subprocess.run(["git", "clone", "--quiet", FORGE_URL + "/shale/ui-sync.git", vault], check=True, env=env)
-    for args in (["remote", "set-url", "origin", "http://localhost:13000/shale/ui-sync.git"], ["config", "user.name", "Alex Winter"], ["config", "user.email", "alex@example.org"]):
+    for args in (["remote", "set-url", "origin", "http://localhost:13000/shale/ui-sync.git"], ["config", "user.name", "Alex Winter"], ["config", "user.email", "alex@example.org"], ["config", "credential.username", "shale"]):
         subprocess.run(["git", "-C", vault, *args], check=True, env=env)
     return "", f"shale-git|http://localhost:13000|shale|{token}\n"
 
