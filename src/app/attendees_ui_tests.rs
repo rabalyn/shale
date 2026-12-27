@@ -1,0 +1,214 @@
+//! The attendee list through the whole window (EDIT-467 to EDIT-472, PPL-042), headless: "Add person" in the editor and from the
+//! reading view, one step of undo, a box that is gone, the word of the vault changed while the window is open, the tasks of the
+//! index and a group inserted into a box. The decisions themselves are tested in `callout/attendees_tests.rs`.
+
+use super::{Options, ShaleApp};
+use crate::people::groups::insert::How;
+use crate::ui_test_support::Headless;
+use eframe::egui::{Event, Key, Modifiers, PointerButton};
+use std::path::Path;
+
+const NOTE: &str = "Meeting.md";
+
+struct W {
+    app: ShaleApp,
+    hl: Headless,
+    dir: test_dir::TestDir,
+}
+
+impl W {
+    fn new(tag: &str, note: &str, more: &[(&str, &str)]) -> W {
+        let dir = test_dir::TestDir::new(&format!("attendees-ui-{tag}"));
+        let people = crate::import::people::DEFAULT_DIR;
+        let ada = format!("{people}/Ada Roe.md");
+        let ben = format!("{people}/Ben Roe.md");
+        for (rel, text) in [(NOTE, note), (ada.as_str(), "---\ntype: person\n---\n"), (ben.as_str(), "---\ntype: person\n---\n")].into_iter().chain(more.iter().copied()) {
+            let path = dir.join(Path::new(rel));
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        app.cfg.live_preview = true;
+        let mut w = W { app, hl: Headless::new_held(), dir };
+        w.hl.settle(&mut w.app);
+        w.app.open(Path::new(NOTE), false);
+        w.hl.frames(&mut w.app, 4);
+        w
+    }
+
+    fn text(&self) -> String {
+        self.app.notes[Path::new(NOTE)].text.to_string()
+    }
+
+    fn file(&self) -> String {
+        std::fs::read_to_string(self.dir.join(Path::new(NOTE))).unwrap()
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t == text)
+    }
+
+    fn key(&mut self, key: Key, modifiers: Modifiers) {
+        for pressed in [true, false] {
+            self.hl.frame(&mut self.app, vec![Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers }]);
+        }
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.hl.frame(&mut self.app, vec![Event::Text(text.into())]);
+        self.hl.frames(&mut self.app, 3);
+    }
+
+    fn add_person(&mut self) {
+        let label = crate::i18n::tr("attendees-add-person");
+        let r = self.hl.find_label(&mut self.app, &label);
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+        self.hl.frames(&mut self.app, 4);
+    }
+
+    fn toasted(&self, key: &str) -> bool {
+        let want = crate::i18n::tr(key);
+        self.app.toasts.iter().any(|(m, _)| *m == want)
+    }
+
+    fn saved(&mut self) {
+        // (the autosave waits on the wall clock, which the window of a test holds)
+        self.hl.real_timers();
+        let file = self.dir.join(Path::new(NOTE));
+        self.hl.settle_until(&mut self.app, "the note is saved", move |_, app| std::fs::read_to_string(&file).is_ok_and(|t| t == app.notes[Path::new(NOTE)].text.as_str()));
+    }
+}
+
+/// The note without the properties a save adds (`created:` and `modified:`, VAULT-045).
+fn plain(text: &str) -> String {
+    let body = text.strip_prefix("---\n").or_else(|| text.strip_prefix("---\r\n"));
+    body.and_then(|r| r.split_once("---\n").or_else(|| r.split_once("---\r\n"))).map_or(text.to_string(), |(_, b)| b.to_string())
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_add_person_writes_one_line_at_the_end_of_its_box_and_one_undo_takes_it_back() {
+    // (the second box is the last thing of the note, without a newline; lines written by hand stay between)
+    let note = "# M\n\n> [!note]\n> before\n\n> [!attendees]\n> - [x] [[Ben Roe]]\n> a word by hand";
+    let mut w = W::new("add", note, &[]);
+    w.add_person();
+    assert_eq!(w.text(), note, "nothing is written before the pick");
+    w.type_text("Ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(plain(&w.text()), format!("{note}\n> - [ ] [[Ada Roe]]"));
+    w.saved();
+    assert_eq!(plain(&w.file()), format!("{note}\n> - [ ] [[Ada Roe]]"));
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(plain(&w.text()), note, "one step of undo");
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_add_person_keeps_crlf_and_fills_the_empty_line_of_the_box() {
+    let note = "# M\r\n\r\n> [!attendees]\r\n> - [ ] \r\n\r\n> [!attendees] Guests\r\n> - [ ] [[Ben Roe]]\r\n\r\n```\r\n> [!attendees]\r\n```\r\n";
+    let mut w = W::new("crlf", note, &[]);
+    w.add_person();
+    w.type_text("Ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(plain(&w.text()), note.replacen("> - [ ] \r\n", "> - [ ] [[Ada Roe]]\r\n", 1));
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_add_person_from_the_reading_view_goes_to_the_editor_and_adds_there() {
+    let note = "# M\n\n> [!attendees]\n> - [x] [[Ben Roe]]\n\nafter\n";
+    let mut w = W::new("reading", note, &[]);
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+    w.hl.frames(&mut w.app, 4);
+    // nothing is stamped into the text between the pick and the undo
+    let _tree = w.app.sync.tree.try_hold().expect("a new window has the tree lock free");
+    w.add_person();
+    assert!(!w.app.tabbar.tabs[w.app.tabbar.active].reading, "the note is in its editor");
+    w.type_text("Ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [x] [[Ben Roe]]\n> - [ ] [[Ada Roe]]\n\nafter\n");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(plain(&w.text()), note, "one step of undo");
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_a_box_that_is_gone_while_the_list_is_open_gets_nothing_and_says_so() {
+    let note = "# M\n\n> [!attendees] A title long enough that the head is far from the end of the box it starts\n> - [ ] [[Ben Roe]] and words to the end of this line, more than sixty four bytes of them here\n";
+    let mut w = W::new("gone", note, &[]);
+    w.add_person();
+    // the head is no attendee list any more; the text around the place of the pick is the same
+    let changed = w.text().replacen("[!attendees]", "[!abcdefghi]", 1);
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = changed.clone().into();
+    w.hl.frames(&mut w.app, 2);
+    w.type_text("Ada");
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.text(), changed);
+    assert!(w.toasted("link-at-changed"), "{:?}", w.app.toasts);
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_a_place_that_is_no_box_opens_no_list_and_says_so() {
+    let note = "# M\n\nplain text\n";
+    let mut w = W::new("nobox", note, &[]);
+    // (the people are also listed in the file tree)
+    let listed = |w: &W| w.hl.text.iter().filter(|(t, _)| t == "Ada Roe").count();
+    let before = listed(&w);
+    w.app.add_attendee(Path::new(NOTE), note.find("plain").unwrap());
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(w.text(), note);
+    assert!(w.toasted("attendees-box-gone"), "{:?}", w.app.toasts);
+    assert_eq!(listed(&w), before, "no list of people is open");
+}
+
+// spec: EDIT-470, TPL-106
+#[test]
+fn edit_470_ticks_of_a_box_are_no_tasks_and_the_checkboxes_beside_it_are() {
+    let note = "## Attendees\n\n- [ ] a task under the heading\n\n> [!attendees]\n> - [ ] [[Ada Roe]]\n> - [x] [[Ben Roe]]\n\n> [!note]\n> - [ ] quoted as before\n\n- [ ] a task\n";
+    let w = W::new("tasks", note, &[]);
+    let vault = w.app.vault.as_ref().unwrap();
+    let tasks: Vec<String> = vault.all_tasks().into_iter().map(|(_, t)| t.text).collect();
+    assert_eq!(tasks, ["a task under the heading", "a task"], "{tasks:?}");
+}
+
+// spec: EDIT-472, CFG-097
+#[test]
+fn edit_472_a_new_word_of_the_vault_changes_the_reading_view_and_the_editor_without_a_restart() {
+    let note = "# M\n\n> [!presence]\n> - [x] [[Ada Roe]]\n> - [ ] [[Ben Roe]]\n";
+    let mut w = W::new("word", note, &[]);
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = true;
+    w.hl.frames(&mut w.app, 4);
+    assert!(!w.shows("1 of 2 present"), "{:?}", w.hl.text);
+    w.app.vdata.settings.attendee_words = serde_json::json!(["presence"]);
+    w.hl.frames(&mut w.app, 4);
+    assert!(w.shows("1 of 2 present"), "{:?}", w.hl.text);
+    assert!(w.app.vault.as_ref().unwrap().all_tasks().is_empty(), "the ticks of the new box are no tasks");
+    w.app.tabbar.tabs[w.app.tabbar.active].reading = false;
+    w.hl.frames(&mut w.app, 4);
+    assert!(w.shows(&crate::i18n::tr("attendees-add-person")), "{:?}", w.hl.text);
+    w.app.vdata.settings.attendee_words = serde_json::Value::Null;
+    w.hl.frames(&mut w.app, 4);
+    assert!(!w.shows(&crate::i18n::tr("attendees-add-person")), "an ordinary callout again");
+    assert_eq!(w.text(), note, "no note is rewritten");
+}
+
+// spec: PPL-042, EDIT-469
+#[test]
+fn edit_469_all_people_of_a_group_go_into_the_box_of_the_cursor() {
+    let group = "---\ntype: group\nmembers:\n  - \"[[Ada Roe]]\"\n  - \"[[Ben Roe]]\"\n---\n";
+    let note = "# M\n\n> [!attendees]\n> - [ ] by hand\n\nafter\n";
+    let people = crate::import::people::DEFAULT_DIR;
+    let team = format!("{people}/Team.md");
+    let mut w = W::new("group", note, &[(team.as_str(), group)]);
+    let tab = &mut w.app.tabbar.tabs[w.app.tabbar.active];
+    tab.editor.pending_cursor = Some(note.find("by hand").unwrap());
+    w.hl.frames(&mut w.app, 4);
+    w.app.insert_group(Path::new(NOTE), Path::new(&team), How::People);
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] by hand\n> > [!group] [[Team]]\n> > - [ ] [[Ada Roe]]\n> > - [ ] [[Ben Roe]]\n\nafter\n");
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(plain(&w.text()), note, "one step of undo");
+}

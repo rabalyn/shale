@@ -5,9 +5,11 @@
 
 use super::anchor::anchor;
 use crate::app::ShaleApp;
+use crate::callout::attendees;
 use crate::callout::custom::{check, parse_colour, CustomType};
 use crate::callout::{icons, palette, Kind};
 use eframe::egui::{self, Color32, Ui};
+use serde_json::Value;
 
 /// The names of the shapes the icon can be: the built-in types.
 pub(crate) const SHAPES: [(&str, Kind); 14] = [
@@ -98,5 +100,52 @@ impl ShaleApp {
             "Your own kinds of callout, such as > [!idea]: a name, a colour, the shape of a built-in type and more words that name it. A word of a built-in type cannot be used. Stored in the vault's .shale/settings.json.",
         );
         changed
+    }
+
+    /// The vault's own words for attendee lists and the one Shale writes (CFG-097); true when the person changed one. The setting is
+    /// written only by an edit here, so a hand-edited value that does not read stays as it is.
+    pub(super) fn attendee_words_ui(&mut self, ui: &mut Ui) -> bool {
+        crate::theme::section(ui, "Words for attendee lists");
+        let mut changed = false;
+        anchor(ui, "vault.attendee_words", |ui| {
+            let stored = attendees::words_of(&self.vdata.settings.attendee_words);
+            let id = ui.make_persistent_id("attendee-words");
+            let mut text = ui.data_mut(|d| d.get_temp::<String>(id)).filter(|t| aliases_of(t) == stored).unwrap_or_else(|| aliases_text(&stored));
+            if ui.add(egui::TextEdit::singleline(&mut text).hint_text("presence, anwesend").desired_width(300.0)).changed() {
+                let words = aliases_of(&text);
+                self.vdata.settings.attendee_words = if words.is_empty() { Value::Null } else { words.into_iter().map(Value::String).collect() };
+                changed = true;
+            }
+            ui.data_mut(|d| d.insert_temp(id, text));
+            let checked = attendees::check(&attendees::words_of(&self.vdata.settings.attendee_words), &self.vdata.settings.callout_types);
+            for line in &checked.problems {
+                crate::theme::problem(ui, line);
+            }
+            changed |= self.attendee_word_ui(ui, &checked.words);
+        });
+        crate::theme::hint(
+            ui,
+            "More words for the attendee list, separated by commas: > [!presence] then works as > [!attendees] does, which always works. Removing a word only changes how such lists look (an ordinary callout with ordinary tick boxes); no note is rewritten. Stored in the vault's .shale/settings.json.",
+        );
+        changed
+    }
+
+    /// Which of the words a new attendee list is written with.
+    fn attendee_word_ui(&mut self, ui: &mut Ui, own: &[String]) -> bool {
+        let set = self.vdata.settings.attendee_word.as_str().map(str::to_lowercase);
+        let mut word = set.filter(|w| own.contains(w)).unwrap_or_else(|| attendees::WORD.to_string());
+        let mut picked = false;
+        ui.horizontal(|ui| {
+            ui.label("Word for new lists");
+            egui::ComboBox::from_id_salt("attendee-word").selected_text(word.clone()).width(160.0).show_ui(ui, |ui| {
+                for w in std::iter::once(attendees::WORD).chain(own.iter().map(String::as_str)) {
+                    picked |= ui.selectable_value(&mut word, w.to_string(), w).changed();
+                }
+            });
+        });
+        if picked {
+            self.vdata.settings.attendee_word = if word == attendees::WORD { Value::Null } else { Value::String(word) };
+        }
+        picked
     }
 }

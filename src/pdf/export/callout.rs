@@ -1,12 +1,13 @@
 //! A callout in the built-in PDF as a box (PDF-044, #730): a bar in the colour of its type, the tint,
 //! the icon and the title in bold, then the body laid out as any text.
 
-use super::{rgba, Writer};
+use super::{rgba, Rgba, Writer, PAPER_INK};
 use crate::callout::icons;
 use crate::callout::model::Callout;
 use crate::callout::palette::{self, Tokens};
 use crate::thesis::Lang;
 use crate::vault::Vault;
+use eframe::egui::Color32;
 use std::path::Path;
 
 /// The width of the bar at the left of a box.
@@ -27,7 +28,7 @@ pub(super) struct OpenBox {
 
 impl Writer<'_> {
     /// Draws the title row of `c` and moves the text column in: what is laid out next is its body.
-    pub(super) fn open_callout(&mut self, vault: &Vault, rel: &Path, c: &Callout, lang: Lang) -> OpenBox {
+    pub(super) fn open_callout(&mut self, vault: &Vault, rel: &Path, (source, c): (&str, &Callout), lang: Lang) -> OpenBox {
         let base = self.opts.font_pt;
         let pad = base * 0.5;
         let kind = c.drawn_kind();
@@ -51,7 +52,7 @@ impl Writer<'_> {
                 self.p().path(&points, poly.closed, None, Some((bar, size * 0.075)));
             }
         }
-        let mut ps = self.pieces(vault, rel, &c.shown_title(lang), base, tokens.title, false);
+        let mut ps = self.pieces(vault, rel, &crate::callout::attendees::export_title(source, c, lang), base, tokens.title, false);
         // the title in bold, in the colour of the type (a link in it keeps its own)
         for p in &mut ps {
             p.bold = true;
@@ -86,5 +87,36 @@ impl Writer<'_> {
             });
         }
         self.y += self.opts.font_pt * 0.5;
+    }
+
+    /// A list line with a tick box: a task, struck through when done; in an attendee list (`attends`) the box says who is present
+    /// (EDIT-469): a green tick, or the name in grey, never struck through.
+    pub(super) fn box_row(&mut self, vault: &Vault, rel: &Path, rest: &str, indent: usize, (x0, cw): (f32, f32), (done, attends): (bool, bool)) {
+        let ind = indent as f32 * 4.0;
+        let size = self.opts.font_pt;
+        self.need(size * 1.45);
+        let y = self.y;
+        let bx = x0 + ind;
+        let box_s = size * 0.8;
+        let by = y + size * 0.35;
+        self.p().rect(bx, by, box_s, box_s, None, Some((Rgba(90, 90, 90, 255), 0.8)));
+        if done {
+            let tick = if attends {
+                rgba(palette::print(crate::callout::Kind::Success).bar)
+            } else if self.opts.paper_look {
+                PAPER_INK
+            } else {
+                Rgba(105, 65, 198, 255)
+            };
+            self.p().path(&[[bx + box_s * 0.2, by + box_s * 0.55], [bx + box_s * 0.42, by + box_s * 0.78], [bx + box_s * 0.82, by + box_s * 0.22]], false, None, Some((tick, 1.2)));
+        }
+        let ink = Color32::from_rgb(30, 30, 30);
+        let mut ps = self.pieces(vault, rel, rest, size, ink, done && !attends);
+        if attends && !done {
+            for p in &mut ps {
+                p.color = Rgba(110, 110, 110, 255);
+            }
+        }
+        self.paragraph_aligned(&ps, bx + box_s + size * 0.5, cw - ind - box_s - size * 0.5, true);
     }
 }

@@ -183,6 +183,11 @@ pub fn set(entries: &[CustomType]) {
     }
 }
 
+/// A new generation without a new list: the words of the attendee lists changed (CFG-095), so what was parsed is parsed again.
+pub(super) fn bump() {
+    write(|c| c.generation = LAST_GENERATION.fetch_add(1, Ordering::Relaxed) + 1);
+}
+
 /// A number that changes whenever the list does, for the caches of what was parsed (the folds, the
 /// formatted text of the editor).
 pub fn generation() -> u64 {

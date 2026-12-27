@@ -25,8 +25,16 @@ pub fn room(em: f32) -> f32 {
 /// on the top level and hollow on the next, and so on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Box { done: bool },
-    Bullet { level: usize },
+    Box {
+        done: bool,
+    },
+    /// the box of a line of an attendee list, ticked for a person who is there (EDIT-469)
+    Present {
+        here: bool,
+    },
+    Bullet {
+        level: usize,
+    },
 }
 
 /// A box or a dot in a laid-out text: the hidden marker it stands for (bytes of the job's text), the
@@ -51,10 +59,22 @@ fn is_marker(job: &LayoutJob, s: &egui::text::LayoutSection) -> bool {
     let Some(before) = job.text.get(..start) else { return false };
     let line_start = before.rfind('\n').map_or(0, |n| n + 1);
     let line = job.text[line_start..].split('\n').next().unwrap_or("");
+    let cut = quote_marks(line);
+    let line_start = line_start + cut;
+    let line = &line[cut..];
     marker_range(line).is_some_and(|m| {
         let first = line[m.start..].chars().next().map_or(0, char::len_utf8);
         line_start + m.start + first == start && line_start + m.end == end
     })
+}
+
+/// The bytes of the quote marks a line begins with, none for any other line. Only the lines of an attendee list get a box behind them.
+fn quote_marks(line: &str) -> usize {
+    if line.trim_start().starts_with('>') {
+        crate::quote_levels::split_marks(line).1
+    } else {
+        0
+    }
 }
 
 /// The boxes and dots of `job`, in the order of its text. A bullet's marker is the space after its
@@ -70,7 +90,13 @@ pub fn gaps(job: &LayoutJob) -> Vec<Gap> {
                 let width: usize = job.text[line..marker.start.saturating_sub(1)].chars().map(|c| if c == '\t' { crate::lists::INDENT.len() } else { 1 }).sum();
                 Kind::Bullet { level: width / crate::lists::INDENT.len() }
             } else {
-                Kind::Box { done: job.text[marker.clone()].contains(['x', 'X']) }
+                let done = job.text[marker.clone()].contains(['x', 'X']);
+                let line = job.text[..marker.start].rfind('\n').map_or(0, |n| n + 1);
+                if quote_marks(&job.text[line..marker.start]) > 0 {
+                    Kind::Present { here: done }
+                } else {
+                    Kind::Box { done }
+                }
             };
             Gap { marker, room: s.leading_space, kind }
         })
@@ -95,14 +121,8 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind) {
     PAINTED.with(|p| p.borrow_mut().push((rect, kind)));
     let p = theme::palette();
     match kind {
-        Kind::Box { done } => {
-            painter.rect(rect, CornerRadius::same(2), p.widget_bg, Stroke::new(1.0, p.faint), StrokeKind::Inside);
-            if done {
-                let r = rect.shrink(rect.width() * 0.22);
-                let tick = [Pos2::new(r.left(), r.center().y), Pos2::new(r.center().x - r.width() * 0.1, r.bottom()), Pos2::new(r.right(), r.top())];
-                painter.add(egui::Shape::line(tick.to_vec(), Stroke::new(1.6, p.accent)));
-            }
-        }
+        Kind::Box { done } => check_box(painter, rect, done.then_some(p.accent)),
+        Kind::Present { here } => check_box(painter, rect, here.then_some(p.good)),
         Kind::Bullet { level } => {
             let radius = rect.width() * DOT_RADIUS;
             if level % 2 == 0 {
@@ -111,6 +131,17 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind) {
                 painter.circle_stroke(rect.center(), radius - 0.5, Stroke::new(1.0, p.text));
             }
         }
+    }
+}
+
+/// A rounded square, with a tick of the colour `tick` when it has one.
+fn check_box(painter: &Painter, rect: Rect, tick: Option<Color32>) {
+    let p = theme::palette();
+    painter.rect(rect, CornerRadius::same(2), p.widget_bg, Stroke::new(1.0, p.faint), StrokeKind::Inside);
+    if let Some(colour) = tick {
+        let r = rect.shrink(rect.width() * 0.22);
+        let points = [Pos2::new(r.left(), r.center().y), Pos2::new(r.center().x - r.width() * 0.1, r.bottom()), Pos2::new(r.right(), r.top())];
+        painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.6, colour)));
     }
 }
 
@@ -143,7 +174,7 @@ pub fn paint_in_galley(painter: &Painter, (galley, index): (&Galley, &GalleyInde
             continue;
         }
         let Some(rect) = rect_in_galley(galley, index, pos, chars, gap.room) else { continue };
-        if matches!(gap.kind, Kind::Box { .. }) {
+        if matches!(gap.kind, Kind::Box { .. } | Kind::Present { .. }) {
             // the marker ends in `x]` / ` ]`
             out.push((rect, gap.marker.end - 2));
         }

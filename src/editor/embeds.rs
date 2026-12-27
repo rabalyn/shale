@@ -71,7 +71,7 @@ impl NoteEditor {
             if !l.embed {
                 continue;
             }
-            let inside = focused && sel.as_ref().map(|s| s.start <= l.range.end && s.end >= l.range.start).unwrap_or(false);
+            let inside = focused && sel.as_ref().is_some_and(|s| s.start <= super::cite::caret_end(text, l.range.clone()) && s.end >= l.range.start);
             let line = cx.base_line + text[base_byte..l.range.start].matches('\n').count();
             let raw_line = preview.as_ref().is_some_and(|r| r.contains(&line));
             if inside || raw_line || fold.view.is_hidden(line) {

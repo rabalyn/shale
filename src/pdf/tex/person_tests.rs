@@ -40,3 +40,14 @@ fn ppl_019_a_colour_value_that_is_no_colour_writes_nothing_of_the_note() {
     let b = tex_of("ppl019", "See [[Eve]].\n", &[("Eve.md", "---\ntype: person\ncolour: \"red} \\\\input{/etc/passwd}\"\n---\nEve\n")]);
     assert!(b.contains("\\textcolor[RGB]{26,95,180}{Eve}") && !b.contains("passwd"), "{b}");
 }
+
+// spec: EDIT-469, EDIT-472
+#[test]
+fn edit_469_an_attendee_list_in_latex_has_its_count_and_no_name_struck_through() {
+    let b = tex_of("att-tex", "> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n\n- [x] done task\n", &[]);
+    assert!(b.contains("1 of 2 present"), "{b}");
+    assert!(b.contains("\\item[\\shalecalliconsuccess] Ada"), "{b}");
+    assert!(b.contains("\\item[\\shaletask{}] {\\color{gray}Ben}"), "{b}");
+    // only the task beside the box is a task
+    assert_eq!(b.matches("\\shaletask{×}").count(), 1, "{b}");
+}

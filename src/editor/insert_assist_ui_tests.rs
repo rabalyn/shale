@@ -49,7 +49,7 @@ fn edit_170_a_bang_at_the_start_of_a_line_or_after_blanks_opens_the_menu_and_it_
         let (mut ed, mut h, v, _d, mut text) = setup(tag);
         type_text(&mut ed, &mut h, &v, &mut text, &format!("{before}!"));
         assert!(ed.assist.bang.active && ed.assist.is_open(), "{before:?}: the menu opens");
-        assert_eq!(labels(&ed.assist.bang), ["Image carousel", "Callout", "Embed a file"]);
+        assert_eq!(labels(&ed.assist.bang), ["Image carousel", "Callout", "Embed a file", "Attendee list"]);
         type_text(&mut ed, &mut h, &v, &mut text, "car");
         assert_eq!(labels(&ed.assist.bang), ["Image carousel"], "!car filters");
         type_text(&mut ed, &mut h, &v, &mut text, "x");
