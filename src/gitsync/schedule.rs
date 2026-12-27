@@ -171,7 +171,8 @@ impl ShaleApp {
         self.sync.last_report = Some(report.clone());
         self.sync.trail.forget();
         if newly_blocked {
-            self.toast(format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len()));
+            let text = format!("Git sync: {} file(s) may hold personal data and wait for your check before the push (Settings → Add-ons → Sync)", report.blocked.len());
+            self.say(crate::messages::Message::new(text).open(crate::messages::Target::Setting("sync.ignore")));
         }
         self.refresh_lfs();
         if lfs::pull_after_sync(&self.vdata.settings.sync.lfs_download, root) && self.vault.as_ref().map(|v| v.root.as_path()) == Some(root) {
@@ -217,7 +218,11 @@ impl ShaleApp {
         }
         msg.extend(report.differing_notes());
         if !msg.is_empty() {
-            self.toast(format!("Git sync: {}", msg.join("; ")));
+            let mut message = crate::messages::Message::new(format!("Git sync: {}", msg.join("; ")));
+            for copy in all_copies {
+                message = message.link(copy.clone(), crate::messages::Target::Note(copy.into()));
+            }
+            self.say(message);
         }
         for f in failures {
             self.toast(f);

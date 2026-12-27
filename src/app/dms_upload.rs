@@ -153,7 +153,8 @@ impl ShaleApp {
         let url = pick::document_url(&r.base, id);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()).filter(|root| *root == r.vault) else {
             // the vault was closed or changed: nothing is written into the one that is open now
-            self.toast(format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title));
+            let text = format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title);
+            self.say(crate::messages::Message::new(text).link(crate::i18n::tr("message-open-paperless"), crate::messages::Target::Web(url.to_string())));
             return;
         };
         let Some(tree) = self.try_hold_sync_tree() else {

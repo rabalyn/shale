@@ -789,7 +789,7 @@ impl ShaleApp {
             return;
         }
         let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
-        self.toast(format!("Restored “{name}” to the version{at}"));
+        self.say(crate::messages::Message::new(format!("Restored “{name}” to the version{at}")).open(crate::messages::Target::Note(rel.to_path_buf())));
         self.history.sched.forget(rel);
         let mut req = Request::new(Reason::Restore, vec![rel.to_path_buf()]);
         req.restored = Some(commit.to_string());
@@ -836,7 +836,7 @@ impl ShaleApp {
             tab.take_disk(&abs);
         }
         let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
-        self.toast(format!("Restored “{name}” to the version{at}"));
+        self.say(crate::messages::Message::new(format!("Restored “{name}” to the version{at}")).open(crate::messages::Target::Note(rel.to_path_buf())));
         self.history.sched.forget(rel);
         let mut req = Request::new(Reason::Restore, vec![rel.to_path_buf()]);
         req.restored = Some(commit.to_string());
@@ -896,7 +896,7 @@ impl ShaleApp {
             return;
         }
         v.rescan();
-        self.toast(format!("Restored “{}”", rel_to_string(&target)));
+        self.say(crate::messages::Message::new(format!("Restored “{}”", rel_to_string(&target))).open(crate::messages::Target::Note(target.clone())));
         let mut req = Request::new(Reason::Restore, vec![target.clone()]);
         req.restored = Some(d.commit.clone());
         self.history.queue.push_back(Queued { req, then: None, scheduled: false });

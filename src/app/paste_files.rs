@@ -177,7 +177,11 @@ impl ShaleApp {
                 }
             }
         }
-        self.toast(said);
+        let mut message = crate::messages::Message::new(said);
+        if let Some(first) = done.put.iter().find_map(|p| p.rel.clone()) {
+            message = message.open(crate::messages::Target::Note(first));
+        }
+        self.say(message);
     }
 
     /// Put the links of a paste into the note `rel`: the editor that shows it does it as one step of its undo in its next frame; else the text is

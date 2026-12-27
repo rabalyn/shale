@@ -55,7 +55,7 @@ impl ShaleApp {
                 let first = doc.save_error.as_deref() != Some(m.as_str());
                 doc.save_error = Some(m.clone());
                 doc.retry.failed(doc.last_edit, crate::scheduler::now());
-                first.then_some(m)
+                first.then_some(m).map(crate::messages::Message::new)
             }
         };
         if let Some(abs) = reload {
@@ -68,7 +68,7 @@ impl ShaleApp {
             self.history.note_saved(rel);
         }
         if let Some(m) = msg {
-            self.toast(m);
+            self.say(m);
         }
         if let Some(original) = kept {
             self.toast(format!("“{name}” is saved as UTF-8. The original is kept as “{}” in the trash", rel_to_string(&original)));

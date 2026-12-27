@@ -398,6 +398,7 @@ mod remote;
 #[cfg(test)]
 mod remote_tests;
 mod replay_feed;
+mod say;
 #[cfg(test)]
 mod script_check_tests;
 mod script_pace;
@@ -1072,7 +1073,7 @@ pub struct ShaleApp {
     /// The key registry with the user's changes (KEY-001…009).
     pub keymap: crate::keys::Keymap,
     pub actions: Vec<Action>,
-    pub toasts: Vec<(String, Instant)>,
+    pub(crate) toasts: crate::messages::Toasts,
     /// What this session moved to the trash, newest last: where it is in `.trash/` (VAULT-020).
     pub trashed: Vec<PathBuf>,
     /// The Trash tab and the automatic emptying of the trash (VAULT-056, VAULT-058).
@@ -1175,15 +1176,6 @@ pub(crate) fn autosave_limit() -> Duration {
     Duration::from_secs(5)
 }
 
-/// How long a toast stays on the screen.
-pub(crate) fn toast_life() -> Duration {
-    #[cfg(test)]
-    if crate::ui_test_support::timers_extended() {
-        return Duration::from_secs(3600);
-    }
-    Duration::from_millis(3500)
-}
-
 /// Where `p` is after `rel` (a file, or with `is_dir` a folder) has become `to`; None when the move did not take it.
 fn moved_path(rel: &Path, to: &Path, is_dir: bool, p: &Path) -> Option<PathBuf> {
     if p == rel {
@@ -1247,7 +1239,10 @@ impl ShaleApp {
     /// What the window says over its views: the toasts, and the notices that stay until the person closes them.
     fn paint_notices(&mut self, ui: &mut Ui) {
         self.sandbox_notice_toast();
-        self.paint_toasts(ui);
+        if let Some(followed) = self.paint_toasts(ui) {
+            let new_tab = ui.input(|i| i.modifiers.command);
+            self.follow_message(followed, new_tab);
+        }
         self.paint_recovery_notice(ui);
         self.paint_crash_notice(ui);
         self.paint_unclean_notice(ui);
@@ -1580,7 +1575,7 @@ impl ShaleApp {
             modal: None,
             formula_clipboard: Box::new(crate::formula_menu::System::default()),
             actions: vec![],
-            toasts: vec![],
+            toasts: Default::default(),
             trashed: vec![],
             trash_view: Default::default(),
             trash_auto: Default::default(),
@@ -1854,7 +1849,7 @@ impl ShaleApp {
     }
 
     pub fn toast(&mut self, msg: impl Into<String>) {
-        self.toasts.push((msg.into(), crate::scheduler::now()));
+        self.say(crate::messages::Message::new(msg));
     }
 
     /// Save the global config and the open vault's `.shale/` files.
@@ -2771,7 +2766,8 @@ impl ShaleApp {
             Ok(rel) => {
                 let shown = self.vault.as_ref().and_then(|v| v.file(&rel)).map(|f| f.display_name()).unwrap_or_default();
                 let got = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                self.toast(fsutil::portable_notice("Saved as", typed, &got, fsutil::TYPED_NAME_MAX).unwrap_or_else(|| format!("Created “{shown}”")));
+                let text = fsutil::portable_notice("Saved as", typed, &got, fsutil::TYPED_NAME_MAX).unwrap_or_else(|| format!("Created “{shown}”"));
+                self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(rel.clone())));
                 Some(rel)
             }
             Err(e) => {
@@ -3031,11 +3027,11 @@ impl ShaleApp {
                 let first = doc.save_error.as_deref() != Some(m.as_str());
                 doc.save_error = Some(m.clone());
                 doc.retry.failed(doc.last_edit, crate::scheduler::now()); // try again in a moment, then later (PERF-025)
-                first.then_some(m)
+                first.then_some(m).map(crate::messages::Message::new)
             }
         };
         if let Some(m) = msg {
-            self.toast(m);
+            self.say(m);
         }
         self.groups_saved(tree);
     }
@@ -3080,11 +3076,11 @@ impl ShaleApp {
                 let first = d.save_error.as_deref() != Some(m.as_str());
                 d.save_error = Some(m.clone());
                 d.retry.failed(d.last_edit, crate::scheduler::now());
-                first.then_some(m)
+                first.then_some(m).map(crate::messages::Message::new)
             }
         };
         if let Some(m) = msg {
-            self.toast(m);
+            self.say(m);
         }
     }
 
@@ -3312,6 +3308,9 @@ impl ShaleApp {
         self.capture_follow.record(rel, to, is_dir);
         let remap = |p: &Path| moved_path(rel, to, is_dir, p);
         let to = to.to_path_buf();
+        if let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) {
+            self.toasts.moved(&root, remap);
+        }
         // a drop that is still being read goes where its folder and note are now (VAULT-077)
         self.drag.moved(&remap);
         // move open buffers and tabs
@@ -3966,7 +3965,8 @@ impl ShaleApp {
 
     /// A PDF export is done: the person is told where it went, and it opens when the box says so.
     pub(crate) fn exported(&mut self, d: &crate::pdf::export_dialog::ExportDialog, out: PathBuf) {
-        self.toast(format!("Exported to {}", out.display()));
+        let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.say(crate::messages::Message::new(format!("Exported to {name}")).open(crate::messages::Target::Exported(out.clone())));
         if d.open_after {
             if let Err(e) = crate::opener::open_exported_pdf(&out) {
                 self.toast(e);
@@ -5240,8 +5240,9 @@ fn rewrite_problems(what: &str, changed: &[PathBuf], failed: &[(PathBuf, String)
 }
 
 /// The message after a save found the file changed by another program (DATA-003).
-pub(crate) fn conflict_message(name: &str, copy: &str) -> String {
-    format!("“{name}” was changed by another program while you were editing it. Your version is saved as “{copy}”; the other version stays in “{name}”.")
+pub(crate) fn conflict_message(name: &str, copy: &str) -> crate::messages::Message {
+    let text = format!("“{name}” was changed by another program while you were editing it. Your version is saved as “{copy}”; the other version stays in “{name}”.");
+    crate::messages::Message::new(text).link(copy, crate::messages::Target::Note(copy.into())).link(name, crate::messages::Target::Note(name.into()))
 }
 
 /// The end of a rename / move message for the formula SVGs of the notes that could not follow them (VAULT-049).

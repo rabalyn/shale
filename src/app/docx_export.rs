@@ -64,7 +64,8 @@ impl ShaleApp {
             Some(Ok(out)) => {
                 let all: Vec<String> = d.warnings.iter().cloned().chain(d.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned()).collect();
                 let said = if all.is_empty() { String::new() } else { format!(" ({} warning(s): {})", all.len(), all.join(", ")) };
-                self.toast(format!("Exported to {}{said}", out.display()));
+                let name = out.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                self.say(crate::messages::Message::new(format!("Exported to {name}{said}")).open(crate::messages::Target::Exported(out.clone())));
                 if d.open_after {
                     if let Err(e) = crate::opener::open_exported_docx(&out) {
                         self.toast(e);

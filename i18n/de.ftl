@@ -1543,3 +1543,14 @@ waiting-keep-list = So lassen
 waiting-remove-here = Auch hier entfernen
 waiting-keep-person = Person behalten
 waiting-discard = Verwerfen
+
+## Meldungen (NOTIF-173 bis NOTIF-180)
+messages-heading = Meldungen
+messages-none = Noch wurde nichts gemeldet.
+message-close = Meldung schließen
+message-gone = „{ $name }“ ist nicht mehr da
+message-other-vault = Diese Meldung gehört zum Tresor „{ $vault }“: öffne ihn, um dem Link zu folgen
+message-restore = Wiederherstellen
+message-open-paperless = In Paperless öffnen
+settings-message-stay = Wie lange Meldungen bleiben
+settings-message-until-closed = bis ich sie schließe

@@ -805,11 +805,12 @@ impl ShaleApp {
 
     pub(super) fn tell_renamed(&mut self, rel: &Path, to: &Path, notice: Option<String>, changed: &LinkUpdate, failed: &[(PathBuf, String)]) {
         if let Some(m) = rewrite_problems("Renamed", &changed.changed, failed) {
-            self.toast(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed)));
+            self.say(crate::messages::Message::new(format!("{m}{}{}", formula_problems(changed), diagram_index::diagram_problems(changed))).open(crate::messages::Target::Note(to.to_path_buf())));
         } else {
             let shown = to.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
             let head = notice.unwrap_or_else(|| format!("Renamed to “{shown}”"));
-            self.toast(format!("{head}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
+            let text = format!("{head}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to));
+            self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(to.to_path_buf())));
         }
     }
 
@@ -822,7 +823,8 @@ impl ShaleApp {
         }
         let name = rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
         let place = if into.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(into)) };
-        self.toast(format!("Moved “{name}” to {place}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to)));
+        let text = format!("Moved “{name}” to {place}{}{}{}{}", links_message(changed), formula_problems(changed), diagram_index::diagram_problems(changed), self.left_addons_notice(rel, to));
+        self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(to.to_path_buf())));
     }
 
     /// Drop the move that only waits for the lock: nothing was changed.

@@ -152,7 +152,7 @@ impl ShaleApp {
         self.clip_register(&report.imported);
         match report.imported.as_slice() {
             [] => {}
-            [one] => self.toast(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))),
+            [one] => self.say(crate::messages::Message::new(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))).open(crate::messages::Target::Note(one.note.clone()))),
             many => self.toast(format!("Saved {} web pages", many.len())),
         }
         for (file, request) in &report.requests {

@@ -123,7 +123,7 @@ impl ShaleApp {
         if let Some(copy) = conflict {
             // the copy holds the edits: the tab takes the other version from the disk
             self.let_go_of_diagram(rel);
-            self.toast(conflict_message(&name, &rel_to_string(&copy)));
+            self.say(conflict_message(&name, &rel_to_string(&copy)));
         } else if message.is_none() && kept.is_none() {
             self.history.note_saved(rel);
         }

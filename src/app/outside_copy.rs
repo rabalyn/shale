@@ -104,7 +104,7 @@ impl ShaleApp {
                 message.push_str(&format!(". “{}” is not open, so its links were left as they are", rel_to_string(rel)));
             }
         }
-        self.toast(message);
+        self.say(crate::messages::Message::new(message).open(crate::messages::Target::Note(rel.to_path_buf())));
     }
 
     /// Point the links of the note `rel` at the copies, without an editor: the open buffer is changed and saved

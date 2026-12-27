@@ -260,7 +260,7 @@ impl ShaleApp {
         match &w.dest {
             Dest::NewNote { folder, name, prefix } => {
                 let rel = self.make_note_as(folder, name, Some(&format!("{}{}", w.front, w.text)), *prefix).ok_or("The note could not be made")?;
-                self.toast(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel)));
+                self.say(crate::messages::Message::new(format!("Captured into the new note “{}”", crate::vault::rel_to_string(&rel))).open(crate::messages::Target::Note(rel)));
                 Ok(None)
             }
             Dest::Note { rel, spot, existed } => self.capture_into(rel, spot, *existed, &w.text, w.props.as_ref()),
@@ -315,7 +315,7 @@ impl ShaleApp {
                 }
             }
         }
-        self.toast(format!("Captured into “{shown}”"));
+        self.say(crate::messages::Message::new(format!("Captured into “{shown}”")).open(crate::messages::Target::Note(rel.to_path_buf())));
         Ok(moved)
     }
 
