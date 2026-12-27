@@ -5317,7 +5317,7 @@ fn the_buttons_of_an_open_message_are_reachable_in_narrow_windows() {
             w.reach(&format!("mail:{b}"));
         }
         let message = w.rect("mail:pane:message");
-        assert!(message.width() >= 280.0 && w.rect("mail:body").contains_rect(message), "the message pane is whole in the view at {size:?}: {message:?}");
+        assert!(message.width() >= 280.0 && w.rect("mail:body").contains_rect(message), "the message pane is whole in the view at {size:?}: {message:?} in {:?}", w.rect("mail:body"));
     }
 }
 

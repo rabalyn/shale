@@ -404,7 +404,7 @@ impl MailView {
             ui.add_space(PAD);
             ui.horizontal_wrapped(|ui| self.top_bar(ui, cfg, actions, rects)).response.rect.bottom()
         });
-        (drawn.inner + PAD).max(full.min.y + 38.0)
+        (drawn.inner + PAD).max(full.min.y + 38.0).ceil()
     }
 
     fn top_bar(&mut self, ui: &mut Ui, cfg: &Config, actions: &mut Vec<MailAction>, rects: &mut Vec<(String, Rect)>) {

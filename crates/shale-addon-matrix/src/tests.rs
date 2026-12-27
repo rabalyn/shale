@@ -34,6 +34,11 @@ fn chat_003_a_command_is_answered_from_the_matrix_thread_and_the_window_is_told(
     assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&server)));
     handle.send(Command::ServerVersions { server: server.address(), account: None });
     assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&server)), "the next command is answered too");
+    // the window is told right after the answer was handed over, so the second time may still be on its way
+    let end = std::time::Instant::now() + WAIT;
+    while threads.lock().unwrap().len() < 2 && std::time::Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(1));
+    }
     assert_eq!(*threads.lock().unwrap(), vec![Some("shale-matrix".to_string()); 2], "the window is told from the one thread");
     assert_ne!(std::thread::current().name(), Some("shale-matrix"));
 }

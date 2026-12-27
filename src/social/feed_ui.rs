@@ -374,24 +374,33 @@ fn quote_actions(ui: &mut Ui, cx: &mut Cx, q: &Post, idx: usize, show_thread: bo
     (hit.act.is_some() || hit.save || hit.thread.is_some()).then_some(hit)
 }
 
-/// The counts of a post, at the right of their row. The reply count opens the conversation (SOC-045); in the thread view the opened post
+/// The two texts of the counts of a post: the replies, and the boosts and favourites.
+fn count_texts(p: &Post) -> [RichText; 2] {
+    let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
+    [format!("{} replies", p.reply_count), format!("· {} {a} · {} {b}", p.boost_count, p.like_count)].map(|t| RichText::new(t).size(crate::fonts::px(11.5)))
+}
+
+/// The room the counts of a post need on a row.
+fn counts_width(ui: &Ui, p: &Post) -> f32 {
+    let wide = |t: RichText| egui::WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    count_texts(p).into_iter().map(wide).sum::<f32>() + 2.0 * ui.spacing().item_spacing.x
+}
+
+/// The counts of a post, at the right of `width`. The reply count opens the conversation (SOC-045); in the thread view the opened post
 /// is the one shown.
-fn counts_row(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool) -> Option<bool> {
-    let mut thread = None;
-    ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
-            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("· {} {a} · {} {b}", p.boost_count, p.like_count)).size(crate::fonts::px(11.5)).color(theme::palette().faint)));
-            let count = RichText::new(format!("{} replies", p.reply_count)).size(crate::fonts::px(11.5)).color(if highlight { theme::palette().faint } else { theme::palette().link });
-            if highlight {
-                crate::text_select::label(ui, egui::Label::new(count));
-            } else {
-                let r = cx.rec(format!("replies:{idx}"), crate::clickable::clickable(ui, egui::Label::new(count))).on_hover_text("Show the conversation (Shift+click: in a new tab)");
-                thread = opens(ui, &r);
-            }
-        });
-    });
-    thread
+fn counts(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool, width: f32) -> Option<bool> {
+    let [replies, others] = count_texts(p);
+    let size = Vec2::new(width, ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::text_select::label(ui, egui::Label::new(others.color(theme::palette().faint)));
+        if highlight {
+            crate::text_select::label(ui, egui::Label::new(replies.color(theme::palette().faint)));
+            return None;
+        }
+        let r = cx.rec(format!("replies:{idx}"), crate::clickable::clickable(ui, egui::Label::new(replies.color(theme::palette().link)))).on_hover_text("Show the conversation (Shift+click: in a new tab)");
+        opens(ui, &r)
+    })
+    .inner
 }
 
 /// One post. Returns what was clicked, and where the card is.
@@ -521,8 +530,8 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         });
         ui.add_space(2.0);
-        // the buttons, and the counts on a row of their own, so that neither is drawn over the other (SOC-087)
-        ui.horizontal_wrapped(|ui| {
+        // the buttons, and the counts beside them, or on a row of their own where they do not fit, so that neither is drawn over the other (SOC-087)
+        let beside = ui.horizontal_wrapped(|ui| {
             let busy = cx.saving.contains(&key);
             let fill = theme::palette().accent.gamma_multiply(0.55);
             let (b, spinner) = spinner_button(ui, RichText::new("Save to vault").strong().color(theme::palette().text_strong), Some(fill), true, busy);
@@ -542,8 +551,17 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
                 let b = cx.rec(format!("thread:{idx}"), ui.button("Show thread")).on_hover_text("Read what this post replies to and the replies to it (Shift+click: in a new tab)");
                 thread = thread.or(opens(ui, &b));
             }
+            let room = ui.available_size_before_wrap().x;
+            let fits = room >= counts_width(ui, p);
+            if fits {
+                thread = thread.or(counts(ui, cx, p, idx, highlight, room));
+            }
+            fits
         });
-        thread = thread.or(counts_row(ui, cx, p, idx, highlight));
+        if !beside.inner {
+            let width = ui.available_width();
+            thread = thread.or(counts(ui, cx, p, idx, highlight, width));
+        }
     });
     CardOut { save, thread, act, on_quote, rect: card.response.rect }
 }

@@ -325,6 +325,7 @@ fn two_feeds_open_in_two_tabs_each_with_its_own_scroll_and_title() {
     assert_eq!(w.view(0), View::social(Some(home())), "the tab names the feed it shows once the feeds are known");
     assert_eq!(w.title(0), "Mastodon · Home");
     let top = w.y(0);
+    let below = top - w.app.social.list_rect.min.y;
     w.scroll(700.0);
     let home_scrolled = w.y(0);
     assert!(home_scrolled < top - 300.0, "the list scrolled: {top} -> {home_scrolled}");
@@ -334,7 +335,7 @@ fn two_feeds_open_in_two_tabs_each_with_its_own_scroll_and_title() {
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1));
     assert_eq!(w.view(1), View::social(Some(list())));
     assert_eq!(w.title(1), "Mastodon · List: Rust people");
-    assert!((w.y(0) - top).abs() < 1.0, "a new tab starts at the top");
+    assert!((w.y(0) - w.app.social.list_rect.min.y - below).abs() < 1.0, "a new tab starts at the top");
     w.scroll(300.0);
     let list_scrolled = w.y(0);
     assert!(list_scrolled < top - 100.0);
@@ -1116,11 +1117,18 @@ fn soc_086_a_narrow_feed_keeps_every_button_of_its_toolbar_in_the_window() {
 
 // spec: SOC-087
 #[test]
-fn soc_087_the_counts_of_a_post_have_a_row_of_their_own() {
+fn soc_087_the_counts_of_a_post_are_beside_its_buttons_or_on_a_row_of_their_own() {
     let mut w = W::new("counts-row");
     let account = demo::account().account.id;
     w.app.social.timelines.get_mut(&(account, "home".into())).expect("the home feed").posts[0].reply_count = 1;
-    w.frames(4);
-    let (thread, replies) = (w.rect("thread:0"), w.rect("replies:0"));
-    assert!(replies.top() >= thread.bottom(), "{thread:?} {replies:?}");
+    let mut rows = vec![];
+    for wide in [1400.0, 900.0, 700.0, 560.0, 480.0] {
+        for _ in 0..4 {
+            w.frame_raw(vec![], |raw| raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(wide, 900.0))));
+        }
+        let (thread, replies) = (w.rect("thread:0"), w.rect("replies:0"));
+        assert!(!thread.shrink(0.5).intersects(replies.shrink(0.5)), "at {wide}: {thread:?} {replies:?}");
+        rows.push(replies.top() >= thread.bottom());
+    }
+    assert!(!rows[0] && rows[4], "beside the buttons where there is room, else below them: {rows:?}");
 }
