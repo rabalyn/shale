@@ -81,13 +81,14 @@ fn own_network(mirror: Option<&str>) -> (bool, Vec<u16>, Vec<PathBuf>) {
 /// The value of `TEXLIVE_DOWNLOAD_ARGS` for the broker's socket `endpoint` and the mirror `mirror` (SEC-106). TeX Live
 /// splits it at spaces and runs a download into a pipe through a shell, so no word of it holds a space or a sign a
 /// shell reads (the path of the socket is percent-encoded). `--disable` must be first: `curl` reads no `.curlrc`. A
-/// redirect is an error (exit 47), so no answer of a redirect is taken for a file. The output file or `-` and the
-/// address follow.
+/// redirect is followed (five at most): the grant of the broker is the boundary, so one that stays on the mirror's host
+/// and port works and one to another server fails (exit 97); `--proto` limits redirects too. The output file or `-`
+/// and the address follow.
 pub fn download_args(endpoint: &Path, mirror: &str) -> String {
     let [proxy, address, ..] = curl::proxy_args(endpoint);
     let proto = if mirror.starts_with("http://") { "=http" } else { "=https" };
     let words =
-        ["--disable", &proxy, &address, "--proto", proto, "--location", "--max-redirs", "0", "--fail", "--silent", "--show-error", "--retry", "4", "--retry-delay", "4", "--connect-timeout", "30", "--user-agent", "texlive/curl", "--output"];
+        ["--disable", &proxy, &address, "--proto", proto, "--location", "--max-redirs", "5", "--fail", "--silent", "--show-error", "--retry", "4", "--retry-delay", "4", "--connect-timeout", "30", "--user-agent", "texlive/curl", "--output"];
     words.join(" ")
 }
 

@@ -350,7 +350,8 @@ The arguments are split at spaces, and for a download into a pipe the line goes 
 space or a character of the shell. The percent-encoded endpoint of SEC-103 holds none.
 
 **Decision for TeX (#1245): `tlmgr` downloads with curl through the broker**, with the mirror as the only host of the grant
-(SEC-106). Shale already picks one mirror before the run. A redirect of a single file is refused. On Windows `tlmgr.bat`
+(SEC-106). Shale already picks one mirror before the run. A redirect of a single file is followed: the grant is the boundary,
+so one on the mirror's host and port works and one to another server fails. On Windows `tlmgr.bat`
 cannot run in an AppContainer: it runs at the low integrity level, which does not close the network, so the broker would keep
 nothing from it, and which `curl` TeX Live picks there and how its quoting keeps the endpoint is not tested. Windows stays
 as it was: the tools connect themselves. The limit of bytes of a run (2 GiB) is far above an install (about 100 MB

@@ -86,7 +86,8 @@ fn sec_106_the_arguments_of_curl_hold_no_space_and_no_sign_of_a_shell_inside_a_w
         assert_eq!(words.first(), Some(&"--disable"), "no .curlrc: it must be the first word");
         assert_eq!(words.last(), Some(&"--output"), "TeX Live puts the file after the words");
         let after = |name: &str| words.iter().position(|w| *w == name).and_then(|i| words.get(i + 1)).copied();
-        assert_eq!((after("--proto"), after("--max-redirs")), (Some(proto), Some("0")), "{args}");
+        assert_eq!(after("--proto"), Some(proto), "{args}");
+        assert!(words.contains(&"--location") && after("--max-redirs").and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=10).contains(&n)), "a few redirects are followed: {args}");
         assert!(after("--proxy").is_some_and(|p| p.starts_with("socks5h://localhost/")), "{args}");
     }
 }
@@ -410,13 +411,28 @@ exit 0
 
     // spec: SEC-106
     #[test]
-    fn sec_106_a_redirect_is_an_error_and_a_dead_mirror_reads_as_unreachable() {
+    fn sec_106_a_redirect_inside_the_mirror_works_and_one_to_another_server_fails() {
         if !crate::test_net::curl_usable() {
             return;
         }
-        let (mirror, _serving) = mock_http_with(3, |_, _, _, _| (302, "Location: /elsewhere\r\n".into(), String::new()));
-        let said = run(&mirror, &format!("{mirror}/a"), &format!("{mirror}/b"));
-        assert!(said.contains("file 47") && said.contains("other 47"), "{said}");
+        let (stranger, _other) = mock_http_with(1, |_, _, _, _| (200, String::new(), "secret".into()));
+        let target = format!("Location: {stranger}/x\r\n");
+        let (mirror, _serving) = mock_http_with(5, move |_, path, _, _| match path {
+            "/inside" => (302, "Location: /file\r\n".into(), String::new()),
+            "/outside" => (302, target.clone(), String::new()),
+            path => (200, String::new(), format!("body of {path}")),
+        });
+        let said = run(&mirror, &format!("{mirror}/inside"), &format!("{mirror}/outside"));
+        assert!(said.contains("file 0\nbody of /file\nbody of /file"), "a redirect on the mirror brings the file: {said}");
+        assert!(said.contains("other 97") && !said.contains("secret"), "a redirect to another server is refused: {said}");
+    }
+
+    // spec: SEC-106
+    #[test]
+    fn sec_106_a_dead_mirror_reads_as_unreachable() {
+        if !crate::test_net::curl_usable() {
+            return;
+        }
         let closed = closed_port();
         let dead = format!("http://127.0.0.1:{}", closed.port);
         let said = run(&dead, &format!("{dead}/a"), &format!("{dead}/b"));

@@ -436,7 +436,8 @@ the TeX and checks it:
   be reached and that trying again may help. An address of your own (a local mirror) is tried once.
   On Linux and macOS the TeX installer has no network of its own: its downloads go through the
   connection helper of the run ([[Connection security and keys]]), which reaches that one mirror and
-  nothing else, and a mirror that sends a single file on to another address fails with an error.
+  nothing else: a mirror that sends a file on to another server fails with an error (a redirect on
+  the same server works).
   On Windows the installer downloads by itself.
 - After an install or update Shale builds TeX's font list once and compiles the test document. If
   that fails because a font cannot be loaded (a mirror that handed out a package incompletely),
