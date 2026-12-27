@@ -236,14 +236,14 @@ fn empty_row(ui: &mut Ui, view: &mut View, acts: &mut Acts, emptying: bool) {
                     acts.empty = Some(Empty::Ask);
                 }
                 if emptying {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                     theme::hint(ui, "Emptying the trash…");
                 }
             });
         }
         Confirm::Counting(_) => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 theme::hint(ui, "Counting what is in the trash…");
             });
         }

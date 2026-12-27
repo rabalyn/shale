@@ -505,7 +505,7 @@ fn typst_install_row(ui: &mut Ui, d: &mut ExportDialog, muted: &dyn Fn(&str) -> 
     let store = crate::pdf::typst::packages::default_store();
     if d.typst_install.is_some() {
         ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new());
+            ui.add(crate::spinner::Spinner::new());
             ui.label(muted("Downloading from packages.typst.org…"));
         });
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
@@ -776,7 +776,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
 /// A spinner with a line of text beside it.
 fn spinner_line(ui: &mut Ui, key: &str, text: egui::RichText, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(14.0));
+        ui.add(crate::spinner::Spinner::new().size(14.0));
         rec(key, ui.label(text));
     });
 }

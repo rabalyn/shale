@@ -22,7 +22,7 @@ pub fn button(ui: &mut Ui, busy: &Busy, keys: &[&Key], widget: impl Widget) -> R
 pub fn status(ui: &mut Ui, busy: &Busy, key: &Key) -> bool {
     let Some(task) = busy.info(key) else { return false };
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(14.0));
+        ui.add(crate::spinner::Spinner::new().size(14.0));
         theme::hint(ui, &task.label);
         cancel_button(ui, busy, &task);
     });
@@ -83,7 +83,7 @@ pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
             if expanded {
                 egui::Grid::new(id.with("list")).num_columns(4).spacing([8.0, 6.0]).show(ui, |ui| {
                     for t in &tasks {
-                        ui.add(egui::Spinner::new().size(14.0));
+                        ui.add(crate::spinner::Spinner::new().size(14.0));
                         ui.label(&t.label);
                         theme::hint(ui, elapsed(t.started.elapsed()));
                         cancel_button(ui, busy, t);
@@ -92,7 +92,7 @@ pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
                 });
             } else {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.add(crate::spinner::Spinner::new().size(14.0));
                     theme::hint(ui, summary(&tasks));
                 });
             }
@@ -106,6 +106,8 @@ pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
             d.insert_temp(id, !pinned);
         }
     });
-    // the elapsed time and the spinner move
-    ctx.request_repaint_after(Duration::from_millis(250));
+    // the spinners ask for their own pictures (PERF-082); the elapsed time of the open list moves once a second, while somebody can see it
+    if expanded && ctx.input(|i| i.focused) {
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
 }

@@ -224,7 +224,7 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
     let saved = match &u.saved {
         None => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label(muted("counting…"));
             });
             return;

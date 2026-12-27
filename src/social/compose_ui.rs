@@ -264,7 +264,7 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if sending {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             ui.label(muted("Posting…"));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {

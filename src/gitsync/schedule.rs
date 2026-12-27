@@ -26,7 +26,8 @@ impl ShaleApp {
             let r = match rx.try_recv() {
                 Ok(r) => r.unwrap_or_else(|_| Err(SyncFailure::from("the sync stopped with an internal error"))),
                 Err(TryRecvError::Empty) => {
-                    ctx.request_repaint_after(Duration::from_millis(200));
+                    // the job wakes the window when it ends (PERF-085); this is only for a job started before there was a window
+                    ctx.request_repaint_after(Duration::from_secs(1));
                     return;
                 }
                 Err(TryRecvError::Disconnected) => Err(SyncFailure::from("the sync stopped unexpectedly")),

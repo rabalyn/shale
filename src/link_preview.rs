@@ -841,7 +841,7 @@ impl LinkPreview {
                 Content::Web { url } => match self.pages.get(url) {
                     None => {
                         ui.horizontal(|ui| {
-                            ui.spinner();
+                            ui.add(crate::spinner::Spinner::new());
                             ui.label(egui::RichText::new(format!("Loading {} …", http_curl::host_of(url))).color(theme::palette().muted));
                         });
                     }

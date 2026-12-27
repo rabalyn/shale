@@ -320,7 +320,7 @@ fn details_form(ui: &mut Ui, f: &mut Form) {
         Some(_) => {}
         None if f.loading() => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label("Reading the lists of the server…");
             });
         }

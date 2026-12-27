@@ -281,7 +281,7 @@ pub(super) fn show_entry(ui: &mut Ui, e: &mut Entry, env: &Env, ready: &Result<(
         Phase::Confirm { act } => confirm_line(ui, confirm_words(e, act), env, ready, word, rects),
         Phase::Sending { .. } => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label(tr("forge-sending"));
             });
             None
@@ -580,7 +580,7 @@ fn unsure_block(ui: &mut Ui, why: &str, looking: bool, found: Option<&Lookup>, w
     ui.label(RichText::new(tr("forge-unsure-explain")).color(pal.muted).size(12.5));
     ui.horizontal_wrapped(|ui| {
         if looking {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             ui.label(tr("forge-checking"));
         } else {
             let b = ui.button(tr("forge-check"));

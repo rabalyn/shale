@@ -491,7 +491,7 @@ impl TexExport {
         let wanted = self.wanted_packages();
         if let Some(what) = &self.installing {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 rec("installing", ui.label(what));
             });
         } else if !wanted.is_empty() {
@@ -697,7 +697,7 @@ impl TexExport {
         self.packages_block(ui, rec);
         if self.working() {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 rec("working", ui.label("Compiling with LuaLaTeX… Cancel stops it."));
             });
         }

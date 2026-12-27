@@ -62,7 +62,7 @@ impl ShaleApp {
             ui.label(egui::RichText::new(tr("move-job-title")).strong());
             theme::paragraph(ui, tr_args("move-job-body", &[("from", from.as_str()), ("to", to.as_str())]));
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label(if waiting { tr("move-job-waiting") } else { tr("move-job-working") });
                 cancel = waiting && ui.button(tr("close-hold-cancel")).clicked();
             });

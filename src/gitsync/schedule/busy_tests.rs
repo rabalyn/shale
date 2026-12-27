@@ -106,3 +106,30 @@ fn sync_146_a_drawing_with_unsaved_edits_is_left_as_it_is_while_another_job_hold
     assert_eq!(std::fs::read_to_string(&copies[0]).unwrap(), typed);
     assert_eq!(std::fs::read_to_string(dir.join("D.excalidraw")).unwrap(), theirs.to_json());
 }
+
+// spec: PERF-085
+#[test]
+fn perf_085_a_running_sync_asks_for_no_more_than_one_picture_a_second() {
+    let dir = test_dir::TestDir::new("perf-085");
+    let mut app = window(&dir);
+    let root = app.vault.as_ref().unwrap().root.clone();
+    let (end, ended) = std::sync::mpsc::channel::<()>();
+    let job = app.busy.spawn(
+        GIT_SYNC,
+        "Syncing with git…",
+        move || -> Result<Report, SyncFailure> {
+            let _ = ended.recv();
+            Err(SyncFailure::from("ended"))
+        },
+        || {},
+    );
+    app.sync.job = job.map(|j| (root, j));
+    let ctx = egui::Context::default();
+    // the first passes of a new context ask for pictures of their own
+    for _ in 0..3 {
+        let _ = ctx.run_ui(egui::RawInput::default(), |_| {});
+    }
+    let out = ctx.run_ui(egui::RawInput::default(), |ui| app.git_sync_tick(ui.ctx()));
+    assert_eq!(out.viewport_output[&egui::ViewportId::ROOT].repaint_delay, Duration::from_secs(1));
+    drop(end);
+}

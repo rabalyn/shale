@@ -163,7 +163,7 @@ fn sign_in(ui: &mut Ui, st: &mut ChatState, rects: &mut Vec<(String, Rect)>, act
         }
         Phase::Step(step) => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 theme::hint(ui, step.text());
             });
             if let super::backend::SignInStep::WaitingForBrowser { url } = step {
