@@ -63,14 +63,19 @@ fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command,
 /// no other host allowed; any other address may lead to hosts nobody can list in advance (a mirror, the host of a release
 /// asset), public ones only, with no login (SEC-050, SEC-066).
 fn grant_for(url: &str) -> Grant {
-    let Ok(origin) = http_curl::check_url(url) else { return Grant::any() };
-    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
-    if !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public) {
+    if is_internal(url) {
         if let Ok(own) = Grant::new().own_url(url) {
             return own;
         }
     }
     Grant::any()
+}
+
+/// Whether the server of `url` is on this computer or its network.
+pub(crate) fn is_internal(url: &str) -> bool {
+    let Ok(origin) = http_curl::check_url(url) else { return false };
+    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
+    !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public)
 }
 
 /// One request of the download: curl writes the answer to `to` and says the status and where it leads.
