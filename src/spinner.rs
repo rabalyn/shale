@@ -58,7 +58,7 @@ impl Spinner {
 
     /// Paint it over `rect` without taking room. The spinners painted like this into one `Ui` count their time together.
     pub(crate) fn paint_at(self, ui: &Ui, rect: Rect) {
-        self.paint(ui, rect, ui.id().with("spinner-at"));
+        self.paint(ui, rect, ui.scope_id().with("spinner-at"));
     }
 
     fn paint(self, ui: &Ui, rect: Rect, id: Id) {
