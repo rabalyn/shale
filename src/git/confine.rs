@@ -114,9 +114,6 @@ pub(super) struct Plan {
     /// the server of a remote operation over the network: the grant of its connection broker; `None` for a local operation and for
     /// a remote whose address is not understood (a policy with a network and no server is not started where there is a broker)
     pub server: Option<rules::Server>,
-    /// the call moves LFS objects, which git-lfs fetches itself over a connection that a proxy setting of git does not reach: the named
-    /// exception of SEC-071, which runs with `policy` as it is (the network by kind of address and port, no broker) on Linux and macOS
-    pub lfs_transfer: bool,
 }
 
 /// The plan of `git -C dir args…` that `git` starts: its sandbox (SEC-060) and the server it connects to.
@@ -137,19 +134,31 @@ fn lookup_plan(git: &Git, dir: &Path, args: &[&OsStr], process_env: impl Fn(&str
     let absolute = |p: &PathBuf| if p.is_absolute() { p.clone() } else { dir.join(p) };
     let named: Vec<PathBuf> = [&w.git_dir, &w.work_tree].into_iter().flatten().map(absolute).collect();
     let run = GitRun { program: &git.program, dir, git_dirs: &named, temp: temp_dir(), env: &lookup };
+    if w.words.first().is_some_and(|f| f == "credential") {
+        // `git credential` asks the person's helpers and Shale's askpass: the files and sockets of a remote call, and no network
+        let mut policy = rules::remote(&run, &Remote::Web(443));
+        policy.network = false;
+        policy.ports.clear();
+        // no name lookup either: its sockets would let a helper send names out
+        let lookup = crate::sandbox::curl::resolver_sockets();
+        policy.unix_sockets.retain(|socket| !lookup.contains(socket));
+        return Plan { policy, server: None };
+    }
     if !talks_to_a_remote(&w.words) {
-        return Plan { policy: rules::local(&run), server: None, lfs_transfer: false };
+        return Plan { policy: rules::local(&run), server: None };
     }
     let git_dir = w.git_dir.as_ref().map_or_else(|| dir.join(".git"), absolute);
     let config = crate::fsutil::read_to_string(git_dir.join("config")).unwrap_or_default();
     let server = remote_url(&w.words, &config).and_then(|u| rules::Server::of_url(&u, dir));
-    let lfs_transfer = w.words.first().is_some_and(|f| f == "lfs");
     let mut policy = rules::remote(&run, &target(&w.words, &config, dir));
-    if lfs_transfer {
-        // the named exception (SEC-071): git-lfs looks up names itself, so it also reads the files of the lookup (SEC-101)
-        rules::lfs_transfer(&mut policy, &run);
+    if w.words.first().is_some_and(|f| f == "lfs") {
+        // git-lfs gets no network at all (SEC-105): it moves files itself only for a folder remote
+        policy.network = false;
+        policy.ports.clear();
+        policy.unix_sockets.clear();
+        return Plan { policy, server: None };
     }
-    Plan { policy, server, lfs_transfer }
+    Plan { policy, server }
 }
 
 #[cfg(test)]

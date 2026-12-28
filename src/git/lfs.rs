@@ -6,6 +6,18 @@
 
 use super::*;
 
+mod batch;
+mod config;
+#[cfg(test)]
+mod config_tests;
+mod login;
+mod pushed;
+mod server;
+mod ssh;
+mod transfer;
+#[cfg(test)]
+mod transfer_tests;
+
 /// First line of Shale's block in `.gitattributes`.
 pub const BEGIN: &str = "# shale-media-begin";
 /// Last line of Shale's block in `.gitattributes`.
@@ -435,10 +447,25 @@ pub(crate) fn check_config(git: &Git, vault: &Path) -> Result<(), String> {
 /// The ref a media push goes by, there only while it runs.
 pub(crate) const PUSHING: &str = "refs/shale/pushing";
 
+/// The LFS files of the commit `tip` that the history `known` does not hold go to the server before the commit does
+/// (SYNC-021, SYNC-250); any error means that the commit must not be pushed. A folder remote is git-lfs's own job
+/// (`git lfs push`, with no network); every other is Shale's transfer (SEC-105).
+pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, branch: &str) -> Result<(), String> {
+    check_config(git, vault)?;
+    let server = server::find(git, vault, true)?;
+    if matches!(server, server::Server::Folder) {
+        return push_to_folder(git, vault, tip);
+    }
+    let files = pushed::pointers(git, vault, tip, known)?;
+    if files.is_empty() {
+        return Ok(());
+    }
+    transfer::send(git, vault, &media_dir(git, vault)?, server, files, branch)
+}
+
 /// `git lfs push origin <ref>`: explicit, so it works with git hooks turned off. The ref points at the very commit that was
 /// checked and is pushed next (SYNC-236), so the media of a commit that came later do not go.
-pub(crate) fn push(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
-    check_config(git, vault)?;
+fn push_to_folder(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
     git.ok(vault, args!["update-ref", PUSHING, tip])?;
     let sent = git.ok(vault, args!["lfs", "push", REMOTE, PUSHING]).map(|_| ());
     if let Err(e) = git.ok(vault, args!["update-ref", "-d", PUSHING]) {
@@ -447,8 +474,19 @@ pub(crate) fn push(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
     sent
 }
 
+/// The objects of the pointer files at `rels` into the store `media`: Shale's transfer (SEC-105, SYNC-250), or `folder_args`,
+/// a `git lfs fetch`, when the remote is a folder.
+fn fetch(git: &Git, vault: &Path, media: &Path, rels: &[PathBuf], folder_args: &[&OsStr]) -> Result<(), String> {
+    let server = server::find(git, vault, false)?;
+    if matches!(server, server::Server::Folder) {
+        return git.ok(vault, folder_args).map(|_| ());
+    }
+    let wanted = rels.iter().filter_map(|rel| Some((pointer_of(&vault.join(rel))?, super::names::show(rel)))).collect();
+    transfer::fetch(git, vault, media, server, wanted)
+}
+
 /// What an LFS pointer file says.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pointer {
     pub oid: String,
     pub size: u64,
@@ -467,7 +505,7 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
     let (mut oid, mut size) = (None, None);
     for l in lines {
         if let Some(h) = l.strip_prefix("oid sha256:") {
-            oid = Some(h.to_string()).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            oid = Some(h.to_ascii_lowercase()).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
         } else if let Some(s) = l.strip_prefix("size ") {
             size = s.parse().ok();
         }
@@ -536,8 +574,8 @@ fn object_of(media: &Path, p: &Pointer) -> PathBuf {
 }
 
 /// Stream the object `from` into `to`, and fail when its size or SHA-256 is not the one of the pointer `p`.
-fn copy_checked(mut from: std::fs::File, to: &mut std::fs::File, p: &Pointer) -> std::io::Result<()> {
-    use std::io::{Read, Write};
+fn copy_checked(mut from: std::fs::File, to: &mut impl std::io::Write, p: &Pointer) -> std::io::Result<()> {
+    use std::io::Read;
     let mut hash = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
     let (mut block, mut size) = (vec![0u8; 64 * 1024], 0u64);
     loop {
@@ -582,9 +620,9 @@ fn need_filters(git: &Git, vault: &Path) -> Result<(), String> {
     Err("git-lfs is installed, but its filters are not set up for this vault (git lfs install --local), so no file was put in place".to_string())
 }
 
-/// Download the real file of the LFS pointer at `rel` (SYNC-020): `git lfs fetch --include=<rel>
-/// --exclude=""` without the sync's tree lock, then Shale puts it in place holding the lock, because that rewrites the file in the
-/// vault (DATA-019, SYNC-201).
+/// Download the real file of the LFS pointer at `rel` (SYNC-020): into the store without the sync's tree lock (`git lfs fetch
+/// --include=<rel> --exclude=""` for a folder remote, else Shale's transfer), then Shale puts it in place holding the lock,
+/// because that rewrites the file in the vault (DATA-019, SYNC-201).
 pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<(), String> {
     let pattern = include_pattern(rel)?;
     let _flow = tracing::info_span!("flow.git_lfs_download", peer = "sync").entered();
@@ -603,8 +641,11 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
             include.push(&pattern);
             let args = [OsString::from("lfs"), OsString::from("fetch"), include, OsString::from("--exclude=")];
             let list: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-            tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))?;
-            media_dir(git, vault)
+            let media = media_dir(git, vault)?;
+            tracing::info_span!("flow.git_lfs_download.pull", peer = "remote")
+                .in_scope(|| fetch(git, vault, &media, &[rel.to_path_buf()], &list))
+                .map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))?;
+            Ok(media)
         },
         |held, media| place(held, vault, &media, rel).map(|_| ()),
     )
@@ -618,7 +659,7 @@ pub(super) fn pointers_among(vault: &Path, listed: &[u8]) -> Vec<PathBuf> {
     names.filter_map(|n| super::names::path_of(n).ok()).filter(|rel| pointer_of(&vault.join(rel)).is_some()).collect()
 }
 
-/// `git lfs fetch` for the whole repository and every pointer put in place, the setting `always` after a sync (SYNC-020): the fetch
+/// Every LFS file of the repository that is still a pointer, fetched and put in place, the setting `always` after a sync (SYNC-020): the fetch
 /// without the tree lock, the writing holding it (DATA-019). One file that cannot be written does not keep the others back.
 pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> {
     let _flow = tracing::info_span!("flow.git_lfs_pull_all", peer = "sync").entered();
@@ -630,12 +671,16 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
     transfer_then_replace(
         tree,
         || {
-            tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "fetch"]))?;
-            media_dir(git, vault)
-        },
-        |held, media| {
+            let media = media_dir(git, vault)?;
             let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.stdout;
-            let mut failed = None;
+            let rels = pointers_among(vault, &listed);
+            // a file that fails does not keep the others back: what came is put in place, and the failure is told after
+            let fetched = tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| fetch(git, vault, &media, &rels, args!["lfs", "fetch"]));
+            Ok((media, fetched))
+        },
+        |held, (media, fetched)| {
+            let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.stdout;
+            let mut failed = fetched.err();
             for rel in pointers_among(vault, &listed) {
                 if let Err(e) = place(held, vault, &media, &rel) {
                     failed.get_or_insert(e);

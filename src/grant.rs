@@ -12,6 +12,9 @@ struct Granted {
     own: bool,
     /// a `*.suffix` pattern: names with at least one whole label before the suffix, never the suffix itself
     wild: bool,
+    /// a stranger's host that a request with a body may go to all the same ([`Grant::data_to`]); it still gets no login
+    #[serde(default)]
+    data: bool,
 }
 
 /// The hosts and ports a connection may go to. A name is matched whole after it is normalised (lower case, IDNA to
@@ -32,6 +35,15 @@ pub struct Grant {
     /// the path of the account's address, without a trailing slash; empty when the address is only the server
     #[serde(default)]
     base_path: String,
+    /// a download may be redirected to any public `https` host at port 443 without a question ([`Grant::public_downloads`])
+    #[serde(default)]
+    public_downloads: bool,
+    /// set: only the account's own server may be on this computer or its network; the words say what the person can do
+    #[serde(default)]
+    local_refusal: Option<String>,
+    /// the request is for a file (an object of Git LFS), not for the API ([`Grant::file_address`])
+    #[serde(default)]
+    file_address: bool,
 }
 
 /// A host as the grant compares it; text that is no host (a number-like text such as `2130706433`, a zone id, a broken
@@ -57,6 +69,42 @@ impl Grant {
         Grant { any: true, ..Grant::default() }
     }
 
+    /// A `GET` without a body that is redirected to a public `https` host at port 443 is followed without a question, as a
+    /// stranger's: no login, no header of the request (SEC-105, the download of an LFS object).
+    pub fn public_downloads(mut self) -> Grant {
+        self.public_downloads = true;
+        self
+    }
+
+    pub fn follows_public_downloads(&self) -> bool {
+        self.public_downloads
+    }
+
+    /// Refuse every address on this computer or its network that is not the account's own server, saying `what_to_do`
+    /// (SEC-105).
+    pub fn server_alone_is_local(mut self, what_to_do: &str) -> Grant {
+        self.local_refusal = Some(what_to_do.to_string());
+        self
+    }
+
+    pub fn local_refusal(&self) -> Option<&str> {
+        self.local_refusal.as_deref()
+    }
+
+    /// The request is for a file. Under [`Grant::server_alone_is_local`] it may go to another port of the server's own
+    /// machine (SEC-105); no login and no client certificate go there, as it is not the server's port.
+    pub fn file_address(mut self) -> Grant {
+        self.file_address = true;
+        self
+    }
+
+    /// For a request of [`Grant::file_address`] to `host` under [`Grant::server_alone_is_local`]: the ports of the
+    /// account's own server of exactly that name. Empty for every other request.
+    pub fn server_ports_for_file(&self, host: &str) -> Vec<u16> {
+        let Some(bare) = plain(host).filter(|_| self.file_address && self.local_refusal.is_some()) else { return Vec::new() };
+        self.hosts.iter().filter(|g| g.own && !g.wild && g.host == bare).flat_map(|g| g.ports.iter().copied()).collect()
+    }
+
     /// Name the connector or account (a display name for messages: "Zammad of the office").
     pub fn named(mut self, name: &str) -> Grant {
         self.name = Some(name.to_string());
@@ -72,7 +120,7 @@ impl Grant {
     /// The account's own server at these ports.
     pub fn own(mut self, host: &str, ports: &[u16]) -> Grant {
         if let Some(host) = plain(host) {
-            self.hosts.push(Granted { host, ports: ports.to_vec(), own: true, wild: false });
+            self.hosts.push(Granted { host, ports: ports.to_vec(), own: true, wild: false, data: false });
         }
         self
     }
@@ -89,15 +137,30 @@ impl Grant {
             Some(suffix) => {
                 // a pattern over an address (`*.10.0.0.1`) means nothing
                 if let Some(suffix) = plain(suffix).filter(|s| !is_literal(s) && !s.contains(['*', ':'])) {
-                    self.hosts.push(Granted { host: suffix, ports: vec![443], own: false, wild: true });
+                    self.hosts.push(Granted { host: suffix, ports: vec![443], own: false, wild: true, data: false });
                 }
             }
             None => {
                 if let Some(host) = plain(host) {
-                    self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false });
+                    self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false, data: false });
                 }
             }
         }
+    }
+
+    /// A host the account's own server names for data to be **sent** to, at these ports: unlike [`Grant::extra`] a request
+    /// with a body may go there (an LFS upload to the storage a batch answer names, SEC-105). No login is added for it, and
+    /// it must be a public one, as every host that is not the own server.
+    pub fn data_to(mut self, host: &str, ports: &[u16]) -> Grant {
+        if let Some(host) = plain(host) {
+            self.hosts.push(Granted { host, ports: ports.to_vec(), own: false, wild: false, data: true });
+        }
+        self
+    }
+
+    /// Whether a request with a body may go to `host` and `port` although it is not the account's own server.
+    pub fn takes_data(&self, host: &str, port: u16) -> bool {
+        plain(host).is_some_and(|bare| self.hosts.iter().any(|g| g.data && g.ports.contains(&port) && matches_host(g, &bare)))
     }
 
     /// The hosts the person approved for redirects of this connector, as `host`, `host:port` (port 443 when none) or
