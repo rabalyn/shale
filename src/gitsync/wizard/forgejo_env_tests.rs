@@ -243,29 +243,33 @@ fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_a
 
 // ---------------------------------------------------------------- media in LFS (SYNC-250)
 
-/// The bytes of one media file of the tests, different for every `seed`.
-fn media_bytes(seed: u8, len: usize) -> Vec<u8> {
-    (0..len).map(|i| seed.wrapping_add((i % 251) as u8)).chain([0, seed]).collect()
+/// A picture, a PDF and twelve small pictures. Their bytes are new in every call: the server's store keeps an object once
+/// for all repositories, and it asks nobody for one whose content the account can read already.
+fn media_files() -> Vec<(String, Vec<u8>)> {
+    let run = unique("media");
+    let bytes = |seed: u8, len: usize| run.bytes().chain((0..len).map(|i| seed.wrapping_add((i % 251) as u8))).chain([0, seed]).collect();
+    let mut files = vec![("Picture.png".to_string(), bytes(1, 300_000)), ("Paper.pdf".to_string(), bytes(2, 200_000))];
+    files.extend((0..12u8).map(|i| (format!("small-{i}.png"), bytes(10 + i, 2_000))));
+    files
 }
 
-/// Vault A syncs a picture, a PDF and twelve small pictures to the empty repository at `url`; vault B, another computer,
-/// gets pointers, downloads one and then the rest; a second copy of a file the server holds is not sent again.
-fn vault_media_round(st: &Stack, git: &Git, url: &str) {
+/// Vault A syncs `files` to the empty repository at `url`, and the server asks for `asked` of them; vault B, another
+/// computer, gets pointers, downloads one and then the rest; a second copy of a file the server holds is not sent again.
+/// `tag` names the two vaults.
+fn vault_media_round(st: &Stack, git: &Git, url: &str, files: &[(String, Vec<u8>)], asked: usize, tag: &str) {
     let tree = TreeLock::default();
     let sent = || crate::git::lfs::UPLOADS.with(std::cell::Cell::get);
-    let a = st.connected(git, "a", url);
-    let mut files = vec![("Picture.png".to_string(), media_bytes(1, 300_000)), ("Paper.pdf".to_string(), media_bytes(2, 200_000))];
-    files.extend((0..12u8).map(|i| (format!("small-{i}.png"), media_bytes(10 + i, 2_000))));
-    for (name, bytes) in &files {
+    let a = st.connected(git, &format!("{tag}-a"), url);
+    for (name, bytes) in files {
         crate::fsutil::write_atomic(&a.join(name), bytes).unwrap();
     }
     let before = sent();
     assert!(crate::gitsync::sync(git, &a, &options("a"), &tree).unwrap().pushed);
-    assert_eq!(sent() - before, files.len(), "every file went to the LFS store");
+    assert_eq!(sent() - before, asked, "the files that went to the LFS store");
 
-    let b = st.connected(git, "b", url);
+    let b = st.connected(git, &format!("{tag}-b"), url);
     crate::gitsync::sync(git, &b, &options("b"), &tree).unwrap();
-    for (name, bytes) in &files {
+    for (name, bytes) in files {
         let pointer = crate::git::lfs::parse_pointer(&crate::fsutil::read(b.join(name)).unwrap()).expect("a pointer");
         assert_eq!(pointer.size, bytes.len() as u64, "{name}");
     }
@@ -273,7 +277,7 @@ fn vault_media_round(st: &Stack, git: &Git, url: &str) {
     crate::git::lfs::download(git, &b, Path::new(first), &tree).unwrap();
     assert!(crate::fsutil::read(b.join(first)).unwrap() == *content, "{first}");
     crate::git::lfs::pull_all(git, &b, &tree).unwrap();
-    for (name, bytes) in &files {
+    for (name, bytes) in files {
         assert!(crate::fsutil::read(b.join(name)).unwrap() == *bytes, "{name}");
     }
 
@@ -303,7 +307,10 @@ fn forgejo_env_a_vaults_media_go_to_the_server_and_come_back_with_a_token() {
     let token = make_token();
     let name = new_repo("media");
     st.keep("shale", token.expose());
-    vault_media_round(&st, &st.git, &server().https_remote("shale", "shale", &name));
+    let files = media_files();
+    vault_media_round(&st, &st.git, &server().https_remote("shale", "shale", &name), &files, files.len(), "first");
+    // the same files in another repository: the server has them and asks for none, and they still come back from there
+    vault_media_round(&st, &st.git, &server().https_remote("shale", "shale", &new_repo("media-again")), &files, 0, "again");
 }
 
 // spec: SYNC-250, SEC-105, SYNC-081
@@ -314,7 +321,8 @@ fn forgejo_env_ssh_a_vaults_media_go_to_the_server_and_come_back_with_a_key() {
     let key = make_key(&st.root, "plain", "");
     register_key(&public_of(&key));
     let git = st.ssh_git(&key, &st.root.join("no-agent.sock"));
-    vault_media_round(&st, &git, &ssh_remote(&new_repo("media-ssh")));
+    let files = media_files();
+    vault_media_round(&st, &git, &ssh_remote(&new_repo("media-ssh")), &files, files.len(), "ssh");
 }
 
 // spec: DEV-109
