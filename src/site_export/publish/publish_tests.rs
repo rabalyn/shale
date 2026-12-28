@@ -389,12 +389,15 @@ fn site_069_media_go_to_lfs_are_uploaded_once_and_without_git_lfs_the_publish_sa
     plain.publish().unwrap();
 }
 
+/// The first line of a request and its body.
+type Seen = (String, Vec<u8>);
+
 /// A pretend LFS server on this computer, set as `lfs.url` of the publish: it asks for every object of a batch request to
 /// be uploaded and records each request. While `hold` is set, an upload is not answered: the publish is cancelled and the
 /// connection stays open until [`LfsServer::end`] (or, as a guard against a hang, for a long time).
 struct LfsServer {
     url: String,
-    seen: Arc<Mutex<Vec<(String, Vec<u8>)>>>,
+    seen: Arc<Mutex<Vec<Seen>>>,
     hold: Arc<Mutex<Option<Cancel>>>,
     done: Arc<AtomicBool>,
     thread: std::thread::JoinHandle<bool>,
