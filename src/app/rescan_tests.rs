@@ -831,3 +831,43 @@ fn imp_100_the_first_read_of_the_media_is_listed_only_when_it_takes_two_seconds(
         std::thread::sleep(Duration::from_millis(10));
     }
 }
+
+// spec: PERF-096, NET-020
+#[test]
+fn perf_096_a_job_that_writes_many_files_wakes_the_window_once_not_for_each_event() {
+    let (mut app, d) = app_in("flood", &[("N.md", b"one\n")]);
+    let fake = Fake::install(&mut app, None, false);
+    // the frames run in the context the watcher is armed with
+    let ctx = egui::Context::default();
+    crate::ui_test_support::poll_until("the watcher did not start", || {
+        frame(&mut app, &ctx);
+        app.rescan.watch.watching() && !app.rescan.in_flight() && !app.rescan.watch.is_pending()
+    });
+    let gates = Gates::new(&mut app);
+    app.rescan.postpone();
+    let asked = Arc::new(AtomicUsize::new(0));
+    // only the requests of the events, which the test sends from its own thread
+    let (count, sender) = (asked.clone(), std::thread::current().id());
+    ctx.set_repaint_observer(move |info| {
+        if info.delay.is_zero() && std::thread::current().id() == sender {
+            count.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let event = |n: usize| Signal::Changed(vec![d.join(format!("W{n}.md"))]);
+    for n in 0..1000 {
+        fake.send(event(n));
+    }
+    assert_eq!(asked.load(Ordering::SeqCst), 1, "one picture for a thousand events");
+    // an overflow is always told
+    fake.send(Signal::Rescan);
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+    // the scan starts and takes the events in: the next event wakes the window again, and only the first one
+    frame(&mut app, &ctx);
+    assert!(app.rescan.in_flight());
+    asked.store(0, Ordering::SeqCst);
+    fake.send(event(1000));
+    fake.send(event(1001));
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    gates.scan_now();
+    gates.deliver();
+}

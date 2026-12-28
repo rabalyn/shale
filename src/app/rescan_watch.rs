@@ -9,6 +9,7 @@ use crate::vault_watch::{self, Signal, Sink, StartError};
 use eframe::egui;
 use std::any::Any;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -124,11 +125,15 @@ pub(super) struct Watch {
     pending: Option<(Instant, Instant)>,
     /// A scan is wanted now (an overflow, a watcher that has just started)
     urgent: bool,
+    /// The window was woken for the changes the frame has not looked at yet: the events that follow
+    /// wake it no more, so a job that writes thousands of files does not draw a picture for each
+    /// (PERF-096). The frame that looks, and a scan that starts, take it back.
+    woken: Arc<AtomicBool>,
 }
 
 impl Watch {
     pub(super) fn new() -> Self {
-        Self { source: Source::system(), mode: Mode::Unarmed, pending: None, urgent: false }
+        Self { source: Source::system(), mode: Mode::Unarmed, pending: None, urgent: false, woken: Arc::default() }
     }
 
     /// The vault was closed or another one opened: the watcher goes (VAULT-037).
@@ -181,6 +186,11 @@ impl Watch {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        // taken back before the events are read, so that one that comes while they are read wakes again. While a
+        // burst waits for its scan the window asks for its frames itself (below), and the events wake nothing.
+        if self.pending.is_none() && !self.urgent {
+            self.woken.store(false, Ordering::Release);
+        }
         let mut failed = None;
         let mut budget = MAX_CHECKED_PER_TICK;
         if let Mode::Watching { rx, .. } = &self.mode {
@@ -215,6 +225,8 @@ impl Watch {
     fn arm(&mut self, uid: u64, root: &Path, ctx: &egui::Context) {
         let (source, root, ctx) = (self.source.clone(), root.to_path_buf(), ctx.clone());
         let repaint = ctx.clone();
+        self.woken = Arc::default();
+        let woken = self.woken.clone();
         let rx = jobs::spawn(
             move || -> Armed {
                 if let Some(why) = (source.network)(&root) {
@@ -222,8 +234,11 @@ impl Watch {
                 }
                 let (tx, rx) = channel();
                 let sink: Sink = Arc::new(move |s| {
+                    let change = matches!(s, Signal::Changed(_));
                     let _ = tx.send(s);
-                    ctx.request_repaint();
+                    if !change || !woken.swap(true, Ordering::AcqRel) {
+                        ctx.request_repaint();
+                    }
                 });
                 (source.start)(&root, sink).map(|guard| (guard, rx))
             },
@@ -247,6 +262,8 @@ impl Watch {
     pub(super) fn scan_started(&mut self) {
         self.pending = None;
         self.urgent = false;
+        // (before the scan reads the files: an event from here on wakes the window)
+        self.woken.store(false, Ordering::Release);
     }
 
     #[cfg(test)]
