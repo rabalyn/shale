@@ -1,12 +1,13 @@
 #!/bin/sh
-# Helper for Shale's NetBox test environment. Usage: ./netbox-env.sh up | seed | down | reset | status | logs
+# Helper for Shale's NetBox test environment. Usage: ./netbox-env.sh up | seed | uneven | down | reset | status | logs
 #   up      start NetBox 4.7 with PostgreSQL and Valkey, wait until it answers, seed the data and the tokens
 #   seed    run the seed again against the running stack: it adds what is missing and makes the test tokens anew
+#   uneven  add the uneven inventory of seed_uneven.py to the running stack (up does not)
 #   down    stop and remove the containers and the tokens file (the data stays in the volumes)
 #   reset   down, and delete the volumes too (the next up seeds everything again)
 #   status  show the containers
 #   logs    follow the containers' logs
-# up, seed, down and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034), and up the time limit of
+# up, seed, uneven, down and reset take the machine-wide lock of the podman stacks (tests/env-lock.sh, DEV-034), and up the time limit of
 # tests/env-up.sh (DEV-095, SHALE_ENV_UP_TIMEOUT, 180 s by default for starting the containers). The first start runs the database
 # migrations of NetBox, which takes several minutes; the script waits for them apart from that limit (SHALE_NETBOX_ENV_WAIT, 900 s).
 # SHALE_NETBOX_ENV_COMPOSE overrides the compose command, e.g. "docker compose".
@@ -49,7 +50,7 @@ seed() {
 }
 
 # no container started below may keep the lock's file descriptor (7): a daemon that outlived the script would hold the lock
-case "${1:-}" in up|seed|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
+case "${1:-}" in uneven|up|seed|down|reset) . ../env-lock.sh; . ../env-up.sh; shale_env_lock ;; esac
 
 case "${1:-}" in
   up)
@@ -63,6 +64,10 @@ case "${1:-}" in
     wait_for_netbox 30 || { echo "NetBox does not answer on 127.0.0.1:$PORT: start it with '$0 up'" >&2; exit 1; }
     seed
     ;;
+  uneven)
+    wait_for_netbox 30 || { echo "NetBox does not answer on 127.0.0.1:$PORT: start it with '$0 up'" >&2; exit 1; }
+    python3 seed_uneven.py "$URL"
+    ;;
   # shellcheck disable=SC2086
   down) $COMPOSE -f compose.yaml down 7>&-; rm -rf "$WORK" ;;
   # shellcheck disable=SC2086
@@ -72,7 +77,7 @@ case "${1:-}" in
   # shellcheck disable=SC2086
   logs) $COMPOSE -f compose.yaml logs -f ;;
   *)
-    echo "usage: $0 up | seed | down | reset | status | logs" >&2
+    echo "usage: $0 up | seed | uneven | down | reset | status | logs" >&2
     exit 2
     ;;
 esac

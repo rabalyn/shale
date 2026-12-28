@@ -66,7 +66,7 @@ impl ShaleApp {
             match self.plan_finding(&f, &tree) {
                 Ok(to) => {
                     let update_links = self.cfg.update_links_on_rename;
-                    let plan = Plan { rel: f.rel, to, is_dir: f.is_dir, update_links, tell: Tell::Finding(batch), claims: None };
+                    let plan = Plan { rel: f.rel, to, is_dir: f.is_dir, update_links, tell: Tell::Finding(batch), claims: None, gone: Vec::new() };
                     return Some(Stage::Ready { plan, tree, reread });
                 }
                 Err(why) => batch.ended(&f.rel, Err(&why)),

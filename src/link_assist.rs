@@ -313,7 +313,7 @@ impl LinkAssist {
     pub fn takes_keys(&self) -> bool {
         let lists = [&self.tags, &self.cites, &self.callouts, &self.bang];
         self.ac_active && !self.ac_items.is_empty()
-            || self.tick.list.open
+            || self.tick.list.open && self.tick.list.rows().next().is_some()
             || self.media.active && !self.media.items.is_empty()
             || self.media.asking.is_some()
             || self.dms.open && (!self.dms.rows.is_empty() || self.dms.rest().can_ask())
@@ -1040,7 +1040,10 @@ impl LinkAssist {
             return;
         }
         let (list, labels) = match people_q {
-            Some(pq) => self.people_list(vault, &pq),
+            Some(pq) => {
+                let (list, labels, _) = self.people_list(vault, &pq, &Default::default());
+                (list, labels)
+            }
             None => self.notes_list(vault, q, embed),
         };
         self.ac_items = list;
@@ -1049,8 +1052,9 @@ impl LinkAssist {
         self.ac_made = Some(key);
     }
 
-    /// The `[[p ` list: the people of the address books whose names the text finds, then the row that makes a contact.
-    fn people_list(&mut self, vault: &Vault, pq: &str) -> (Vec<(String, bool)>, Vec<String>) {
+    /// The `[[p ` list: the people of the address books whose names the text finds, then the row that makes a contact. The people
+    /// of the notes `present` are left out (EDIT-475); true with the lists when that left none of the found ones.
+    fn people_list(&mut self, vault: &Vault, pq: &str, present: &std::collections::HashSet<std::path::PathBuf>) -> (Vec<(String, bool)>, Vec<String>, bool) {
         let mut labels: Vec<String> = Vec::new();
         let mut list: Vec<(String, bool)> = Vec::new();
         let prefixes: Vec<String> = self.books.iter().map(|b| b.trim().trim_matches('/').to_lowercase()).filter(|b| !b.is_empty()).map(|b| format!("{b}/")).collect();
@@ -1069,6 +1073,11 @@ impl LinkAssist {
             .filter_map(|f| needle.score(&f.shown_key).map(|s| (s, f.shown.clone(), f.rel.clone())))
             .collect();
         items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let qt = pq.trim();
+        let found = !items.is_empty();
+        let known = items.iter().any(|(_, name, rel)| present.contains(rel) && crate::vault::name_key(name) == crate::vault::name_key(qt));
+        items.retain(|(_, _, rel)| !present.contains(rel));
+        let all_in = found && items.is_empty();
         // that the other record of a contact exists (ZAM-066): after the name, in the list only
         let views = crate::contacts::contact_view::of_vault(vault);
         let mut suffixes: Vec<String> = Vec::new();
@@ -1078,15 +1087,14 @@ impl LinkAssist {
             labels.push(name);
             suffixes.push(views.suffix(&rel));
         }
-        let qt = pq.trim();
-        if !qt.is_empty() && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
+        if !qt.is_empty() && !known && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
             list.push((markdown::link_safe_name(qt), false));
             labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
         }
         for (label, suffix) in labels.iter_mut().zip(suffixes) {
             label.push_str(&suffix);
         }
-        (list, labels)
+        (list, labels, all_in)
     }
 
     /// The `[[` list of notes and files for `q`, then the row that creates the note typed.

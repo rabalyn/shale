@@ -159,6 +159,12 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
   fixture generator, debug setting or helper tool) and propose it to the owner as a side track
   (an issue) before writing a shallow test.
 - Keep the code modular: feature folders, small sub-states instead of more fields on `ShaleApp`.
+- **Loose coupling** (DEV-241, [ADR-0090](docs/decisions/0090-loose-coupling.md)): design every new module and
+  system so that its data and rules know no view, editor, file format, server or add-on; these come in through a
+  small interface. A tight coupling needs a strong argument and **the owner's own approval before it is built**; no
+  session or helper approves it, also not as "decided by the orchestrator". What is coupled today stays until the
+  core is split (#1633): do not break it, do not take it apart on the side, make it no worse; new parts reach it
+  through a thin adapter.
 - **Docs and screenshots**: every change checks README, `docs/FEATURES.md`, the specs,
   `CHANGELOG.md` (or `docs/changelog-pending/`) and the screenshots in `docs/screenshots/`, and
   updates what it made stale.

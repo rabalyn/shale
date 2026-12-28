@@ -2,7 +2,7 @@
 //! does, and a pick writes their link in its place. It also opens on an empty line that was just made (EDIT-474), with no row chosen,
 //! so that Enter stays the text's until something is typed or an arrow key is pressed.
 
-use super::at_names::{wiki_link, Names};
+use super::at_names::{in_box, wiki_link, Names};
 use super::LinkAssist;
 use crate::callout::attendees;
 use crate::editor::{BoxOut, EditorAction};
@@ -11,6 +11,7 @@ use crate::markdown;
 use crate::vault::Vault;
 use eframe::egui::{self, Key, Modifiers, Ui};
 use egui::text::{CCursor, CCursorRange};
+use std::path::Path;
 
 /// No row is marked.
 const NONE: usize = usize::MAX;
@@ -50,12 +51,16 @@ impl LinkAssist {
         self.tick.breaks = Some(breaks(text));
         self.tick.pick = None;
         let n = self.tick.list.rows().count();
-        if !self.tick.list.open || n == 0 {
+        if !self.tick.list.open {
             return;
         }
         if crate::overlay::take_esc(ui.ctx(), self.id.with("tick")) {
             self.tick.dismissed = self.tick.line;
             self.tick.close();
+            return;
+        }
+        // (only the line that says everyone is in the box: the other keys are the text's)
+        if n == 0 {
             return;
         }
         let (down, up) = ui.input_mut(|i| (super::down_key(i), super::up_key(i)));
@@ -81,7 +86,7 @@ impl LinkAssist {
     }
 
     /// After the text box: open, fill and draw the list of the line the cursor is on, and write its pick.
-    pub(super) fn tick_step(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, out: &BoxOut, typing: bool) -> (bool, Option<EditorAction>) {
+    pub(super) fn tick_step(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &Vault, out: &BoxOut, typing: bool) -> (bool, Option<EditorAction>) {
         let grew = self.tick.breaks.take().is_some_and(|n| breaks(text) > n);
         let typed_now = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(egui::ImeEvent::Commit(_)))));
         let area = self.id.with("tick");
@@ -112,14 +117,15 @@ impl LinkAssist {
             self.tick.names = Names::default();
         }
         let mut names = std::mem::take(&mut self.tick.names);
-        if let Some(listing) = self.fill_names(vault, true, &typed.text, &mut names) {
+        let line = text[..typed.line].matches('\n').count();
+        if let Some(listing) = self.fill_names(vault, true, &typed.text, &mut names, &|| in_box(vault, note, text, line, Some(line))) {
             // nothing typed, or only the row that would make a contact: a name can stay as text
             self.tick.waiting = typed.text.is_empty() || listing.rows.first().is_some_and(|r| !names.exists(&r.link));
             self.tick.list.listing = listing;
             self.tick.list.sel = if self.tick.waiting { NONE } else { 0 };
         }
         self.tick.names = names;
-        let any = self.tick.list.rows().next().is_some();
+        let any = self.tick.list.rows().next().is_some() || self.tick.list.listing.hint.is_some();
         self.tick.list.open = any;
         let mut picked = self.tick.pick.take();
         if picked.is_none() && self.tick.list.open {
