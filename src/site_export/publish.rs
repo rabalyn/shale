@@ -467,7 +467,8 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
 
     if lfs_files > 0 {
         step("Uploading the media files…");
-        ok(git, &dir, a!["lfs", "push", git::REMOTE, format!("refs/heads/{branch}")], cancel)?;
+        // Shale's own transfer (SEC-105): git-lfs has no network. The snapshot has no parent, so no history is known.
+        lfs::push(git, &dir, &commit, None, &branch, cancel).map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { Failure::Error(e) })?;
     }
 
     step("Publishing…");

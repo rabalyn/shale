@@ -4,6 +4,10 @@
 use super::*;
 use crate::site_export::test_support::Fixture;
 use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// A vault that publishes to a bare repository, a hermetic git and the folder of the publish repositories.
 struct Stack {
@@ -383,6 +387,174 @@ fn site_069_media_go_to_lfs_are_uploaded_once_and_without_git_lfs_the_publish_sa
     plain.f.file("A.md", "no media\n");
     std::fs::remove_file(plain.f.dir.join("song.mp3")).unwrap();
     plain.publish().unwrap();
+}
+
+/// The first line of a request and its body.
+type Seen = (String, Vec<u8>);
+
+/// A pretend LFS server on this computer, set as `lfs.url` of the publish: it asks for every object of a batch request to
+/// be uploaded and records each request. While `hold` is set, an upload is not answered: the publish is cancelled and the
+/// connection stays open until [`LfsServer::end`] (or, as a guard against a hang, for a long time).
+struct LfsServer {
+    url: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    hold: Arc<Mutex<Option<Cancel>>>,
+    done: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+impl LfsServer {
+    fn start() -> LfsServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (seen, hold, done) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(None::<Cancel>)), Arc::new(AtomicBool::new(false)));
+        let (record, held_by, ended, base) = (seen.clone(), hold.clone(), done.clone(), url.clone());
+        let thread = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            let guard = std::time::Instant::now();
+            while !ended.load(Ordering::SeqCst) {
+                // below the two minutes after which curl itself ends a transfer that stands still
+                if guard.elapsed() > std::time::Duration::from_secs(60) {
+                    return true;
+                }
+                let Ok((mut stream, _)) = crate::test_net::accept_within(&listener, std::time::Duration::from_millis(50)) else { continue };
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+                let (line, body) = read_request(&mut stream);
+                record.lock().unwrap().push((line.clone(), body.clone()));
+                if line.starts_with("PUT ") {
+                    if let Some(cancel) = held_by.lock().unwrap().as_ref() {
+                        cancel.cancel();
+                        held.push(stream);
+                        continue;
+                    }
+                }
+                let answer = if line.contains("/objects/batch") { batch_answer(&base, &body) } else { String::new() };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.git-lfs+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            }
+            false
+        });
+        LfsServer { url, seen, hold, done, thread }
+    }
+
+    /// The method and path of every request so far.
+    fn lines(&self) -> Vec<String> {
+        self.seen.lock().unwrap().iter().map(|(line, _)| line.clone()).collect()
+    }
+
+    /// The server is gone; true when it had to give up waiting.
+    fn end(self) -> bool {
+        self.done.store(true, Ordering::SeqCst);
+        self.thread.join().unwrap()
+    }
+}
+
+/// The method and path, and the body, of one request.
+fn read_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        if reader.read_line(&mut head).unwrap_or(0) == 0 {
+            break;
+        }
+    }
+    let lower = head.to_ascii_lowercase();
+    let length: usize = lower.lines().find_map(|l| l.strip_prefix("content-length:")).map_or(0, |n| n.trim().parse().unwrap());
+    if lower.contains("expect: 100-continue") {
+        reader.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let line = head.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    (line, body)
+}
+
+/// Every object of the batch request is to be uploaded.
+fn batch_answer(base: &str, request: &[u8]) -> String {
+    let mut request: serde_json::Value = serde_json::from_slice(request).unwrap();
+    let mut objects = request["objects"].take();
+    for object in objects.as_array_mut().unwrap() {
+        let oid = object["oid"].as_str().unwrap().to_string();
+        object["actions"] = serde_json::json!({"upload": {"href": format!("{base}/object/{oid}")}});
+    }
+    serde_json::json!({"transfer": "basic", "objects": objects}).to_string()
+}
+
+impl Stack {
+    /// The git of this stack also says that the LFS server is `url`.
+    fn lfs_url(&mut self, url: &str) {
+        self.git.env.retain(|(k, _)| k != "GIT_CONFIG_COUNT");
+        for (k, v) in [("GIT_CONFIG_COUNT", "4"), ("GIT_CONFIG_KEY_3", "lfs.url"), ("GIT_CONFIG_VALUE_3", url)] {
+            self.git.env.push((k.into(), v.into()));
+        }
+    }
+
+    /// The object of `content` in the LFS store of the publish repository.
+    fn stored_object(&self, content: &[u8]) -> PathBuf {
+        let oid = crate::digest::sha256_hex(content);
+        repo_dir(&self.base, &self.id()).join(".git/lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(oid)
+    }
+}
+
+// spec: SITE-062, SITE-069, SEC-105, SYNC-250
+#[test]
+fn site_069_the_media_of_a_publish_are_sent_by_shales_transfer_also_after_an_object_was_damaged() {
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let Some(mut st) = Stack::new("lfs-server", true, &[("A.md", "listen ![[song.mp3]]\n")]) else { return };
+    let server = LfsServer::start();
+    st.lfs_url(&server.url);
+    let song = b"not really an mp3, but bytes".to_vec();
+    st.f.bytes("song.mp3", &song);
+    let first = st.publish().unwrap();
+    assert_eq!(st.remote_tip(), first.commit);
+    let upload = format!("PUT /object/{}", crate::digest::sha256_hex(&song));
+    assert_eq!(server.lines(), ["POST /objects/batch".to_string(), upload.clone()], "nothing by git-lfs itself");
+    assert_eq!(server.seen.lock().unwrap()[1].1, song);
+    // the object in the publish repository is damaged, at the same size: it is made again from the file and sent whole
+    std::fs::write(st.stored_object(&song), vec![b'x'; song.len()]).unwrap();
+    st.publish().unwrap();
+    assert_eq!(server.seen.lock().unwrap().last().unwrap(), &(upload, song.clone()));
+    assert_eq!(std::fs::read(st.stored_object(&song)).unwrap(), song);
+    assert!(!server.end());
+}
+
+// spec: SITE-065, SITE-069
+#[test]
+fn site_065_a_stop_during_the_media_upload_ends_it_and_pushes_nothing() {
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let Some(mut st) = Stack::new("lfs-stop", true, &[("A.md", "listen ![[song.mp3]]\n")]) else { return };
+    let server = LfsServer::start();
+    st.lfs_url(&server.url);
+    st.f.bytes("song.mp3", b"the first song");
+    let first = st.publish().unwrap();
+    st.f.bytes("song.mp3", b"the second song");
+    let cancel = Cancel::default();
+    *server.hold.lock().unwrap() = Some(cancel.clone());
+    let asked = server.lines().len();
+    let stopped = publish(&st.git, &st.request("laptop", false), &cancel, &|_| {});
+    assert_eq!(stopped.unwrap_err(), Failure::Cancelled);
+    assert_eq!(st.remote_tip(), first.commit, "nothing was pushed");
+    assert_eq!(server.lines().len(), asked + 2, "one batch request and the upload that was held: {:?}", server.lines());
+    assert!(!server.end(), "the publish ended by the stop, not because the server gave up");
+}
+
+// spec: SITE-069, SYNC-250
+#[test]
+fn site_069_a_publish_to_a_folder_makes_a_damaged_object_again_and_goes_through() {
+    let Some(st) = Stack::new("lfs-folder-damaged", true, &[("A.md", "listen ![[song.mp3]]\n")]) else { return };
+    let song = b"not really an mp3, but bytes".to_vec();
+    st.f.bytes("song.mp3", &song);
+    st.publish().unwrap();
+    let oid = crate::digest::sha256_hex(&song);
+    let there = st.remote.join("lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(&oid);
+    std::fs::write(st.stored_object(&song), vec![b'x'; song.len()]).unwrap();
+    let again = st.publish().unwrap();
+    assert_eq!(st.remote_tip(), again.commit);
+    assert_eq!(std::fs::read(st.stored_object(&song)).unwrap(), song);
+    assert_eq!(std::fs::read(&there).unwrap(), song);
 }
 
 // spec: SITE-066, SITE-076

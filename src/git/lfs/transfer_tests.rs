@@ -2,7 +2,7 @@
 
 use super::batch::MAX_OBJECTS;
 use super::server::{self, Server, Web};
-use super::transfer::{fetch, send, Wanted};
+use super::transfer::{check_stored, fetch, send, Wanted};
 use super::*;
 use crate::git::tests::Env;
 use crate::http_curl::tests::mock_http_with;
@@ -12,33 +12,33 @@ use std::sync::{Arc, Mutex};
 
 const CONTENT: &str = "the bytes of one media file";
 /// `Basic ada:pw`
-const SIGNED: &str = "authorization: basic ywrhonb3";
+pub(super) const SIGNED: &str = "authorization: basic ywrhonb3";
 
-fn pointer(content: &str) -> Pointer {
+pub(super) fn pointer(content: &str) -> Pointer {
     let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, content.as_bytes());
     Pointer { oid: hash.as_ref().iter().map(|b| format!("{b:02x}")).collect(), size: content.len() as u64 }
 }
 
-fn wanted(content: &str, name: &str) -> Vec<Wanted> {
+pub(super) fn wanted(content: &str, name: &str) -> Vec<Wanted> {
     vec![(pointer(content), name.to_string())]
 }
 
-fn server_at(base: &str) -> Server {
+pub(super) fn server_at(base: &str) -> Server {
     Server::Http(Web { base: base.to_string(), user: None, password: None })
 }
 
 /// The same with a login in the address.
-fn signed_at(base: &str) -> Server {
+pub(super) fn signed_at(base: &str) -> Server {
     Server::Http(Web { base: base.to_string(), user: Some("ada".into()), password: Some(Secret::new("pw")) })
 }
 
-struct Fixture {
-    env: Env,
+pub(super) struct Fixture {
+    pub(super) env: Env,
     vault: PathBuf,
     media: PathBuf,
 }
 
-fn fixture(tag: &str) -> Option<Fixture> {
+pub(super) fn fixture(tag: &str) -> Option<Fixture> {
     if !crate::test_net::curl_usable() {
         return None;
     }
@@ -49,26 +49,26 @@ fn fixture(tag: &str) -> Option<Fixture> {
 }
 
 impl Fixture {
-    fn fetch(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
+    pub(super) fn fetch(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
         fetch(&self.env.git, &self.vault, &self.media, server, files)
     }
 
-    fn send(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
+    pub(super) fn send(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
         send(&self.env.git, &self.vault, &self.media, server, files, "main")
     }
 
-    fn keep(&self, content: &str, stored: &str) {
+    pub(super) fn keep(&self, content: &str, stored: &str) {
         let object = object_of(&self.media, &pointer(content));
         std::fs::create_dir_all(object.parent().unwrap()).unwrap();
         std::fs::write(object, stored).unwrap();
     }
 
-    fn stored(&self, content: &str) -> Option<String> {
+    pub(super) fn stored(&self, content: &str) -> Option<String> {
         std::fs::read_to_string(object_of(&self.media, &pointer(content))).ok()
     }
 
     /// Files left in the temporary folder of the store.
-    fn left_over(&self) -> usize {
+    pub(super) fn left_over(&self) -> usize {
         std::fs::read_dir(self.media.parent().unwrap().join("tmp")).map_or(0, |d| d.count())
     }
 }
@@ -248,6 +248,36 @@ fn sync_250_a_file_the_server_has_is_not_sent_and_need_not_be_here() {
 
 // spec: SYNC-250
 #[test]
+fn sync_250_a_damaged_object_of_a_file_the_server_has_is_left_alone() {
+    let Some(env) = Env::lfs("lfs-has-damaged") else { return };
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let vault = env.folder("vault");
+    let (base, handle) = lfs_server(1, CONTENT, "", (500, ""));
+    env.git(&vault, &["init", "--quiet"]);
+    env.git(&vault, &["config", "user.name", "t"]);
+    env.git(&vault, &["config", "user.email", "t@example.org"]);
+    env.git(&vault, &["remote", "add", "origin", "https://git.example.org/a/b.git"]);
+    env.git(&vault, &["config", "lfs.url", &base]);
+    let p = pointer(CONTENT);
+    std::fs::write(vault.join("a.mp3"), format!("{POINTER_VERSION}\noid sha256:{}\nsize {}\n", p.oid, p.size)).unwrap();
+    env.git(&vault, &["add", "a.mp3"]);
+    env.git(&vault, &["commit", "--quiet", "-m", "a"]);
+    let tip = env.git(&vault, &["rev-parse", "HEAD"]);
+    // the file of the work tree is the right one, so a repair would change the object
+    std::fs::write(vault.join("a.mp3"), CONTENT).unwrap();
+    let object = object_of(&vault.join(".git").join("lfs").join("objects"), &p);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    let damaged = "x".repeat(CONTENT.len());
+    std::fs::write(&object, &damaged).unwrap();
+    push(&env.git, &vault, &tip, None, "main", &crate::busy::Cancel::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged, "neither needed for the push nor made again");
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
 fn sync_250_a_file_the_server_lacks_and_this_computer_does_not_have_stops_the_push() {
     let Some(f) = fixture("lfs-lacks") else { return };
     let (base, handle) = lfs_server(1, CONTENT, UPLOAD, (200, ""));
@@ -265,6 +295,62 @@ fn sync_250_a_stored_file_that_does_not_match_its_pointer_is_not_sent() {
     let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
     assert!(error.contains("a.mp3") && error.contains("nothing was pushed") && error.contains("damaged or cut off"), "{error}");
     handle.join().unwrap();
+}
+
+// spec: SYNC-250, SEC-105
+#[test]
+fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_through_a_link() {
+    let Some(f) = fixture("lfs-make-again") else { return };
+    let damaged = "x".repeat(CONTENT.len());
+    let object = object_of(&f.media, &pointer(CONTENT));
+    let files = wanted(CONTENT, "a.mp3");
+    let file = f.vault.join("a.mp3");
+    // another file of the same size at that name: nothing is made of it, and the push stops
+    f.keep(CONTENT, &damaged);
+    std::fs::write(&file, "y".repeat(CONTENT.len())).unwrap();
+    assert!(check_stored(&f.vault, &f.media, &files, &|_, _| Ok(())).unwrap_err().contains("a.mp3"));
+    assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
+    // a link to the right content is not followed
+    #[cfg(unix)]
+    {
+        let elsewhere = f.vault.with_file_name("elsewhere.mp3");
+        std::fs::write(&elsewhere, CONTENT).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        assert!(check_stored(&f.vault, &f.media, &files, &|_, _| Ok(())).is_err());
+        assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
+        std::fs::remove_file(&file).unwrap();
+        // nor is a folder that is a link
+        let folder = f.vault.with_file_name("elsewhere");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.mp3"), CONTENT).unwrap();
+        std::os::unix::fs::symlink(&folder, f.vault.join("sub")).unwrap();
+        // also one further up
+        std::fs::create_dir(folder.join("deep")).unwrap();
+        std::fs::write(folder.join("deep").join("a.mp3"), CONTENT).unwrap();
+        for name in ["sub/a.mp3", "sub/deep/a.mp3"] {
+            assert!(check_stored(&f.vault, &f.media, &wanted(CONTENT, name), &|_, _| Ok(())).is_err(), "{name}");
+            assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged, "{name}");
+        }
+    }
+    std::fs::write(&file, CONTENT).unwrap();
+    check_stored(&f.vault, &f.media, &files, &|_, _| Ok(())).unwrap();
+    assert_eq!(std::fs::read_to_string(&object).unwrap(), CONTENT);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
+}
+
+// spec: SITE-065, SYNC-250
+#[test]
+fn site_065_a_stopped_transfer_starts_no_request() {
+    let Some(f) = fixture("lfs-stopped") else { return };
+    f.keep(CONTENT, CONTENT);
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let runs = || crate::http_curl::CURL_RUNS.get();
+    let before = runs();
+    let error = crate::http_curl::stoppable(cancel.flag(), || f.send(server_at("http://127.0.0.1:9"), wanted(CONTENT, "a.mp3"))).unwrap_err();
+    assert!(error.contains("stopped"), "{error}");
+    assert_eq!(runs(), before, "no curl was started");
 }
 
 // spec: SYNC-250
@@ -406,7 +492,7 @@ fn sync_250_a_push_whose_media_cannot_be_uploaded_is_an_error() {
     env.git(&vault, &["add", "a.mp3"]);
     env.git(&vault, &["commit", "--quiet", "-m", "a"]);
     let tip = env.git(&vault, &["rev-parse", "HEAD"]);
-    let error = push(&env.git, &vault, &tip, None, "main").unwrap_err();
+    let error = push(&env.git, &vault, &tip, None, "main", &crate::busy::Cancel::default()).unwrap_err();
     assert!(error.contains("a.mp3") && error.contains("nothing was pushed"), "{error}");
     handle.join().unwrap();
 }
@@ -735,4 +821,48 @@ fn sec_105_only_the_files_themselves_may_be_at_another_port_of_the_servers_machi
     let file = Path::new("object");
     assert_eq!((ports(Payload::Get { to: file, max: 1 }), ports(Payload::Put { from: file }), ports(Payload::Json(""))), (vec![443], vec![443], vec![]));
     assert!(!action_grant(&server, &storage, Payload::Put { from: file }).is_own("lfs.lan.example", 9000));
+}
+
+/// Other bytes of the size of [`CONTENT`].
+const DAMAGED: &str = "THE bytes of one media file";
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_damaged_object_of_the_right_size_is_fetched_once_more() {
+    let Some(f) = fixture("lfs-damaged") else { return };
+    f.keep(CONTENT, DAMAGED);
+    let (base, handle) = lfs_server(2, CONTENT, DOWNLOAD, (200, CONTENT));
+    f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    assert_eq!((f.stored(CONTENT).as_deref(), f.left_over()), (Some(CONTENT), 0));
+    assert_eq!(handle.join().unwrap().len(), 2);
+    // undamaged now: a request to this address would fail
+    f.fetch(server_at("http://127.0.0.1:1"), wanted(CONTENT, "a.mp3")).unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_damaged_object_stays_when_the_server_cannot_deliver() {
+    let Some(f) = fixture("lfs-damaged-stays") else { return };
+    f.keep(CONTENT, DAMAGED);
+    let (base, handle) = lfs_server(2, CONTENT, DOWNLOAD, (404, ""));
+    let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("a.mp3") && error.contains("404"), "{error}");
+    assert_eq!((f.stored(CONTENT).as_deref(), f.left_over()), (Some(DAMAGED), 0));
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250, SYNC-022
+#[test]
+fn sync_250_a_damaged_object_is_not_written_for_its_pointer() {
+    let env = Env::new("lfs-expand-damaged");
+    let vault = env.folder("vault");
+    env.git(&vault, &["init", "--quiet"]);
+    let p = pointer(CONTENT);
+    let text = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n", p.oid, p.size).into_bytes();
+    let object = object_of(&vault.join(".git").join("lfs").join("objects"), &p);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(&object, CONTENT).unwrap();
+    assert_eq!(expand(&env.git, &vault, text.clone()), CONTENT.as_bytes());
+    std::fs::write(&object, DAMAGED).unwrap();
+    assert_eq!(expand(&env.git, &vault, text.clone()), text);
 }

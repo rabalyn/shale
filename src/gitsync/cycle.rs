@@ -368,7 +368,7 @@ fn push_checked(git: &Git, vault: &Path, opts: &Options, (branch, tracked): (&st
     }
     // SYNC-021: the files first, so the pointers never reach the remote without them
     if lfs::in_use(vault) {
-        tracing::info_span!("flow.git_sync.lfs_push", peer = "remote").in_scope(|| lfs::push(git, vault, &tip, push_base.as_deref(), branch))?;
+        tracing::info_span!("flow.git_sync.lfs_push", peer = "remote").in_scope(|| lfs::push(git, vault, &tip, push_base.as_deref(), branch, &crate::busy::Cancel::default()))?;
     }
     let spec = format!("{tip}:refs/heads/{branch}");
     // SYNC-012: never forced

@@ -21,10 +21,10 @@ pub(crate) use crate::gitsync::schedule::GIT_SYNC;
 pub(crate) const LFS_SETUP: Key = Key::new("git-lfs-setup");
 
 /// The LFS download queue as a task (JOB-026): one download runs at a time, the others wait in
-/// `pulls`. It cannot be stopped, because `git lfs pull` writes the files itself.
+/// `pulls`. It cannot be stopped: the download takes no stop request.
 pub(crate) const LFS_DOWNLOAD: Key = Key::new("git-lfs-download");
 
-/// A running `git lfs pull`: for one file a player asked for, or for the whole vault (`always`).
+/// A running LFS download: for one file a player asked for, or for the whole vault (`always`).
 struct PullJob {
     vault: PathBuf,
     /// The file (absolute); None: the whole repository.
@@ -326,7 +326,7 @@ impl ShaleApp {
         }
     }
 
-    /// `git lfs pull` in the background, holding the tree lock: for one file (SYNC-020, VAULT-018
+    /// An LFS download in the background, the tree lock held while files are written: for one file (SYNC-020, VAULT-018
     /// checks its path) or for the whole vault.
     /// False: a download task is still listed, nothing was started.
     fn start_pull(&mut self, ctx: &egui::Context, root: PathBuf, file: Option<PathBuf>) -> bool {

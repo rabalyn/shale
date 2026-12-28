@@ -251,6 +251,47 @@ impl Git {
         c
     }
 
+    /// Run like every git of Shale, for a command that a person can stop: a request to stop kills git between two looks.
+    /// `None`: it was stopped.
+    pub(crate) fn run_until(&self, dir: &Path, args: &[&OsStr], cancel: &crate::busy::Cancel) -> Result<Option<Out>, String> {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        // the command stays until the child has ended: it holds the right of this run to ask for a token (SEC-054)
+        let (mut command, refused) = self.prepare(dir, args);
+        if let Some(why) = refused {
+            return Err(why);
+        }
+        let mut child = crate::program::spawn(&mut command).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+        let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if cancel.is_cancelled() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = (out.join(), err.join());
+                    return Ok(None);
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                Err(e) => return Err(format!("git could not be waited for: {e}")),
+            }
+        };
+        let stdout = out.join().unwrap_or_default();
+        let stderr = hide_passwords(String::from_utf8_lossy(&err.join().unwrap_or_default()).trim());
+        Ok(Some(Out { ok: status.success(), stdout, stderr }))
+    }
+
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
         // a repository that Shale makes itself is one it trusts (SYNC-004, SYNC-076)
         let makes = args.first().is_some_and(|a| *a == "init") && !is_repo(dir);
@@ -922,6 +963,12 @@ pub fn hide_lfs(git: &mut Git) {
         std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&rest))).unwrap()
     });
     git.env.push(("PATH".into(), path.clone()));
+}
+
+/// Takes [`hide_lfs`] back, for a test that needs the real git-lfs (its `PATH` entry is overridden by any later one).
+#[cfg(test)]
+pub fn show_lfs(git: &mut Git) {
+    git.env.retain(|(k, _)| k != NO_LFS);
 }
 
 // the fake programs are shell scripts: these run on Unix
