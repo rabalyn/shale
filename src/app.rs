@@ -910,12 +910,8 @@ pub struct TasksFilter {
 /// What the Export button asked the person about before replacing a file: the note or folder, the file, and its size and time when asked (DATA-016).
 pub(crate) type ExportReplace = (PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>);
 
-/// What [`ShaleApp::rename_path_as`] did: the links, the notes that could not be updated, and the journal that is still to be removed.
-pub(crate) struct MovedPath {
-    pub changed: crate::vault::LinkUpdate,
-    pub failed: Vec<(PathBuf, String)>,
-    pub journal: Option<PathBuf>,
-}
+/// What a rename or move did to the links, and the notes that could not be updated.
+pub(crate) type MovedLinks = (crate::vault::LinkUpdate, Vec<(PathBuf, String)>);
 
 pub struct ShaleApp {
     pub cfg: Config,
@@ -3238,14 +3234,14 @@ impl ShaleApp {
     /// Rename or move `rel` to `to` the way VAULT-016 says: links elsewhere are rewritten (when the
     /// setting is on), open buffers and tabs follow. Returns what happened to links and the notes
     /// that could not be updated. No toast: the callers tell.
-    pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<(crate::vault::LinkUpdate, Vec<(PathBuf, String)>), String> {
-        let moved = self.rename_path_as(rel, to, false)?;
-        Ok((moved.changed, moved.failed))
+    #[cfg(test)]
+    pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<MovedLinks, String> {
+        Ok(self.rename_path_as(rel, to, false)?.0)
     }
 
-    /// [`Self::rename_path`]; with `addons_folder` the move is the one of the addons folder, and its journal is returned to be removed
-    /// once the setting is saved (ADDON-008).
-    pub(super) fn rename_path_as(&mut self, rel: &Path, to: &Path, addons_folder: bool) -> Result<MovedPath, String> {
+    /// The rename on the window's thread; with `addons_folder` the move is the one of the addons folder, and its journal is returned to be
+    /// removed once the setting is saved (ADDON-008).
+    pub(super) fn rename_path_as(&mut self, rel: &Path, to: &Path, addons_folder: bool) -> Result<(MovedLinks, Option<PathBuf>), String> {
         let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty(&tree);
         let update_links = self.cfg.update_links_on_rename;
@@ -3258,7 +3254,7 @@ impl ShaleApp {
         tree.moved();
         let failed = v.failed_rewrites.clone();
         let failed = self.follow_move(Some(&tree), rel, to, is_dir, &changed.changed, failed);
-        Ok(MovedPath { changed, failed, journal })
+        Ok(((changed, failed), journal))
     }
 
     /// Finish what a rename or move that was interrupted had planned (VAULT-075). Before the first sync of the vault, under its lock;

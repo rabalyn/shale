@@ -747,13 +747,13 @@ impl ShaleApp {
     /// between the two is put right at the next start ([`follow_folder`]).
     pub(crate) fn addons_folder_move(&mut self, from: &str, to: &str) {
         match self.rename_path_as(Path::new(from), Path::new(to), true) {
-            Ok(moved) => {
-                self.history_renamed(Path::new(from), Path::new(to), &moved.changed.changed);
+            Ok(((links, _), journal)) => {
+                self.history_renamed(Path::new(from), Path::new(to), &links.changed);
                 self.addons_field.moved(&mut self.vdata.settings);
                 if let Err(e) = self.vdata.save() {
                     self.toast(e);
                 }
-                if let Some(journal) = moved.journal.filter(|_| self.vdata.settings_in_file()) {
+                if let Some(journal) = journal.filter(|_| self.vdata.settings_in_file()) {
                     let _ = std::fs::remove_file(journal);
                 }
                 self.toast_note(format!("Moved the addons folder to “{to}”"), std::path::PathBuf::from(&to));

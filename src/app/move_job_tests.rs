@@ -975,7 +975,7 @@ fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
     use crate::file_picker::{Answers, Host, NoSystem};
     let mut w = lost_note("save-as-dialog");
     let path = Path::new("W").join("B.md");
-    let ctx = w.app.ctx.clone();
+    let ctx = w.app.ctx.clone().unwrap_or_default();
     // no system dialog: Shale's own picker is open and the person has not answered
     w.app.pick = Host::with_native(std::sync::Arc::new(NoSystem));
     w.app.ask_save_unplaced(&ctx, &path);
