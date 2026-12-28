@@ -100,6 +100,10 @@ impl ShaleApp {
     /// Ask for the folder and the name of the new file.
     pub(crate) fn ask_save_unplaced(&mut self, ctx: &egui::Context, rel: &Path) {
         let Some(kind) = self.unplaced_kind(rel) else { return };
+        // a diagram with changes needs a checked file: it is made while the person picks, so that the first answer is enough
+        if kind == BufferKind::Diagram {
+            let _ = self.diagram_copy(rel);
+        }
         let ending = self.ending_of(rel, kind);
         let Some(v) = self.vault.as_ref() else { return };
         let root = v.root.clone();
@@ -148,7 +152,9 @@ impl ShaleApp {
             BufferKind::Drawing => self.drawings.get(rel).ok_or_else(gone)?.file_text().map(Content::Text),
             BufferKind::Text => {
                 let doc = self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).ok_or_else(gone)?;
-                doc.render().map(Content::Encoded).map_err(|(c, line)| tr_args("unplaced-save-as-charset", &[("char", c.to_string().as_str()), ("line", line.to_string().as_str()), ("set", doc.charset.name())]))
+                doc.render()
+                    .map(Content::Encoded)
+                    .map_err(|(c, line)| tr_args("unplaced-save-as-charset", &[("char", c.to_string().as_str()), ("line", line.to_string().as_str()), ("set", doc.charset.name()), ("button", tr("text-save-utf8-button").as_str())]))
             }
             BufferKind::Diagram => self.diagram_copy(rel).map(Content::Diagram),
         }

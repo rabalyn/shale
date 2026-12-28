@@ -198,6 +198,9 @@ impl ShaleApp {
             doc.want_save();
             doc.start_build(session);
         }
+        if doc.checking() {
+            return Err(tr_args("diagram-checking", &[("name", rel_to_string(rel).as_str()), ("button", tr("unplaced-save-as-button").as_str())]));
+        }
         Err(unchecked())
     }
 

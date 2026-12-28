@@ -1209,7 +1209,8 @@ unplaced-save-as-taken = a file or an open note has that name already; choose an
 unplaced-save-as-outside = that place is outside the vault
 unplaced-save-as-hidden = no file is made in a hidden folder or with a hidden name
 unplaced-save-as-kind = the new name is of another kind of file; keep the ending of the old name
-unplaced-save-as-charset = “{ $char }” on line { $line } is not in { $set }; choose “Save as UTF-8” first
+text-save-utf8-button = Save as UTF-8
+unplaced-save-as-charset = “{ $char }” on line { $line } is not in { $set }; choose “{ $button }” first
 unplaced-canvas-gone = the file of “{ $name }” is gone
 unplaced-unsaved = “{ $name }” has no file: open it and use “Save as…”, then try again
 move-job-panicked = an internal error stopped it; what is left is finished at the next start
@@ -1511,6 +1512,7 @@ diagram-dropped = { $name }: { $count ->
    *[other] { $count } changes were
 } not made: { $why }
 diagram-not-checked = { $name }: the changes are not finished or could not be checked, so there is no file to save.
+diagram-checking = { $name }: the changes are still being checked; choose “{ $button }” again in a moment.
 diagram-leave-saving = Saving the diagrams…
 diagram-leave-still-saving = A diagram is still being saved, so the vault is not left.
 diagram-save-separate = Save my version as a separate file

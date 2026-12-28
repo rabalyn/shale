@@ -405,8 +405,9 @@ fn vault_078_save_as_refuses_text_that_the_character_set_cannot_hold() {
     type_typed(&mut app, "T.txt");
     lose(&mut app, &d, "T.txt");
     // break: `doc.render()` replaced by `doc.rescue_bytes()` in `unplaced_content`
+    // break: the `button` argument of the message there
     app.save_unplaced_as(Path::new("T.txt"), &d.join("U.txt"));
     assert!(!d.join("U.txt").exists());
-    assert!(toasted(&app, "Save as UTF-8"), "{:?}", app.toasts);
+    assert!(toasted(&app, &crate::i18n::tr("text-save-utf8-button")), "{:?}", app.toasts);
     assert_eq!(app.dirty_buffers(), [PathBuf::from("T.txt")]);
 }

@@ -974,9 +974,17 @@ fn vault_078_save_as_writes_the_edits_of_a_diagram_only_as_a_checked_file() {
     let mut w = plan_world("diagram-save-as-edits", SaveOut::Good);
     move_a(&mut w);
     lose_plan(&mut w);
-    w.app.ask_diagrams_to_save();
-    w.until("the file is checked", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.built().is_some()));
     let dest = w.vault.join("New");
+    // before the check is done the person is told why nothing is written yet
+    w.app.ask_save_unplaced(&eframe::egui::Context::default(), Path::new("Plan.boxes"));
+    // break: the `BufferKind::Diagram` call of `diagram_copy` in `ask_save_unplaced`
+    assert!(w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.checking()));
+    w.app.save_unplaced_as(Path::new("Plan.boxes"), &dest);
+    // break: the `doc.checking()` answer of `diagram_copy`
+    let checking = tr_args("diagram-checking", &[("name", "Plan.boxes"), ("button", &tr("unplaced-save-as-button"))]);
+    assert!(toasts(&w).contains(&checking), "{}", toasts(&w));
+    assert!(!w.vault.join("New.boxes").exists());
+    w.until("the file is checked", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.built().is_some()));
     // break: `built.bytes` replaced by `doc.base` in `diagram_copy`
     w.app.save_unplaced_as(Path::new("Plan.boxes"), &dest);
     assert_eq!(std::fs::read(w.vault.join("New.boxes")).unwrap(), MOVED);

@@ -7,7 +7,7 @@ use super::edit::{Eol, TextDoc};
 use super::file::{self, Loaded, TextFile};
 use super::paint;
 use crate::encoding::Charset;
-use crate::i18n::tr_args;
+use crate::i18n::{tr, tr_args};
 use crate::syntax::Spans;
 use crate::theme;
 use crate::vault::Stamp;
@@ -173,7 +173,7 @@ fn charset_menu(ui: &mut Ui, tab: &TextTab) -> Option<Act> {
                 ui.close();
             }
         }
-        if ui.add_enabled(tab.doc.as_ref().is_some_and(|d| d.unused.is_none()), egui::Button::new("Save as UTF-8")).clicked() {
+        if ui.add_enabled(tab.doc.as_ref().is_some_and(|d| d.unused.is_none()), egui::Button::new(tr("text-save-utf8-button"))).clicked() {
             act = Some(Act::SaveUtf8);
             ui.close();
         }
@@ -271,7 +271,7 @@ fn bars(ui: &mut Ui, doc: &TextDoc, (kept_ends, kept_encoding): (bool, bool)) ->
     }
     if let Some((c, line)) = doc.blocked {
         let words = format!("“{c}” on line {line} is not in {}, so the file is not saved.", doc.charset.name());
-        return question(ui, words, ["Save as UTF-8".to_string(), "Dismiss".to_string()]).filter(|i| *i == 0).map(|_| Act::SaveUtf8);
+        return question(ui, words, [tr("text-save-utf8-button"), "Dismiss".to_string()]).filter(|i| *i == 0).map(|_| Act::SaveUtf8);
     }
     let encoding = if kept_encoding { None } else { encoding_bar(ui, doc) };
     let ends = if kept_ends { None } else { ends_bar(ui, doc) };

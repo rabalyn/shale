@@ -1208,7 +1208,8 @@ unplaced-save-as-taken = eine Datei oder eine offene Notiz hat diesen Namen scho
 unplaced-save-as-outside = dieser Ort liegt außerhalb des Vaults
 unplaced-save-as-hidden = in einem versteckten Ordner oder unter einem versteckten Namen wird keine Datei angelegt
 unplaced-save-as-kind = der neue Name gehört zu einer anderen Dateiart; behalte die Endung des alten Namens
-unplaced-save-as-charset = „{ $char }“ in Zeile { $line } gibt es in { $set } nicht; wähle zuerst „Save as UTF-8“
+text-save-utf8-button = Als UTF-8 speichern
+unplaced-save-as-charset = „{ $char }“ in Zeile { $line } gibt es in { $set } nicht; wähle zuerst „{ $button }“
 unplaced-canvas-gone = die Datei von „{ $name }“ ist nicht mehr da
 unplaced-unsaved = „{ $name }“ hat keine Datei: öffne sie, nutze „Speichern unter…“ und versuche es dann erneut
 move-job-panicked = ein interner Fehler hat es gestoppt; was fehlt, wird beim nächsten Start nachgeholt
@@ -1509,6 +1510,7 @@ diagram-dropped = { $name }: { $count ->
    *[other] { $count } Änderungen wurden
 } nicht ausgeführt: { $why }
 diagram-not-checked = { $name }: Die Änderungen sind noch nicht fertig oder konnten nicht geprüft werden, es gibt keine Datei zum Speichern.
+diagram-checking = { $name }: Die Änderungen werden noch geprüft; wähle gleich noch einmal „{ $button }“.
 diagram-leave-saving = Diagramme werden gespeichert…
 diagram-leave-still-saving = Ein Diagramm wird noch gespeichert, deshalb wird der Tresor nicht verlassen.
 diagram-save-separate = Meine Fassung als eigene Datei speichern
