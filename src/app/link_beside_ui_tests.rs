@@ -413,3 +413,23 @@ fn ext_468_a_window_narrower_than_the_kept_width_keeps_the_list_inside() {
     let list = w.list();
     assert!(list.width() < wide - 20.0 && list.right() <= wide - 20.0 && list.left() >= 0.0, "{list:?} in {}", wide - 20.0);
 }
+
+// spec: DEV-240
+#[test]
+fn dev_240_no_layout_faults_in_a_high_card_beside_the_list() {
+    const HIGH: f32 = 560.0;
+    let mut w = W::new("beside-layout", "qbl", 2);
+    crate::layout_check::CONDITIONS[0].apply(&mut w.app, w.hl.ctx());
+    let fields: Vec<Value> = (1..=14).map(|n| json!({"key": format!("f{n}"), "label": format!("Field {n}"), "text": "value"})).collect();
+    w.script.answer(shale_source_protocol::LINK_CARD, vec![json!({"card": {"title": card(1), "kind": "Device", "fields": fields}})]);
+    w.hl.set_size(Vec2::new(1500.0, HIGH));
+    w.hl.frames(&mut w.app, 4);
+    w.type_text(&"\n".repeat(14));
+    w.hl.frames(&mut w.app, 4);
+    w.type_query();
+    w.until(&card(1));
+    w.hl.frames(&mut w.app, 6);
+    let out = w.hl.frame(&mut w.app, vec![]);
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1500.0, HIGH));
+    crate::layout_check::assert_clean("card beside a link list", "usual width, 560 high", &out, screen);
+}
