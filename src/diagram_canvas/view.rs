@@ -15,6 +15,20 @@ const MIN_FIT_ZOOM: f32 = 1e-6;
 /// (DRAW-047). What lies farther out, or is no number, is not fitted, painted or hit; the file keeps it.
 pub const REACH: f32 = 1.0e7;
 
+/// How far out a hand can put something: short of `REACH`, so that its own size still fits.
+pub const HAND_REACH: f32 = REACH * 0.99;
+
+/// A place a hand points at, held at the edge.
+pub fn keep_point(p: Pos2) -> Pos2 {
+    Pos2::new(p.x.clamp(-HAND_REACH, HAND_REACH), p.y.clamp(-HAND_REACH, HAND_REACH))
+}
+
+/// A move by hand of what lies in `held`: it stops at the edge, and what already lies beyond it is not pushed.
+pub fn keep_move(held: Rect, by: Vec2) -> Vec2 {
+    let one = |min: f32, max: f32, by: f32| by.clamp((-HAND_REACH - min).min(0.0), (HAND_REACH - max).max(0.0));
+    Vec2::new(one(held.min.x, held.max.x, by.x), one(held.min.y, held.max.y, by.y))
+}
+
 /// Whether this world coordinate or length is within reach; NaN and infinity are not.
 pub fn within_reach(v: f64) -> bool {
     v.abs() <= f64::from(REACH)

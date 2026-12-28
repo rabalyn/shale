@@ -45,6 +45,5 @@ pub use marks::{link_mark_rect, paint_anchor_markers, paint_corner_handles, pain
 pub use select::{add as add_to_selection, box_scale, far_corner, marquee_rect, min_scale, pick, resize_corners, selection_box, CORNER_HIT_PX};
 pub use snap::{lock_45, snap, SnapShape};
 pub use stroke::{head_cut, paint_head, stroke_shapes, takes_dashes, HEADS, STROKE_STYLES};
-#[cfg(test)]
-pub use view::REACH;
-pub use view::{bounded, canvas_background, fit_rect, paint_grid, rect_within_reach, within_reach, zoom_controls, Camera, View};
+pub use view::{bounded, canvas_background, fit_rect, keep_move, keep_point, paint_grid, rect_within_reach, within_reach, zoom_controls, Camera, View};
+pub use view::{HAND_REACH, REACH};
