@@ -18,9 +18,12 @@ pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
+mod follow;
 #[cfg(test)]
 mod group_tests;
 mod groups;
+#[cfg(test)]
+pub(crate) mod keep_tests;
 mod keys;
 use connect::*;
 use text_box::{close_box, measure_box, BoxEdit};
@@ -673,6 +676,8 @@ pub struct DrawingDoc {
     /// How long the next try of the autosave waits after a failed save (PERF-025).
     pub retry: crate::scheduler::Retry,
     history: History<Vec<Element>>,
+    /// where the bound ends of lines and arrows stood on their shapes (DRAW-003)
+    follow: follow::Followed,
     pub camera: Camera,
     pub tool: Tool,
     pub tool_locked: bool,
@@ -737,6 +742,7 @@ impl DrawingDoc {
             save_error: None,
             retry: Default::default(),
             history: History::default(),
+            follow: Default::default(),
             camera: Camera::default(),
             tool: Tool::Select,
             tool_locked: false,
@@ -761,6 +767,7 @@ impl DrawingDoc {
 
     fn snapshot(&mut self) {
         self.history.snapshot(self.scene.elements.clone());
+        self.follow.capture(&self.scene);
     }
 
     /// A file that could not be read: shown with the reason, never written.
@@ -820,6 +827,8 @@ impl DrawingDoc {
     pub fn undo(&mut self) {
         self.put_typed_text_in_scene(); // so that a redo brings it back
         if self.history.undo(&mut self.scene.elements) {
+            // the elements are others now: nothing is moved until it is seen again
+            self.follow.clear();
             self.drop_box();
             self.selection.clear();
             self.changed();
@@ -828,6 +837,8 @@ impl DrawingDoc {
 
     pub fn redo(&mut self) {
         if self.history.redo(&mut self.scene.elements) {
+            // the elements are others now: nothing is moved until it is seen again
+            self.follow.clear();
             self.drop_box();
             self.selection.clear();
             self.changed();

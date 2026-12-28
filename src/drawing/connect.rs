@@ -224,13 +224,11 @@ impl DrawingDoc {
                 }
             }
         }
-        let value = match &target {
-            Some((sid, fp)) => json!({"elementId": sid, "focus": 0.0, "gap": 0.0, "fixedPoint": [fp[0], fp[1]]}),
-            None => Value::Null,
-        };
         if let Some(l) = self.scene.elements.iter_mut().find(|e| e.id == line_id) {
+            let value = binding_value(l.extra.get(key), target.as_ref());
             l.extra.insert(key.into(), value);
         }
+        self.follow.bound(line_id, start, target.is_some());
         if let Some((sid, _)) = target {
             if let Some(s) = self.scene.elements.iter_mut().find(|e| e.id == sid) {
                 push_bound(s, line_id, "arrow");
@@ -238,7 +236,8 @@ impl DrawingDoc {
         }
     }
 
-    /// Move connection ends to their shapes' anchors. Returns true if anything moved.
+    /// Move the bound ends of lines and arrows along with their shapes (DRAW-003). An end whose shape did not change stays where
+    /// it is, whatever its binding says. Returns true if anything moved.
     pub(super) fn update_bindings(&mut self) -> bool {
         let shapes: HashMap<String, (String, Rect)> = self.scene.live().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
         let mut any = false;
@@ -249,25 +248,26 @@ impl DrawingDoc {
             let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
             let last = abs.len() - 1;
             let mut moved = false;
-            for (key, idx) in [("startBinding", 0usize), ("endBinding", last)] {
+            for (key, idx, start) in [("startBinding", 0usize, true), ("endBinding", last, false)] {
                 let Some((sid, fp)) = binding_of(e, key) else { continue };
-                match (shapes.get(&sid), fp) {
-                    (Some((_, r)), Some(fp)) => {
-                        let p = anchor_point(*r, fp);
-                        if (abs[idx] - p).length() > 0.01 {
+                match shapes.get(&sid) {
+                    Some((_, r)) => {
+                        if let Some(p) = self.follow.place((&e.id, start), &sid, fp, *r, abs[idx]).filter(|p| (abs[idx] - *p).length() > 0.01) {
                             abs[idx] = p;
                             moved = true;
                         }
                     }
-                    (None, _) => {
-                        // the shape was removed: the end stays where it is, unattached
-                        e.extra.insert(key.into(), Value::Null);
-                        moved = true;
+                    // the shape was removed: the end stays where it is, unattached. A binding to what was never there to follow
+                    // (a missing element, a picture, a frame) is left as the file has it.
+                    None => {
+                        if self.follow.gone((&e.id, start), &sid) {
+                            e.extra.insert(key.into(), Value::Null);
+                            moved = true;
+                        }
                     }
-                    _ => {}
                 }
             }
-            if moved {
+            if moved && abs.iter().all(|p| p.is_finite()) {
                 set_abs_points(e, &abs);
                 any = true;
             }
@@ -288,6 +288,11 @@ impl DrawingDoc {
             }
             let (Some((ka, ra)), Some((kb, rb))) = (shapes.get(&a), shapes.get(&b)) else { continue };
             let (p, q) = (anchor_point(*ra, fa), anchor_point(*rb, fb));
+            // an end that stands off its `fixedPoint` (another program put it there) leaves the line alone (DRAW-003)
+            let at = |i: usize| Pos2::new((e.x + e.points[i][0]) as f32, (e.y + e.points[i][1]) as f32);
+            if (at(0) - p).length() > 0.5 || (at(1) - q).length() > 0.5 {
+                continue;
+            }
             let through = (1..10).map(|i| p + (q - p) * (i as f32 / 10.0)).any(|m| ra.shrink(3.0).contains(m) || rb.shrink(3.0).contains(m));
             if through {
                 let (i, j) = lay::best_anchor_pair(ka, *ra, kb, *rb);
@@ -773,6 +778,17 @@ fn head_combo(ui: &mut Ui, salt: &str, cur: &Option<String>, rec: &dyn Fn(String
         }
     });
     rec(salt.to_string(), combo.response);
+}
+
+/// The binding of an end after Shale bound or freed it. Of a binding to the same element, keys Shale does not set stay.
+fn binding_value(old: Option<&Value>, target: Option<&(String, [f32; 2])>) -> Value {
+    let Some((sid, fp)) = target else { return Value::Null };
+    let mut map = old.and_then(Value::as_object).filter(|o| o.get("elementId").and_then(Value::as_str) == Some(sid)).cloned().unwrap_or_default();
+    map.insert("elementId".into(), json!(sid));
+    map.insert("focus".into(), json!(0.0));
+    map.insert("gap".into(), json!(0.0));
+    map.insert("fixedPoint".into(), json!([fp[0], fp[1]]));
+    Value::Object(map)
 }
 
 fn push_bound(shape: &mut Element, id: &str, kind: &str) {

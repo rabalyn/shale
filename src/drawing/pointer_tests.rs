@@ -344,7 +344,8 @@ fn pointer_ends_of_an_arrow_move_and_attach() {
     assert_eq!(d.selection, ["s3"]);
     h.settle(&mut d);
     // the head leaves the ellipse: free end, no binding
-    h.drag_w(&mut d, (420.0, 95.0), (500.0, 300.0));
+    // the arrow of the sample stands as its file has it, from 270 to 410 (DRAW-003)
+    h.drag_w(&mut d, (410.0, 95.0), (500.0, 300.0));
     assert!(binding_of(el(&d, "s3"), "endBinding").is_none(), "{:?}", el(&d, "s3").extra.get("endBinding"));
     let a = el(&d, "s3");
     assert!(near(a.x + a.points[1][0], 500.0) && near(a.y + a.points[1][1], 300.0), "{} {} {:?}", a.x, a.y, a.points);
@@ -354,7 +355,7 @@ fn pointer_ends_of_an_arrow_move_and_attach() {
     assert_eq!(binding_of(el(&d, "s3"), "endBinding").map(|b| b.0), Some("s4".to_string()));
     // the tail with Shift is locked to 45 degree steps
     h.mods = Modifiers::SHIFT;
-    h.drag_w(&mut d, (260.0, 95.0), (330.0, 190.0));
+    h.drag_w(&mut d, (270.0, 95.0), (340.0, 190.0));
     let a = el(&d, "s3");
     let (s, e) = (Pos2::new((a.x + a.points[0][0]) as f32, (a.y + a.points[0][1]) as f32), Pos2::new((a.x + a.points[1][0]) as f32, (a.y + a.points[1][1]) as f32));
     let v = e - s;
