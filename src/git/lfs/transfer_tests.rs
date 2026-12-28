@@ -295,11 +295,11 @@ fn sync_250_an_upload_sends_the_file_and_asks_to_verify_it() {
 fn sync_250_an_upload_or_a_confirmation_that_fails_stops_the_push() {
     let Some(f) = fixture("lfs-up-fails") else { return };
     f.keep(CONTENT, CONTENT);
-    // refused, and turned into a GET by a 303 (which the server answers 200)
-    for (n, status) in [(2, 500), (2, 303)] {
-        let (base, handle) = lfs_server(n, CONTENT, UPLOAD, (status, ""));
+    // refused, and turned into a GET by a 303 (which is not made: its 200 would pass for "done")
+    for (status, why) in [(500, "500"), (303, "turned the request into another one")] {
+        let (base, handle) = lfs_server(2, CONTENT, UPLOAD, (status, ""));
         let error = f.send(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
-        assert!(error.contains("a.mp3") && error.contains("nothing was pushed"), "{status}: {error}");
+        assert!(error.contains("a.mp3") && error.contains("nothing was pushed") && error.contains(why), "{status}: {error}");
         handle.join().unwrap();
     }
     let base = Arc::new(Mutex::new(String::new()));
