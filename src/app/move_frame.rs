@@ -230,9 +230,9 @@ impl ShaleApp {
         }
     }
 
-    /// The file of a safety copy, and the folders it was alone in, so that the next start does not tell of an empty one.
+    /// The file of a safety copy, and the folders it was alone in, so that the next start does not tell of an empty one. Nothing outside the recovery folder is removed (DATA-044).
     pub(super) fn remove_safety_copy(&self, file: &Path) {
-        if std::fs::remove_file(file).is_err() {
+        if !crate::recovery::is_own_file(&self.recovery.root, file) || std::fs::remove_file(file).is_err() {
             return;
         }
         let root = &self.recovery.root;

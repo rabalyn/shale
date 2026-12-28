@@ -91,9 +91,11 @@ impl ShaleApp {
             doc.retry.clear();
         }
         self.history.note_saved(&new);
-        // the new file holds the text now: what a close put into the recovery folder under the old name is not offered at the next start (DATA-044)
-        for file in self.close_hold.placed.take(&crate::app::keep_texts::buffer_id(rel)) {
-            self.remove_safety_copy(&file);
+        // the new file holds the text now: a recovery file of the old name with that very text is not offered at the next start (DATA-044); any other stays
+        for file in self.close_hold.placed.take_rescued(&crate::app::keep_texts::buffer_id(rel)) {
+            if crate::fsutil::read(&file).is_ok_and(|bytes| bytes == text.as_bytes()) {
+                self.remove_safety_copy(&file);
+            }
         }
         Ok(new)
     }

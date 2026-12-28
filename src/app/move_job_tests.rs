@@ -1072,3 +1072,35 @@ fn vault_078_save_as_makes_a_file_only_the_owner_can_read() {
     w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
     assert_eq!(fs::metadata(dest).unwrap().permissions().mode() & 0o777, 0o600);
 }
+
+// spec: DATA-044
+#[test]
+fn data_044_save_as_leaves_the_copies_that_the_person_made() {
+    let (mut w, recovery) = clean_lost_note("person-copy");
+    let elsewhere = test_dir::TestDir::new("person-copy-elsewhere");
+    // outside the recovery folder, inside the vault, and one that the person put into the recovery folder
+    let copies = [elsewhere.join("B.md"), w.dir.join("W").join("copy of B.md"), recovery.join("mine.md")];
+    let id = crate::app::keep_texts::buffer_id(&Path::new("W").join("B.md"));
+    for copy in &copies {
+        fs::write(copy, "b\n").unwrap();
+        w.app.close_hold.placed.remember_copy(&id, copy.clone());
+    }
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), "b\n");
+    for copy in &copies {
+        assert_eq!(fs::read_to_string(copy).unwrap(), "b\n", "{}", copy.display());
+    }
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_save_as_leaves_a_recovery_file_with_other_text() {
+    let (mut w, _recovery) = clean_lost_note("other-copy");
+    let path = Path::new("W").join("B.md");
+    let file = w.app.place_text(&crate::app::keep_texts::buffer_id(&path), &path, b"other\n").unwrap();
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&path, &dest);
+    assert_eq!(read(&w, "W/C.md"), "b\n");
+    assert_eq!(fs::read_to_string(file).unwrap(), "other\n");
+}
