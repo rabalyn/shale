@@ -322,3 +322,58 @@ message for a missing certificate store are SEC-101. The broker's own policy is 
   proxy URL of curl and git (both decode it once, so the statement of 2026-12-13 that git passes it as it is holds only
   for paths without `%`), and in double quotes in ssh's `ProxyCommand`. On Windows the endpoint's folder name is at most
   five bytes, so that user names up to about 30 bytes fit the 104 bytes of the path.
+
+## Amendment 2026-12-27: git LFS and the TeX installer behind the broker (#1244, #1245)
+
+**Spike, git-lfs 3.8.1 with git 2.56.1.** `git-lfs` is a Go program. With `http.proxy=socks5h://localhost/<socket path>`,
+or the same address in `ALL_PROXY` and `HTTP_PROXY`, it drops the path and dials `localhost:1080`: a proxy on a Unix socket
+is not possible. With a SOCKS5 proxy on a TCP port of this computer it works, and the names reach the proxy unresolved. The
+batch answer of a server may name another host for the files than the server itself (object storage), and `git-lfs`
+connects there too.
+
+**Decision for LFS (#1244): Shale makes the transfer, `git-lfs` gets no network.** A relay that listens on a TCP port of
+this computer is what SEC-067 and "Alternatives considered" rule out: any local program can connect on macOS and Windows.
+Shale therefore speaks the LFS batch API itself through its confined `curl`, which has the broker on all three systems.
+`git-lfs` stays for what it does without a network: the filters, the list of the files of a push, the local store and
+`file://` remotes. The named exception of 2026-12-13 ends, also on Windows. SEC-105 and SYNC-250 say how.
+The media of a published site go by the same transfer, which the Cancel of the publish stops (SITE-065, SITE-069).
+Small files of one server go by one `curl` run with one broker (#1728): a run per file cost a new process, broker and
+connection each, about 100 times `git-lfs` for 200 small files. The `verify` requests after the uploads go together in the
+same way. Each file and each confirmation keeps its own options and its own result.
+
+- The grant is the LFS server (the one of the remote). The hosts of a batch answer are added for the transfer of its files
+  only, https only, with the address rules of SEC-073. This allows no more than today's exception does (any host at port
+  443), and it is in the connection log.
+- What `git-lfs` can do and Shale's transfer does not: a custom transfer agent (`lfs.customtransfer`,
+  `lfs.standalonetransferagent`), the pure ssh transfer of git-lfs 3, and resuming inside a file. A repository that needs a
+  custom agent gets an error that says so.
+- **A redirected download** (decided by the orchestrator, owner to confirm): the `GET` of an object is followed to any
+  public `https` host at port 443 without a question. The batch answer can name any public host already, nothing secret goes
+  along (no login, no header of the action), and the content is checked by its hash. GitLab with object storage works this
+  way, and a background sync must not stop there. Uploads, verify and batch keep the rules of SEC-066. It is a property of
+  the grant that only the LFS download sets (`Grant::public_downloads`).
+- **What git's configuration says about the server** is honoured where it is safe: the certificate authority and client
+  certificate of the person's and the system's configuration (#1034), and every line of
+  `http.extraheader`. An authority that is scoped to the server's address is not used for another host, one set for every
+  server is.
+- **Certificates are always checked** (decided by the owner, 2026-12-27): `http.sslVerify=false` and `GIT_SSL_NO_VERIFY`
+  are not honoured. The way for a server with its own certificate is `http.sslCAInfo`.
+- **Only the LFS server's own machine may be local** (decided by the owner, 2026-12-27: the machine and not the port): a
+  file address on another machine of the local network, or on this computer, is refused. A storage service on the server's
+  machine at another port (MinIO next to Forgejo) works: the server's exact host name, https, only addresses that the
+  server's name and port resolve to, none of them loopback, for the file itself and a redirect of its download. It gets no
+  login, header of the setting or client certificate. A storage on another machine has to be served by the LFS server. A
+  server that calls itself by another name than the remote's address does is reached when that name is used in the address.
+
+**Spike, TeX Live 2026.** `install-tl` and `tlmgr` download with perl's LWP, then curl, wget or aria2c. With
+`TEXLIVE_DOWNLOAD_PROGRAM` and `TEXLIVE_DOWNLOAD_ARGS` both set, they use that program alone for every file, LWP included.
+The arguments are split at spaces, and for a download into a pipe the line goes through a shell, so no argument may hold a
+space or a character of the shell. The percent-encoded endpoint of SEC-103 holds none.
+
+**Decision for TeX (#1245): `tlmgr` downloads with curl through the broker**, with the mirror as the only host of the grant
+(SEC-106). Shale already picks one mirror before the run. A redirect of a single file is followed: the grant is the boundary,
+so one on the mirror's host and port works and one to another server fails. On Windows `tlmgr.bat`
+cannot run in an AppContainer: it runs at the low integrity level, which does not close the network, so the broker would keep
+nothing from it, and which `curl` TeX Live picks there and how its quoting keeps the endpoint is not tested. Windows stays
+as it was: the tools connect themselves. The limit of bytes of a run (2 GiB) is far above an install (about 100 MB
+downloaded) and an update of all its packages, and TeX Live downloads one file at a time.

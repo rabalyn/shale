@@ -46,6 +46,9 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
         "std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;",
         "the folder of a file that comes back after a pull that did not finish, whose path went through `vault::write_path` just before; the file itself is made with `create_new`",
     ),
+    ("src/git/lfs/transfer.rs", "std::fs::create_dir_all(&folder).map_err(unwritable)?;", "`tmp` of the LFS folder of the git folder, not a file of the vault"),
+    ("src/git/lfs/transfer.rs", "std::fs::create_dir_all(parent).map_err(unwritable)?;", "the folder of an object in the LFS store of the git folder, not a file of the vault"),
+    ("src/git/lfs.rs", "if let Err(e) = std::fs::create_dir_all(&bad).and_then(|()| crate::fsutil::rename_replace(&object, &bad.join(&p.oid))) {", "`bad` of the LFS folder of the git folder, not a file of the vault"),
     ("src/git/exclude.rs", "std::fs::create_dir_all(&info)?;", "`info` in the git folder, not a file of the vault, after `ensure_no_links`"),
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
@@ -322,6 +325,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/git/install.rs", "unpack", "the target is in no vault: the git Shale installs for itself"),
     ("src/git/interrupted.rs", "end", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/git/interrupted.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/lfs/transfer.rs", "drop", "the target is in no vault: a temporary file of the LFS folder of the git folder"),
     ("src/git/known.rs", "record", "the target is in no vault: Shale's data folder"),
     ("src/git/own_server.rs", "write", "the target is in no vault: Shale's data folder"),
     ("src/git/purge.rs", "read_queue_to_write", "the target is in no vault: Shale's data folder or the git folder (the queue of a chat purge)"),
