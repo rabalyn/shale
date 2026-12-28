@@ -362,6 +362,8 @@ mod sidebar_sources;
 mod sidebar_sources_tests;
 #[cfg(test)]
 mod sidebar_tests;
+#[cfg(test)]
+mod panel_rows_tests;
 mod sidebar_ui;
 mod sink_doc;
 mod sinks;
