@@ -4,11 +4,12 @@
 
 use super::batch::{self, Action, Answered};
 use super::config;
+use super::group;
 use super::login::{self, Login};
 use super::server::{self, Server, SshRemote};
 use super::*;
 use crate::grant::Grant;
-use crate::http_curl::{request_scoped, Account, BytesResponse, Origin, Payload, Tls};
+use crate::http_curl::{request_group, request_scoped, Account, BytesResponse, Member, Origin, Payload, Tls};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// One file to move: its pointer and the name a person knows it by.
@@ -119,24 +120,40 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// One request to the address of `action`. A host that the answer names is reached for this answer's files alone, with no
-    /// login (SEC-105).
-    fn act(&self, action: &Action, headers: &[String], payload: Payload) -> Result<BytesResponse, String> {
+    /// The server of the address of `action` and the headers of a request to it; `put`: a file is sent there.
+    fn aim(&self, action: &Action, headers: &[String], put: bool) -> Result<(Origin, Vec<String>), String> {
         let origin = crate::http_curl::check_url(&action.href).map_err(|_| "the Git LFS server named an address that is not allowed (https only)".to_string())?;
         // curl adds the name of the file to an address that ends in a slash
-        if matches!(payload, Payload::Put { .. }) && action.href.split(['?', '#']).next().is_some_and(|path| path.ends_with('/')) {
+        if put && action.href.split(['?', '#']).next().is_some_and(|path| path.ends_with('/')) {
             return Err("the Git LFS server named an upload address that ends in “/”".to_string());
         }
         let mut headers = headers.to_vec();
         if self.grant.is_own(&origin.host, origin.port) {
             config::add_missing(&mut headers, &self.extra);
         }
+        Ok((origin, headers))
+    }
+
+    /// One request to the address of `action`. A host that the answer names is reached for this answer's files alone, with no
+    /// login (SEC-105).
+    fn act(&self, action: &Action, headers: &[String], payload: Payload) -> Result<BytesResponse, String> {
+        let (origin, headers) = self.aim(action, headers, matches!(payload, Payload::Put { .. }))?;
         let grant = action_grant(&self.grant, &origin, payload);
         let answer = self.request(&action.href, &headers, payload, &grant)?;
         match answer.status {
             200..=299 => Ok(answer),
             status => Err(format!("the server answered {status}")),
         }
+    }
+
+    /// The files of `members`, all for the server `origin`, by one run of curl with the grant and the headers of `act`; `true`
+    /// at the ones that are done. Every other one is left to `act`, which follows redirects and says what is wrong.
+    fn together(&self, members: &[Member], origin: &Origin) -> Vec<bool> {
+        let Some(first) = members.first() else { return Vec::new() };
+        let grant = action_grant(&self.grant, origin, first.payload);
+        let upload = matches!(first.payload, Payload::Put { .. });
+        let sizes: Vec<u64> = members.iter().map(|m| m.size).collect();
+        request_group(members, &self.account, &grant, &self.tls, &|out| group::results(out, &sizes, upload)).unwrap_or_else(|_| vec![false; members.len()])
     }
 }
 
@@ -153,6 +170,20 @@ pub(super) fn action_grant(server: &Grant, origin: &Origin, payload: Payload) ->
 
 /// A file that is removed when this is dropped.
 struct Temp(PathBuf);
+
+impl Temp {
+    /// A name of its own in the temporary folder of the LFS folder of the store `media`.
+    fn beside(media: &Path) -> Result<Temp, String> {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let folder = media.parent().unwrap_or(media).join("tmp");
+        std::fs::create_dir_all(&folder).map_err(unwritable)?;
+        Ok(Temp(folder.join(format!("shale-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)))))
+    }
+}
+
+fn unwritable(e: std::io::Error) -> String {
+    format!("the LFS store could not be written ({e})")
+}
 
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -181,7 +212,11 @@ pub(super) fn fetch(git: &Git, vault: &Path, media: &Path, server: Server, wante
     for chunk in wanted.chunks(batch::MAX_OBJECTS) {
         let objects: Vec<Pointer> = chunk.iter().map(|(p, _)| p.clone()).collect();
         let answers = session.batch("download", &objects, None)?;
-        for ((p, name), answer) in chunk.iter().zip(answers) {
+        let stored = get_together(&session, media, chunk, &answers);
+        for (((p, name), answer), stored) in chunk.iter().zip(answers).zip(stored) {
+            if stored {
+                continue;
+            }
             let got = match answer {
                 None => Err("the server did not answer for it".to_string()),
                 Some(Answered { error: Some(e), .. }) => Err(e),
@@ -196,21 +231,64 @@ pub(super) fn fetch(git: &Git, vault: &Path, media: &Path, server: Server, wante
     failed.map_or(Ok(()), Err)
 }
 
-/// One object into a temporary file of the LFS folder, checked against its pointer, then moved to its place in the store.
+/// One file of a batch answer whose address may be asked: its position in the batch and what a request there takes.
+struct Planned<'a> {
+    at: usize,
+    action: &'a Action,
+    origin: Origin,
+    headers: Vec<String>,
+}
+
+/// The downloads of one batch answer that can go together, a group by each run of curl; `true` at the files that are in
+/// the store now. The others are asked for one by one.
+fn get_together(session: &Session, media: &Path, chunk: &[Wanted], answers: &[Option<Answered>]) -> Vec<bool> {
+    let mut stored = vec![false; chunk.len()];
+    let planned: Vec<Planned> = answers
+        .iter()
+        .enumerate()
+        .filter_map(|(at, answer)| {
+            let action = answer.as_ref().filter(|a| a.error.is_none())?.download.as_ref()?;
+            let (origin, headers) = session.aim(action, &action.headers, false).ok()?;
+            Some(Planned { at, action, origin, headers })
+        })
+        .collect();
+    let keys: Vec<(&Origin, u64)> = planned.iter().map(|f| (&f.origin, chunk[f.at].0.size)).collect();
+    for group in group::split(&keys) {
+        let Ok(temps) = group.iter().map(|_| Temp::beside(media)).collect::<Result<Vec<_>, _>>() else { continue };
+        let members: Vec<Member> = group
+            .iter()
+            .zip(&temps)
+            .map(|(&i, temp)| {
+                let file = &planned[i];
+                let size = chunk[file.at].0.size;
+                Member { url: &file.action.href, headers: &file.headers, payload: Payload::Get { to: &temp.0, max: size }, size }
+            })
+            .collect();
+        let done = session.together(&members, &planned[group[0]].origin);
+        for ((&i, temp), done) in group.iter().zip(&temps).zip(done) {
+            let at = planned[i].at;
+            stored[at] = done && keep(media, temp, &chunk[at].0).is_ok();
+        }
+    }
+    stored
+}
+
+/// One object into a temporary file of the LFS folder, then into the store.
 fn get(session: &Session, media: &Path, p: &Pointer, action: &Action) -> Result<(), String> {
-    static N: AtomicUsize = AtomicUsize::new(0);
-    let io = |e: std::io::Error| format!("the LFS store could not be written ({e})");
-    let folder = media.parent().unwrap_or(media).join("tmp");
-    std::fs::create_dir_all(&folder).map_err(io)?;
-    let temp = Temp(folder.join(format!("shale-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed))));
+    let temp = Temp::beside(media)?;
     session.act(action, &action.headers, Payload::Get { to: &temp.0, max: p.size })?;
-    let file = crate::fsutil::open_read(&temp.0).map_err(io)?;
+    keep(media, &temp, p)
+}
+
+/// The downloaded file, checked against its pointer, moved to its place in the store.
+fn keep(media: &Path, temp: &Temp, p: &Pointer) -> Result<(), String> {
+    let file = crate::fsutil::open_read(&temp.0).map_err(unwritable)?;
     copy_checked(file, &mut std::io::sink(), p).map_err(|_| "what the server sent is not the file (another size or SHA-256)".to_string())?;
-    crate::fsutil::sync_file(&temp.0).map_err(io)?;
+    crate::fsutil::sync_file(&temp.0).map_err(unwritable)?;
     let object = object_of(media, p);
     let parent = object.parent().unwrap_or(media);
-    std::fs::create_dir_all(parent).map_err(io)?;
-    crate::fsutil::rename_replace(&temp.0, &object).map_err(io)?;
+    std::fs::create_dir_all(parent).map_err(unwritable)?;
+    crate::fsutil::rename_replace(&temp.0, &object).map_err(unwritable)?;
     crate::fsutil::sync_folder(parent);
     Ok(())
 }
@@ -235,8 +313,9 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
                 uploads.push((p, name, answer));
             }
         }
-        for (p, name, answer) in uploads {
-            put(&session, media, p, &answer).map_err(|why| not_sent(name, &why))?;
+        let sent = put_together(&session, media, &uploads);
+        for ((p, name, answer), sent) in uploads.into_iter().zip(sent) {
+            put(&session, media, p, &answer, sent).map_err(|why| not_sent(name, &why))?;
         }
     }
     Ok(())
@@ -252,13 +331,51 @@ fn whole(media: &Path, p: &Pointer) -> Result<(), String> {
     copy_checked(file, &mut std::io::sink(), p).map_err(|e| e.to_string())
 }
 
-fn put(session: &Session, media: &Path, p: &Pointer, answer: &Answered) -> Result<(), String> {
-    let Some(upload) = &answer.upload else { return Ok(()) };
+/// The headers of the upload of one file.
+fn put_headers(upload: &Action) -> Vec<String> {
     let mut headers = upload.headers.clone();
     if !headers.iter().any(|h| h.to_ascii_lowercase().starts_with("content-type:")) {
         headers.push("Content-Type: application/octet-stream".to_string());
     }
-    session.act(upload, &headers, Payload::Put { from: &object_of(media, p) })?;
+    headers
+}
+
+/// The uploads of one batch answer that can go together, a group by each run of curl; `true` at the files that are sent.
+/// The caller has checked every file of `uploads` against its pointer.
+fn put_together(session: &Session, media: &Path, uploads: &[(&Pointer, &String, Answered)]) -> Vec<bool> {
+    let mut sent = vec![false; uploads.len()];
+    let objects: Vec<PathBuf> = uploads.iter().map(|(p, ..)| object_of(media, p)).collect();
+    let planned: Vec<Planned> = uploads
+        .iter()
+        .enumerate()
+        .filter_map(|(at, (_, _, answer))| {
+            let action = answer.upload.as_ref()?;
+            let (origin, headers) = session.aim(action, &put_headers(action), true).ok()?;
+            Some(Planned { at, action, origin, headers })
+        })
+        .collect();
+    let keys: Vec<(&Origin, u64)> = planned.iter().map(|f| (&f.origin, uploads[f.at].0.size)).collect();
+    for group in group::split(&keys) {
+        let members: Vec<Member> = group
+            .iter()
+            .map(|&i| {
+                let file = &planned[i];
+                Member { url: &file.action.href, headers: &file.headers, payload: Payload::Put { from: &objects[file.at] }, size: uploads[file.at].0.size }
+            })
+            .collect();
+        for (&i, done) in group.iter().zip(session.together(&members, &planned[group[0]].origin)) {
+            sent[planned[i].at] = done;
+        }
+    }
+    sent
+}
+
+/// Send one file, unless `sent` says a group has, and have the server confirm it where it asks for that.
+fn put(session: &Session, media: &Path, p: &Pointer, answer: &Answered, sent: bool) -> Result<(), String> {
+    let Some(upload) = &answer.upload else { return Ok(()) };
+    if !sent {
+        session.act(upload, &put_headers(upload), Payload::Put { from: &object_of(media, p) })?;
+    }
     let Some(verify) = &answer.verify else { return Ok(()) };
     let mut headers = verify.headers.clone();
     for name in ["Accept", "Content-Type"] {

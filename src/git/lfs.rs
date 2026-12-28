@@ -10,6 +10,9 @@ mod batch;
 mod config;
 #[cfg(test)]
 mod config_tests;
+mod group;
+#[cfg(test)]
+mod group_tests;
 mod login;
 mod pushed;
 mod server;

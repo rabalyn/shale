@@ -224,6 +224,33 @@ fn log_hop(who: &str, at: &Origin, sent: usize, started: std::time::Instant, out
     connlog::record(&Line { who, host: &at.host, port: at.port, verdict, sent: sent as u64, received: received as u64, duration: started.elapsed() });
 }
 
+/// Whether the grant lets a request be made to `origin` at all (one with a body only where the grant takes data), and
+/// whether that is the account's own server.
+pub(crate) fn admit(grant: &Grant, who: &str, origin: &Origin, sends: bool) -> Result<bool, HttpError> {
+    grant.check(&origin.host, origin.port).map_err(|e| refuse(who, origin, e))?;
+    let own = grant.is_own(&origin.host, origin.port);
+    if !own && !grant.takes_data(&origin.host, origin.port) && sends {
+        return Err(refuse(who, origin, HttpError::Plain(format!("a request with a body goes only to the account's own server, not to {}", origin.host))));
+    }
+    Ok(own)
+}
+
+/// The address rules of one hop to `origin` (`own`: the account's own server) and the kind of address it is pinned to.
+pub(crate) fn admitted_pin(grant: &Grant, who: &str, origin: &Origin, own: bool, env: &Env) -> Result<Pin, HttpError> {
+    // the server's machine at another port is pinned like the server itself, but gets no login
+    let stranger = !own && !on_server_machine(grant, origin, env);
+    if stranger {
+        server_alone_local(grant, origin, env).map_err(|e| refuse(who, origin, HttpError::Plain(e)))?;
+    }
+    Ok(hop_pin(origin, stranger, env).map_err(|e| refuse(who, origin, e))?)
+}
+
+/// One line of the log for the files that one run of curl moved over the connections to `at` (SEC-077).
+pub(crate) fn log_group(who: &str, at: &Origin, sent: u64, received: u64, started: std::time::Instant, all_done: bool) {
+    let verdict = if all_done { Verdict::Allowed } else { Verdict::Closed("the request failed".to_string()) };
+    connlog::record(&Line { who, host: &at.host, port: at.port, verdict, sent, received, duration: started.elapsed() });
+}
+
 /// Send `plan` through `send`, one hop at a time, with the rules of this file. The answer is the last one, with its `Location`
 /// header (a redirect that was not followed: `follow` false, or any answer that carries one).
 pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent, HttpError>) -> Result<Sent, HttpError> {
@@ -232,22 +259,13 @@ pub fn follow(plan: &Plan, env: &Env, send: &mut dyn FnMut(&Hop) -> Result<Sent,
     let mut origin = http_curl::check_url(&url)?;
     // every hop that is a connection, and every refusal, is one line of the local log (SEC-077)
     let who = grant.key().map_or_else(|| grant.connector(), str::to_string);
-    grant.check(&origin.host, origin.port).map_err(|e| refuse(&who, &origin, e))?;
     let (mut method, mut body, mut upload) = (plan.method, plan.body, plan.upload);
-    let mut own = grant.is_own(&origin.host, origin.port);
+    let mut own = admit(grant, &who, &origin, !body.is_empty() || upload.is_some())?;
     let mut credentials = own;
-    if !own && !grant.takes_data(&origin.host, origin.port) && (!body.is_empty() || upload.is_some()) {
-        return Err(refuse(&who, &origin, HttpError::Plain(format!("a request with a body goes only to the account's own server, not to {}", origin.host))));
-    }
     let mut first: Option<Target> = None;
     let mut hops = 0;
     loop {
-        // the server's machine at another port is pinned like the server itself, but gets no login
-        let stranger = !own && !on_server_machine(grant, &origin, env);
-        if stranger {
-            server_alone_local(grant, &origin, env).map_err(|e| refuse(&who, &origin, HttpError::Plain(e)))?;
-        }
-        let pin = hop_pin(&origin, stranger, env).map_err(|e| refuse(&who, &origin, e))?;
+        let pin = admitted_pin(grant, &who, &origin, own, env)?;
         check_class(&mut first, pin.target, &origin).map_err(|e| refuse(&who, &origin, e))?;
         let started = std::time::Instant::now();
         let outcome = send(&Hop { method, url: &url, body, upload, credentials, pin: &pin });

@@ -12,33 +12,33 @@ use std::sync::{Arc, Mutex};
 
 const CONTENT: &str = "the bytes of one media file";
 /// `Basic ada:pw`
-const SIGNED: &str = "authorization: basic ywrhonb3";
+pub(super) const SIGNED: &str = "authorization: basic ywrhonb3";
 
-fn pointer(content: &str) -> Pointer {
+pub(super) fn pointer(content: &str) -> Pointer {
     let hash = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, content.as_bytes());
     Pointer { oid: hash.as_ref().iter().map(|b| format!("{b:02x}")).collect(), size: content.len() as u64 }
 }
 
-fn wanted(content: &str, name: &str) -> Vec<Wanted> {
+pub(super) fn wanted(content: &str, name: &str) -> Vec<Wanted> {
     vec![(pointer(content), name.to_string())]
 }
 
-fn server_at(base: &str) -> Server {
+pub(super) fn server_at(base: &str) -> Server {
     Server::Http(Web { base: base.to_string(), user: None, password: None })
 }
 
 /// The same with a login in the address.
-fn signed_at(base: &str) -> Server {
+pub(super) fn signed_at(base: &str) -> Server {
     Server::Http(Web { base: base.to_string(), user: Some("ada".into()), password: Some(Secret::new("pw")) })
 }
 
-struct Fixture {
-    env: Env,
+pub(super) struct Fixture {
+    pub(super) env: Env,
     vault: PathBuf,
     media: PathBuf,
 }
 
-fn fixture(tag: &str) -> Option<Fixture> {
+pub(super) fn fixture(tag: &str) -> Option<Fixture> {
     if !crate::test_net::curl_usable() {
         return None;
     }
@@ -49,26 +49,26 @@ fn fixture(tag: &str) -> Option<Fixture> {
 }
 
 impl Fixture {
-    fn fetch(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
+    pub(super) fn fetch(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
         fetch(&self.env.git, &self.vault, &self.media, server, files)
     }
 
-    fn send(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
+    pub(super) fn send(&self, server: Server, files: Vec<Wanted>) -> Result<(), String> {
         send(&self.env.git, &self.vault, &self.media, server, files, "main")
     }
 
-    fn keep(&self, content: &str, stored: &str) {
+    pub(super) fn keep(&self, content: &str, stored: &str) {
         let object = object_of(&self.media, &pointer(content));
         std::fs::create_dir_all(object.parent().unwrap()).unwrap();
         std::fs::write(object, stored).unwrap();
     }
 
-    fn stored(&self, content: &str) -> Option<String> {
+    pub(super) fn stored(&self, content: &str) -> Option<String> {
         std::fs::read_to_string(object_of(&self.media, &pointer(content))).ok()
     }
 
     /// Files left in the temporary folder of the store.
-    fn left_over(&self) -> usize {
+    pub(super) fn left_over(&self) -> usize {
         std::fs::read_dir(self.media.parent().unwrap().join("tmp")).map_or(0, |d| d.count())
     }
 }
