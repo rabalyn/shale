@@ -78,7 +78,7 @@ impl DrawingDoc {
             None => {}
         }
         if all {
-            self.selection = self.scene.live().map(|e| e.id.clone()).collect();
+            self.selection = self.scene.shown().map(|e| e.id.clone()).collect();
         }
         if let Some(t) = tool {
             self.tool = t;

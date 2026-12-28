@@ -190,7 +190,7 @@ impl DrawingDoc {
 
     /// Every element with a link: (id, link, mark rect on screen), topmost last.
     pub(super) fn links_on_screen(&self, view: &View) -> Vec<(String, ElementLink, Rect)> {
-        self.scene.live().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, link_mark_rect(view, e.bounds())))).collect()
+        self.scene.shown().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, link_mark_rect(view, e.bounds())))).collect()
     }
 
     /// The link whose mark is under `p` (screen), topmost first.
@@ -202,7 +202,7 @@ impl DrawingDoc {
     /// inside its box (there is nothing to select, and canvas cards are often unfilled).
     pub(super) fn link_at(&self, wp: Pos2, tol: f32) -> Option<ElementLink> {
         let e = if self.read_only.is_some() {
-            let live: Vec<&Element> = self.scene.live().collect();
+            let live: Vec<&Element> = self.scene.shown().collect();
             live.into_iter().rev().filter(|e| container_of(e).is_none() && !e.is_linear()).find(|e| e.bounds().expand(tol).contains(wp))?
         } else {
             let id = self.topmost_hit(wp, tol)?;

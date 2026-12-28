@@ -18,12 +18,12 @@ fn set_groups(e: &mut Element, groups: Vec<String>) {
 impl DrawingDoc {
     /// The elements a person can pick: every one but the labels, which go with their container.
     fn members(&self) -> Vec<Member> {
-        self.scene.live().filter(|e| container_of(e).is_none()).map(|e| Member { id: e.id.clone(), groups: groups_of(e) }).collect()
+        self.scene.shown().filter(|e| container_of(e).is_none()).map(|e| Member { id: e.id.clone(), groups: groups_of(e) }).collect()
     }
 
     /// The ids of the labels of `ids`.
     fn labels_of(&self, ids: &[String]) -> Vec<String> {
-        self.scene.live().filter(|e| container_of(e).is_some_and(|c| ids.contains(&c))).map(|e| e.id.clone()).collect()
+        self.scene.shown().filter(|e| container_of(e).is_some_and(|c| ids.contains(&c))).map(|e| e.id.clone()).collect()
     }
 
     /// The ids that go with a click on `id` (the group, or the element alone). Leaves the entered

@@ -2344,7 +2344,7 @@ pub fn draw_scene(page: &mut Page, scene: &Scene, area: [f32; 4], dark: bool, bg
     let ctx = egui::Context::default();
     let painter = egui::Painter::new(ctx, egui::LayerId::background(), egui::Rect::EVERYTHING);
     let no_textures = crate::drawing::pictures::Pictures::new();
-    for e in scene.live() {
+    for e in scene.shown() {
         let picture = if e.kind == "image" { e.extra.get("fileId").and_then(|v| v.as_str()).and_then(|id| pictures.get(id)) } else { None };
         if let Some(&idx) = picture {
             let b = e.bounds();
@@ -2399,7 +2399,7 @@ fn draw_text_element(page: &mut Page, e: &Element, view: &View, dark: bool) {
         3 | 8 => FontKind::Mono,
         _ => FontKind::Hand,
     };
-    let size = e.font_size.unwrap_or(20.0) as f32 * view.zoom;
+    let size = e.letter_size() * view.zoom;
     let mut color = drawing::parse_color(&e.stroke_color).unwrap_or(Color32::BLACK);
     if dark {
         color = drawing::dark_variant(color);
