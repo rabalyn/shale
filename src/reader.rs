@@ -249,6 +249,13 @@ pub fn scene_cached(ctx: &egui::Context, abs: &Path) -> Option<std::sync::Arc<Sc
     scene
 }
 
+/// The markers Shale wrote on `line`: where their text starts, where their word and date start, where they end.
+fn own_marks(line: &str, runs: &[colour_tags::Run]) -> Vec<(usize, usize, usize)> {
+    let words = crate::people::groups::markers::Words::current();
+    let marks = runs.iter().filter(|r| r.kind == colour_tags::Kind::Mark);
+    marks.filter_map(|r| crate::people::groups::markers::own_stamp(&line[r.inner()], r.rgba, &words).map(|at| (r.inner().start, r.inner().start + at, r.inner().end))).collect()
+}
+
 /// The background of the `<mark>` around `st` and the colour of the text on it; `screen`: on the page of the theme, else on paper. The word
 /// and date of a marker of Shale's are small (EDIT-479).
 fn on_marked(st: &Inline, screen: bool, f: &mut TextFormat) {
@@ -565,10 +572,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
     let mut job = LayoutJob::default();
     let mut paints: Vec<Paint> = Vec::new();
     let runs = colour_tags::find(line);
-    let words = crate::people::groups::markers::Words::current();
-    // the markers Shale wrote on this line: where their text starts, where their word and date start, where they end
-    let marked: Vec<(usize, usize, usize)> =
-        runs.iter().filter(|r| r.kind == colour_tags::Kind::Mark).filter_map(|r| crate::people::groups::markers::own_stamp(&line[r.inner()], r.rgba, &words).map(|at| (r.inner().start, r.inner().start + at, r.inner().end))).collect();
+    let marked = own_marks(line, &runs);
     let mut link_spans = Vec::new();
     let mut maths: Vec<MathAt> = Vec::new();
     let formulas = markdown::find_math(line);

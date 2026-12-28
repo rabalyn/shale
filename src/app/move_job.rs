@@ -321,6 +321,8 @@ impl ShaleApp {
     /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
     pub(super) fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
         self.flush_dirty(tree);
+        // (a held group note is compared before anything moves, PPL-073, VAULT-077)
+        self.groups_typing_over(tree, true);
         self.groups_before_move();
         match self.dirty_buffers().first() {
             Some(p) => Err(self.unplaced_unsaved(p).unwrap_or_else(|| tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())]))),

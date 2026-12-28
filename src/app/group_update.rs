@@ -292,7 +292,9 @@ impl ShaleApp {
         let Some(uid) = self.vault.as_ref().map(|v| v.uid) else { return };
         self.history.groups.typing.retain(|t| t.uid == uid);
         let now = scheduler::now();
-        let over: Vec<bool> = self.history.groups.typing.iter().map(|t| all || self.typing_is_over(t, now)).collect();
+        // (a buffer that could not be saved is not what is on disk: it stays held, also when all are asked for)
+        let unsaved = |rel: &Path| self.notes.get(rel).is_some_and(|d| d.dirty);
+        let over: Vec<bool> = self.history.groups.typing.iter().map(|t| !unsaved(&t.rel) && (all || self.typing_is_over(t, now))).collect();
         if !over.contains(&true) {
             return;
         }
@@ -306,9 +308,6 @@ impl ShaleApp {
     }
 
     fn typing_is_over(&self, t: &Typing, now: Instant) -> bool {
-        if self.notes.get(&t.rel).is_some_and(|d| d.dirty) {
-            return false;
-        }
         if self.current_path().as_ref() != Some(&t.rel) {
             return true;
         }
@@ -322,6 +321,17 @@ impl ShaleApp {
         let books = self.vdata.settings.book_folders();
         let had = seen::state_of(&t.before).members.unwrap_or_default();
         seen::state_of(&note.text).members.unwrap_or_default().iter().filter(|m| !had.contains(m)).all(|m| model::member_person(v, &books, &t.rel, m).is_some())
+    }
+
+    /// Something happens to the files of the vault (a leave, a switch): the group notes that are still held are compared first (PPL-073).
+    /// The lock is not waited for: without it the record keeps the old state (PPL-048).
+    pub(crate) fn groups_compare_held(&mut self) {
+        if self.history.groups.typing.is_empty() {
+            return;
+        }
+        if let Some(tree) = self.sync.tree.try_hold() {
+            self.groups_typing_over(&tree, true);
+        }
     }
 
     /// Ask for the frame at which a resting group note is compared, and compare the ones whose typing is over.

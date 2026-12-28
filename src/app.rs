@@ -3118,6 +3118,8 @@ impl ShaleApp {
         if let Some(tree) = &tree {
             tree.own_save();
             self.flush_dirty(tree);
+            // (whoever asks for every buffer on disk is about to use the files: a held group note is compared now, PPL-073)
+            self.groups_typing_over(tree, true);
         }
         let files = self.dirty_buffers();
         if files.is_empty() {
