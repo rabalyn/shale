@@ -123,8 +123,34 @@ impl W {
         self.hl.text.iter().filter(|(_, p)| p.x >= x).map(|(t, _)| t.clone()).collect()
     }
 
+    /// Whether any part of the window says `text`.
+    pub fn window_has(&self, text: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
     pub fn right_has(&self, text: &str) -> bool {
         self.right_text().iter().any(|t| t.contains(text))
+    }
+
+    /// Frames until no background job of the window is left, and a few more.
+    pub fn settle(&mut self) {
+        self.hl.settle(&mut self.app);
+        self.frames(4);
+    }
+
+    /// The words and places of what the right sidebar laid out, in view or not: the accessibility tree has every widget.
+    pub fn right_nodes(&mut self) -> Vec<(String, Rect)> {
+        let x = f64::from(self.app.side.right_rect.expect("the right sidebar is drawn").min.x);
+        self.hl.ctx().enable_accesskit();
+        let mut out = self.hl.frame(&mut self.app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+        nodes
+            .values()
+            .filter(|n| n.role() != egui::accesskit::Role::TextRun)
+            .filter_map(|n| Some((n.label().or(n.value())?.to_string(), n.bounds().filter(|b| b.x0 >= x)?)))
+            .map(|(t, b)| (t, Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))))
+            .collect()
     }
 
     /// The panels of each view, top to bottom.

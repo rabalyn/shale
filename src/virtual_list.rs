@@ -1,9 +1,12 @@
 //! A long list of rows of different heights that draws only the rows in view (PERF-001): the rows
 //! above and below are one empty space each, as high as the rows measured so far (and an estimate
-//! for the rows never drawn), so the scroll bar keeps its length and a row measured later only
-//! moves the rows after it.
+//! for the rows never drawn), so the scroll bar keeps its length. A row above the view that turns
+//! out higher or lower than it was taken to be moves the scroll position by the difference, so
+//! what is in view stays where it is (PERF-095). The row with the keyboard focus and the ones next
+//! to it are always drawn, and a row the focus moves to is scrolled to.
 
-use eframe::egui::Ui;
+use eframe::egui::{style::ScrollAnimation, Id, Ui, UiBuilder, Vec2};
+use std::collections::HashMap;
 
 /// How far above and below the visible part rows are drawn too, so a scroll step finds them ready.
 const MARGIN: f32 = 150.0;
@@ -14,51 +17,75 @@ pub struct RowHeights {
     heights: Vec<f32>,
     /// how many rows the last call drew
     drawn: usize,
+    /// the row that has the keyboard focus, as of the last call
+    focused: Option<usize>,
 }
 
 impl RowHeights {
     /// Draw the rows `0..n` that are in view with `row` (called as `row(ui, index)`). `estimate`
     /// is the height of a row that was never drawn. Call it inside a scroll area, on the ui the
-    /// list goes in.
-    pub fn show(&mut self, ui: &mut Ui, n: usize, estimate: f32, mut row: impl FnMut(&mut Ui, usize)) {
+    /// list goes in. All rows are drawn while a selection is made in the list (TXT-005).
+    pub fn show(&mut self, ui: &mut Ui, n: usize, estimate: f32, row: impl FnMut(&mut Ui, usize)) {
+        let id = ui.make_persistent_id("rows");
+        self.show_as(ui, id, n, estimate, row);
+    }
+
+    fn show_as(&mut self, ui: &mut Ui, id: Id, n: usize, estimate: f32, mut row: impl FnMut(&mut Ui, usize)) {
         self.heights.resize(n, 0.0);
         let gap = ui.spacing().item_spacing.y;
         let top = ui.cursor().min.y;
         let clip = ui.clip_rect();
-        let (from, to) = (clip.min.y - MARGIN, clip.max.y + MARGIN);
-        let height = |heights: &[f32], i: usize| if heights[i] > 0.0 { heights[i] } else { estimate + gap };
-        // the first row that ends below `from`, the first that starts below `to`
-        let (mut first, mut first_y, mut end, mut end_y, mut y) = (n, 0.0, n, 0.0, 0.0);
-        for i in 0..n {
-            let h = height(&self.heights, i);
-            if first == n && top + y + h >= from {
-                (first, first_y) = (i, y);
+        let (from, to) = if crate::text_select::keeps_all(ui) { (f32::NEG_INFINITY, f32::INFINITY) } else { (clip.min.y - MARGIN, clip.max.y + MARGIN) };
+        let held = self.focused.filter(|f| *f < n);
+        // the rows to draw, each with where it starts and how high it is taken to be
+        let mut draw: Vec<(usize, f32, f32)> = Vec::new();
+        let (mut y, mut last) = (0.0, (0.0, 0.0));
+        for (i, &known) in self.heights.iter().enumerate() {
+            let h = if known > 0.0 { known } else { estimate + gap };
+            let in_view = top + y + h >= from && top + y <= to;
+            if in_view || held.is_some_and(|f| i + 1 >= f && i <= f + 1) {
+                draw.push((i, y, h));
             }
-            if first != n && end == n && top + y > to {
-                (end, end_y) = (i, y);
-            }
+            last = (y, h);
             y += h;
         }
         let total = y;
-        if first == n {
-            // everything is above the view (the list got shorter than the scroll position): the end
-            (first, first_y) = (n.saturating_sub(1), total - n.checked_sub(1).map_or(0.0, |i| height(&self.heights, i)));
+        // everything is above the view (the list got shorter than the scroll position): the end
+        if draw.is_empty() && n > 0 && top + total < from {
+            draw.push((n - 1, last.0, last.1));
         }
-        if end == n {
-            end_y = total;
+        self.drawn = draw.len();
+        let (mut end, mut moved, mut focused) = (0.0, 0.0, None);
+        for (i, at, taken) in draw {
+            // (`add_space` adds no spacing after itself, and each row's height has its gap in it)
+            if at - end > 0.0 {
+                ui.add_space(at - end);
+            }
+            let shown = ui.scope_builder(UiBuilder::new().scope_id(id.with(i)), |ui| row(ui, i));
+            let rect = shown.response.rect;
+            let height = rect.height() + gap;
+            if top + at + taken <= clip.min.y {
+                moved += height - taken;
+            }
+            self.heights[i] = height;
+            end = at + taken;
+            // the focus may have moved to this row while it was drawn
+            let focus = ui.memory(|m| m.focused()).and_then(|f| ui.ctx().read_response(f));
+            if focus.is_some_and(|f| f.layer_id == ui.layer_id() && rect.expand(1.0).contains(f.rect.center())) {
+                focused = Some(i);
+                if self.focused != Some(i) && !clip.intersects(rect) {
+                    ui.scroll_to_rect(rect, None);
+                }
+            }
         }
-        // (`add_space` adds no spacing after itself, and each row's height has its gap in it)
-        if first_y > 0.0 {
-            ui.add_space(first_y);
+        self.focused = focused;
+        if total - end > 0.0 {
+            ui.add_space(total - end);
         }
-        self.drawn = 0;
-        for i in first..end.max(first) {
-            let shown = ui.scope(|ui| row(ui, i));
-            self.heights[i] = shown.response.rect.height() + gap;
-            self.drawn += 1;
-        }
-        if end < n && total - end_y > 0.0 {
-            ui.add_space(total - end_y);
+        if f32::abs(moved) > 0.5 {
+            ui.scroll_with_delta_animation(Vec2::new(0.0, -moved), ScrollAnimation::none());
+            ui.ctx().request_discard("rows above the view changed height");
+            ui.ctx().request_repaint();
         }
     }
 
@@ -66,6 +93,19 @@ impl RowHeights {
     #[cfg(test)]
     pub fn drawn(&self) -> usize {
         self.drawn
+    }
+}
+
+/// The lists of the panels that show the same kind of list in several places (LAY-031): one set of heights for each place,
+/// so that two widths do not correct each other.
+#[derive(Default)]
+pub struct RowLists(HashMap<Id, RowHeights>);
+
+impl RowLists {
+    /// [`RowHeights::show`] for the list `name` of this place.
+    pub fn show(&mut self, ui: &mut Ui, name: &str, n: usize, estimate: f32, row: impl FnMut(&mut Ui, usize)) {
+        let id = ui.make_persistent_id(("rows", name));
+        self.0.entry(id).or_default().show_as(ui, id, n, estimate, row);
     }
 }
 
@@ -114,5 +154,55 @@ mod tests {
         // an empty list draws nothing and does not fail
         run(&mut rows, &ctx, 0, 0.0, &mut seen);
         assert_eq!(rows.drawn(), 0);
+    }
+
+    /// Rows of buttons in a view of 300 points; says which row has the focus and whether it is in view.
+    fn focus_frame(rows: &mut RowHeights, ctx: &egui::Context, events: Vec<egui::Event>) -> Option<(usize, bool)> {
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))), events, ..Default::default() };
+        let mut focused = None;
+        let mut out = ctx.run_ui(raw, |ui| {
+            egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                rows.show(ui, 500, 20.0, |ui, i| {
+                    let r = ui.button(format!("row {i}"));
+                    if r.has_focus() {
+                        focused = Some((i, ui.clip_rect().intersects(r.rect)));
+                    }
+                });
+            });
+        });
+        out.textures_delta.clear();
+        focused
+    }
+
+    fn tab(rows: &mut RowHeights, ctx: &egui::Context) -> Option<(usize, bool)> {
+        let key = |pressed| egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        focus_frame(rows, ctx, vec![key(true)]);
+        focus_frame(rows, ctx, vec![key(false)]);
+        // (the scroll to the focused row is animated)
+        for _ in 0..30 {
+            focus_frame(rows, ctx, vec![]);
+        }
+        focus_frame(rows, ctx, vec![])
+    }
+
+    // spec: PERF-093
+    #[test]
+    fn perf_093_tab_walks_past_the_rows_in_view_and_the_focused_row_keeps_the_focus_when_scrolled_away() {
+        let ctx = egui::Context::default();
+        let mut rows = RowHeights::default();
+        focus_frame(&mut rows, &ctx, vec![]);
+        for n in 0..60 {
+            let got = tab(&mut rows, &ctx);
+            assert_eq!(got, Some((n, true)), "Tab number {n}");
+        }
+        // the wheel takes the view far from the focused row: it stays focused, and Tab goes on from it
+        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, -3000.0), modifiers: egui::Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel };
+        focus_frame(&mut rows, &ctx, vec![egui::Event::PointerMoved(Pos2::new(100.0, 100.0))]);
+        focus_frame(&mut rows, &ctx, vec![wheel]);
+        for _ in 0..20 {
+            focus_frame(&mut rows, &ctx, vec![]);
+        }
+        assert_eq!(focus_frame(&mut rows, &ctx, vec![]).map(|(i, _)| i), Some(59), "still focused out of view");
+        assert_eq!(tab(&mut rows, &ctx), Some((60, true)), "Tab goes to the next row and the view comes to it");
     }
 }

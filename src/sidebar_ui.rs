@@ -18,6 +18,8 @@ pub struct SideState {
     pub layout: Layout,
     /// what the panels that read the open note's text work from (PERF-060)
     pub settle: crate::panel_settle::Settle,
+    /// the measured heights of the rows of the link panels (PERF-093, PERF-094)
+    pub(crate) link_rows: crate::virtual_list::RowLists,
     /// the panel the left sidebar shows
     pub left: LeftPanel,
     /// the icon being dragged with the mouse
