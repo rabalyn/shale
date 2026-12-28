@@ -750,6 +750,8 @@ impl ShaleApp {
             Ok(((links, _), journal)) => {
                 self.history_renamed(Path::new(from), Path::new(to), &links.changed);
                 self.addons_field.moved(&mut self.vdata.settings);
+                // (the journal goes once the setting is saved, so it is set here whatever the field asked)
+                self.vdata.settings.addons_folder = to.to_string();
                 if let Err(e) = self.vdata.save() {
                     self.toast(e);
                 }

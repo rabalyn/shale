@@ -365,7 +365,10 @@ fn takes_the_waiting_text(t: &mut T) {
     let before = t.messages().len();
     t.at(1_200);
     t.settle();
-    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Note.md"]), "last text\n");
+    // (the file as the save wrote it, properties included)
+    let saved = std::fs::read_to_string(t.vault.join("Note.md")).unwrap();
+    assert!(saved.ends_with("last text\n"), "{saved:?}");
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Note.md"]), saved);
     assert_eq!(t.messages().len(), before + 1, "{:?}", t.messages());
 }
 

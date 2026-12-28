@@ -983,6 +983,7 @@ fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
     still_unplaced(&w);
     let dest = w.dir.join("W").join("C.md");
     w.app.pick = Host::with_native(std::sync::Arc::new(Answers(vec![dest.clone()])));
+    w.app.cfg.system_file_dialog = true;
     w.app.ask_save_unplaced(&ctx, &path);
     crate::ui_test_support::poll_until("the new file", || {
         w.hl.frame(&mut w.app, vec![]);
@@ -1126,7 +1127,7 @@ fn data_044_a_canvas_without_a_file_blocks_nothing_and_says_that_it_is_gone() {
     let rel = Path::new("C.canvas");
     fs::write(w.dir.join(rel), r#"{"nodes":[{"id":"a","type":"text","text":"hi","x":0,"y":0,"width":100,"height":50}],"edges":[]}"#).unwrap();
     w.app.vault.as_mut().unwrap().rescan();
-    w.app.open(rel, true);
+    w.app.open_canvas_read_only(rel, true);
     w.quiet();
     fs::remove_file(w.dir.join(rel)).unwrap();
     w.app.vault.as_mut().unwrap().unplaced.insert(rel.to_path_buf());
