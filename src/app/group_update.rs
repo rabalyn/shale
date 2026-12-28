@@ -254,7 +254,7 @@ impl ShaleApp {
     pub(super) fn groups_update(&mut self, tree: &TreeGuard, changes: &[Change], run: u64) {
         let Some(v) = self.vault.as_ref() else { return };
         // a note that Shale could not read (an error in Shale) is not written by the update of the lists: its file is not changed (DATA-034)
-        let plans: Vec<_> = update::plan(v, &books, changes).into_iter().filter(|p| !v.read_failed(&p.rel)).collect();
+        let plans: Vec<_> = update::plan(v, &self.vdata.settings.book_folders(), changes).into_iter().filter(|p| !v.read_failed(&p.rel)).collect();
         if plans.is_empty() {
             self.groups_commit(run);
             return;

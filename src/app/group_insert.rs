@@ -38,13 +38,6 @@ impl ShaleApp {
     pub(crate) fn insert_group(&mut self, note: &Path, group: &Path, how: How) {
         let books = self.vdata.settings.book_folders();
         let Some(text) = self.vault.as_ref().and_then(|v| insert::for_group(v, &books, group, Some(note), how)) else { return };
-        let doc = self.notes.get(note).map(|d| d.text.clone());
-        let tab = self.tabbar.tabs.iter().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading);
-        let (Some(doc), Some(tab)) = (doc, tab) else {
-            self.toast(tr("tpl-merge-closed"));
-            return;
-        };
-        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let missing = match (how, self.vault.as_ref()) {
             (How::People, Some(v)) => insert::not_found(v, &books, group),
             _ => vec![],
@@ -52,6 +45,13 @@ impl ShaleApp {
         if !missing.is_empty() {
             self.toast(missing_text(&missing));
         }
+        let doc = self.notes.get(note).map(|d| d.text.clone());
+        let tab = self.tabbar.tabs.iter().find(|t| t.view == View::Note(note.to_path_buf()) && !t.reading);
+        let (Some(doc), Some(tab)) = (doc, tab) else {
+            self.toast(tr("tpl-merge-closed"));
+            return;
+        };
+        let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let replace = match &self.ctx {
             Some(c) => tab.editor.selection_bytes(c, &doc),
             None => doc.len()..doc.len(),
