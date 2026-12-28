@@ -295,6 +295,22 @@ fn keep(media: &Path, temp: &Temp, p: &Pointer) -> Result<(), String> {
     Ok(())
 }
 
+/// Why the file `name` stops the push.
+fn not_sent(name: &str, why: &str) -> String {
+    format!("“{name}” was not uploaded, so nothing was pushed: {why}")
+}
+
+/// Every object of `files` that the store holds is the one its pointer names, before git-lfs copies them to a folder remote
+/// (SYNC-250). One that the store lacks is left to `git lfs push`, which names it and fails.
+pub(super) fn check_stored(media: &Path, files: &[Wanted]) -> Result<(), String> {
+    for (p, name) in files {
+        if !matches!(object_of(media, p).try_exists(), Ok(false)) {
+            whole(media, p).map_err(|why| not_sent(name, &why))?;
+        }
+    }
+    Ok(())
+}
+
 /// Offer `files` to the server and send the ones it lacks. Any failure is the error: the commits must not be pushed then.
 pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files: Vec<Wanted>, branch: &str) -> Result<(), String> {
     let files = once(files);
@@ -302,7 +318,6 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
     for chunk in files.chunks(batch::MAX_OBJECTS) {
         let objects: Vec<Pointer> = chunk.iter().map(|(p, _)| p.clone()).collect();
         let answers = session.batch("upload", &objects, Some(branch))?;
-        let not_sent = |name: &str, why: &str| format!("“{name}” was not uploaded, so nothing was pushed: {why}");
         let mut uploads = Vec::new();
         // every file of the request is looked at before the first one is sent
         for ((p, name), answer) in chunk.iter().zip(answers) {
@@ -325,12 +340,11 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
 
 /// The store holds the object, with the size and hash of its pointer.
 fn whole(media: &Path, p: &Pointer) -> Result<(), String> {
-    let file = match crate::fsutil::open_read(object_of(media, p)) {
-        Ok(file) => file,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err("the server lacks it and this computer does not have it (sync on the computer that added it)".to_string()),
-        Err(e) => return Err(format!("it could not be read from the LFS store ({e})")),
-    };
-    copy_checked(file, &mut std::io::sink(), p).map_err(|e| e.to_string())
+    read_object(media, p).map_err(|e| match e.kind() {
+        std::io::ErrorKind::NotFound => "the server lacks it and this computer does not have it (sync on the computer that added it)".to_string(),
+        std::io::ErrorKind::InvalidData => e.to_string(),
+        _ => format!("it could not be read from the LFS store ({e})"),
+    })
 }
 
 /// The headers of the upload of one file.

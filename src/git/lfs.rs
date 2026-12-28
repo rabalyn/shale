@@ -456,10 +456,14 @@ pub(crate) const PUSHING: &str = "refs/shale/pushing";
 pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, branch: &str) -> Result<(), String> {
     check_config(git, vault)?;
     let server = server::find(git, vault, true)?;
+    let files = pushed::pointers(git, vault, tip, known)?;
     if matches!(server, server::Server::Folder) {
+        // git-lfs copies an object of the right size as it is, damaged or not
+        if !files.is_empty() {
+            transfer::check_stored(&media_dir(git, vault)?, &files)?;
+        }
         return push_to_folder(git, vault, tip);
     }
-    let files = pushed::pointers(git, vault, tip, known)?;
     if files.is_empty() {
         return Ok(());
     }
@@ -492,14 +496,19 @@ fn fetch(git: &Git, vault: &Path, media: &Path, rels: &[PathBuf], folder_args: &
     transfer::fetch(git, vault, media, server, wanted)
 }
 
+/// Read the object of `p` in the store `media` whole. An error of the kind `InvalidData` says that it is not the one the
+/// pointer names.
+fn read_object(media: &Path, p: &Pointer) -> std::io::Result<()> {
+    crate::fsutil::open_read(object_of(media, p)).and_then(|file| copy_checked(file, &mut std::io::sink(), p))
+}
+
 /// git-lfs looks only at the size of an object it holds: a damaged one is moved to `lfs/bad`, where `git lfs fsck` puts
 /// them, so that it is brought again (SYNC-250). Only one that was read whole and is wrong is moved.
 fn set_damaged_aside(media: &Path, p: &Pointer) {
-    let object = object_of(media, p);
-    let read = crate::fsutil::open_read(&object).and_then(|file| copy_checked(file, &mut std::io::sink(), p));
-    if !read.is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData) {
+    if !read_object(media, p).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData) {
         return;
     }
+    let object = object_of(media, p);
     let bad = media.parent().unwrap_or(media).join("bad");
     if let Err(e) = std::fs::create_dir_all(&bad).and_then(|()| crate::fsutil::rename_replace(&object, &bad.join(&p.oid))) {
         tracing::warn!("a damaged LFS object could not be moved to {}: {e}", bad.display());
