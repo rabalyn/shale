@@ -52,7 +52,7 @@ impl W {
     }
 
     /// The wheel turned until the panel is at its end.
-    fn to_the_end(&mut self) {
+    fn scroll_to_end(&mut self) {
         for _ in 0..6 {
             let at = self.body(0).center();
             self.wheel(at, -100_000.0);
@@ -81,7 +81,7 @@ fn perf_093_the_backlinks_panel_lays_out_only_the_mentions_in_view() {
     let top = w.entries('S');
     assert!(!top.is_empty() && top.len() < FEW, "{} linked mentions laid out", top.len());
     assert!(w.entries('U').len() < FEW, "the unlinked list below is not laid out either");
-    w.to_the_end();
+    w.scroll_to_end();
     assert!(w.right_has("U199"), "the end of the unlinked mentions");
     let (linked, unlinked) = (w.entries('S').len(), w.entries('U').len());
     assert!(unlinked > 0 && unlinked < FEW && linked < FEW, "{linked} linked and {unlinked} unlinked laid out");
@@ -91,7 +91,7 @@ fn perf_093_the_backlinks_panel_lays_out_only_the_mentions_in_view() {
 #[test]
 fn perf_093_a_click_on_a_mention_far_down_opens_its_note() {
     let mut w = backlinks("rows-click");
-    w.to_the_end();
+    w.scroll_to_end();
     assert!(w.entries('U').len() < FEW, "the list is laid out in view only");
     let (name, at) = w.last_in_view('U');
     assert!(name.as_str() >= "U190", "far down: {name}");
@@ -108,18 +108,21 @@ fn hub_of(link: impl Fn(usize) -> String) -> String {
     (0..MANY).map(|i| format!("{}\n\n", link(i))).collect()
 }
 
+/// The tag of the vault, the letter its entries begin with, the text of the hub and the other files.
+type Case = (&'static str, char, String, Vec<(String, String)>);
+
 // spec: PERF-094
 #[test]
 fn perf_094_the_links_the_links_outside_the_vault_and_the_missing_links_lay_out_only_the_entries_in_view() {
     let targets = (0..MANY).map(|i| (format!("T{i:03}.md"), String::new())).collect();
-    let cases: [(&str, char, String, Vec<(String, String)>); 3] =
+    let cases: [Case; 3] =
         [("rows-links", 'T', hub_of(|i| format!("[[T{i:03}]]")), targets), ("rows-outside", 'p', hub_of(|i| format!("![p{i:03}](../elsewhere/p{i:03}.png)")), vec![]), ("rows-missing", 'M', hub_of(|i| format!("[[M{i:03}]]")), vec![])];
     for (tag, letter, hub, files) in cases {
         let mut w = links_window(tag, hub, files);
         let laid_out = |w: &mut W| w.right_nodes().into_iter().filter(|(t, _)| t.starts_with(letter) && t[1..].starts_with(|c: char| c.is_ascii_digit())).count();
         let top = laid_out(&mut w);
         assert!(top > 0 && top < FEW_LINES, "{tag}: {top} laid out at the top");
-        w.to_the_end();
+        w.scroll_to_end();
         let end = laid_out(&mut w);
         assert!(end > 0 && end < FEW_LINES, "{tag}: {end} laid out at the end");
     }
@@ -129,7 +132,7 @@ fn perf_094_the_links_the_links_outside_the_vault_and_the_missing_links_lay_out_
 #[test]
 fn perf_094_a_click_on_a_missing_link_far_down_creates_its_note() {
     let mut w = links_window("rows-create", hub_of(|i| format!("[[M{i:03}]]")), vec![]);
-    w.to_the_end();
+    w.scroll_to_end();
     assert!(w.entries('M').len() < FEW_LINES, "the list is laid out in view only");
     let (name, at) = w.last_in_view('M');
     assert!(name.as_str() >= "M190", "far down: {name}");

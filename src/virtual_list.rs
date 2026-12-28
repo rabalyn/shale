@@ -40,8 +40,8 @@ impl RowHeights {
         // the rows to draw, each with where it starts and how high it is taken to be
         let mut draw: Vec<(usize, f32, f32)> = Vec::new();
         let (mut y, mut last) = (0.0, (0.0, 0.0));
-        for i in 0..n {
-            let h = if self.heights[i] > 0.0 { self.heights[i] } else { estimate + gap };
+        for (i, &known) in self.heights.iter().enumerate() {
+            let h = if known > 0.0 { known } else { estimate + gap };
             let in_view = top + y + h >= from && top + y <= to;
             if in_view || held.is_some_and(|f| i + 1 >= f && i <= f + 1) {
                 draw.push((i, y, h));
