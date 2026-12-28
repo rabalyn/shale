@@ -304,6 +304,8 @@ impl ShaleApp {
         self.groups_seen_tick(ctx);
         // a calendar that has loaded writes its replies into the meeting notes (TPL-097)
         self.replies_tick(ctx);
+        // a link to a calendar event that waited for its calendar, and the words of its tooltip (CAL-056)
+        self.event_links_tick(ctx);
         // (after a move that ended without the lock the waiting batches still name the old paths: VAULT-077)
         self.settle_retry();
         // (nor while the source folders move: the job would wait for the lock with paths that are old by the time it has it)

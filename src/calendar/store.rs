@@ -377,6 +377,9 @@ pub struct CalendarStore {
     /// tests: a load of a CalDAV calendar is only counted (and its time noted, so the timer does not start it again), no job starts (DEV-130)
     #[cfg(test)]
     pub(crate) fake_sync: bool,
+    /// a test says that a load is running
+    #[cfg(test)]
+    pub(crate) fake_loading: bool,
     #[cfg(test)]
     pub(crate) sync_calls: usize,
     /// version tag of each CalDAV calendar at its last load, and the day the loaded range starts
@@ -458,6 +461,8 @@ impl CalendarStore {
             loaded: HashMap::new(),
             #[cfg(test)]
             fake_sync: false,
+            #[cfg(test)]
+            fake_loading: false,
             #[cfg(test)]
             sync_calls: 0,
             known: HashMap::new(),
@@ -680,7 +685,25 @@ impl CalendarStore {
         changed
     }
 
+    /// The occurrence of the event `uid` of a shown calendar on the local day `day`, or without a day the event itself (CAL-056).
+    pub fn occurrence_of(&self, uid: &str, day: Option<i64>) -> Option<Occ> {
+        let is_it = |o: &Occ| self.event(o).is_some_and(|e| e.uid == uid);
+        if let Some(day) = day {
+            return self.occurrences(day, day).into_iter().find(|o| o.start_day() == day && is_it(o));
+        }
+        self.sources.iter().enumerate().filter(|(_, s)| s.enabled).find_map(|(source, s)| {
+            let events = self.events.get(&s.id)?;
+            let event = events.iter().position(|e| e.uid == uid && e.recurrence_id.is_none())?;
+            let e = &events[event];
+            Some(Occ { source, event, start: e.start, end: e.end, all_day: e.all_day })
+        })
+    }
+
     pub fn is_loading(&self) -> bool {
+        #[cfg(test)]
+        if self.fake_loading {
+            return true;
+        }
         !self.running.is_empty()
     }
 

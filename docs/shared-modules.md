@@ -143,6 +143,7 @@ For add-ons (crate `shale-source-protocol`): `words` splits the text of a search
 ## Appearance: theme, fonts, colours
 
 - `pulse` the soft box in the accent colour that beats and fades, to pull the eye to a place (a picked setting, the line a jump landed on); use it for any such highlight.
+- `event_link` the address `shale://event/…` of a calendar event (write, read, find in a text, drop where a note leaves Shale) and the safe writing of an event's texts and web addresses into a note; use it wherever an event link is followed or an export must not carry it.
 - `i18n` the texts of the window as Fluent messages (`i18n/<tag>.ftl`, English the source, German first-class, drop-in files untrusted) with per-key fallback; use `tr("key")`, `tr_args` and `tr_count` for every text of a translated area, never a literal.
 - `theme` the palette and egui style of the theme, and the spacing raster; use it for every colour and spacing, never a literal.
 - `themes` the themes of the window (Shale's own, built-in, the user's folder) and which one is in use.
