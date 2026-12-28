@@ -156,3 +156,33 @@ fn xwiki_100_the_marks_of_the_file_list_are_readable_in_every_builtin_theme_ligh
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
+
+// spec: EDIT-479, EDIT-480
+#[test]
+fn edit_479_text_on_a_mark_can_be_read_in_every_built_in_theme() {
+    use super::mapping::on_mark;
+    use crate::people::groups::markers::{GREEN, YELLOW};
+    let mut bad = vec![];
+    for theme in &Themes::load(None).list {
+        let p = &theme.palette;
+        let inks = [p.text, p.muted, p.faint, p.done, p.link, p.link_missing, p.tag, Color32::WHITE, Color32::BLACK, Color32::YELLOW, Color32::from_rgb(128, 128, 128)];
+        for colour in [GREEN, YELLOW] {
+            let rgba = crate::colour_tags::parse_hex(colour).unwrap();
+            for ink in inks {
+                let (bg, text) = on_mark(rgba, p.bg_primary, ink, true, false);
+                if contrast(text, bg) < TEXT {
+                    bad.push(format!("{}: own {colour} under {ink:?}: {:.2}", theme.name, contrast(text, bg)));
+                }
+            }
+        }
+        for rgba in [[0, 0, 128, 255], [255, 0, 255, 255], [119, 119, 119, 255], [198, 239, 206, 255], [255, 235, 156, 255], [255, 255, 0, 128], [0, 0, 0, 64]] {
+            for ink in inks {
+                let (bg, text) = on_mark(rgba, p.bg_primary, ink, false, false);
+                if contrast(text, bg) < TEXT {
+                    bad.push(format!("{}: {rgba:?} under {ink:?}: {:.2}", theme.name, contrast(text, bg)));
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

@@ -59,13 +59,20 @@ pub enum What {
     /// new data of a source (PPL-030): the person's note is `note`, the source's `from`
     New { field: String, value: String, current: String, items: Option<usize>, from: PathBuf, locked: bool },
     /// the marked lines of a group block (PPL-043)
-    Block { group: String, added: Vec<String>, removed: Vec<String> },
+    Block {
+        group: String,
+        added: Vec<String>,
+        removed: Vec<String>,
+        /// which of the note's blocks of this group, counted from 1, and how many there are; none for the only one (PPL-076)
+        nth: Option<(usize, usize)>,
+    },
     /// one person marked removed from a group
     Removed {
         group: String,
         person: String,
         /// the line holds text of the person's own, which keeps it (PPL-045)
         own_text: bool,
+        nth: Option<(usize, usize)>,
     },
 }
 
@@ -329,14 +336,17 @@ fn own_text(line: &str, range: &std::ops::Range<usize>, kept: &str) -> bool {
 fn of_blocks(notes: &Notes, only: Option<&HashSet<&Path>>, out: &mut Listing) {
     let words = markers::Words::current();
     for (rel, index) in notes.iter().filter(|(rel, n)| wanted(only, rel) && n.text.contains("[!")) {
-        for found in block::find(&index.text) {
+        let blocks = block::find(&index.text);
+        for (at, found) in blocks.iter().enumerate() {
+            let total = blocks.iter().filter(|b| b.group == found.group).count();
+            let nth = (total > 1).then(|| (blocks[..=at].iter().filter(|b| b.group == found.group).count(), total));
             let (mut added, mut removed, mut day) = (vec![], vec![], String::new());
             for item in &found.items {
                 let Some((mark, date, own_text)) = marked(&index.text, item, &words) else { continue };
                 match mark {
                     markers::Mark::Added => added.push(item.target.clone()),
                     markers::Mark::Removed => {
-                        out.entries.push(Entry { note: rel.clone(), missing: false, source: found.group.clone(), day: date.clone(), what: What::Removed { group: found.group.clone(), person: item.target.clone(), own_text } });
+                        out.entries.push(Entry { note: rel.clone(), missing: false, source: found.group.clone(), day: date.clone(), what: What::Removed { group: found.group.clone(), person: item.target.clone(), own_text, nth } });
                         removed.push(item.target.clone());
                     }
                     markers::Mark::Changed => continue,
@@ -344,7 +354,7 @@ fn of_blocks(notes: &Notes, only: Option<&HashSet<&Path>>, out: &mut Listing) {
                 day = day.max(date);
             }
             if !added.is_empty() || !removed.is_empty() {
-                out.entries.push(Entry { note: rel.clone(), missing: false, source: found.group.clone(), day, what: What::Block { group: found.group.clone(), added, removed } });
+                out.entries.push(Entry { note: rel.clone(), missing: false, source: found.group.clone(), day, what: What::Block { group: found.group.clone(), added, removed, nth } });
             }
         }
     }

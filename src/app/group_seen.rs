@@ -94,6 +94,12 @@ fn linked_own(v: &Vault, books: &[String], file: &File, found: &mut Found) {
 }
 
 impl ShaleApp {
+    /// Whether there is a record that can be written, so that a change may wait to be compared (PPL-073).
+    pub(super) fn groups_recording(&mut self) -> bool {
+        self.groups_open_record();
+        self.history.groups.seen.record.as_ref().is_some_and(|r| r.writable)
+    }
+
     /// Read the record of the open vault if that is not done, and queue every note of the address books for a look: what changed while Shale
     /// was closed is found by the hashes, no file is read for it.
     fn groups_open_record(&mut self) {
@@ -206,10 +212,11 @@ impl ShaleApp {
         // (borrowed to change it only when there is something: every mutable borrow of the index is counted, VAULT-072)
         let taken = if v.has_touched() { self.vault.as_mut().map(|v| v.take_touched()).unwrap_or_default() } else { Default::default() };
         let touched = taken.into_iter().filter(|rel| in_books(rel, &books));
+        self.history.groups.seen.queue.extend(touched);
+        let (notes, groups) = (&self.notes, &self.history.groups);
+        let waits = |rel: &Path| notes.get(rel).is_some_and(|d| d.dirty) || groups.typing(rel);
+        let saved: Vec<PathBuf> = groups.seen.held.iter().filter(|rel| !waits(rel)).cloned().collect();
         let watch = &mut self.history.groups.seen;
-        watch.queue.extend(touched);
-        let notes = &self.notes;
-        let saved: Vec<PathBuf> = watch.held.iter().filter(|rel| !notes.get(*rel).is_some_and(|d| d.dirty)).cloned().collect();
         for rel in saved {
             watch.held.remove(&rel);
             watch.queue.insert(rel);
@@ -239,7 +246,12 @@ impl ShaleApp {
     /// Hash the queued notes on a worker thread.
     fn groups_look_start(&mut self, ctx: &egui::Context) {
         let Some(v) = self.vault.as_ref() else { return };
+        let typed: Vec<PathBuf> = self.history.groups.seen.queue.iter().filter(|rel| self.history.groups.typing(rel)).cloned().collect();
         let watch = &mut self.history.groups.seen;
+        for rel in typed {
+            watch.queue.remove(&rel);
+            watch.held.insert(rel);
+        }
         if watch.queue.is_empty() {
             watch.days.retain(|rel, _| watch.held.contains(rel));
             return;
@@ -303,7 +315,7 @@ impl ShaleApp {
             (None, None) => false,
             _ => true,
         };
-        if looked.iter().any(|(rel, seen)| stale(rel, seen) || self.notes.get(rel).is_some_and(|d| d.dirty)) {
+        if looked.iter().any(|(rel, seen)| stale(rel, seen) || self.notes.get(rel).is_some_and(|d| d.dirty) || self.history.groups.typing(rel)) {
             self.history.groups.seen.queue.extend(looked.into_iter().map(|(rel, _)| rel));
             return;
         }

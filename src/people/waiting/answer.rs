@@ -48,6 +48,8 @@ pub fn offered(entry: &Entry) -> Vec<Answer> {
                 Some(_) => vec![Answer::Take, Answer::Keep, Answer::Add],
             }
         }
+        // nothing to remove: both answers would take the marks off (PPL-075)
+        What::Block { removed, .. } if removed.is_empty() => vec![Answer::KeepList],
         What::Block { .. } => vec![Answer::UpdateList, Answer::KeepList],
         What::Removed { own_text: true, .. } => vec![Answer::KeepPerson],
         What::Removed { .. } => vec![Answer::RemoveHere, Answer::KeepPerson],
@@ -68,6 +70,7 @@ pub fn label(entry: &Entry, answer: Answer) -> String {
         Answer::Add if field.starts_with("email") => tr("waiting-add-address"),
         Answer::Add => tr("waiting-add-number"),
         Answer::UpdateList => tr("waiting-update-list"),
+        Answer::KeepList if matches!(&entry.what, What::Block { removed, .. } if removed.is_empty()) => tr("waiting-marks-ok"),
         Answer::KeepList => tr("waiting-keep-list"),
         Answer::RemoveHere => tr("waiting-remove-here"),
         Answer::KeepPerson => tr("waiting-keep-person"),
@@ -120,14 +123,15 @@ pub fn edit(text: &str, entry: &Entry, answer: Answer) -> Option<String> {
 
 /// The marks of the group block of `entry`, taken off or with their lines.
 fn edit_blocks(text: &str, entry: &Entry, answer: Answer) -> String {
-    let (group, person) = match &entry.what {
-        What::Block { group, .. } => (group, None),
-        What::Removed { group, person, .. } => (group, Some(person)),
+    let (group, person, nth) = match &entry.what {
+        What::Block { group, nth, .. } => (group, None, nth),
+        What::Removed { group, person, nth, .. } => (group, Some(person), nth),
         _ => return text.to_string(),
     };
     let words = markers::Words::current();
     let mut edits: Vec<(Range<usize>, String)> = vec![];
-    for found in block::find(text).iter().filter(|b| &b.group == group) {
+    // only the block the row is about (PPL-076); a block keeps its head line, so the count does not move
+    for (_, found) in block::find(text).iter().filter(|b| &b.group == group).enumerate().filter(|(i, _)| nth.is_none_or(|(n, _)| n == i + 1)) {
         for item in found.items.iter().filter(|i| person.is_none_or(|p| &i.target == p)) {
             let Some(line) = text.get(item.line.clone()) else { continue };
             let link = item.link.start - item.line.start..item.link.end - item.line.start;

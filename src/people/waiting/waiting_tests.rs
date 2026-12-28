@@ -66,10 +66,10 @@ fn ppl_060_a_field_of_two_devices_a_source_a_block_and_a_removed_person_are_list
         .collect();
     assert_eq!(new, [("email", "anna@example.org", "", Some(0)), ("phone", "+49 30 2", "+49 30 1", Some(1))].map(|(f, v, c, i)| (if f == "email" { "emails" } else { f }, v, c, i)));
     let block = found.iter().find(|e| matches!(e.what, What::Block { .. })).unwrap();
-    assert_eq!(block.what, What::Block { group: "Team".into(), added: vec!["Ben".into()], removed: vec!["Anna".into(), "Cara".into()] });
+    assert_eq!(block.what, What::Block { group: "Team".into(), added: vec!["Ben".into()], removed: vec!["Anna".into(), "Cara".into()], nth: None });
     assert_eq!(block.day, "2026-12-21");
     let removed: Vec<&What> = found.iter().map(|e| &e.what).filter(|w| matches!(w, What::Removed { .. })).collect();
-    assert_eq!(removed, [&What::Removed { group: "Team".into(), person: "Anna".into(), own_text: false }, &What::Removed { group: "Team".into(), person: "Cara".into(), own_text: true }]);
+    assert_eq!(removed, [&What::Removed { group: "Team".into(), person: "Anna".into(), own_text: false, nth: None }, &What::Removed { group: "Team".into(), person: "Cara".into(), own_text: true, nth: None }]);
     assert_eq!(found.len(), 6, "{found:?}");
 }
 
