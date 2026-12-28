@@ -22,7 +22,8 @@ mod transfer;
 #[cfg(test)]
 mod transfer_tests;
 
-#[cfg(test)]
+// for the tests against a real Forgejo, which run on Linux only
+#[cfg(all(test, target_os = "linux"))]
 pub(crate) use transfer::UPLOADS;
 
 /// First line of Shale's block in `.gitattributes`.
