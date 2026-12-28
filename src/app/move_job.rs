@@ -142,8 +142,8 @@ pub(crate) struct MoveJob {
     left: bool,
     /// The "Rename all" that has ended and is not told yet: it is, once the files are free.
     pub(super) report: Option<Box<Batch>>,
-    /// The unplaced note that "Save as…" was asked for, and its vault (VAULT-078).
-    pub(super) save_as: Option<(PathBuf, PathBuf)>,
+    /// The unplaced file that "Save as…" was asked for, its vault, and the answer while the vault's files are in use (VAULT-078).
+    pub(super) save_as: Option<(PathBuf, PathBuf, Option<PathBuf>)>,
     /// What a test does on the job's thread before the move: wait for a gate, arm a fault, panic.
     #[cfg(test)]
     pub(crate) hook: Option<Box<dyn FnOnce() + Send>>,

@@ -985,7 +985,17 @@ fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
     w.app.pick = Host::with_native(std::sync::Arc::new(Answers(vec![dest.clone()])));
     w.app.cfg.system_file_dialog = true;
     w.app.ask_save_unplaced(&ctx, &path);
+    // while a sync or a save has the vault's files, the answer waits
+    let tree = w.app.hold_sync_tree().expect("the tree gets free");
+    crate::ui_test_support::poll_until("the answer", || {
+        w.hl.frame(&mut w.app, vec![]);
+        !w.app.pick.pending("unplaced-save-as:W/B.md")
+    });
+    w.hl.frames(&mut w.app, 2);
+    assert!(!dest.exists());
+    drop(tree);
     // break: `unplaced_save_answer` in `pick_tick` (no move runs, so only the usual frame takes the answer)
+    // break: the kept answer in `unplaced_save_answer` (the person would have to pick again)
     crate::ui_test_support::poll_until("the new file", || {
         w.hl.frame(&mut w.app, vec![]);
         dest.exists()

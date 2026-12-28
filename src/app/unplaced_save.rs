@@ -117,28 +117,48 @@ impl ShaleApp {
             request = request.filter(crate::file_picker::Filter::new(last, &[last]));
         }
         self.pick.ask(&key, request.start(folder));
-        self.move_job.save_as = Some((root, rel.to_path_buf()));
+        self.move_job.save_as = Some((root, rel.to_path_buf(), None));
         ctx.request_repaint();
     }
 
-    /// The answer of the dialog, taken as soon as it is there. Asked in every frame.
+    /// The answer of the dialog, taken as soon as it is there. Asked in every frame. While a sync or a save has the vault's files, it is kept, so that
+    /// the person picks only once.
     pub(super) fn unplaced_save_answer(&mut self) {
-        let Some((root, rel)) = &self.move_job.save_as else { return };
-        let Some(picked) = self.pick.take(&pick_key(rel)) else { return };
-        let same_vault = self.vault.as_ref().is_some_and(|v| v.root == *root);
-        let rel = rel.clone();
-        self.move_job.save_as = None;
-        if let Some(dest) = picked.first().filter(|_| same_vault) {
-            self.save_unplaced_as(&rel, dest);
+        let Some((root, rel, kept)) = &self.move_job.save_as else { return };
+        let (root, rel, kept) = (root.clone(), rel.clone(), kept.clone());
+        let dest = match kept {
+            Some(dest) => dest,
+            None => {
+                let Some(picked) = self.pick.take(&pick_key(&rel)) else { return };
+                let Some(dest) = picked.first().map(Path::to_path_buf) else {
+                    self.move_job.save_as = None;
+                    return;
+                };
+                dest
+            }
+        };
+        if !self.vault.as_ref().is_some_and(|v| v.root == root) {
+            self.move_job.save_as = None;
+            return;
         }
+        let Some(tree) = self.try_hold_sync_tree_or_wake(self.ctx.clone()) else {
+            self.move_job.save_as = Some((root, rel, Some(dest)));
+            return;
+        };
+        self.move_job.save_as = None;
+        self.save_unplaced_held(&tree, &rel, &dest);
     }
 
     /// Write what the unplaced buffer at `rel` holds into the new file `dest`. Refused or failed, nothing changes and the person is told why.
     pub(crate) fn save_unplaced_as(&mut self, rel: &Path, dest: &Path) {
         let Some(tree) = self.hold_for_new_note() else { return };
+        self.save_unplaced_held(&tree, rel, dest);
+    }
+
+    fn save_unplaced_held(&mut self, tree: &TreeGuard, rel: &Path, dest: &Path) {
         // (asked after the hold: taking it may have followed a move)
         let Some(kind) = self.unplaced_kind(rel) else { return };
-        match self.write_unplaced(&tree, rel, kind, dest) {
+        match self.write_unplaced(tree, rel, kind, dest) {
             Ok(new) => self.toast_note(tr_args("unplaced-save-as-done", &[("name", rel_to_string(&new).as_str())]), new),
             Err(why) => self.toast_note(tr_args("unplaced-save-as-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]), rel.to_path_buf()),
         }
