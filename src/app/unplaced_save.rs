@@ -149,12 +149,14 @@ impl ShaleApp {
         self.save_unplaced_held(&tree, &rel, &dest);
     }
 
-    /// Write what the unplaced buffer at `rel` holds into the new file `dest`. Refused or failed, nothing changes and the person is told why.
+    /// [`Self::save_unplaced_held`] under its own hold of the files, for the tests.
+    #[cfg(test)]
     pub(crate) fn save_unplaced_as(&mut self, rel: &Path, dest: &Path) {
         let Some(tree) = self.hold_for_new_note() else { return };
         self.save_unplaced_held(&tree, rel, dest);
     }
 
+    /// Write what the unplaced buffer at `rel` holds into the new file `dest`. Refused or failed, nothing changes and the person is told why.
     fn save_unplaced_held(&mut self, tree: &TreeGuard, rel: &Path, dest: &Path) {
         // (asked after the hold: taking it may have followed a move)
         let Some(kind) = self.unplaced_kind(rel) else { return };
