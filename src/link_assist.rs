@@ -9,6 +9,7 @@
 
 mod at;
 mod at_names;
+mod group;
 mod tick;
 pub use at_names::{NOTES, PEOPLE};
 
@@ -101,6 +102,8 @@ pub struct LinkAssist {
     /// the text box only takes text (the capture window, a question of a template, #1205): no entry makes a note, a contact or a
     /// block ID, and the `[!` picker and the `[[d ` list stay shut, so no pick needs the app to do more than write its link
     pub links_only: bool,
+    /// this frame: the `!` menu asked for a contact group
+    asked_group: bool,
     /// the box shows a note, so a pick of the list of a link source may download the file into the vault (EXT-441); [`LinkAssist::after_or_at`] says so each frame
     pub downloads: bool,
     pub(crate) ac_active: bool,
@@ -213,6 +216,7 @@ impl LinkAssist {
             numbered_headings: true,
             outside: OutsideFiles::default(),
             links_only: false,
+            asked_group: false,
             downloads: false,
             ac_active: false,
             ac_start: None,
@@ -723,6 +727,9 @@ impl LinkAssist {
         if notice {
             action = Some(EditorAction::OpenVaultSettings);
         }
+        if std::mem::take(&mut self.asked_group) {
+            action = Some(EditorAction::InsertGroup);
+        }
         // While a suggestion popup is open, switch the desktop input method (IBus, Fcitx, dead
         // keys) off for this window: otherwise it may keep Esc and the arrow keys for itself and
         // hand Tab / Enter over as typed text.
@@ -839,6 +846,7 @@ impl LinkAssist {
             changed = true;
         }
         changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
+        self.asked_group = self.bang.took.take().is_some_and(|label| label == crate::insert_assist::GROUP_ACTION);
         changed |= self.template.after_in(ui, self.id, text, out, typing);
         changed |= self.front.after_in(ui, self.id, text, out, typing);
         (changed, self.cites.notice_clicked)

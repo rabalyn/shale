@@ -90,6 +90,7 @@ pub const SHORT: &[(&str, &str)] = &[
     ("global.sidebar_left", "Left sidebar"),
     ("global.sidebar_right", "Right sidebar"),
     ("note.attendees", "Attendee list"),
+    ("note.group", "Contact group"),
     ("note.code", "Inline code"),
     ("note.highlight_colour", "Highlight colour"),
     ("note.font_colour", "Font colour"),

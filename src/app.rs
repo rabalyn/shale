@@ -867,6 +867,8 @@ pub enum Action {
     Rescan,
     /// show a message (the app's toast)
     Toast(String),
+    /// ask for a contact group to insert into the open note (EDIT-484)
+    InsertGroup,
     /// open a web or mail address (checked, see `opener`)
     OpenUrl(String),
     /// a click on an address that an add-on knows (a chip, FRG-206): open the thing it names in the window of the add-on; the browser when it is not known any more
@@ -3504,7 +3506,7 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
-            KeyAction::NoteTurnIntoNote | KeyAction::NoteChangeType => self.note_entry_key(ctx, a),
+            KeyAction::NoteTurnIntoNote | KeyAction::NoteChangeType | KeyAction::NoteGroup => self.note_entry_key(ctx, a),
             KeyAction::NoteSinkCheck => {
                 let rel = rel.clone();
                 self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
@@ -4541,6 +4543,11 @@ impl ShaleApp {
                 Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
+                Action::InsertGroup => {
+                    if let Some(ctx) = self.ctx.clone() {
+                        self.start_insert_group(&ctx);
+                    }
+                }
                 Action::OpenUrl(url) => self.open_address(&url),
                 Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
@@ -5301,6 +5308,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::PaperlessPick { id, title, link, flip } => app_actions.push(Action::PaperlessPick { id, title, link, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         EditorAction::Say(message) => app_actions.push(Action::Toast(message)),
+        EditorAction::InsertGroup => app_actions.push(Action::InsertGroup),
         EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),

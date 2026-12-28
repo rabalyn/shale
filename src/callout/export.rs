@@ -13,7 +13,7 @@ pub fn site_css() -> String {
     let rules = |tokens: fn(Kind) -> palette::Tokens| -> String {
         let one = |sel: String, t: palette::Tokens| format!("{sel} {{ --callout-bar: {}; --callout-tint: {}; --callout-title: {}; }}\n", palette::hex(t.bar), palette::hex(t.tint), palette::hex(t.title));
         let mut out = one(".callout".to_string(), tokens(Kind::Note));
-        for (kind, words) in super::WORDS {
+        for (kind, words) in super::WORDS.iter().chain([&(Kind::Group, &["group"][..])]) {
             let sel = words.iter().map(|w| format!(".callout[data-callout=\"{w}\"]")).collect::<Vec<_>>().join(", ");
             out.push_str(&one(sel, tokens(*kind)));
         }

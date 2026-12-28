@@ -118,7 +118,9 @@ impl LinkAssist {
         }
         let mut names = std::mem::take(&mut self.tick.names);
         let line = text[..typed.line].matches('\n').count();
-        if let Some(listing) = self.fill_names(vault, true, &typed.text, &mut names, &|| in_box(vault, note, text, line, Some(line))) {
+        // a line of a block inside the list takes no group
+        let takes = || attendees::box_at(text, typed.start).is_some_and(|head| attendees::group_instead(text, head, line, "> [!group] g\n> - p").is_some());
+        if let Some(listing) = self.fill_names(vault, true, &typed.text, &mut names, (&|| in_box(vault, note, text, line, Some(line)), &takes)) {
             // nothing typed, or only the row that would make a contact: a name can stay as text
             self.tick.waiting = typed.text.is_empty() || listing.rows.first().is_some_and(|r| !names.exists(&r.link));
             self.tick.list.listing = listing;
@@ -135,6 +137,23 @@ impl LinkAssist {
             picked = drawn.clicked.and_then(|c| self.tick.list.rows().nth(c.row).map(|r| r.link.clone()));
         }
         let Some(name) = picked else { return (false, None) };
+        if let Some(group) = self.tick.names.group(&name) {
+            let (block, said) = self.group_pick(vault, (note, text), &group, (line, Some(line)));
+            let said = said.map(EditorAction::Say);
+            let placed = block.and_then(|block| attendees::box_at(text, typed.start).and_then(|head| attendees::group_instead(text, head, line, &block)));
+            self.tick.close();
+            let Some((range, new)) = placed else { return (false, said) };
+            let before = text.clone();
+            let end = range.start + new.len();
+            text.replace_range(range, &new);
+            let end = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, end)));
+            sel.record_edit(ui.ctx(), &before, text, end);
+            sel.set(ui.ctx(), end);
+            ui.ctx().memory_mut(|m| m.request_focus(self.id));
+            ui.ctx().request_repaint();
+            self.tick_written = Some(before);
+            return (true, said);
+        }
         let new = !self.tick.names.exists(&name);
         let before = text.clone();
         let lead = if text[..typed.start].ends_with(' ') { "" } else { " " };

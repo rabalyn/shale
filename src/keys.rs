@@ -392,6 +392,7 @@ actions! {
     NoteAttendees => "note.attendees", "Note: Attendee list (a box of the people who are present)", NoteView, [];
     NoteTurnIntoNote => "note.turn_into_note", "Note: turn the selection into a note", NoteView, [];
     NoteChangeType => "note.change_type", "Note: change the type", NoteView, [];
+    NoteGroup => "note.group", "Note: Contact group (a link to it, or its people)", NoteView, [];
     NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
     // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
@@ -1137,6 +1138,7 @@ mod tests {
                             | Action::NewDiagram
                             | Action::NoteTurnIntoNote
                             | Action::NoteChangeType
+                            | Action::NoteGroup
                             | Action::NoteCallout
                             | Action::NotifyOpenNewest
                             | Action::NoteSinkCheck

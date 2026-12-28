@@ -713,7 +713,7 @@ group-insert-pick = Einzufügende Gruppe
 group-insert-how = Die Gruppe einfügen
 group-insert-link = Den Link zur Gruppe einfügen
 group-insert-people = Alle Personen der Gruppe einfügen
-group-insert-none = In den Adressbüchern gibt es keine Gruppe
+group-insert-none = In den Adressbüchern gibt es noch keine Gruppe. Lege dort eine Notiz mit "type: group" an und trage ihre Personen unter "members" ein.
 group-insert-missing = Mitglieder ohne Personennotiz, ausgelassen: { $n } ({ $names })
 palette-insert-group = Gruppe einfügen…
 group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert ({ $why }). Notizen: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
@@ -1409,6 +1409,8 @@ sync-name-more =
 # Turn selection into note (EDIT-450), Change type to (EDIT-460)
 menu-turn-into-note = Auswahl in Notiz umwandeln
 menu-change-type = Typ ändern in
+menu-group = Kontaktgruppe…
+menu-group-people = Ihre Personen einsetzen
 menu-attendees = Teilnehmerliste
 menu-make-attendees = In Teilnehmerliste umwandeln
 palette-turn-into-note = Auswahl in eine Notiz umwandeln
@@ -1627,6 +1629,13 @@ panel-no-note-sections = Öffne eine Notiz, um ihre Abschnitte zu sehen.
 panel-no-note-graph = Öffne eine Notiz, um ihren Graphen zu sehen.
 attendees-add-person = Person hinzufügen
 attendees-box-gone = Die Teilnehmerliste ist nicht mehr da; nichts wurde geändert.
+attendees-group-row = { $name } (Gruppe, { $people })
+attendees-group-people = { $count ->
+    [one] { $shown } Person
+   *[other] { $shown } Personen
+}
+attendees-group-empty = Die Gruppe { $name } hat keine Mitglieder.
+attendees-group-already = Schon in der Liste, nicht noch einmal eingefügt: { $names }.
 attendees-already = Schon in der Liste
 attendee-words-empty = Ein leeres Wort geht nicht.
 attendee-words-characters = „{ $word }“: nur Buchstaben, Ziffern, - und _, höchstens 32.

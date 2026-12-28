@@ -510,3 +510,90 @@ fn edit_475_a_new_contact_from_the_list_is_one_note_and_one_step() {
     assert_eq!(made(), ["Ada Roe.md", "Ben Roe.md", "Zed New.md"]);
     assert_eq!(std::fs::read_to_string(people.join("Zed New.md")).unwrap(), contact);
 }
+
+/// A group note of the two people.
+fn team(tag: &str, note: &str) -> W {
+    let group = format!("{}/Team A.md", crate::import::people::DEFAULT_DIR);
+    let bare = format!("{}/Team B.md", crate::import::people::DEFAULT_DIR);
+    W::new(tag, note, &[(group.as_str(), "---\ntype: group\nmembers:\n  - \"[[Ada Roe]]\"\n  - \"[[Ben Roe]]\"\n---\n"), (bare.as_str(), "---\ntype: group\n---\n")])
+}
+
+const BLOCK: &str = "> > [!group] [[Team A]]\n> > - [ ] [[Ada Roe]]\n> > - [ ] [[Ben Roe]]";
+
+// spec: EDIT-481
+#[test]
+fn edit_481_a_group_picked_on_a_line_in_the_middle_of_the_box_takes_its_place_in_one_step() {
+    let note = "# M\r\n\r\n> [!attendees]\r\n> - [ ] \r\n> - [x] Zed\r\n\r\nafter\r\n";
+    let mut w = team("group-typed", note);
+    w.cursor_after("- [ ] ");
+    w.type_text("Team A");
+    assert!(w.shows("Team A (group, 2 people)"), "{:?}", w.hl.text);
+    w.enter();
+    let picked = note.replacen("> - [ ] \r\n", &format!("{}\r\n", BLOCK.replace('\n', "\r\n")), 1);
+    assert_eq!(plain(&w.text()), picked);
+    assert_eq!(crate::callout::attendees::linked(&plain(&w.text()), 2, None).len(), 2, "the two are counted once each");
+    w.saved();
+    assert_eq!(plain(&w.file()), picked);
+    w.undo();
+    assert_eq!(plain(&w.text()), note.replacen("> - [ ] \r\n", "> - [ ] Team A\r\n", 1), "one step of undo");
+}
+
+// spec: EDIT-481
+#[test]
+fn edit_481_add_person_puts_a_group_at_the_end_without_those_in_the_list_and_says_so() {
+    let note = "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n\nafter\n";
+    let mut w = team("group-add", note);
+    w.add_person();
+    w.type_text("Team A");
+    w.enter();
+    let picked = "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n> > [!group] [[Team A]]\n> > - [ ] [[Ben Roe]]\n\nafter\n";
+    assert_eq!(plain(&w.text()), picked, "nobody is listed twice");
+    let said = crate::i18n::tr_args("attendees-group-already", &[("names", "Ada Roe")]);
+    assert!(w.app.toasts.iter().any(|(m, _)| *m == said), "{:?}", w.app.toasts);
+    w.undo();
+    assert_eq!(plain(&w.text()), note, "one step of undo");
+}
+
+// spec: EDIT-481
+#[test]
+fn edit_481_a_group_without_members_writes_nothing_and_says_so() {
+    let note = "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n";
+    let mut w = team("group-empty", note);
+    w.add_person();
+    w.type_text("Team B");
+    w.enter();
+    assert_eq!(plain(&w.text()), note);
+    let said = crate::i18n::tr_args("attendees-group-empty", &[("name", "Team B")]);
+    assert!(w.app.toasts.iter().any(|(m, _)| *m == said), "{:?}", w.app.toasts);
+}
+
+// spec: EDIT-482
+#[test]
+fn edit_482_a_line_with_only_a_group_link_has_its_people_put_in_on_request() {
+    let note = "# M\n\n> [!attendees]\n> - [ ] [[Team A]]\n> - [ ] [[Ben Roe]] and a word\n";
+    let mut w = team("group-lone", note);
+    let at = note.find("[[Team A]]").unwrap();
+    assert!(w.app.group_on_line(Path::new(NOTE), note, at).is_some());
+    assert!(w.app.group_on_line(Path::new(NOTE), note, note.find("and a word").unwrap()).is_none(), "a line with more than the link");
+    w.hl.frames(&mut w.app, 4);
+    assert_eq!(plain(&w.text()), note, "nothing changes by itself");
+    let text = w.text();
+    let at = text.find("[[Team A]]").unwrap();
+    w.app.put_group_people(Path::new(NOTE), &text, at);
+    w.hl.frames(&mut w.app, 4);
+    let put = "# M\n\n> [!attendees]\n> > [!group] [[Team A]]\n> > - [ ] [[Ada Roe]]\n> - [ ] [[Ben Roe]] and a word\n";
+    assert_eq!(plain(&w.text()), put, "who is in the list is not put in again");
+    w.undo();
+    assert_eq!(plain(&w.text()), note, "one step of undo");
+}
+
+// spec: EDIT-484
+#[test]
+fn edit_484_the_bang_menu_asks_for_a_contact_group_and_takes_its_word_away() {
+    let mut w = team("group-bang", "a\n\n\n");
+    w.cursor_after("a\n\n");
+    w.type_text("!contact");
+    w.enter();
+    assert!(w.shows(&crate::i18n::tr("group-insert-pick")), "{:?}", w.hl.text);
+    assert_eq!(plain(&w.text()), "a\n\n\n");
+}

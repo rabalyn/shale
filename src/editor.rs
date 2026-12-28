@@ -966,6 +966,8 @@ pub enum EditorAction {
     Pasted(String),
     /// something the person asked of the editor was not done: say why
     Say(String),
+    /// ask for a contact group to insert (EDIT-484)
+    InsertGroup,
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
     /// the text is held back and comes back with [`NoteEditor::pending_paste`]
     AskLiftHeadings(String),
