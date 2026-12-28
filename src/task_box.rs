@@ -121,8 +121,9 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind) {
     PAINTED.with(|p| p.borrow_mut().push((rect, kind)));
     let p = theme::palette();
     match kind {
-        Kind::Box { done } => check_box(painter, rect, done.then_some(p.accent)),
-        Kind::Present { here } => check_box(painter, rect, here.then_some(p.good)),
+        Kind::Box { done } => check_box(painter, rect, done.then_some(p.accent), p.faint),
+        // (on the tint of a callout the box needs an outline that stands out, EDIT-469)
+        Kind::Present { here } => check_box(painter, rect, here.then_some(p.good), p.muted),
         Kind::Bullet { level } => {
             let radius = rect.width() * DOT_RADIUS;
             if level % 2 == 0 {
@@ -134,10 +135,10 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind) {
     }
 }
 
-/// A rounded square, with a tick of the colour `tick` when it has one.
-fn check_box(painter: &Painter, rect: Rect, tick: Option<Color32>) {
+/// A rounded square outlined in `outline`, with a tick of the colour `tick` when it has one.
+fn check_box(painter: &Painter, rect: Rect, tick: Option<Color32>, outline: Color32) {
     let p = theme::palette();
-    painter.rect(rect, CornerRadius::same(2), p.widget_bg, Stroke::new(1.0, p.faint), StrokeKind::Inside);
+    painter.rect(rect, CornerRadius::same(2), p.widget_bg, Stroke::new(1.0, outline), StrokeKind::Inside);
     if let Some(colour) = tick {
         let r = rect.shrink(rect.width() * 0.22);
         let points = [Pos2::new(r.left(), r.center().y), Pos2::new(r.center().x - r.width() * 0.1, r.bottom()), Pos2::new(r.right(), r.top())];

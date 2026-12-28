@@ -74,6 +74,7 @@ editor_preview shared
 embed_size shared
 encoding base
 env_lock base
+event_link base
 events shared
 exe_paths base
 extension feature

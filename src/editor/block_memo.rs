@@ -149,7 +149,7 @@ impl Derived {
         self.prune(blocks);
         let mut out = Vec::new();
         for h in blocks.blocks_in(range) {
-            let here = self.web.get(&h, 0, text, crate::lists::find_web_links);
+            let here = self.web.get(&h, 0, text, crate::link_preview::links_in);
             out.extend(here.iter().map(|w| WebLink { range: moved(&w.range, h.byte), label_range: moved(&w.label_range, h.byte), ..w.clone() }));
         }
         out

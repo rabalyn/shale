@@ -216,6 +216,11 @@ These placeholders are replaced:
 | `{{event:url}}`, `{{event:calendar}}` | the link of the event and the name of its calendar |
 | `{{week:start}}`, `{{week:end}}` | the first and the last day of this week, as `2026-12-07` and `2026-12-13`; the week starts on the day of the setting "Calendar weeks start on Monday" |
 | `{{week:start:FORMAT}}`, `{{week:end:FORMAT}}` | the same in your own format, with the letters of `{{date:FORMAT}}` |
+| `{{event:details}}` | everything the event has, one line each: when, join link, place, organizer, calendar, repeats, status, categories, links, attachments (see below) |
+| `{{event:join}}` | the link to join the meeting |
+| `{{event:categories}}` | the categories of the event |
+| `{{event:status}}` | tentative, cancelled or confirmed |
+| `{{event:repeats}}` | how the event repeats, in words |
 
 **People.** `{{people:Label}}` asks "Who?" in the box with a list of the person notes of all your address books. Pick a
 person (or type a name that is in no address book) and it asks again; Enter on an empty field ends the list, Esc cancels
@@ -236,6 +241,16 @@ see Settings → Add-ons → CalDAV → "Your other addresses") are left out of 
 reads only what Shale already has of your calendars and says "as of" with a time when that is old; **Refresh the calendars**
 loads them again, and the list in the box changes by itself when that is done. `{{event:attendees}}` writes a link for everyone whose e-mail address (or name) is in an address book and
 the plain name for the others, each with the reply: `[[Anna Schmidt]] (accepted)`, `(declined)`, `(tentative)` or `(no answer)`.
+
+**All details at once.** `{{event:details}}` writes a line for each thing the event has and none for what it does not
+have: **When** (a link to the event in the calendar), **Join**, **Location**, **Organizer**, **Calendar**, **Repeats**,
+**Status** (only tentative or cancelled), **Categories**, **Links** and **Attachments** (their address, or for a file
+inside the event only its name). What stands before the placeholder on its line is repeated, so in a callout write
+`> {{event:details}}`. The example **Meeting** does so; a template of your own gets these lines when you put that line
+into it. The join link is the one the calendar program gave the event, else the first address of a known meeting service
+(Zoom, Teams, Google Meet, Webex, Jitsi, GoTo, BigBlueButton, Nextcloud Talk) in its link, place or description.
+**Update from event** also asks about these lines: a changed one is replaced only while it still reads as Shale wrote it,
+a new one goes below the last of them. Notes made before have no such lines and are not asked about them.
 
 The note keeps the event in its properties: `event` (the id of the event, and for a repeating event the date),
 `event-stamp` and `event-data` (what the event said when the note was made). The calendar then shows **Meeting note** in

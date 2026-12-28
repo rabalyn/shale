@@ -173,6 +173,131 @@ fn own_lines(lines: &[(usize, &str)], fenced: &[bool], c: &Callout) -> Vec<(usiz
     out
 }
 
+/// The line of `text` that holds byte `at`: its number, its start and the line without its line end.
+fn line_at<'a>(lines: &[(usize, &'a str)], at: usize) -> Option<(usize, usize, &'a str)> {
+    let n = lines.iter().rposition(|(from, _)| *from <= at)?;
+    let (from, line) = lines[n];
+    Some((n, from, line.trim_end_matches('\r')))
+}
+
+/// A presence line of an attendee list at the cursor.
+struct Tick {
+    /// the quote level of the box
+    depth: usize,
+    /// the line of the note, from 0
+    line: usize,
+    from: usize,
+    /// the bytes of its quote marks
+    marks: usize,
+    /// the byte of the line behind the `]` of its check box
+    boxed: usize,
+}
+
+/// The presence line that holds byte `at`, when it is one of an attendee list.
+fn tick_line(text: &str, lines: &[(usize, &str)], at: usize) -> Option<Tick> {
+    let (n, from, line) = line_at(lines, at)?;
+    if !line.trim_start().starts_with('>') || !line.contains('[') {
+        return None;
+    }
+    let fenced = fenced_lines(text, lines);
+    let boxes = super::model::find(text);
+    let mut boxes: Vec<&Callout> = boxes.iter().filter(|c| c.kind == Kind::Attendees && c.body.contains(&n)).collect();
+    boxes.sort_by_key(|c| std::cmp::Reverse(c.lines.start));
+    boxes.into_iter().find_map(|c| {
+        let (_, marks) = own_lines(lines, &fenced, c).into_iter().find(|(l, _)| *l == n)?;
+        let (check, _) = presence(&line[marks..])?;
+        Some(Tick { depth: c.depth, line: n, from, marks, boxed: marks + check + 2 })
+    })
+}
+
+fn line_break(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// The first presence line of a box that has none (EDIT-474): with the cursor `cursor` (a byte) at the end of the title line of an
+/// attendee list with no quote line below, the new text with an empty tick line and the cursor behind it.
+pub fn starter(text: &str, cursor: usize) -> Option<(String, usize)> {
+    let lines = markdown::lines_with_offsets(text);
+    let (n, from, line) = line_at(&lines, cursor)?;
+    let end = from + line.len();
+    if cursor < end || !line.trim_start().starts_with('>') {
+        return None;
+    }
+    let c = super::model::find(text).into_iter().find(|c| c.lines.start == n && c.kind == Kind::Attendees)?;
+    if lines.get(n + 1).is_some_and(|(_, next)| levels(next).0 > c.depth) {
+        return None;
+    }
+    let mut marks = line[..marks_len(line, c.depth + 1)].to_string();
+    if !marks.ends_with(' ') {
+        marks.push(' ');
+    }
+    let insert = format!("{}{marks}- [ ] ", line_break(text));
+    Some((format!("{}{insert}{}", &text[..end], &text[end..]), end + insert.len()))
+}
+
+/// Enter (or vim's `o`) with the cursor `cursor` (a byte) in an attendee list (EDIT-474): the new text and the cursor in it, or none
+/// when Enter is the plain break. On the title line the [`starter`] line; in a presence line a new open one below with the same quote
+/// marks, indent and bullet, which takes what stands behind the cursor; an empty presence line that ends the box goes, and the box is
+/// left.
+pub fn enter(text: &str, cursor: usize) -> Option<(String, usize)> {
+    if let Some(made) = starter(text, cursor) {
+        return Some(made);
+    }
+    let lines = markdown::lines_with_offsets(text);
+    let t = tick_line(text, &lines, cursor)?;
+    let line = lines[t.line].1.trim_end_matches('\r');
+    let cursor = cursor.min(t.from + line.len());
+    if cursor < t.from + t.boxed {
+        return None;
+    }
+    if line[t.boxed..].trim().is_empty() {
+        // more of the box below: Enter is the plain break
+        if lines.get(t.line + 1).is_some_and(|(_, next)| levels(next).0 > t.depth) {
+            return None;
+        }
+        // a box inside another quote leaves the cursor in that quote
+        let outer = &line[..marks_len(line, t.depth)];
+        let new = format!("{}{outer}{}", &text[..t.from], &text[t.from + line.len()..]);
+        return Some((new, t.from + outer.len()));
+    }
+    let content = &line[t.marks..];
+    let item = content.trim_start();
+    let insert = format!("{}{}{} [ ] ", line_break(text), &line[..line.len() - item.len()], &item[..1]);
+    let new = format!("{}{insert}{}", &text[..cursor], text[cursor..].trim_start_matches(' '));
+    Some((new, cursor + insert.len()))
+}
+
+/// What is typed on a presence line of an attendee list, for the list of people (EDIT-475).
+#[derive(Debug, PartialEq, Eq)]
+pub struct Typed {
+    /// where the line starts
+    pub line: usize,
+    /// where the typed text starts: behind the check box and its spaces
+    pub start: usize,
+    pub text: String,
+}
+
+/// The text typed on the presence line whose end the cursor `cursor` (a byte) is at; none off such a line, and none for text that
+/// is something else: a link, begun or finished, `@`, a tag or the `!` menu.
+pub fn typed_at(text: &str, cursor: usize) -> Option<Typed> {
+    let lines = markdown::lines_with_offsets(text);
+    let (_, from, line) = line_at(&lines, cursor)?;
+    if cursor < from + line.len() {
+        return None;
+    }
+    let t = tick_line(text, &lines, cursor)?;
+    let rest = &line[t.boxed..];
+    let typed = rest.trim_start();
+    if typed.contains(['[', ']', '@', '|']) || typed.starts_with(['!', '#']) {
+        return None;
+    }
+    Some(Typed { line: from, start: from + line.len() - typed.len(), text: typed.to_string() })
+}
+
 /// The head line of the innermost attendee list that holds byte `at` of `text`.
 pub fn box_at(text: &str, at: usize) -> Option<usize> {
     let line = text.get(..at)?.matches('\n').count();
@@ -245,7 +370,9 @@ pub fn box_lines(text: &str, callouts: &[Callout]) -> HashMap<usize, Option<bool
 
 /// How many of the box are present, and how many there are. Computed for display, never written.
 pub fn count(text: &str, c: &Callout) -> (usize, usize) {
-    let e = entries(text, c);
+    // (a line with nothing behind its box is nobody yet)
+    let named = |e: &Entry| text[e.offset + 2..].lines().next().is_some_and(|rest| !rest.trim().is_empty());
+    let e: Vec<Entry> = entries(text, c).into_iter().filter(named).collect();
     (e.iter().filter(|e| e.present).count(), e.len())
 }
 

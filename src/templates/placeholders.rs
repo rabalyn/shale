@@ -58,6 +58,11 @@ pub static PLACEHOLDERS: &[Placeholder] = &[
     Placeholder { form: "week:end", name: "week:", describe: || tr("tpl-ph-week-end") },
     Placeholder { form: "week:start:FORMAT", name: "week:", describe: || tr("tpl-ph-week-start-format") },
     Placeholder { form: "week:end:FORMAT", name: "week:", describe: || tr("tpl-ph-week-end-format") },
+    Placeholder { form: "event:details", name: "event:", describe: || tr("tpl-ph-event-details") },
+    Placeholder { form: "event:join", name: "event:", describe: || tr("tpl-ph-event-join") },
+    Placeholder { form: "event:categories", name: "event:", describe: || tr("tpl-ph-event-categories") },
+    Placeholder { form: "event:status", name: "event:", describe: || tr("tpl-ph-event-status") },
+    Placeholder { form: "event:repeats", name: "event:", describe: || tr("tpl-ph-event-repeats") },
 ];
 
 /// A letter of a date format (`{{date:FORMAT}}`, TPL-003) as the list after `{{date:` shows it.

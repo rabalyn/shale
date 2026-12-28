@@ -14,7 +14,7 @@ tags: [meeting]
 # {{event:title}}
 
 > [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}
-> {{event:location}}
+> {{event:details}}
 
 > [!attendees]
 > - [ ] {{event:attendees}}

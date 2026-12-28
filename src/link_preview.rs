@@ -122,7 +122,18 @@ pub fn target_at(text: &str, byte: usize, from: &Path) -> Option<Target> {
     if let Some(l) = markdown::find_links(text).into_iter().find(|l| l.range.contains(&byte)) {
         return Some(Target::Link { target: l.target, heading: l.heading, from: from.to_path_buf() });
     }
-    lists::find_web_links(text).into_iter().find(|w| w.range.contains(&byte)).map(|w| Target::Web { url: w.url })
+    links_in(text).into_iter().find(|w| w.range.contains(&byte)).map(|w| Target::Web { url: w.url })
+}
+
+/// The links of `text` that are followed by their address: the web links, and the links to calendar events (CAL-056).
+pub fn links_in(text: &str) -> Vec<lists::WebLink> {
+    let mut found = lists::find_web_links(text);
+    let events = crate::event_link::links(text);
+    if !events.is_empty() {
+        found.extend(events.into_iter().map(|l| lists::WebLink { label: text[l.words.clone()].to_string(), range: l.range, label_range: l.words, url: l.address }));
+        found.sort_by_key(|w| w.range.start);
+    }
+    found
 }
 
 // ---------------------------------------------------------------------------------------------
