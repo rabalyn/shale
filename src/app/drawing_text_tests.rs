@@ -208,3 +208,24 @@ fn data_031_the_text_box_of_an_obsidian_plugin_drawing_is_saved_in_its_layout() 
     assert!(saved.contains("Kreis box ^") && saved.starts_with("---\n\nexcalidraw-plugin: parsed"), "{saved}");
     assert!(app.drawings[rel].box_is_open());
 }
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_the_autosave_after_an_edit_keeps_every_arrow_of_the_file() {
+    use crate::drawing::keep_tests::{assert_kept, files, show_and_edit_elsewhere};
+    let _held = HeldClock::new();
+    for (name, text) in files() {
+        let d = test_dir::TestDir::new("drawkeep-save");
+        crate::fsutil::write_atomic(&d.join(name), text.as_bytes()).unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
+        app.recovery.root = d.join("recovery-root");
+        app.open(Path::new(name), false);
+        show_and_edit_elsewhere(app.drawings.get_mut(Path::new(name)).expect("the drawing is open"));
+        app.autosave();
+        pass(autosave_wait());
+        app.autosave();
+        let on_disk = crate::fsutil::read_to_string(&d.join(name)).unwrap();
+        assert_ne!(on_disk, text, "{name}: the edit is saved");
+        assert_kept(name, &text, &on_disk);
+    }
+}

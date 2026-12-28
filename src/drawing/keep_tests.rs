@@ -1,0 +1,319 @@
+//! Opening a drawing keeps every arrow: an end moves only when its own shape does, and a binding Shale cannot use stays as the file
+//! has it (DRAW-003, DRAW-009). Every test goes through the editor's frames, as a person's edit does. (A child module of `drawing`.)
+
+use super::ui_tests::H;
+use super::*;
+use eframe::egui::{Event, Modifiers, PointerButton};
+
+const PLUGIN: &str = include_str!("../testdata/plugin-drawing.excalidraw.md");
+
+/// A binding to `id` in one of the three forms: with `focus`, `gap` and a `fixedPoint` (Shale, older excalidraw.com), with a `mode`
+/// (the Obsidian plugin) and with `focus` and `gap` alone (Excalidraw 0.18.1).
+fn binding(form: usize, id: &str, fixed: [f64; 2]) -> Value {
+    match form {
+        0 => json!({"elementId": id, "focus": 0.1, "gap": 6, "fixedPoint": fixed, "later": [1]}),
+        1 => json!({"elementId": id, "mode": "orbit", "fixedPoint": fixed}),
+        _ => json!({"elementId": id, "focus": 0, "gap": null}),
+    }
+}
+
+fn shape(id: &str, kind: &str, at: (f64, f64), size: (f64, f64)) -> Value {
+    json!({"id": id, "type": kind, "x": at.0, "y": at.1, "width": size.0, "height": size.1, "version": 3, "groupIds": []})
+}
+
+fn arrow(id: &str, points: &[(f64, f64)], start: Value, end: Value) -> Value {
+    let (x, y) = points[0];
+    let relative: Vec<[f64; 2]> = points.iter().map(|p| [p.0 - x, p.1 - y]).collect();
+    let (w, h) = relative.iter().fold((0.0f64, 0.0f64), |(w, h), p| (w.max(p[0].abs()), h.max(p[1].abs())));
+    json!({"id": id, "type": "arrow", "x": x, "y": y, "width": w, "height": h, "points": relative, "version": 7, "groupIds": [], "startBinding": start, "endBinding": end})
+}
+
+fn with(mut element: Value, key: &str, value: Value) -> Value {
+    element[key] = value;
+    element
+}
+
+/// Two boxes A (0,0) and B (300,0), a far box to edit, and every kind of bound arrow that must be left alone.
+fn elements() -> Vec<Value> {
+    let ends = |a: &str, b: &str, form| (binding(form, a, [1.0, 0.5]), binding(form, b, [0.0, 0.5]));
+    let mut all = vec![
+        shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)),
+        shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0)),
+        shape("far", "rectangle", (600.0, 500.0), (80.0, 60.0)),
+        with(shape("turned", "rectangle", (0.0, 200.0), (100.0, 60.0)), "angle", json!(0.6)),
+        shape("picture", "image", (300.0, 200.0), (100.0, 60.0)),
+        shape("frame", "frame", (0.0, 320.0), (100.0, 60.0)),
+        with(shape("inside", "text", (20.0, 20.0), (40.0, 20.0)), "containerId", json!("boxa")),
+        with(shape("removed", "rectangle", (300.0, 320.0), (100.0, 60.0)), "isDeleted", json!(true)),
+    ];
+    // ends that stand off their `fixedPoint`, in every form
+    for form in 0..3 {
+        let (start, end) = ends("boxa", "boxb", form);
+        all.push(arrow(&format!("off{form}"), &[(106.0, 33.0), (294.0, 31.0)], start, end));
+    }
+    for (i, target) in ["picture", "frame", "nothing", "removed", "inside", "turned"].into_iter().enumerate() {
+        all.push(arrow(&format!("to-{target}"), &[(106.0, 30.0), (200.0, 150.0 + 20.0 * i as f64)], binding(i % 3, "boxa", [1.0, 0.5]), binding(i % 3, target, [0.5, 0.0])));
+    }
+    let (start, end) = ends("boxa", "boxb", 1);
+    all.push(with(arrow("elbow", &[(50.0, 66.0), (50.0, 100.0), (350.0, 100.0), (350.0, 66.0)], start.clone(), end.clone()), "elbowed", json!(true)));
+    all.push(arrow("bent", &[(106.0, 50.0), (200.0, 90.0), (294.0, 50.0)], start, end));
+    let unusable = [json!({"elementId": "boxa", "fixedPoint": null}), json!({"elementId": "boxb", "fixedPoint": ["x"], "mode": "other"}), json!({"elementId": 4}), json!("boxa")];
+    for (i, b) in unusable.into_iter().enumerate() {
+        let arrow = arrow(&format!("odd{i}"), &[(106.0, 10.0), (294.0, 12.0)], b.clone(), b);
+        all.push(with(arrow, "customData", json!({"other": {"kept": true}})));
+    }
+    all
+}
+
+fn json_text(elements: &[Value]) -> String {
+    json!({"type": "excalidraw", "version": 2, "source": "other", "elements": elements}).to_string()
+}
+
+fn markdown_text(elements: &[Value]) -> String {
+    format!("---\n\nexcalidraw-plugin: parsed\ntags: [excalidraw]\n\n---\n# Excalidraw Data\n\n## Text Elements\n%%\n## Drawing\n```json\n{}\n```\n%%\n", json_text(elements))
+}
+
+/// The files of the tests: (name, content).
+pub(crate) fn files() -> [(&'static str, String); 3] {
+    [("a.excalidraw", json_text(&elements())), ("a.excalidraw.md", markdown_text(&elements())), ("Plan.excalidraw.md", PLUGIN.to_string())]
+}
+
+fn open(name: &str, text: &str) -> DrawingDoc {
+    let d = DrawingDoc::new(PathBuf::from(name), text);
+    assert_eq!(d.error, None, "{name}");
+    d
+}
+
+/// Each line and arrow as Shale writes it.
+fn lines(scene: &Scene) -> Vec<String> {
+    scene.elements.iter().filter(|e| e.is_linear() && e.kind != "freedraw").map(|e| serde_json::to_string(e).unwrap()).collect()
+}
+
+/// Equal value for value, however a number is written.
+fn same(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(a), Value::Number(b)) => a.as_f64() == b.as_f64(),
+        (Value::Array(a), Value::Array(b)) => a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b)),
+        (Value::Object(a), Value::Object(b)) => a.len() == b.len() && a.iter().all(|(k, v)| b.get(k).is_some_and(|w| same(v, w))),
+        _ => a == b,
+    }
+}
+
+/// The lines of the saved `text` are those of the file it came from: byte for byte as Shale writes that file when nothing was shown
+/// or edited, and value for value as the file has them.
+pub(crate) fn assert_kept(name: &str, original: &str, text: &str) {
+    let saved = Scene::from_file_text(Path::new(name), text).unwrap();
+    let untouched = Scene::from_file_text(Path::new(name), &open(name, original).file_text().unwrap()).unwrap();
+    assert!(!lines(&untouched).is_empty(), "{name}");
+    assert_eq!(lines(&saved), lines(&untouched), "{name}: the lines as written");
+    if original == PLUGIN {
+        return;
+    }
+    for element in elements().iter().filter(|e| e["type"] == "arrow") {
+        let found = saved.elements.iter().find(|e| Some(e.id.as_str()) == element["id"].as_str()).unwrap();
+        let written = serde_json::to_value(found).unwrap();
+        for (key, value) in element.as_object().unwrap() {
+            assert!(same(&written[key], value), "{name}: {} {key}: {} != {value}", found.id, written[key]);
+        }
+    }
+}
+
+fn shown(name: &str, text: &str) -> (H, DrawingDoc) {
+    let mut h = H::new();
+    let mut d = open(name, text);
+    h.settle(&mut d);
+    (h, d)
+}
+
+/// Change the colour of a shape no line is bound to.
+fn edit_elsewhere(h: &mut H, d: &mut DrawingDoc) {
+    let id = match d.scene.live().find(|e| e.id == "far") {
+        Some(e) => e.id.clone(),
+        None => d.scene.live().find(|e| e.kind == "text" && container_of(e).is_none()).unwrap().id.clone(),
+    };
+    d.selection = vec![id];
+    h.settle(d);
+    h.click(d, "stroke:#e03131");
+    assert!(d.dirty, "the edit is a change");
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_opening_and_editing_something_else_keeps_every_arrow() {
+    for (name, text) in files() {
+        let (mut h, mut d) = shown(name, &text);
+        edit_elsewhere(&mut h, &mut d);
+        h.settle(&mut d);
+        assert_kept(name, &text, &d.file_text().unwrap());
+    }
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_undo_and_redo_of_that_edit_keep_every_arrow() {
+    for (name, text) in files() {
+        let (mut h, mut d) = shown(name, &text);
+        edit_elsewhere(&mut h, &mut d);
+        for step in ["undo", "redo"] {
+            h.click(&mut d, step);
+            h.settle(&mut d);
+            assert_kept(name, &text, &d.file_text().unwrap());
+        }
+    }
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_looking_changes_no_arrow_in_memory_either() {
+    for (name, text) in files() {
+        let (mut h, mut d) = shown(name, &text);
+        h.settle(&mut d);
+        assert!(!d.dirty, "{name}");
+        assert_eq!(lines(&d.scene), lines(&Scene::from_file_text(Path::new(name), &text).unwrap()), "{name}");
+    }
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_a_second_round_changes_no_arrow() {
+    for (name, text) in files() {
+        let (mut h, mut d) = shown(name, &text);
+        edit_elsewhere(&mut h, &mut d);
+        let once = d.file_text().unwrap();
+        let (mut h, mut d) = shown(name, &once);
+        edit_elsewhere(&mut h, &mut d);
+        assert_kept(name, &text, &d.file_text().unwrap());
+    }
+}
+
+/// The editor shows `d` and a shape no line is bound to is changed: for the tests of saving.
+pub(crate) fn show_and_edit_elsewhere(d: &mut DrawingDoc) {
+    let mut h = H::new();
+    h.settle(d);
+    edit_elsewhere(&mut h, d);
+    h.settle(d);
+}
+
+/// Press at `from` (on screen), move there in several steps and let go.
+fn drag(h: &mut H, d: &mut DrawingDoc, from: Pos2, to: Pos2) {
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    h.frame(d, vec![Event::PointerMoved(from)]);
+    h.frame(d, vec![button(from, true)]);
+    for step in 1..=5 {
+        h.frame(d, vec![Event::PointerMoved(from + (to - from) * (step as f32 / 5.0))]);
+    }
+    h.frame(d, vec![button(to, false)]);
+    h.settle(d);
+}
+
+fn end_of(d: &DrawingDoc, id: &str, start: bool) -> Pos2 {
+    let e = d.scene.elements.iter().find(|e| e.id == id).unwrap();
+    let p = if start { e.points[0] } else { e.points[e.points.len() - 1] };
+    Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)
+}
+
+fn element_of<'a>(d: &'a DrawingDoc, id: &str) -> &'a Element {
+    d.scene.elements.iter().find(|e| e.id == id).unwrap()
+}
+
+fn close(a: Pos2, b: Pos2) -> bool {
+    (a - b).length() < 0.5
+}
+
+/// A and B with an arrow of each form between them, its ends 6 outside.
+fn bound_boxes() -> String {
+    let mut all = vec![shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0))];
+    for form in 0..3 {
+        let y = 20.0 + 10.0 * form as f64;
+        all.push(arrow(&format!("line{form}"), &[(106.0, y), (294.0, y)], binding(form, "boxa", [1.0, 0.5]), binding(form, "boxb", [0.0, 0.5])));
+    }
+    json_text(&all)
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_every_form_of_binding_follows_a_moved_shape_and_undo_brings_it_back() {
+    let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
+    let before = lines(&d.scene);
+    let grab = H::screen(&d, Pos2::new(350.0, 0.0));
+    let to = H::screen(&d, Pos2::new(350.0, 100.0));
+    drag(&mut h, &mut d, grab, to);
+    assert!(close(element_of(&d, "boxb").bounds().min, Pos2::new(300.0, 100.0)), "the shape moved: {:?}", element_of(&d, "boxb").bounds());
+    let by = element_of(&d, "boxb").bounds().min - Pos2::new(300.0, 0.0);
+    for form in 0..3 {
+        let id = format!("line{form}");
+        let y = 20.0 + 10.0 * form as f32;
+        assert!(close(end_of(&d, &id, true), Pos2::new(106.0, y)), "{id}: the other end stays");
+        assert!(close(end_of(&d, &id, false), Pos2::new(294.0, y) + by), "{id}: {:?}", end_of(&d, &id, false));
+        assert_eq!(element_of(&d, &id).extra["endBinding"], binding(form, "boxb", [0.0, 0.5]), "{id}: the binding is not rewritten");
+    }
+    h.click(&mut d, "undo");
+    h.settle(&mut d);
+    assert_eq!(lines(&d.scene), before, "one undo step");
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_every_form_of_binding_follows_a_resized_shape() {
+    let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
+    let before = lines(&d.scene);
+    d.selection = vec!["boxb".into()];
+    h.settle(&mut d);
+    // the lower right handle stands a little outside the corner
+    let grab = H::screen(&d, Pos2::new(400.0, 60.0)) + Vec2::splat(4.0);
+    let to = H::screen(&d, Pos2::new(500.0, 120.0));
+    drag(&mut h, &mut d, grab, to);
+    let size = element_of(&d, "boxb").bounds().size();
+    assert!((size - Vec2::new(200.0, 120.0)).length() < 1.0, "resized: {size:?}");
+    let grown = size.y / 60.0;
+    for form in 0..3 {
+        let id = format!("line{form}");
+        let y = 20.0 + 10.0 * form as f32;
+        // the gap outside keeps its length, the height on the side its share
+        assert!(close(end_of(&d, &id, false), Pos2::new(294.0, y * grown)), "{id}: {:?}", end_of(&d, &id, false));
+    }
+    h.click(&mut d, "undo");
+    h.settle(&mut d);
+    assert_eq!(lines(&d.scene), before);
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_a_deleted_shape_lets_go_of_its_ends_and_undo_binds_them_again() {
+    let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
+    let before = lines(&d.scene);
+    d.selection = vec!["boxb".into()];
+    h.settle(&mut d);
+    h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
+    h.settle(&mut d);
+    for form in 0..3 {
+        let id = format!("line{form}");
+        assert_eq!(element_of(&d, &id).extra["endBinding"], Value::Null, "{id}");
+        assert!(close(end_of(&d, &id, false), Pos2::new(294.0, 20.0 + 10.0 * form as f32)), "{id}: the end stays where it is");
+    }
+    h.click(&mut d, "undo");
+    h.settle(&mut d);
+    assert_eq!(lines(&d.scene), before);
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
+    let huge = 1e308;
+    let odd = [json!({"elementId": "boxa", "fixedPoint": [huge, -huge]}), json!({"elementId": "endless", "fixedPoint": [0.5, 0.5]}), json!({"elementId": null}), json!([1]), json!({"elementId": "boxa", "fixedPoint": [0]})];
+    let mut all = vec![shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), shape("endless", "rectangle", (huge, huge), (huge, huge))];
+    for (i, b) in odd.iter().enumerate() {
+        all.push(arrow(&format!("odd{i}"), &[(106.0, 30.0), (294.0, 30.0)], b.clone(), b.clone()));
+    }
+    all.push(json!({"id": "short", "type": "arrow", "x": 0, "y": 0, "points": [[0, 0]], "startBinding": {"elementId": "boxa"}}));
+    let text = json_text(&all);
+    let (mut h, mut d) = shown("a.excalidraw", &text);
+    d.selection = vec!["boxa".into()];
+    h.settle(&mut d);
+    let grab = H::screen(&d, Pos2::new(50.0, 0.0));
+    drag(&mut h, &mut d, grab, grab + Vec2::new(30.0, 30.0));
+    for e in d.scene.elements.iter().filter(|e| e.kind == "arrow") {
+        assert!(e.x.is_finite() && e.y.is_finite() && e.points.iter().all(|p| p[0].is_finite() && p[1].is_finite()), "{}: {:?}", e.id, e.points);
+    }
+    assert_eq!(end_of(&d, "odd2", false), Pos2::new(294.0, 30.0), "an end bound to nothing stays");
+}
