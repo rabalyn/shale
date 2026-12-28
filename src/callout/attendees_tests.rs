@@ -221,3 +221,14 @@ fn edit_475_only_plain_text_at_the_end_of_a_presence_line_is_typed_for_the_list(
         assert_eq!(typed(none), None, "{none:?}");
     }
 }
+
+// spec: EDIT-475
+#[test]
+fn edit_475_the_people_of_a_box_are_the_links_of_its_tick_lines() {
+    let text = "> [!attendees]\r\n> - [x] [[A]] and [[B|Bee]]\r\n>   - [ ] [[Sub]]\r\n> - [ ] [[C#h]]\r\n> a [[Prose]]\r\n> > [!group] [[Team]]\r\n> > - [ ] [[G]]\r\n> > [!note]\r\n> > - [ ] [[Quoted]]\r\n\r\n> [!attendees]\r\n> - [ ] [[Other]]\r\n";
+    assert_eq!(attendees::linked(text, 1, None), ["A", "B", "Sub", "C", "G"], "from a tick line: the group block counts, prose and other boxes not");
+    assert_eq!(attendees::linked(text, 0, None), attendees::linked(text, 6, None), "the head and a line of the group are the same box");
+    assert_eq!(attendees::linked(text, 3, Some(3)), ["A", "B", "Sub", "G"], "without the line the cursor is on");
+    assert_eq!(attendees::linked(text, 11, None), ["Other"]);
+    assert!(attendees::linked(text, 9, None).is_empty(), "no box there");
+}

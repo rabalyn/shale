@@ -401,3 +401,112 @@ fn edit_475_no_list_opens_behind_a_link_or_outside_an_attendee_list() {
         assert!(!w.lists(), "{place:?}");
     }
 }
+
+impl W {
+    fn offers_new(&self) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.starts_with("＋ New contact"))
+    }
+
+    fn click_row(&mut self, label: &str) {
+        let r = self.hl.find_label_topmost(&mut self.app, label);
+        self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
+        self.hl.frames(&mut self.app, 4);
+    }
+}
+
+// spec: EDIT-468
+#[test]
+fn edit_468_add_person_leaves_out_who_is_in_the_box() {
+    let note = "# M\n\n> [!attendees]\n> - [x] [[ada roe]]\n";
+    let mut w = W::new("add-left-out", note, &[]);
+    w.add_person();
+    // (the first of all people would be Ada)
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [x] [[ada roe]]\n> - [ ] [[Ben Roe]]\n");
+    w.add_person();
+    assert!(w.shows(&crate::i18n::tr("attendees-already")), "{:?}", w.hl.text);
+    w.type_text("Ada Roe");
+    assert!(w.shows(&crate::i18n::tr("attendees-already")) && !w.offers_new());
+    w.key(Key::Enter, Modifiers::NONE);
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [x] [[ada roe]]\n> - [ ] [[Ben Roe]]\n", "the line cannot be picked");
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_who_is_in_the_box_is_left_out_by_the_note_not_the_text() {
+    let people = crate::import::people::DEFAULT_DIR;
+    let cleo = format!("{people}/Cleo Example.md");
+    // (an alias in another case and a path; Ada stands in another box only)
+    let note = format!("# M\n\n> [!attendees]\n> - [ ] [[cee]]\n> - [ ] [[{people}/Ben Roe|Benny]]\n\n> [!attendees] Guests\n> - [ ] [[Ada Roe]]\n");
+    let mut w = W::new("left-out", &note, &[(cleo.as_str(), "---\ntype: person\naliases: [Cee]\n---\n")]);
+    w.cursor_after("|Benny]]");
+    w.enter();
+    for name in ["Cleo Example", "Ben Roe"] {
+        w.type_text(name);
+        assert!(w.shows(&crate::i18n::tr("attendees-already")), "{name}: {:?}", w.hl.text);
+        assert!(!w.offers_new(), "{name}");
+        for _ in 0..name.len() {
+            w.key(Key::Backspace, Modifiers::NONE);
+        }
+    }
+    w.type_text("Ada");
+    w.enter();
+    assert!(w.text().contains("|Benny]]\n> - [ ] [[Ada Roe]]\n\n"), "{}", w.text());
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_when_all_are_in_the_box_a_grey_line_says_so_and_enter_stays_the_texts() {
+    let note = "# M\n\n> [!attendees]\n> - [ ] [[Ada Roe]]\n> - [ ] [[Ben Roe]]\n\nafter\n";
+    let mut w = W::new("all-in", note, &[]);
+    w.cursor_after("[[Ben Roe]]");
+    w.enter();
+    assert!(w.lists() && w.shows(&crate::i18n::tr("attendees-already")), "{:?}", w.hl.text);
+    // the empty line leaves the box as ever
+    w.enter();
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] [[Ada Roe]]\n> - [ ] [[Ben Roe]]\n\n\nafter\n");
+    assert!(!w.lists());
+    w.undo();
+    w.cursor_after("[[Ben Roe]]\n> - [ ] ");
+    w.type_text("Ada Roe");
+    assert!(w.shows(&crate::i18n::tr("attendees-already")) && !w.offers_new(), "{:?}", w.hl.text);
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.lists(), "Esc closes the line alone too");
+    w.enter();
+    assert!(w.text().contains("> - [ ] Ada Roe\n> - [ ] \n"), "{}", w.text());
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_a_person_picked_with_the_mouse_is_written() {
+    let mut w = W::new("mouse", "# M\n\n> [!attendees]\n> - [ ] \n", &[]);
+    w.cursor_after("> - [ ] ");
+    w.type_text("Ben");
+    w.click_row("Ben Roe");
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] [[Ben Roe]]\n");
+    assert!(!w.lists());
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_a_new_contact_from_the_list_is_one_note_and_one_step() {
+    let mut w = W::new("new-contact", "# M\n\n> [!attendees]\n> - [ ] \n", &[]);
+    w.cursor_after("> - [ ] ");
+    w.type_text("Zed New");
+    assert!(w.offers_new());
+    w.key(Key::ArrowDown, Modifiers::NONE);
+    w.enter();
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] [[Zed New]]\n");
+    let people = w.dir.join(Path::new(crate::import::people::DEFAULT_DIR));
+    let made = || {
+        let mut n: Vec<String> = std::fs::read_dir(&people).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        n.sort();
+        n
+    };
+    assert_eq!(made(), ["Ada Roe.md", "Ben Roe.md", "Zed New.md"]);
+    let contact = std::fs::read_to_string(people.join("Zed New.md")).unwrap();
+    w.undo();
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] Zed New\n", "one step for the text");
+    assert_eq!(made(), ["Ada Roe.md", "Ben Roe.md", "Zed New.md"]);
+    assert_eq!(std::fs::read_to_string(people.join("Zed New.md")).unwrap(), contact);
+}
