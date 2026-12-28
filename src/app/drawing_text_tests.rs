@@ -224,7 +224,7 @@ fn draw_003_the_autosave_after_an_edit_keeps_every_arrow_of_the_file() {
         app.autosave();
         pass(autosave_wait());
         app.autosave();
-        let on_disk = crate::fsutil::read_to_string(&d.join(name)).unwrap();
+        let on_disk = crate::fsutil::read_to_string(d.join(name)).unwrap();
         assert_ne!(on_disk, text, "{name}: the edit is saved");
         assert_kept(name, &text, &on_disk);
     }
