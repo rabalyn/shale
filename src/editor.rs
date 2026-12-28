@@ -3088,7 +3088,7 @@ impl NoteEditor {
                         crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Link { target: l.target.clone(), heading: l.heading.clone(), from: rel.to_path_buf() }, anchor });
                     }
                 }
-                added_mark_tip(&resp, text, byte);
+                added_mark_tip(resp, text, byte);
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
                 if let Some(mark) = view.to_slice_byte(byte).and_then(|b| cite::at(&cite_marks, b)) {
                     let (shown, doc) = (mark.clone(), self.thesis.clone());
