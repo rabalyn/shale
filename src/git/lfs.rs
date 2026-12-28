@@ -21,6 +21,9 @@ mod transfer;
 #[cfg(test)]
 mod transfer_tests;
 
+#[cfg(test)]
+pub(crate) use transfer::UPLOADS;
+
 /// First line of Shale's block in `.gitattributes`.
 pub const BEGIN: &str = "# shale-media-begin";
 /// Last line of Shale's block in `.gitattributes`.
@@ -452,29 +455,34 @@ pub(crate) const PUSHING: &str = "refs/shale/pushing";
 
 /// The LFS files of the commit `tip` that the history `known` does not hold go to the server before the commit does
 /// (SYNC-021, SYNC-250); any error means that the commit must not be pushed. A folder remote is git-lfs's own job
-/// (`git lfs push`, with no network); every other is Shale's transfer (SEC-105).
-pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, branch: &str) -> Result<(), String> {
+/// (`git lfs push`, with no network); every other is Shale's transfer (SEC-105). `cancel` ends a transfer that runs.
+pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, branch: &str, cancel: &crate::busy::Cancel) -> Result<(), String> {
     check_config(git, vault)?;
     let server = server::find(git, vault, true)?;
+    let folder = matches!(server, server::Server::Folder);
     let files = pushed::pointers(git, vault, tip, known)?;
-    if matches!(server, server::Server::Folder) {
-        // git-lfs copies an object of the right size as it is, damaged or not
-        if !files.is_empty() {
-            transfer::check_stored(&media_dir(git, vault)?, &files)?;
-        }
-        return push_to_folder(git, vault, tip);
-    }
     if files.is_empty() {
-        return Ok(());
+        return if folder { push_to_folder(git, vault, tip, cancel) } else { Ok(()) };
     }
-    transfer::send(git, vault, &media_dir(git, vault)?, server, files, branch)
+    let media = media_dir(git, vault)?;
+    transfer::make_again(vault, &media, &files);
+    if folder {
+        // git-lfs copies an object of the right size as it is, damaged or not
+        transfer::check_stored(&media, &files)?;
+        return push_to_folder(git, vault, tip, cancel);
+    }
+    crate::http_curl::stoppable(cancel.flag(), || transfer::send(git, vault, &media, server, files, branch))
 }
 
 /// `git lfs push origin <ref>`: explicit, so it works with git hooks turned off. The ref points at the very commit that was
 /// checked and is pushed next (SYNC-236), so the media of a commit that came later do not go.
-fn push_to_folder(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
+fn push_to_folder(git: &Git, vault: &Path, tip: &str, cancel: &crate::busy::Cancel) -> Result<(), String> {
     git.ok(vault, args!["update-ref", PUSHING, tip])?;
-    let sent = git.ok(vault, args!["lfs", "push", REMOTE, PUSHING]).map(|_| ());
+    let sent = git.run_until(vault, args!["lfs", "push", REMOTE, PUSHING], cancel).and_then(|out| match out {
+        Some(o) if o.ok => Ok(()),
+        Some(o) => Err(format!("git lfs push: {}", o.stderr)),
+        None => Err("the transfer was stopped".to_string()),
+    });
     if let Err(e) = git.ok(vault, args!["update-ref", "-d", PUSHING]) {
         tracing::warn!("{PUSHING} could not be removed: {e}");
     }

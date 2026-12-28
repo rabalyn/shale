@@ -971,7 +971,7 @@ fn sync_250_a_damaged_object_is_brought_again_from_a_folder_remote_and_kept_when
 
 // spec: SYNC-250
 #[test]
-fn sync_250_a_damaged_object_stops_the_push_to_a_folder_remote() {
+fn sync_250_a_damaged_object_is_made_again_from_the_file_and_stops_the_push_when_the_file_differs_too() {
     let Some(env) = Env::lfs("lfs-damaged-push") else { return };
     let remote = env.bare();
     let a = env.vault("a", &remote);
@@ -986,12 +986,17 @@ fn sync_250_a_damaged_object_stops_the_push_to_a_folder_remote() {
     let p = stored_pointer(&env, &a, "HEAD:Song.mp3").expect("committed as a pointer");
     let object = a.join(".git").join("lfs").join("objects").join(&p.oid[..2]).join(&p.oid[2..4]).join(&p.oid);
     crate::fsutil::write_atomic(&object, &damaged).unwrap();
+    // the file of the vault is another one too: nothing to make the object from
+    crate::fsutil::write_atomic(&a.join("Song.mp3"), &media(17)).unwrap();
     let e = env.try_sync(&a).unwrap_err();
     assert!(e.contains("Song.mp3") && e.contains("nothing was pushed") && e.contains("damaged"), "{e}");
     assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "the branch has not moved");
     assert!(!remote_object(&remote, &p.oid).exists(), "nothing of the file reached the remote");
-    crate::fsutil::write_atomic(&object, &song).unwrap();
+    // the right file is in the vault again: the damaged object is made from it, and the file is not touched
+    crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();
     assert!(env.sync(&a).pushed);
+    assert_eq!(crate::fsutil::read(&object).unwrap(), song);
+    assert_eq!(crate::fsutil::read(a.join("Song.mp3")).unwrap(), song);
     assert_eq!(crate::fsutil::read(remote_object(&remote, &p.oid)).unwrap(), song);
 }
 

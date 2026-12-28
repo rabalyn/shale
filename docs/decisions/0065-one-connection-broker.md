@@ -336,6 +336,7 @@ this computer is what SEC-067 and "Alternatives considered" rule out: any local 
 Shale therefore speaks the LFS batch API itself through its confined `curl`, which has the broker on all three systems.
 `git-lfs` stays for what it does without a network: the filters, the list of the files of a push, the local store and
 `file://` remotes. The named exception of 2026-12-13 ends, also on Windows. SEC-105 and SYNC-250 say how.
+The media of a published site go by the same transfer, which the Cancel of the publish stops (SITE-065, SITE-069).
 Small files of one server go by one `curl` run with one broker (#1728): a run per file cost a new process, broker and
 connection each, about 100 times `git-lfs` for 200 small files. Each file keeps its own options and its own result.
 

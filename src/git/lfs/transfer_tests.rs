@@ -2,7 +2,7 @@
 
 use super::batch::MAX_OBJECTS;
 use super::server::{self, Server, Web};
-use super::transfer::{fetch, send, Wanted};
+use super::transfer::{check_stored, fetch, make_again, send, Wanted};
 use super::*;
 use crate::git::tests::Env;
 use crate::http_curl::tests::mock_http_with;
@@ -267,6 +267,51 @@ fn sync_250_a_stored_file_that_does_not_match_its_pointer_is_not_sent() {
     handle.join().unwrap();
 }
 
+// spec: SYNC-250, SEC-105
+#[test]
+fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_through_a_link() {
+    let Some(f) = fixture("lfs-make-again") else { return };
+    let damaged = "x".repeat(CONTENT.len());
+    let object = object_of(&f.media, &pointer(CONTENT));
+    let files = wanted(CONTENT, "a.mp3");
+    let file = f.vault.join("a.mp3");
+    // another file of the same size at that name: nothing is made of it, and the push stops
+    f.keep(CONTENT, &damaged);
+    std::fs::write(&file, "y".repeat(CONTENT.len())).unwrap();
+    make_again(&f.vault, &f.media, &files);
+    assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
+    assert!(check_stored(&f.media, &files).unwrap_err().contains("a.mp3"));
+    // a link to the right content is not followed
+    #[cfg(unix)]
+    {
+        let elsewhere = f.vault.with_file_name("elsewhere.mp3");
+        std::fs::write(&elsewhere, CONTENT).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
+        make_again(&f.vault, &f.media, &files);
+        assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
+        std::fs::remove_file(&file).unwrap();
+    }
+    std::fs::write(&file, CONTENT).unwrap();
+    make_again(&f.vault, &f.media, &files);
+    assert_eq!(std::fs::read_to_string(&object).unwrap(), CONTENT);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
+}
+
+// spec: SITE-065, SYNC-250
+#[test]
+fn site_065_a_stopped_transfer_starts_no_request() {
+    let Some(f) = fixture("lfs-stopped") else { return };
+    f.keep(CONTENT, CONTENT);
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let runs = || crate::http_curl::CURL_RUNS.get();
+    let before = runs();
+    let error = crate::http_curl::stoppable(cancel.flag(), || f.send(server_at("http://127.0.0.1:9"), wanted(CONTENT, "a.mp3"))).unwrap_err();
+    assert!(error.contains("stopped"), "{error}");
+    assert_eq!(runs(), before, "no curl was started");
+}
+
 // spec: SYNC-250
 #[test]
 fn sync_250_an_upload_sends_the_file_and_asks_to_verify_it() {
@@ -406,7 +451,7 @@ fn sync_250_a_push_whose_media_cannot_be_uploaded_is_an_error() {
     env.git(&vault, &["add", "a.mp3"]);
     env.git(&vault, &["commit", "--quiet", "-m", "a"]);
     let tip = env.git(&vault, &["rev-parse", "HEAD"]);
-    let error = push(&env.git, &vault, &tip, None, "main").unwrap_err();
+    let error = push(&env.git, &vault, &tip, None, "main", &crate::busy::Cancel::default()).unwrap_err();
     assert!(error.contains("a.mp3") && error.contains("nothing was pushed"), "{error}");
     handle.join().unwrap();
 }

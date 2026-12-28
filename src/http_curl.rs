@@ -18,6 +18,8 @@ use crate::http_redirect::{self, HttpError};
 use std::io::{Read, Write};
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use zeroize::{Zeroize, Zeroizing};
 
 mod file;
@@ -742,7 +744,7 @@ struct BodyFile(std::path::PathBuf);
 
 impl BodyFile {
     fn new(bytes: &[u8]) -> Result<BodyFile, String> {
-        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::atomic::AtomicUsize;
         static N: AtomicUsize = AtomicUsize::new(0);
         #[cfg(test)]
         let own = BODY_DIR_OF_TEST.with(|d| d.borrow().clone());
@@ -782,8 +784,52 @@ fn feed_and_finish(child: std::process::Child, input: &[u8], max_bytes: u64) -> 
     feed_and_finish_keep(child, input, max_bytes, None).map(|(out, _)| out)
 }
 
+thread_local! {
+    /// The flag that stops the curl runs of this thread ([`stoppable`]).
+    static STOP: std::cell::RefCell<Option<Arc<AtomicBool>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the runs of curl that this thread started ([`run_curl`]).
+    pub(crate) static CURL_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The words of a request that a person stopped.
+const STOPPED: &str = "the transfer was stopped";
+
+/// Run `f` so that `flag` stops the requests it makes on this thread: the curl that runs is ended and no further one starts.
+pub(crate) fn stoppable<T>(flag: Arc<AtomicBool>, f: impl FnOnce() -> T) -> T {
+    let before = STOP.replace(Some(flag));
+    let out = f();
+    STOP.set(before);
+    out
+}
+
+/// [`read_capped`] of curl's output; under [`stoppable`] curl is killed as soon as the flag is set.
+fn read_answer(child: &mut std::process::Child, stdout: std::process::ChildStdout, cap: u64) -> std::io::Result<(Vec<u8>, bool)> {
+    let Some(stop) = STOP.with_borrow(Clone::clone) else { return read_capped(stdout, cap) };
+    std::thread::scope(|scope| {
+        let reader = scope.spawn(move || read_capped(stdout, cap));
+        while !reader.is_finished() && !stop.load(Ordering::SeqCst) {
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        if stop.load(Ordering::SeqCst) {
+            let _ = child.kill();
+            let _ = reader.join();
+            return Err(std::io::Error::other(STOPPED));
+        }
+        reader.join().unwrap_or_else(|_| Err(std::io::Error::other("curl's answer could not be read")))
+    })
+}
+
 /// Starts `curl` with its pipes, writes `input` to it and reads its answer ([`feed_and_finish_keep`]).
 fn run_curl(curl: &mut std::process::Command, input: &[u8], max_bytes: u64, keep: Option<usize>) -> Result<(std::process::Output, Option<u64>), String> {
+    if STOP.with_borrow(|stop| stop.as_ref().is_some_and(|f| f.load(Ordering::SeqCst))) {
+        return Err(STOPPED.into());
+    }
+    #[cfg(test)]
+    CURL_RUNS.set(CURL_RUNS.get() + 1);
     let child = crate::program::spawn(curl.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped())).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
     feed_and_finish_keep(child, input, max_bytes, keep)
 }
@@ -916,7 +962,7 @@ fn finish_capped(mut child: std::process::Child, max_bytes: u64) -> Result<std::
     let Some(stdout) = child.stdout.take() else {
         return Err("curl has no output".into());
     };
-    let read = read_capped(stdout, max_bytes.saturating_add(OUTPUT_ROOM));
+    let read = read_answer(&mut child, stdout, max_bytes.saturating_add(OUTPUT_ROOM));
     if !matches!(read, Ok((_, false))) {
         // too much, or unreadable: curl is stopped, and so is waiting for it
         let _ = child.kill();

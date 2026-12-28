@@ -311,6 +311,42 @@ pub(super) fn check_stored(media: &Path, files: &[Wanted]) -> Result<(), String>
     Ok(())
 }
 
+/// A damaged object of a file of the push is made again from the file of the work tree of the same name, when that one is the
+/// file the pointer names: git-lfs keeps an object of the right size as it is, so a damaged one would stop every later push
+/// (SYNC-250). The work tree is only read. What cannot be made stays as it is and stops the push.
+pub(super) fn make_again(vault: &Path, media: &Path, files: &[Wanted]) {
+    for (p, name) in files {
+        if !read_object(media, p).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData) {
+            continue;
+        }
+        if let Err(e) = copy_again(vault, media, p, name) {
+            tracing::warn!("the damaged LFS object of “{name}” was not made again: {e}");
+        }
+    }
+}
+
+/// The work tree file `name`, checked against `p` while it is copied, put into the store in place of the damaged object.
+fn copy_again(vault: &Path, media: &Path, p: &Pointer, name: &str) -> Result<(), String> {
+    let path = crate::vault_path::VaultPath::new(Path::new(name)).map_err(|e| e.to_string())?;
+    let abs = vault.join(path.as_path());
+    // no link in the way, and the file itself is opened without following one
+    crate::fsutil::ensure_no_links(vault, &abs).map_err(|e| e.to_string())?;
+    let (folder, file) = abs.parent().zip(abs.file_name().and_then(|n| n.to_str())).ok_or("it has no file name")?;
+    let from = crate::fsutil::open_in_folder_no_follow(folder, file).map_err(|e| e.to_string())?;
+    if !from.metadata().is_ok_and(|m| m.is_file() && m.len() == p.size) {
+        return Err("the file of the vault is not the one the pointer names".to_string());
+    }
+    let temp = Temp::beside(media)?;
+    crate::fsutil::create_new_scratch_with(&temp.0, |to| copy_checked(from, to, p)).map_err(|e| e.to_string())?;
+    keep(media, &temp, p)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: the files that [`send`] was asked for by a server, on this thread.
+    pub(crate) static UPLOADS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Offer `files` to the server and send the ones it lacks. Any failure is the error: the commits must not be pushed then.
 pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files: Vec<Wanted>, branch: &str) -> Result<(), String> {
     let files = once(files);
@@ -330,6 +366,8 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
                 uploads.push((p, name, answer));
             }
         }
+        #[cfg(test)]
+        UPLOADS.with(|n| n.set(n.get() + uploads.len()));
         let sent = put_together(&session, media, &uploads);
         for ((p, name, answer), sent) in uploads.into_iter().zip(sent) {
             put(&session, media, p, &answer, sent).map_err(|why| not_sent(name, &why))?;
