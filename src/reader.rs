@@ -144,6 +144,15 @@ pub(crate) struct Nested {
     id: egui::Id,
     /// the body of an attendee list (EDIT-469): its tick boxes say who is present and are no tasks
     attends: bool,
+    /// inside a callout: a tick box gets an outline that stands out from the tint (EDIT-469)
+    boxed: bool,
+}
+
+impl Nested {
+    /// A block inside the body that `outer` is: what was said of the callout around it stays.
+    fn within(outer: Option<Nested>, lang: crate::thesis::Lang, id: egui::Id) -> Self {
+        Self { lang, id, attends: outer.is_some_and(|n| n.attends), boxed: outer.is_some_and(|n| n.boxed) }
+    }
 }
 
 impl Extras<'_> {
@@ -471,6 +480,23 @@ pub(crate) fn cell_painted_people(line: &str, links: &[(LinkSpan, bool)], size: 
     painted(line, links, size, base_color, false, true, true)
 }
 
+/// The web links and event links of a line as link spans whose target is the address.
+fn web_spans(line: &str) -> Vec<(LinkSpan, bool)> {
+    crate::link_preview::links_in(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect()
+}
+
+/// The pointer on a link to a calendar event (CAL-056): its title and time as a tooltip, and a click follows it.
+fn follow_event(ui: &Ui, resp: &egui::Response, address: &str, out: &mut Option<ReaderAction>) {
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    resp.clone().on_hover_ui_at_pointer(|ui| {
+        crate::event_link::hover_ui(ui, address);
+        ui.label(egui::RichText::new(crate::i18n::tr("calendar-link-hint")).small().color(theme::palette().muted));
+    });
+    if resp.clicked() || resp.middle_clicked() {
+        *out = Some(ReaderAction::OpenUrl(address.to_string()));
+    }
+}
+
 /// What a link to a person looks like (PPL-013): the link span `l` of a line (`ok`: the note exists) points to a person with a colour in
 /// the vault's snapshot `people` (`colour::with_colours()`, `None` when nobody has a colour). The reading view draws the look; the spans of
 /// [`inline_painted`] carry the link (`LinkSpan::target`, as written), which is all an export needs to ask the same of its own colours.
@@ -576,8 +602,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         f
     };
     // web links ride along as link spans whose target is the URL
-    let web: Vec<(LinkSpan, bool)> =
-        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect();
+    let web = web_spans(line);
     let b = line.as_bytes();
     let mut i = 0;
     // the text appended since the last look and the colours it was given
@@ -1030,6 +1055,8 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
             ui.ctx().data_mut(|d| d.insert_temp(jump_id(), (kind, label.to_string())));
             ui.ctx().request_repaint();
         }
+    } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::event_link::is_address(&l.target)) {
+        follow_event(ui, resp, &l.target, out);
     } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::lists::is_web_url(&l.target)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
@@ -1373,7 +1400,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 // the body is a piece of the note: what it asks for is told in the offsets of the note
                 let from = lines[d.body.start].0;
                 let body = &text[from..lines[d.body.end].0.saturating_sub(1).max(from)];
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends: nested.is_some_and(|n| n.attends) }), ..Default::default() };
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested::within(nested, lang, id)), ..Default::default() };
                 let (mut from_title, mut from_body) = (None, None);
                 details::show(
                     ui,
@@ -1398,7 +1425,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 let own = c.kind == crate::callout::Kind::Attendees;
                 // a group block inside an attendee list is part of it (PPL-042)
                 let attends = own || (c.word.eq_ignore_ascii_case("group") && nested.is_some_and(|n| n.attends));
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends }), ..Default::default() };
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends, boxed: true }), ..Default::default() };
                 let mut from_body = None;
                 let mut attend = own.then(|| crate::callout::view::Attend { count: crate::callout::attendees::count_label(text, c, lang), button: extras.formula_menu, add: false });
                 let flipped = crate::callout::view::show(ui, id, c, (lang, base), attend.as_mut(), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
@@ -1662,7 +1689,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
                 }
                 ui.add_space(base * 0.2);
             } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line).filter(|_| !attends || crate::callout::attendees::presence(line).is_some()) {
-                let row = task_row(ui, (line, rest, indent), (off + check, done, attends), base, (&line_links, &links, site.as_ref()), &mut out);
+                let row = task_row(ui, (line, rest, indent), (off + check, done, attends, nested.is_some_and(|n| n.boxed)), base, (&line_links, &links, site.as_ref()), &mut out);
                 if nested.is_none() && ui.rect_contains_pointer(row.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
                 }
@@ -1717,7 +1744,7 @@ fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut 
 fn task_row(
     ui: &mut Ui,
     (line, rest, indent): (&str, &str, f32),
-    (offset, done, attends): (usize, bool, bool),
+    (offset, done, attends, boxed): (usize, bool, bool, bool),
     base: f32,
     (line_links, links, site): (&[(LinkSpan, bool)], &Links, Option<&Site>),
     out: &mut Option<ReaderAction>,
@@ -1731,11 +1758,14 @@ fn task_row(
         }
         let mut d = done;
         let tick = ui.scope(|ui| {
-            if attends {
-                let good = theme::palette().good;
+            if boxed {
+                let p = theme::palette();
                 let w = &mut ui.visuals_mut().widgets;
                 for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
-                    v.fg_stroke.color = good;
+                    v.bg_stroke = egui::Stroke::new(1.0, p.muted);
+                    if attends {
+                        v.fg_stroke.color = p.good;
+                    }
                 }
             }
             ui.checkbox(&mut d, "")

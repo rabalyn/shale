@@ -13,6 +13,7 @@ use crate::markdown;
 use crate::palette::{self, Answer, Step};
 use crate::properties::{self, Value};
 use crate::templates::event::Invitee;
+use crate::templates::event_details;
 use crate::templates::merge::{self, Choice, Decision, Question};
 use std::sync::{Arc, Mutex};
 
@@ -33,6 +34,8 @@ pub(super) enum Q {
     Key(Question),
     Added(Invitee),
     Removed(Invitee),
+    /// a line of `{{event:details}}` (TPL-110)
+    Detail(event_details::Change),
 }
 
 /// The answers: one decision for each key question, whether each invited person is added, and what is done for each dropped person (in the order asked).
@@ -40,6 +43,8 @@ pub(crate) struct Decisions {
     pub keys: Vec<Decision>,
     pub added: Vec<bool>,
     pub removed: Vec<Removal>,
+    /// whether each change of a detail line is taken
+    pub details: Vec<bool>,
 }
 
 pub(super) type UpdateDone = Box<dyn FnOnce(&mut ShaleApp, Decisions) + Send>;
@@ -55,20 +60,36 @@ struct Asking {
     rest: bool,
     added: Vec<bool>,
     removed: Vec<Removal>,
+    details: Vec<bool>,
     done: Option<UpdateDone>,
 }
 
 impl Asking {
     fn person_numbers(&self) -> (usize, usize) {
-        let n = self.qs.iter().filter(|q| !matches!(q, Q::Key(_))).count();
-        let i = self.qs[..=self.at].iter().filter(|q| !matches!(q, Q::Key(_))).count();
-        (i, n)
+        let person = |q: &&Q| matches!(q, Q::Added(_) | Q::Removed(_));
+        (self.qs[..=self.at].iter().filter(person).count(), self.qs.iter().filter(person).count())
+    }
+
+    /// The step of the question about a detail line (TPL-110).
+    fn detail_step(&self, c: &event_details::Change, footer: String) -> Step {
+        let detail = |q: &&Q| matches!(q, Q::Detail(_));
+        let (i, n) = (self.qs[..=self.at].iter().filter(detail).count().to_string(), self.qs.iter().filter(detail).count().to_string());
+        let header = tr_args("tpl-event-detail-header", &[("title", self.title.as_str()), ("i", i.as_str()), ("n", n.as_str())]);
+        let (label, yes, no) = if c.old.is_empty() {
+            (tr_args("tpl-event-detail-added", &[("new", c.new.as_str())]), tr("tpl-event-detail-add"), tr("tpl-event-person-skip"))
+        } else if c.new.is_empty() {
+            (tr_args("tpl-event-detail-removed", &[("old", c.old.as_str())]), tr("tpl-event-person-remove"), tr("tpl-event-person-keep"))
+        } else {
+            (tr_args("tpl-event-detail-changed", &[("old", c.old.as_str()), ("new", c.new.as_str())]), tr("tpl-event-detail-replace"), tr("tpl-event-person-keep"))
+        };
+        Step::Choice { label, options: vec![yes, no], header, footer }
     }
 
     /// The step of the question to ask now (TPL-078, TPL-088).
     fn step(&self) -> Step {
         let footer = self.summary.clone();
         match &self.qs[self.at] {
+            Q::Detail(c) => self.detail_step(c, footer),
             Q::Key(q) => {
                 let n = self.qs.iter().filter(|q| matches!(q, Q::Key(_))).count();
                 let i = self.qs[..=self.at].iter().filter(|q| matches!(q, Q::Key(_))).count();
@@ -89,7 +110,7 @@ impl Asking {
                     Q::Removed(p) => {
                         Step::Choice { label: tr_args("tpl-event-person-removed", &[("name", p.name.as_str())]), options: vec![tr("tpl-event-person-strike"), tr("tpl-event-person-remove"), tr("tpl-event-person-keep")], header, footer }
                     }
-                    Q::Key(_) => unreachable!("handled above"),
+                    Q::Key(_) | Q::Detail(_) => unreachable!("handled above"),
                 }
             }
         }
@@ -105,6 +126,7 @@ impl Asking {
                 }
             }
             Q::Added(_) => self.added.push(i == 0),
+            Q::Detail(_) => self.details.push(i == 0),
             Q::Removed(_) => self.removed.push([Removal::Strike, Removal::Remove, Removal::Keep].get(i).copied().unwrap_or(Removal::Keep)),
         }
         self.at += 1;
@@ -120,7 +142,7 @@ impl Asking {
 
     fn decisions(&self) -> Decisions {
         let n = self.qs.iter().filter(|q| matches!(q, Q::Key(_))).count();
-        Decisions { keys: merge::decide(n, &self.keys), added: self.added.clone(), removed: self.removed.clone() }
+        Decisions { keys: merge::decide(n, &self.keys), added: self.added.clone(), removed: self.removed.clone(), details: self.details.clone() }
     }
 }
 
@@ -129,10 +151,10 @@ impl ShaleApp {
     /// `done` gets the decisions when the last is answered; Esc drops the flow and `done` never runs (TPL-080). With no question `done` runs at once.
     pub(super) fn ask_update(&mut self, title: String, qs: Vec<Q>, summary: String, done: UpdateDone) {
         let Some(ctx) = self.ctx.clone().filter(|_| !qs.is_empty()) else {
-            let asking = Asking { title, qs, summary, taken: 0, at: 0, keys: vec![], rest: false, added: vec![], removed: vec![], done: None };
+            let asking = Asking { title, qs, summary, taken: 0, at: 0, keys: vec![], rest: false, added: vec![], removed: vec![], details: vec![], done: None };
             return done(self, asking.decisions());
         };
-        let slot = Arc::new(Mutex::new(Some(Asking { title, qs, summary, taken: 0, at: 0, keys: vec![], rest: false, added: vec![], removed: vec![], done: Some(done) })));
+        let slot = Arc::new(Mutex::new(Some(Asking { title, qs, summary, taken: 0, at: 0, keys: vec![], rest: false, added: vec![], removed: vec![], details: vec![], done: Some(done) })));
         let held = slot.clone();
         self.register_palette_handler(SOURCE, Arc::new(move |app, flow| app.update_questions(&held, flow)));
         let asking = palette::Flow::new(SOURCE, ASK, self.palette_context(&ctx));

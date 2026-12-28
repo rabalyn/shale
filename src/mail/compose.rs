@@ -296,7 +296,8 @@ pub fn build(draft: &Draft, opts: &BuildOptions) -> Result<Built, ComposeError> 
         b = b.user_agent(format!("Shale {}", env!("CARGO_PKG_VERSION")));
     }
     let text = {
-        let body = crlf(&draft.body);
+        // a link to a calendar event goes out as its words (CAL-056); a saved draft keeps it
+        let body = if opts.lenient { crlf(&draft.body) } else { crlf(&crate::event_link::drop_links(&draft.body)) };
         // a signature covers the exact bytes: trailing blanks and long lines are the first things a relay "fixes"
         let fragile = body.split("\r\n").any(|l| l.ends_with([' ', '\t']) || l.len() > 76);
         if opts.safe_transfer && fragile {
@@ -584,7 +585,7 @@ pub fn att_from_note_checked(file_name: &str, markdown: &str) -> Result<(Att, Op
     crate::markdown::export_prep::refused_as_error()?;
     // what was left out is said in the notice line of the compose window ("1 of your versions was not attached")
     let said = crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "attached").map(|w| format!("{file_name}: {w}"));
-    Ok((att_from_note(file_name, &own), said))
+    Ok((att_from_note(file_name, &crate::event_link::drop_links(&own)), said))
 }
 
 /// The name of an attachment as a safe file name (for the files beside a draft).

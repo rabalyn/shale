@@ -23,8 +23,8 @@ src/bases/expr.rs | tokenize | 112
 src/bench/compare.rs | compare | 137
 src/calendar/dialog.rs | show_event | 209
 src/calendar/ui.rs | month | 136
-src/calendar/ui.rs | popup_ui | 159
-src/calendar/ui.rs | show | 134
+src/calendar/ui.rs | popup_ui | 151
+src/calendar/ui.rs | show | 132
 src/calendar/ui.rs | time_grid | 133
 src/chat/composer/ui.rs | field | 137
 src/chat/fake.rs | demo | 119
@@ -87,7 +87,7 @@ src/pdf/typst/writer.rs | math_atom | 102
 src/pdf/write.rs | finish | 147
 src/picker.rs | show | 124
 src/reader.rs | embed | 122
-src/reader.rs | painted | 207
+src/reader.rs | painted | 206
 src/reader.rs | show_blocks | 478
 src/search_panel.rs | search_panel | 249
 src/settings/paperless.rs | paperless_tab | 105

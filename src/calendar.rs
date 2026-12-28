@@ -9,6 +9,7 @@ pub(crate) mod drag;
 pub(crate) mod ics;
 #[cfg(test)]
 mod ics_tests;
+pub(crate) mod join;
 pub(crate) mod meeting;
 #[cfg(test)]
 mod meeting_tests;

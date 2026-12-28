@@ -136,8 +136,14 @@ impl LinkAssist {
     pub fn after_or_at(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
         // (only the text of a note has a place a downloaded file can be embedded at, EXT-441)
         self.downloads = crate::vault::kind_of(note) == crate::vault::FileKind::Note;
-        let Some(at) = self.at.take() else { return self.after(ui, text, vault, output, typing, handled) };
+        let Some(at) = self.at.take() else {
+            let (changed, action) = self.after(ui, text, vault, output, typing, handled);
+            let out = BoxOut::of(output, self.sel(), ui.clip_rect());
+            let (ticked, made) = self.tick_step(ui, text, vault, &out, typing);
+            return (changed || ticked, action.or(made));
+        };
         let out = BoxOut::of(output, self.sel(), ui.clip_rect());
+        self.tick.close();
         self.at_list(ui, (note, text), vault, &out, at)
     }
 
@@ -237,7 +243,10 @@ impl LinkAssist {
     /// The notes or the people for the search field.
     fn at_name_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, vault: &crate::vault::Vault, at: &mut At) -> (Option<Chosen>, Rect) {
         let person = at.owner == PEOPLE;
-        self.fill_names(vault, person, &at.query, &mut at.names);
+        if let Some(listing) = self.fill_names(vault, person, &at.query, &mut at.names) {
+            self.ext.listing = listing;
+            self.ext.sel = 0;
+        }
         self.ext.open = true;
         let keyed = self.ext_pick.take();
         let drawn = self.ext.popup(ui, id, pos, Some(&mut at.query));

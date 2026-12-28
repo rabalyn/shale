@@ -129,6 +129,7 @@ mod encoding;
 mod env_lock;
 #[cfg(all(test, unix))]
 mod env_lock_tests;
+mod event_link;
 mod events;
 mod exe_paths;
 mod eyeballs;

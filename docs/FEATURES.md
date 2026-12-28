@@ -1088,6 +1088,10 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   you wrote. Replies are the exception: after a calendar loads, the reply words on the attendee lines and the group block lines of the note
   follow an event with a later `LAST-MODIFIED` by themselves, lines you edited stay (TPL-097; it needs a server or program that moves that time
   when only a reply changes, which Radicale does not do by itself). An event counts as declined only when every address of yours declined (Settings → Add-ons → CalDAV → **Your other addresses**).
+- **Event details and links to events** (TPL-108 to TPL-110, CAL-055 to CAL-057, #1725, #1726): `{{event:details}}` writes a line for
+  each thing an event has, above all the **Join** link, and **Update from event** keeps the lines current. `shale://event/…` links
+  (the **When** line, **Copy link** on the event card) show the event in the calendar of the sidebar; exports, mail and chat keep
+  their words only.
 - **Insert template merges the front matter** (TPL-076 to TPL-080, #1211): a key the note already has with another value is asked about
   (Keep, Overwrite, and Add for lists), keys of add-ons and publishing marks are never touched, Esc writes nothing, and the whole insert is
   one undo step.

@@ -1164,7 +1164,7 @@ fn meeting_note(uid: &str, stamp: &str, body: &str) -> String {
     let jane = super::event::Invitee { key: "jane@example.com".into(), who: "[[Jane Doe]]".into(), name: "Jane Doe".into(), reply: "none".into() };
     let values = super::event::EventValues { key: uid.into(), stamp: stamp.into(), people: vec![jane], ..Default::default() };
     let title = super::event::Entry { key: "title".into(), field: "title".into(), value: "Standup".into() };
-    super::event::with_keys(&format!("---\ntitle: Standup\n---\n{body}"), &values, &[title])
+    super::event::with_keys(&format!("---\ntitle: Standup\n---\n{body}"), &values, &[title], &[])
 }
 
 const REPLY_BODY: &str = "## Attendees\n\n- [[Jane Doe]] (no answer)\n- [[Jane Doe]] (no answer) brings cake\n\n> [!group] [[Team]]\n> - [[Jane Doe]]\n";
@@ -1277,3 +1277,7 @@ fn tpl_097_a_load_of_thirty_events_looks_at_the_two_notes_that_have_one() {
     w.settle();
     assert_eq!(w.app.calendar.replies_read, 2, "once for each load");
 }
+
+/// Meeting details and event links through the window (TPL-108, CAL-056).
+#[path = "ui_tests_event_links.rs"]
+mod event_links;

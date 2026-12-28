@@ -39,7 +39,8 @@ const SCHEMES: [&str; 5] = ["https", "http", "mailto", "ftp", "magnet"];
 /// what CHAT-505 drops (a comment); and `None` when Shale cannot tell what is private (CHAT-570): nothing of such a text leaves.
 pub fn convert(text: &str) -> Option<Converted> {
     let rewritten = shale_only(text)?;
-    let body = strip_leading_blank_lines(rewritten.trim_end()).to_string();
+    // a link to a calendar event goes out as its words (CAL-056)
+    let body = strip_leading_blank_lines(crate::event_link::drop_links(&rewritten).trim_end()).to_string();
     if body.trim().is_empty() {
         return None;
     }
