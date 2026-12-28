@@ -910,6 +910,13 @@ pub struct TasksFilter {
 /// What the Export button asked the person about before replacing a file: the note or folder, the file, and its size and time when asked (DATA-016).
 pub(crate) type ExportReplace = (PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>);
 
+/// What [`ShaleApp::rename_path_as`] did: the links, the notes that could not be updated, and the journal that is still to be removed.
+pub(crate) struct MovedPath {
+    pub changed: crate::vault::LinkUpdate,
+    pub failed: Vec<(PathBuf, String)>,
+    pub journal: Option<PathBuf>,
+}
+
 pub struct ShaleApp {
     pub cfg: Config,
     pub persist_config: bool,
@@ -3232,17 +3239,26 @@ impl ShaleApp {
     /// setting is on), open buffers and tabs follow. Returns what happened to links and the notes
     /// that could not be updated. No toast: the callers tell.
     pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<(crate::vault::LinkUpdate, Vec<(PathBuf, String)>), String> {
+        let moved = self.rename_path_as(rel, to, false)?;
+        Ok((moved.changed, moved.failed))
+    }
+
+    /// [`Self::rename_path`]; with `addons_folder` the move is the one of the addons folder, and its journal is returned to be removed
+    /// once the setting is saved (ADDON-008).
+    pub(super) fn rename_path_as(&mut self, rel: &Path, to: &Path, addons_folder: bool) -> Result<MovedPath, String> {
         let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty(&tree);
         let update_links = self.cfg.update_links_on_rename;
         let books = self.vdata.settings.book_folders();
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let changed = v.rename_journaled(&tree, &move_journal::default_base(), &books, rel, to, update_links).map_err(|e| e.to_string())?;
+        let base = move_journal::default_base();
+        let (changed, journal) =
+            if addons_folder { v.rename_addons_folder(&tree, &base, &books, rel, to, update_links).map_err(|e| e.to_string())? } else { (v.rename_journaled(&tree, &base, &books, rel, to, update_links).map_err(|e| e.to_string())?, None) };
         tree.moved();
         let failed = v.failed_rewrites.clone();
         let failed = self.follow_move(Some(&tree), rel, to, is_dir, &changed.changed, failed);
-        Ok((changed, failed))
+        Ok(MovedPath { changed, failed, journal })
     }
 
     /// Finish what a rename or move that was interrupted had planned (VAULT-075). Before the first sync of the vault, under its lock;
@@ -3257,7 +3273,8 @@ impl ShaleApp {
             return;
         };
         let Some(v) = self.vault.as_mut() else { return };
-        let done = v.recover_moves(&tree, &base);
+        let data = &mut self.vdata;
+        let done = v.recover_moves_with(&tree, &base, &mut |from, to| addons_move::follow_folder(data, &tree, from, to));
         if !done.rewritten.is_empty() {
             tree.moved();
         }

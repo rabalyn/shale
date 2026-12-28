@@ -42,6 +42,9 @@ struct Record {
     /// the waiting files of address books that follow (PPL-067)
     #[serde(default)]
     waiting: Vec<Waiting>,
+    /// the move renames the addons folder, and the vault setting that names it has to follow (ADDON-008); an older Shale skips this field
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    addons_folder: bool,
 }
 
 /// A waiting file at `file`, at `to_file` afterwards, that names the note `was` and has to name `now`.
@@ -201,6 +204,31 @@ impl Vault {
     /// written, every formula SVG followed and every waiting value of the address books `books` following (PPL-067), or when nothing
     /// moved. When it cannot be written, nothing is moved. What an earlier move left of the waiting values is done first.
     pub(crate) fn rename_journaled(&mut self, tree: &TreeGuard, base: &Path, books: &[String], from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        let (done, over) = self.rename_noted(tree, base, books, (from, to), update_links, false)?;
+        if let Some(journal) = over {
+            let _ = fs::remove_file(journal);
+        }
+        done
+    }
+
+    /// [`Vault::rename_journaled`] of the addons folder (ADDON-008). The journal of a move that is over is not removed but returned:
+    /// the caller removes it once the setting that names the folder is saved. Until then the next start makes the setting follow.
+    pub(crate) fn rename_addons_folder(&mut self, tree: &TreeGuard, base: &Path, books: &[String], from: &Path, to: &Path, update_links: bool) -> io::Result<(LinkUpdate, Option<PathBuf>)> {
+        let (done, over) = self.rename_noted(tree, base, books, (from, to), update_links, true)?;
+        match done {
+            Ok(changed) => Ok((changed, over)),
+            // nothing moved: the setting stays, and so no journal of it
+            Err(e) => {
+                if let Some(journal) = over {
+                    let _ = fs::remove_file(journal);
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The journaled rename of `from` to `to`: what the rename said, and the journal when it is done with and can go.
+    fn rename_noted(&mut self, tree: &TreeGuard, base: &Path, books: &[String], (from, to): (&Path, &Path), update_links: bool, addons_folder: bool) -> io::Result<(io::Result<LinkUpdate>, Option<PathBuf>)> {
         tree.covers(&self.root)?;
         self.abs_checked(from)?;
         self.abs_checked(to)?;
@@ -209,16 +237,17 @@ impl Vault {
         // the rename refuses anyway
         let case_only = fsutil::is_case_only_rename(&old, &new);
         if !case_only && (new.exists() || !old.exists()) {
-            return self.rename(tree, from, to, update_links);
+            return Ok((self.rename(tree, from, to, update_links), None));
         }
         let waiting = self.waiting_record(books, from, to);
         // only the letter case changes: links are read without it, the path in a waiting file is not
-        if case_only && waiting.is_empty() {
-            return self.rename(tree, from, to, update_links);
+        if case_only && waiting.is_empty() && !addons_folder {
+            return Ok((self.rename(tree, from, to, update_links), None));
         }
         let formulas = if case_only { Vec::new() } else { self.formulas_of_rename(from, to, update_links) };
         let mut record = self.move_record(from, to, update_links && !case_only, &formulas);
         record.waiting = waiting;
+        record.addons_folder = addons_folder;
         let journal = write_record(base, &self.root, &record).map_err(|e| io::Error::new(e.kind(), tr_args("move-journal-unwritable", &[("why", e.to_string().as_str())])))?;
         let done = if case_only { self.rename(tree, from, to, update_links) } else { self.relocate_with(tree, from, to, update_links, formulas) };
         // a failed rename can still have happened (a broken connection): the journal goes only when the disk shows that it did not
@@ -228,11 +257,12 @@ impl Vault {
         // the notes left to the window (VAULT-072) still have their old links: until it has saved them the journal is what finishes them
         let left = self.claims.as_ref().is_some_and(|c| c.any_left());
         if (finished && !left) || (done.is_err() && untouched) {
-            let _ = fs::remove_file(&journal);
-        } else if let Some(claims) = self.claims.as_ref().filter(|_| finished) {
+            return Ok((done, Some(journal)));
+        }
+        if let Some(claims) = self.claims.as_ref().filter(|_| finished) {
             claims.keep_journal(journal);
         }
-        done
+        Ok((done, None))
     }
 
     /// The waiting files that follow when `from` becomes `to`.
@@ -325,18 +355,24 @@ impl Vault {
             links,
             formulas: formulas.iter().map(|f| Formula { at: rel_to_string(&f.svg), to: rel_to_string(&f.to), old_note: rel_to_string(&f.old_note), new_note: rel_to_string(&f.new_note) }).collect(),
             waiting: Vec::new(),
+            addons_folder: false,
         }
     }
 
     /// Finish what the interrupted moves of this vault had planned (VAULT-075). The index must be fresh from the disk.
-    pub(crate) fn recover_moves(&mut self, tree: &TreeGuard, base: &Path) -> Recovery {
+    /// `follow` makes the setting of the addons folder name the new folder of a move that renamed it (ADDON-008) and says whether that is saved.
+    pub(crate) fn recover_moves_with(&mut self, tree: &TreeGuard, base: &Path, follow: &mut dyn FnMut(&str, &str) -> bool) -> Recovery {
         let mut out = Recovery::default();
         if tree.covers(&self.root).is_err() {
             return out;
         }
         for journal in journals(base, &self.root) {
             match self.read_record(&journal) {
-                Ok(record) => self.finish_record(tree, &journal, &record, &mut out),
+                Ok(record) => {
+                    // the setting goes with the folder, and the journal stays until it is saved
+                    let settled = !record.addons_folder || self.at(&record.from, &record.to) != At::New || follow(&record.from, &record.to);
+                    self.finish_record(tree, &journal, &record, !settled, &mut out);
+                }
                 Err(notice) => out.notices.push(notice),
             }
         }
@@ -344,6 +380,11 @@ impl Vault {
             out.notices.insert(0, Notice::Finished(out.rewritten.clone()));
         }
         out
+    }
+
+    #[cfg(test)]
+    pub(crate) fn recover_moves(&mut self, tree: &TreeGuard, base: &Path) -> Recovery {
+        self.recover_moves_with(tree, base, &mut |_, _| true)
     }
 
     /// The journal at `journal`, checked: its version, its vault and every path in it.
@@ -402,11 +443,11 @@ impl Vault {
     }
 
     /// Finish the links of one interrupted move and remove its journal, unless a choice of the person or a failed write is left.
-    fn finish_record(&mut self, tree: &TreeGuard, journal: &Path, record: &Record, out: &mut Recovery) {
+    fn finish_record(&mut self, tree: &TreeGuard, journal: &Path, record: &Record, unsettled: bool, out: &mut Recovery) {
         // where every file that was to move is, by the place it goes to
         let at: HashMap<&str, At> = record.files.iter().map(|(was, now)| (now.as_str(), self.at(was, now))).collect();
         let has = |a: At| at.values().any(|x| *x == a);
-        let mut keep = has(At::Both);
+        let mut keep = unsettled || has(At::Both);
         for (was, now) in &record.files {
             if at[now.as_str()] == At::Both {
                 out.notices.push(Notice::Two(was.into(), now.into()));

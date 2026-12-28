@@ -219,7 +219,18 @@ fn vault_075_a_damaged_newer_or_foreign_journal_is_told_and_nothing_is_touched()
     fs::create_dir_all(&folder).unwrap();
     let record = |vault: String, to: &str| {
         let link = Link { was: "a.md".into(), now: to.into(), written: "Old".into(), want: "sub/New.md".into(), before: 0 };
-        let r = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "sub/Old.md".into(), to: "sub/New.md".into(), files: vec![("sub/Old.md".into(), "sub/New.md".into())], links: vec![link], formulas: Vec::new() };
+        let r = Record {
+            waiting: Vec::new(),
+            version: VERSION,
+            vault,
+            id: None,
+            from: "sub/Old.md".into(),
+            to: "sub/New.md".into(),
+            files: vec![("sub/Old.md".into(), "sub/New.md".into())],
+            links: vec![link],
+            formulas: Vec::new(),
+            addons_folder: false,
+        };
         serde_json::to_string(&r).unwrap()
     };
     let own = s.vault.to_string_lossy().into_owned();
@@ -251,7 +262,7 @@ fn vault_075_in_a_note_that_changed_since_a_link_that_leads_to_a_moved_file_is_l
         let link = |written: &str, want: &str| Link { was: "n.md".into(), now: "n.md".into(), written: written.into(), want: want.into(), before };
         let links = vec![link("f.png", "x/f.png"), link("other", "f.png")];
         let vault = s.vault.to_string_lossy().into_owned();
-        let record = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links, formulas: Vec::new() };
+        let record = Record { waiting: Vec::new(), version: VERSION, vault, id: None, from: "old.md".into(), to: "new.md".into(), files: vec![("old.md".into(), "new.md".into())], links, formulas: Vec::new(), addons_folder: false };
         write_record(&s.base, &s.vault, &record).unwrap();
         s.recover();
         assert_eq!(s.text("n.md"), want, "{before}");
