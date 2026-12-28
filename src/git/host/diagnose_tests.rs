@@ -111,6 +111,8 @@ fn sync_079_each_case_is_told_from_the_text_of_git_and_the_facts_of_the_checks()
         (changed, none, Problem::HostKey),
         ("No ED25519 host key is known for [127.0.0.1]:13022 and you have requested strict checking.\nHost key verification failed.", none, Problem::HostKey),
         ("fatal: unable to access 'https://x/': SSL certificate problem: self-signed certificate", none, Problem::Certificate),
+        // a git with GnuTLS (Debian, Ubuntu)
+        ("fatal: unable to access 'https://x/': server certificate verification failed. CAfile: none CRLfile: none", none, Problem::Certificate),
         ("remote: Repository not found.\nfatal: repository 'https://x/o/r.git/' not found", none, Problem::NoRepository),
         ("ssh: connect to host x port 22: Network is unreachable", none, Problem::NoNetwork),
         ("fatal: unable to access 'http://127.0.0.1:1/o/r.git/': cannot complete SOCKS5 connection to 127.0.0.1. (5)", none, Problem::NoNetwork),
