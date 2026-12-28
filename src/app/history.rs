@@ -936,7 +936,10 @@ impl ShaleApp {
     /// Before a note or folder goes to the trash, the caller holding the tree lock (SYNC-046): the saved
     /// text that no snapshot has yet is snapshotted, now.
     pub(crate) fn history_before_trash(&mut self, tree: &TreeGuard, rel: &Path) {
-        if let Some(why) = self.history_before_trash_later(rel).and_then(|(_, keep)| keep(tree)) {
+        let Some((taken, keep)) = self.history_before_trash_later(rel) else { return };
+        if let Some(why) = keep(tree) {
+            // (no snapshot was made: they wait for one as before, DATA-043)
+            self.history_ask_again(&taken);
             self.toast(why);
         }
     }
@@ -953,7 +956,12 @@ impl ShaleApp {
         let request = Request::new(Reason::Save, pending.clone()).judged_by(self.history_open_notes());
         let keep: BeforeTrash = Box::new(move |tree: &TreeGuard| {
             let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
-            result.err().map(|e| format!("Could not keep the history: {e}"))
+            // busy is no snapshot either
+            let why = match result {
+                Ok(Outcome::Busy(why)) | Err(why) => why,
+                Ok(_) => return None,
+            };
+            Some(format!("Could not keep the history: {why}"))
         });
         Some((pending, keep))
     }

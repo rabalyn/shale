@@ -26,6 +26,8 @@ pub(super) struct Extra {
     went: Option<PathBuf>,
     /// what could not be done beside it
     note: Option<String>,
+    /// the paths whose snapshot before the trash was not made (DATA-043)
+    again: Vec<PathBuf>,
     /// the deletion is in the history (SYNC-046)
     recorded: bool,
     /// the job removed the waiting values it was given (PPL-067): what could not be removed
@@ -49,6 +51,8 @@ impl Brought {
 /// may be closing and never take the job's answer (VAULT-073).
 pub(super) struct TrashWork {
     keep: Option<BeforeTrash>,
+    /// the paths `keep` is to snapshot
+    taken: Vec<PathBuf>,
     record: Option<RecordDelete>,
     named: Vec<Entry>,
     out: Brought,
@@ -57,6 +61,9 @@ pub(super) struct TrashWork {
 impl TrashWork {
     pub(super) fn run(self, vault: &mut Vault, tree: &TreeGuard, rel: &Path) -> std::io::Result<()> {
         let note = self.keep.and_then(|keep| keep(tree));
+        if note.is_some() {
+            self.out.lock().again = self.taken;
+        }
         self.out.lock().note = note;
         let went = vault.trash(tree, rel)?;
         self.out.lock().went = Some(went);
@@ -78,7 +85,7 @@ impl ShaleApp {
     /// can be started the job is gone, and they are given back.
     pub(super) fn trash_work(&mut self, rel: &Path, named: &[Entry]) -> (TrashWork, Vec<PathBuf>) {
         let (taken, keep) = self.history_before_trash_later(rel).map_or((Vec::new(), None), |(taken, keep)| (taken, Some(keep)));
-        let work = TrashWork { keep, record: self.history_delete_later(rel), named: named.to_vec(), out: self.move_job.brought() };
+        let work = TrashWork { keep, taken: taken.clone(), record: self.history_delete_later(rel), named: named.to_vec(), out: self.move_job.brought() };
         (work, taken)
     }
 
@@ -148,6 +155,9 @@ impl ShaleApp {
         if let Some(note) = extra.note {
             self.toast(note);
         }
+        // the snapshot before the trash was not made: what still has a file waits for one as before; what went is recorded as deleted
+        let again: Vec<PathBuf> = extra.again.into_iter().filter(|p| self.vault.as_ref().is_some_and(|v| there(&v.abs(p)) != Some(false))).collect();
+        self.history_ask_again(&again);
         let moved = gone == Some(true) && extra.went.is_some();
         if let Some(why) = result.as_ref().err().filter(|_| !moved) {
             self.toast(format!("Could not move to trash: {why}"));

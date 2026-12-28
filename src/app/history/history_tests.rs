@@ -348,6 +348,59 @@ fn sync_046_a_trash_that_cannot_start_leaves_the_saved_text_waiting_for_its_snap
     assert_eq!(t.messages()[0].paths, ["Note.md"]);
 }
 
+/// A vault with a git of its own, `Note.md` open with a saved text that no snapshot has, and git's index locked: no snapshot can be made.
+fn saved_and_locked(tag: &str) -> T {
+    let mut t = setup(tag, true);
+    t.start();
+    t.app.open(Path::new("Note.md"), false);
+    t.at(1_010);
+    t.type_into("Note.md", "last text\n");
+    std::fs::write(t.vault.join(".git/index.lock"), "").unwrap();
+    t
+}
+
+/// The lock goes and the time for a snapshot comes: the history has the saved text, in one version.
+fn takes_the_waiting_text(t: &mut T) {
+    std::fs::remove_file(t.vault.join(".git/index.lock")).unwrap();
+    let before = t.messages().len();
+    t.at(1_200);
+    t.settle();
+    assert_eq!(t.repo().run_for_test(&["show", "HEAD:Note.md"]), "last text\n");
+    assert_eq!(t.messages().len(), before + 1, "{:?}", t.messages());
+}
+
+// spec: DATA-043, SYNC-046
+#[test]
+fn data_043_a_trash_that_fails_after_a_failed_snapshot_leaves_the_text_waiting_for_one() {
+    let mut t = saved_and_locked("trash-snapshot-failed");
+    // (the trash fails: its folder's name is a file)
+    write(&t.vault, ".trash", "x");
+    t.app.start_trash(Path::new("Note.md"), Vec::new());
+    t.app.finish_move_job();
+    assert!(t.vault.join("Note.md").exists());
+    assert!(t.toasted("Could not keep the history"), "{:?}", t.app.toasts);
+    takes_the_waiting_text(&mut t);
+}
+
+// spec: DATA-043, ADDON-012
+#[test]
+fn data_043_a_failed_snapshot_before_an_overwrite_leaves_the_text_waiting_for_one() {
+    let mut t = saved_and_locked("overwrite-snapshot-failed");
+    t.app.history_before_overwrite(crate::git::TreeGuard::shared_test(), Path::new("Note.md"));
+    assert!(t.toasted("Could not keep the history"), "{:?}", t.app.toasts);
+    takes_the_waiting_text(&mut t);
+}
+
+// spec: DATA-043, SYNC-046
+#[test]
+fn data_043_a_note_that_went_to_the_trash_does_not_wait_for_a_snapshot() {
+    let mut t = saved_and_locked("trash-snapshot-gone");
+    t.app.start_trash(Path::new("Note.md"), Vec::new());
+    t.app.finish_move_job();
+    assert!(!t.vault.join("Note.md").exists(), "{:?}", t.app.toasts);
+    assert!(!t.app.history.sched.has_pending());
+}
+
 // spec: VAULT-073, VAULT-072, PPL-067, SYNC-046
 #[test]
 fn vault_073_a_file_that_is_gone_but_not_in_the_trash_is_not_followed_as_trashed() {
