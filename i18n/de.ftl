@@ -1624,6 +1624,7 @@ panel-no-note-sections = Öffne eine Notiz, um ihre Abschnitte zu sehen.
 panel-no-note-graph = Öffne eine Notiz, um ihren Graphen zu sehen.
 attendees-add-person = Person hinzufügen
 attendees-box-gone = Die Teilnehmerliste ist nicht mehr da; nichts wurde geändert.
+attendees-already = Schon in der Liste
 attendee-words-empty = Ein leeres Wort geht nicht.
 attendee-words-characters = „{ $word }“: nur Buchstaben, Ziffern, - und _, höchstens 32.
 attendee-words-twice = „{ $word }“ ist schon ein Wort für Teilnehmerlisten.
