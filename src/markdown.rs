@@ -1561,8 +1561,9 @@ pub(crate) fn link_row(value: &str) -> Option<Vec<&str>> {
         if next.is_empty() || (next.starts_with('#') && next.len() < after.len()) {
             return Some(links);
         }
-        rest = next.strip_prefix(',')?.trim_start();
-        if rest.is_empty() {
+        let comma = next.strip_prefix(',')?;
+        rest = comma.trim_start();
+        if rest.is_empty() || (rest.starts_with('#') && rest.len() < comma.len()) {
             return Some(links);
         }
     }
