@@ -1023,6 +1023,20 @@ fn data_044_the_vault_is_not_switched_over_a_clean_unplaced_note() {
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("B.md")), "{:?}", w.app.toasts);
 }
 
+// spec: VAULT-078
+#[test]
+fn vault_078_the_refusal_of_a_move_or_a_vault_switch_names_the_file_and_says_save_as() {
+    let (mut w, _recovery) = clean_lost_note("clean-refusal");
+    let want = crate::i18n::tr_args("unplaced-unsaved", &[("name", crate::vault::rel_to_string(&Path::new("W").join("B.md")).as_str())]);
+    let tree = w.app.hold_sync_tree_following().expect("the tree is free");
+    // break: `unplaced_unsaved` in `save_all_for_move`
+    assert_eq!(w.app.save_all_for_move(&tree), Err(want.clone()));
+    drop(tree);
+    // break: `unplaced_unsaved` in `prepare_vault_switch`
+    assert!(!w.app.prepare_vault_switch());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains(&want)), "{:?}", w.app.toasts);
+}
+
 // spec: DATA-044
 #[test]
 fn data_044_the_folder_of_a_clean_unplaced_note_is_not_moved() {

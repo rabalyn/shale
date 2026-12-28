@@ -2077,8 +2077,8 @@ impl ShaleApp {
         }
         self.history_flush_now();
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
-            let bad = rel_to_string(&bad);
-            self.toast_note(format!("“{bad}” has changes that could not be saved, so the vault is not switched"), PathBuf::from(&bad));
+            let why = self.unplaced_unsaved(&bad).unwrap_or_else(|| format!("“{}” has changes that could not be saved, so the vault is not switched", rel_to_string(&bad)));
+            self.toast_note(why, bad);
             self.ask_about_unsaved_diagrams();
             return false;
         }

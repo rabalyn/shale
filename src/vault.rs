@@ -3062,6 +3062,14 @@ impl Vault {
         Ok(())
     }
 
+    /// [`Vault::create_file_as_is`] for bytes that are no note: a text file in its own encoding, a diagram (VAULT-078).
+    pub(crate) fn create_bytes_private(&mut self, tree: &TreeGuard, rel: &Path, bytes: &[u8]) -> io::Result<()> {
+        tree.covers(&self.root)?;
+        fsutil::create_new_private(&self.abs_checked(rel)?, bytes)?;
+        self.rescan();
+        Ok(())
+    }
+
     /// [`Vault::create_file`] for a note that only the owner may read (mode 0600, SEC-048): a saved
     /// chat holds decrypted messages.
     pub fn create_file_private(&mut self, tree: &TreeGuard, rel: &Path, content: &str) -> io::Result<PathBuf> {

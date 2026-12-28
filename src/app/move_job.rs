@@ -311,11 +311,11 @@ impl ShaleApp {
             _ => return self.save_all_for_move(tree),
         };
         self.flush_dirty(tree);
-        match self.first_dirty_buffer(at) {
-            Some(p) if matches!(tell, Some(Tell::Trashed { .. })) => Err(format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at))),
-            Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())])),
-            None => Ok(()),
-        }
+        let Some(p) = self.first_dirty_buffer(at) else { return Ok(()) };
+        Err(self.unplaced_unsaved(&p).unwrap_or_else(|| match tell {
+            Some(Tell::Trashed { .. }) => format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at)),
+            _ => tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())]),
+        }))
     }
 
     /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
@@ -323,7 +323,7 @@ impl ShaleApp {
         self.flush_dirty(tree);
         self.groups_before_move();
         match self.dirty_buffers().first() {
-            Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())])),
+            Some(p) => Err(self.unplaced_unsaved(p).unwrap_or_else(|| tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())]))),
             None => Ok(()),
         }
     }

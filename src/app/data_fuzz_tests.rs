@@ -114,12 +114,14 @@ fn holders(app: &ShaleApp, root: &Path) -> BTreeMap<u64, Vec<Holder>> {
             m.entry(t).or_default().push(Holder::File(p, Stamp::of_bytes(&bytes)));
         }
     }
-    for d in app.notes.values().filter(|d| d.dirty) {
+    // (a buffer without edits whose file is nowhere is the only holder of its text too, DATA-044)
+    let only = |p: &Path| app.vault.as_ref().is_some_and(|v| v.unplaced.contains(p));
+    for (_, d) in app.notes.iter().filter(|(p, d)| d.dirty || only(p)) {
         if let Some(t) = token(d.text.as_bytes()) {
             m.entry(t).or_default().push(Holder::Mem);
         }
     }
-    for d in app.text_tabs.values().filter_map(|t| t.doc.as_ref()).filter(|d| d.dirty) {
+    for (_, d) in app.text_tabs.iter().filter_map(|(p, t)| Some((p, t.doc.as_ref()?))).filter(|(p, d)| d.dirty || only(p)) {
         if let Some(t) = token(d.text.as_bytes()) {
             m.entry(t).or_default().push(Holder::Mem);
         }
@@ -215,7 +217,7 @@ impl Sim {
                     let unencodable = self.rng.below(3) == 0;
                     let text = if unencodable { format!("<{n}> \u{141}\n<{n}> END\n") } else { format!("<{n}> typed\n<{n}> END\n") };
                     let doc = self.app.text_tabs.get_mut(&rel).and_then(|t| t.doc.as_mut()).unwrap();
-                    if doc.dirty {
+                    if doc.dirty || self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(&rel)) {
                         allowed.extend(token(doc.text.as_bytes()));
                     }
                     self.log.push(format!("type text {} <{n}>{}", rel.display(), if unencodable { " (Ł)" } else { "" }));
@@ -347,7 +349,7 @@ impl Sim {
                     if self.open_doc(&rel) && self.app.notes[&rel].unreadable.is_none() {
                         let t = self.content();
                         let doc = self.app.notes.get_mut(&rel).unwrap();
-                        if doc.dirty {
+                        if doc.dirty || self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(&rel)) {
                             allowed.extend(token(doc.text.as_bytes()));
                         }
                         self.log.push(format!("type {} {}", rel.display(), t.lines().next().unwrap()));
@@ -562,4 +564,22 @@ fn random_vault_operations_never_lose_data() {
         steps += 1000;
     }
     assert!(steps >= 1000 * seeds);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_the_fuzz_check_sees_a_dropped_clean_buffer_without_a_file() {
+    let mut sim = Sim::new(1735);
+    let rel = sim.app.create_note(Path::new(""), "Zed", false).unwrap();
+    let text = sim.content();
+    let doc = sim.app.notes.get_mut(&rel).unwrap();
+    (doc.text, doc.dirty, doc.last_edit) = (text.into(), true, Instant::now() - Duration::from_secs(5));
+    sim.app.flush_all().unwrap();
+    std::fs::remove_file(sim.root.join(&rel)).unwrap();
+    sim.app.vault.as_mut().unwrap().unplaced.insert(rel.clone());
+    let before = holders(&sim.app, &sim.root);
+    sim.check(&before, &HashMap::new(), &[]).unwrap();
+    sim.app.notes.remove(&rel);
+    // break: `|| only(p)` in `holders`
+    assert!(sim.check(&before, &HashMap::new(), &[]).is_err());
 }
