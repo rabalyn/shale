@@ -297,3 +297,15 @@ fn nav_084_ten_answers_of_three_notes_write_each_note_once_and_a_failing_note_ke
         assert_eq!(listed(root).len(), if fails.is_empty() { 0 } else { 3 }, "{fails}");
     }
 }
+
+// spec: PPL-063, EDIT-478
+#[test]
+fn edit_478_adding_a_value_to_a_row_of_links_keeps_each_link_whole() {
+    let dir = TestDir::new("answer-links");
+    let root: &Path = &dir;
+    put(root, ANNA, "---\nphones: [[Ben]], [[Carl]]\n---\nText.\n");
+    keep(root, "phones", "\"2\"");
+    let entry = listed(root).remove(0);
+    give(root, &entry, Answer::Add).unwrap();
+    assert_eq!(read(root, ANNA), "---\nphones: [\"[[Ben]]\", \"[[Carl]]\", \"2\"]\n---\nText.\n");
+}

@@ -398,3 +398,22 @@ pub fn look(file: &File, items: &[Item], day_of: &dyn Fn(&Path) -> String) -> Fo
     }
     found
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: PPL-070
+    #[test]
+    fn ppl_070_reading_a_row_of_links_whole_marks_nobody_removed() {
+        // what was recorded when the brackets of the first and the last link were lost: only Ben resolved
+        let member = |written: &str, person: Option<&str>| Member { written: hash(&written.to_lowercase()), person: person.map(str::to_string) };
+        let old = [member("[anna", None), member("Ben", Some("Ben.md")), member("Carl]", None)];
+        let now = state_of("---\ntype: group\nmembers: [[Anna]], [[Ben]], [[Carl]]\n---\n").members.unwrap();
+        assert_eq!(now, ["Anna", "Ben", "Carl"]);
+        let new: Vec<Member> = now.iter().map(|n| member(n, Some(&format!("{n}.md")))).collect();
+        let (added, removed) = member_changes(&old, &new);
+        assert!(removed.is_empty(), "{removed:?}");
+        assert_eq!(added, [PathBuf::from("Anna.md"), PathBuf::from("Carl.md")]);
+    }
+}

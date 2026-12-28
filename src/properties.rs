@@ -390,4 +390,17 @@ mod tests {
         assert_eq!(c.type_of("title", &declared), PropType::List, "one item is a list when declared");
         assert_eq!(c.type_of("n", &declared), PropType::Text, "5 is no checkbox");
     }
+
+    // spec: EDIT-477, EDIT-478
+    #[test]
+    fn edit_478_the_card_reads_a_row_of_links_whole_and_taking_one_out_writes_the_others_whole() {
+        let text = "---\nattendees: [[Anna]], [[Ben]], [[Carl]]\ntags: [a]\n---\nBody\n";
+        let card = Card::parse(text).unwrap();
+        assert_eq!(card.values("attendees"), ["[[Anna]]", "[[Ben]]", "[[Carl]]"]);
+        let mut rest = card.values("attendees").to_vec();
+        rest.remove(1);
+        let written = write(text, "attendees", &Value::List(rest));
+        assert_eq!(written, "---\nattendees: [\"[[Anna]]\", \"[[Carl]]\"]\ntags: [a]\n---\nBody\n");
+        assert_eq!(Card::parse(&written).unwrap().values("attendees"), ["[[Anna]]", "[[Carl]]"]);
+    }
 }

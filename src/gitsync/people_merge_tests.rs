@@ -362,3 +362,17 @@ fn sync_138_two_devices_that_merge_the_other_way_round_hold_the_same_values() {
     // the same three versions give the same bytes
     assert_eq!(clean(&base, &a, &b), ab);
 }
+
+// spec: SYNC-130, EDIT-478
+#[test]
+fn edit_478_a_members_row_written_by_hand_is_merged_byte_for_byte_or_refused_never_rewritten() {
+    let base = person("type: group\nmembers: [[Anna]], [[Ben]]\ncity: Kiel\n");
+    let ours = person("type: group\nmembers: [[Anna]], [[Ben]]\ncity: Bonn\n");
+    let theirs = person("type: group\nmembers: [[Anna]], [[Ben]]\ncity: Kiel\nnote: x\n");
+    let out = clean(&base, &ours, &theirs);
+    assert!(out.contains("members: [[Anna]], [[Ben]]\n") && out.contains("city: Bonn") && out.contains("note: x"), "{out}");
+    let a = person("type: group\nmembers: [[Anna]]\n");
+    let b = person("type: group\nmembers: [[Anna]], [[Carl]]\n");
+    let c = person("type: group\nmembers: [[Anna]], [[Dana]]\n");
+    assert_eq!(refused(&a, &b, &c), ["members"]);
+}
