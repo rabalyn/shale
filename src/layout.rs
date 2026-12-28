@@ -1174,6 +1174,7 @@ impl ShaleApp {
             View::Empty => self.empty_view(ui),
             View::Note(rel) => self.note_view(ui, rel),
             View::Drawing(rel) => {
+                self.unplaced_bar(ui, &rel);
                 let dark = self.cfg.interface.dark_canvas;
                 let outside = self.cfg.outside_files;
                 match (self.drawings.get_mut(&rel), self.vault.as_ref()) {

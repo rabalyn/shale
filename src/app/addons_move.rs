@@ -742,20 +742,39 @@ impl ShaleApp {
     /// The person agreed to move the addons folder `from` to `to` (ADDON-008): the folder is renamed with every link to what is in it, and the
     /// setting is the new name. A refusal keeps the setting.
     ///
-    /// It runs on the window's thread, unlike a rename the person asks for (VAULT-072): the folder and the setting have to change
-    /// together. A job is left to itself when the program ends, and then the setting would still name the old folder, which the next
-    /// import would make again. To move it off the thread, the journal of VAULT-075 would have to carry the new setting too.
+    /// It runs on the window's thread, unlike a rename the person asks for (VAULT-072): the folder and the setting change together.
+    /// The journal of VAULT-075 says that the setting follows and goes only when the setting is saved, so that a move that is cut off
+    /// between the two is put right at the next start ([`follow_folder`]).
     pub(crate) fn addons_folder_move(&mut self, from: &str, to: &str) {
-        match self.rename_path(Path::new(from), Path::new(to)) {
-            Ok((changed, _)) => {
-                self.history_renamed(Path::new(from), Path::new(to), &changed.changed);
+        match self.rename_path_as(Path::new(from), Path::new(to), true) {
+            Ok(((links, _), journal)) => {
+                self.history_renamed(Path::new(from), Path::new(to), &links.changed);
                 self.addons_field.moved(&mut self.vdata.settings);
+                // (the journal goes once the setting is saved, so it is set here whatever the field asked)
+                self.vdata.settings.addons_folder = to.to_string();
                 if let Err(e) = self.vdata.save() {
                     self.toast(e);
+                }
+                if let Some(journal) = journal.filter(|_| self.vdata.settings_in_file()) {
+                    let _ = std::fs::remove_file(journal);
                 }
                 self.toast_note(format!("Moved the addons folder to “{to}”"), std::path::PathBuf::from(&to));
             }
             Err(e) => self.addons_field.declined(Some(format!("The addons folder could not be moved: {e}. “{from}” stays."))),
         }
     }
+}
+
+/// The addons folder of a move that was cut off is at `to`: the setting that still names `from` names it too, and is saved. True when
+/// nothing is left to do, so that the journal of the move can go.
+pub(super) fn follow_folder(data: &mut crate::vault_state::VaultData, tree: &crate::git::TreeGuard, from: &str, to: &str) -> bool {
+    if data.settings.addons_folder == from {
+        data.settings.addons_folder = to.to_string();
+    }
+    if data.settings.addons_folder != to {
+        return true;
+    }
+    // (a save that fails keeps the change, which the next save writes; the journal stays until then)
+    let _ = data.save_settings_with(&crate::vault_state::settings_gate(), tree);
+    data.settings_in_file()
 }

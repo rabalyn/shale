@@ -220,7 +220,7 @@ impl ShaleApp {
         }
         let saved = |rel: &Path| {
             let note = self.notes.get(rel).map(|d| !d.dirty && d.save_error.is_none() && d.unreadable.is_none());
-            note.or_else(|| self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).map(|d| !d.dirty && d.save_error.is_none())) == Some(true)
+            note.or_else(|| self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).map(|d| !d.dirty && d.save_error.is_none())) == Some(true) && !self.is_dirty_at(rel)
         };
         let done: Vec<PathBuf> = self.move_job.copies.keys().filter(|rel| saved(rel)).cloned().collect();
         for rel in done {
@@ -230,9 +230,9 @@ impl ShaleApp {
         }
     }
 
-    /// The file of a safety copy, and the folders it was alone in, so that the next start does not tell of an empty one.
-    fn remove_safety_copy(&self, file: &Path) {
-        if std::fs::remove_file(file).is_err() {
+    /// The file of a safety copy, and the folders it was alone in, so that the next start does not tell of an empty one. Nothing outside the recovery folder is removed (DATA-044).
+    pub(super) fn remove_safety_copy(&self, file: &Path) {
+        if !crate::recovery::is_own_file(&self.recovery.root, file) || std::fs::remove_file(file).is_err() {
             return;
         }
         let root = &self.recovery.root;

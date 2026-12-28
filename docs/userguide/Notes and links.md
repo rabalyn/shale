@@ -199,6 +199,13 @@ busy with the files, Shale waits for it first, and only that wait has **Cancel**
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).
 
+If a move fails in the middle and an open note, drawing, text file or diagram is then neither at the old nor at the new place, Shale makes no file for it at a
+guessed place. It stays open, and above it stands **Save as…**: pick a folder and a name, and its content is written into a new file there (never over one
+that exists). A missing ending is added, so the file stays of the same kind. Only you can read the new file, and from then on it is a file like any other. A
+diagram with changes may need a moment until they are checked; then choose **Save as…** again.
+Until you have saved it, Shale treats the file as not saved, even if you typed nothing: closing Shale puts it into the recovery folder, and switching the vault
+or moving or trashing its folder is refused.
+
 # The note menu
 
 ![[more-menu.webp]]
