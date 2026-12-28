@@ -28,10 +28,6 @@ pub(super) struct Tick {
     waiting: bool,
     /// how many line breaks the text had before the keys of this frame
     breaks: Option<usize>,
-    /// a line was made behind the text box, which has its cursor on it from the next frame on
-    late: bool,
-    /// a line was made in the last frame
-    made: bool,
     /// this frame: the link of the row picked by the keyboard
     pub(super) pick: Option<String>,
 }
@@ -82,17 +78,11 @@ impl LinkAssist {
         let Some((new, at)) = attendees::starter(text, cursor) else { return };
         *text = new;
         self.set_cursor_byte(ui, text, at);
-        self.tick.late = true;
     }
 
     /// After the text box: open, fill and draw the list of the line the cursor is on, and write its pick.
     pub(super) fn tick_step(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, out: &BoxOut, typing: bool) -> (bool, Option<EditorAction>) {
-        if std::mem::take(&mut self.tick.late) {
-            self.tick.made = true;
-            ui.ctx().request_repaint();
-            return (false, None);
-        }
-        let grew = self.tick.breaks.take().is_some_and(|n| breaks(text) > n) | std::mem::take(&mut self.tick.made);
+        let grew = self.tick.breaks.take().is_some_and(|n| breaks(text) > n);
         let typed_now = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(egui::ImeEvent::Commit(_)))));
         let area = self.id.with("tick");
         let on_list = self.tick.list.open && ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(area))).is_some_and(|(p, r)| r.contains(p));
