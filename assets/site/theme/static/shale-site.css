@@ -73,3 +73,6 @@ img.drawing { display: block; max-width: 100%; height: auto; margin: 8px 0; back
 .shale-list { list-style: none; padding-left: 0; }
 .bib-entry { margin: 0.3em 0; padding-left: 2.5em; text-indent: -2.5em; }
 .bib-label { display: inline-block; min-width: 2em; color: var(--muted); }
+
+/* a highlight: links and names on it take the colour of its text, so they can be read (EDIT-480) */
+mark a, mark a:visited { color: inherit; text-decoration: underline; }

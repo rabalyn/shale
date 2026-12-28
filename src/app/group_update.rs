@@ -9,7 +9,7 @@ use crate::busy::{self, Key};
 use crate::git::TreeGuard;
 use crate::git::TreeLock;
 use crate::people::groups::markers::Words;
-use crate::people::groups::{model, update, Change};
+use crate::people::groups::{model, seen, update, Change};
 use crate::scheduler;
 use crate::vault::rel_to_string;
 use eframe::egui;
@@ -32,6 +32,18 @@ struct Saved {
     before: String,
     /// the note as saved
     after: String,
+}
+
+/// How long a group note must rest before its members are compared while it is still the note in front (PPL-073).
+pub(crate) const GROUP_QUIET: Duration = Duration::from_secs(10);
+
+/// A group note that is being typed in (PPL-073): the note as it was before the first of these saves, and when the last one was.
+struct Typing {
+    /// the vault the note is in: an entry of another vault is dropped
+    uid: u64,
+    rel: PathBuf,
+    before: String,
+    at: Instant,
 }
 
 /// The closed notes of one change, to be updated by the job.
@@ -117,6 +129,7 @@ pub(crate) struct Totals {
 pub struct GroupWatch {
     pub(crate) seen: super::group_seen::Watch,
     saved: Vec<Saved>,
+    typing: Vec<Typing>,
     /// the update changes a buffer itself: that save is no change of a person or a group
     quiet: bool,
     waiting: VecDeque<Batch>,
@@ -131,10 +144,16 @@ impl GroupWatch {
         self.saved.push(Saved { rel: rel.to_path_buf(), before, after });
     }
 
+    /// Whether `rel` is a group note that is still being typed in: nothing is compared with it yet (PPL-073).
+    pub(super) fn typing(&self, rel: &Path) -> bool {
+        self.typing.iter().any(|t| t.rel == rel)
+    }
+
     /// The saves and the batches that wait name the notes they write: they follow a move.
     pub(super) fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
         let saved = self.saved.iter_mut().map(|s| &mut s.rel);
-        for rel in saved.chain(self.waiting.iter_mut().flat_map(|b| b.plans.iter_mut().map(|p| &mut p.rel))) {
+        let typing = self.typing.iter_mut().map(|t| &mut t.rel);
+        for rel in saved.chain(typing).chain(self.waiting.iter_mut().flat_map(|b| b.plans.iter_mut().map(|p| &mut p.rel))) {
             if let Some(to) = remap(rel) {
                 *rel = to;
             }
@@ -246,8 +265,76 @@ impl ShaleApp {
                 None => saved.push(s),
             }
         }
-        let saved = saved.into_iter().filter(|s| s.before != s.after).map(|s| (s.rel, s.before, s.after)).collect();
+        saved.retain(|s| s.before != s.after);
+        let saved = saved.into_iter().filter_map(|s| self.groups_hold_typed(s)).map(|s| (s.rel, s.before, s.after)).collect();
         self.groups_look_saved(tree, saved);
+    }
+
+    /// The save of a group note that is in front waits until the typing is over (PPL-073): none then. The record of the note is the old one
+    /// until it is compared, so nothing is lost when Shale ends in between (PPL-048); without a record to write to, it is compared at once.
+    fn groups_hold_typed(&mut self, saved: Saved) -> Option<Saved> {
+        let uid = self.vault.as_ref()?.uid;
+        if let Some(t) = self.history.groups.typing.iter_mut().find(|t| t.uid == uid && t.rel == saved.rel) {
+            t.at = scheduler::now();
+            return None;
+        }
+        let group = [&saved.before, &saved.after].into_iter().any(|text| seen::state_of(text).members.is_some());
+        if !group || self.current_path().as_ref() != Some(&saved.rel) || !self.groups_recording() {
+            return Some(saved);
+        }
+        self.history.groups.typing.push(Typing { uid, rel: saved.rel, before: saved.before, at: scheduler::now() });
+        None
+    }
+
+    /// Compare the group notes whose typing is over (PPL-073): the note was left, or it rests since [`GROUP_QUIET`] with every new member
+    /// a person that there is; `all` of them when the vault is left.
+    pub(crate) fn groups_typing_over(&mut self, tree: &TreeGuard, all: bool) {
+        let Some(uid) = self.vault.as_ref().map(|v| v.uid) else { return };
+        self.history.groups.typing.retain(|t| t.uid == uid);
+        let now = scheduler::now();
+        let over: Vec<bool> = self.history.groups.typing.iter().map(|t| all || self.typing_is_over(t, now)).collect();
+        if !over.contains(&true) {
+            return;
+        }
+        let mut over = over.into_iter();
+        let (done, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.history.groups.typing).into_iter().partition(|_| over.next() == Some(true));
+        self.history.groups.typing = kept;
+        let Some(v) = self.vault.as_ref() else { return };
+        // (a note that is gone is seen by the look for gone notes)
+        let saved = done.into_iter().filter_map(|t| v.notes.get(&t.rel).map(|n| (t.rel, t.before, n.text.clone()))).collect();
+        self.groups_look_saved(tree, saved);
+    }
+
+    fn typing_is_over(&self, t: &Typing, now: Instant) -> bool {
+        if self.notes.get(&t.rel).is_some_and(|d| d.dirty) {
+            return false;
+        }
+        if self.current_path().as_ref() != Some(&t.rel) {
+            return true;
+        }
+        now.saturating_duration_since(t.at) >= GROUP_QUIET && self.members_are_whole(t)
+    }
+
+    /// Every member that was not written before is a person that there is: a half-typed name is not.
+    fn members_are_whole(&self, t: &Typing) -> bool {
+        let Some(v) = self.vault.as_ref() else { return false };
+        let Some(note) = v.notes.get(&t.rel) else { return true };
+        let books = self.vdata.settings.book_folders();
+        let had = seen::state_of(&t.before).members.unwrap_or_default();
+        seen::state_of(&note.text).members.unwrap_or_default().iter().filter(|m| !had.contains(m)).all(|m| model::member_person(v, &books, &t.rel, m).is_some())
+    }
+
+    /// Ask for the frame at which a resting group note is compared, and compare the ones whose typing is over.
+    fn groups_typing_tick(&mut self, ctx: &egui::Context) {
+        if self.history.groups.typing.is_empty() || self.sync.running() {
+            return;
+        }
+        let now = scheduler::now();
+        if let Some(wait) = self.history.groups.typing.iter().filter_map(|t| GROUP_QUIET.checked_sub(now.saturating_duration_since(t.at))).min() {
+            ctx.request_repaint_after(wait);
+        }
+        let Some(tree) = self.try_hold_sync_tree_or_wake(Some(ctx.clone())) else { return };
+        self.groups_typing_over(&tree, false);
     }
 
     /// Update the blocks for `changes` (PPL-045, PPL-046): the open notes now, in their buffers, the closed ones by the job.
@@ -301,6 +388,7 @@ impl ShaleApp {
     pub(crate) fn groups_tick(&mut self, ctx: &egui::Context) {
         // the card of a person is drawn far from the settings: it learns the address books here (PPL-040)
         model::set_books(&self.vdata.settings.book_folders());
+        self.groups_typing_tick(ctx);
         self.groups_seen_tick(ctx);
         // a calendar that has loaded writes its replies into the meeting notes (TPL-097)
         self.replies_tick(ctx);
@@ -463,6 +551,12 @@ impl ShaleApp {
         if self.moves_unfollowed() {
             if let Some(tree) = self.sync.tree.hold_for(end.saturating_duration_since(scheduler::now())) {
                 self.settle_waiting(Some(&tree));
+            }
+        }
+        // a group note that is still being typed in is compared now (PPL-073); without the lock the record still holds the old state
+        if !self.history.groups.typing.is_empty() {
+            if let Some(tree) = self.sync.tree.hold_for(end.saturating_duration_since(scheduler::now())) {
+                self.groups_typing_over(&tree, true);
             }
         }
         let open = self.vault.as_ref().map(|v| v.root.clone());

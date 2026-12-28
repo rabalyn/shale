@@ -65,6 +65,23 @@ pub fn font_open(rgb: [u8; 3]) -> String {
 pub const MARK_CLOSE: &str = "</mark>";
 pub const FONT_CLOSE: &str = "</span>";
 
+/// `text` for a page of a browser, which draws the text of a `<mark>` black: a mark on which black cannot be read says white (EDIT-480).
+/// Lines of fenced code stay as they are.
+pub fn readable_marks(text: &str) -> String {
+    let fenced = crate::markdown::fenced_code_lines(text);
+    let lines = text.split('\n').enumerate().map(|(n, line)| {
+        let mut out = line.to_string();
+        if fenced.get(n).copied().unwrap_or(false) || !line.contains("<mark") {
+            return out;
+        }
+        for r in find(line).into_iter().rev().filter(|r| r.kind == Kind::Mark && !dark_text_on(r.rgba)) {
+            out.replace_range(r.open.clone(), &format!("<mark style=\"background: {}; color: #FFFFFF;\">", hex([r.rgba[0], r.rgba[1], r.rgba[2]])));
+        }
+        out
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
 /// `#RGB`, `#RRGGBB` or `#RRGGBBAA` (any case).
 pub fn parse_hex(s: &str) -> Option<[u8; 4]> {
     let h = s.trim().strip_prefix('#')?;
@@ -82,8 +99,7 @@ pub fn parse_hex(s: &str) -> Option<[u8; 4]> {
 
 /// Whether text on this background is best drawn dark (a bright background) or light.
 pub fn dark_text_on(bg: [u8; 4]) -> bool {
-    let lum = 0.299 * bg[0] as f32 + 0.587 * bg[1] as f32 + 0.114 * bg[2] as f32;
-    lum > 140.0
+    crate::themes::mapping::readable_ink(eframe::egui::Color32::from_rgb(bg[0], bg[1], bg[2])) == eframe::egui::Color32::BLACK
 }
 
 /// A parsed opening tag: what it is, its length, and its colour if the style has one.
@@ -360,7 +376,7 @@ mod tests {
         assert!(dark_text_on([255, 255, 0, 255]));
         assert!(dark_text_on([0, 255, 255, 255]));
         assert!(!dark_text_on([0, 0, 128, 255]));
-        assert!(!dark_text_on([255, 0, 255, 255]));
+        assert!(dark_text_on([255, 0, 255, 255]), "black has 6.7:1 on magenta, white only 3.1:1");
     }
 
     // spec: EDIT-051
@@ -406,5 +422,16 @@ mod tests {
         let runs = find("<u>a <u>b</u>");
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].open.start, 5);
+    }
+}
+
+#[cfg(test)]
+mod readable_tests {
+    // spec: EDIT-480
+    #[test]
+    fn edit_480_a_dark_mark_of_an_export_says_white_and_code_stays() {
+        let text = "<mark style=\"background: #000080;\">a</mark> <mark style=\"background: #FFFF00;\">b</mark>\n```\n<mark style=\"background: #000080;\">c</mark>\n```";
+        let out = super::readable_marks(text);
+        assert_eq!(out, text.replacen("#000080;\">a", "#000080; color: #FFFFFF;\">a", 1));
     }
 }

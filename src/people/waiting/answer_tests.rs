@@ -309,3 +309,39 @@ fn edit_478_adding_a_value_to_a_row_of_links_keeps_each_link_whole() {
     give(root, &entry, Answer::Add).unwrap();
     assert_eq!(read(root, ANNA), "---\nphones: [\"[[Ben]]\", \"[[Carl]]\", \"2\"]\n---\nText.\n");
 }
+
+// spec: PPL-075, PPL-076
+#[test]
+fn ppl_076_a_row_answers_its_own_block_and_only_added_people_take_one_button() {
+    let green = |name: &str| format!("> - <mark style=\"background: #c6efce;\">[[{name}]] (added 2026-12-14)</mark>\n");
+    let note = format!("> [!group] [[Choir]]\n{}\ntext\n\n> [!group] [[Choir]]\n{}", green("Anna"), green("Ben"));
+    let dir = TestDir::new("answer-two-blocks");
+    let root: &Path = &dir;
+    put(root, "Book/List.md", &note);
+    let entries = listed(root);
+    let nth: Vec<_> = entries
+        .iter()
+        .map(|e| match &e.what {
+            What::Block { nth, .. } => *nth,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(nth, [Some((1, 2)), Some((2, 2))]);
+    assert_eq!(offered(&entries[1]), [Answer::KeepList]);
+    assert_eq!(label(&entries[1], Answer::KeepList), crate::i18n::tr("waiting-marks-ok"));
+    assert_eq!(give(root, &entries[1], Answer::UpdateList), Err(Refused::NotOffered));
+    give(root, &entries[1], Answer::KeepList).unwrap();
+    assert_eq!(read(root, "Book/List.md"), note.replace(&green("Ben"), "> - [[Ben]]\n"));
+}
+
+// spec: PPL-075
+#[test]
+fn ppl_075_the_mark_of_an_added_person_says_why_it_is_there() {
+    let line = "> - <mark style=\"background: #c6efce;\">[[Ben]] (added 2026-12-14)</mark> and more";
+    let text = format!("> [!group] [[Choir]]\n{line}\n");
+    let at = |s: &str| text.find(s).unwrap();
+    let tip = crate::i18n::tr_args("group-added-tip", &[("group", "Choir"), ("date", "2026-12-14")]);
+    assert_eq!(crate::people::groups::added_tip(&text, at("Ben")), Some(tip));
+    assert_eq!(crate::people::groups::added_tip(&text, at("and more")), None);
+    assert_eq!(crate::people::groups::added_tip(&text, at("[!group]")), None);
+}
