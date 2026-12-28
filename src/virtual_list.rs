@@ -206,11 +206,11 @@ mod tests {
         assert_eq!(tab(&mut rows, &ctx), Some((60, true)), "Tab goes to the next row and the view comes to it");
     }
 
-    /// One frame of a list of 400 rows of one to five lines, `jump`: the scroll offset set before
-    /// it. Returns the offset after the frame and where each row drawn is on the screen.
-    fn placed(rows: &mut RowHeights, ctx: &egui::Context, mut jump: Option<f32>) -> (f32, HashMap<usize, f32>) {
+    /// One frame of a list of 400 rows of one to five lines: `jump` sets the scroll offset before
+    /// it, `wheel` scrolls up as the wheel does. Returns where each row drawn is on the screen.
+    fn placed(rows: &mut RowHeights, ctx: &egui::Context, mut jump: Option<f32>, mut wheel: Option<f32>) -> HashMap<usize, f32> {
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))), ..Default::default() };
-        let (mut offset, mut at) = (0.0, HashMap::new());
+        let mut at = HashMap::new();
         let mut out = ctx.run_ui(raw, |ui| {
             let mut area = egui::ScrollArea::vertical().auto_shrink([false, false]);
             // only in the first pass: a second one keeps what the list corrected
@@ -218,19 +218,26 @@ mod tests {
                 area = area.vertical_scroll_offset(o);
             }
             at.clear();
-            offset = area
-                .show(ui, |ui| {
-                    rows.show(ui, 400, 20.0, |ui, i| {
-                        at.insert(i, ui.cursor().min.y);
-                        ui.label(vec!["a line"; 1 + i % 5].join("\n"));
-                    });
-                })
-                .state
-                .clamped_offset()
-                .y;
+            area.show(ui, |ui| {
+                rows.show(ui, 400, 20.0, |ui, i| {
+                    at.insert(i, ui.cursor().min.y);
+                    ui.label(vec!["a line"; 1 + i % 5].join("\n"));
+                });
+                if let Some(by) = wheel.take() {
+                    ui.scroll_with_delta_animation(Vec2::new(0.0, by), ScrollAnimation::none());
+                }
+            });
         });
         out.textures_delta.clear();
-        (offset, at)
+        at
+    }
+
+    /// Frames until what a scroll and the measuring after it changed is on the screen.
+    fn settled(rows: &mut RowHeights, ctx: &egui::Context) -> HashMap<usize, f32> {
+        for _ in 0..4 {
+            placed(rows, ctx, None, None);
+        }
+        placed(rows, ctx, None, None)
     }
 
     // spec: PERF-095
@@ -238,18 +245,18 @@ mod tests {
     fn perf_095_the_scroll_position_stays_steady_while_rows_of_other_heights_are_measured() {
         let ctx = egui::Context::default();
         let mut rows = RowHeights::default();
-        placed(&mut rows, &ctx, None);
+        placed(&mut rows, &ctx, None, None);
         // far down at once: the rows above were never drawn, so their heights are estimates
-        placed(&mut rows, &ctx, Some(5000.0));
-        placed(&mut rows, &ctx, None);
-        let (mut offset, mut before) = placed(&mut rows, &ctx, None);
+        placed(&mut rows, &ctx, Some(5000.0), None);
+        let mut before = settled(&mut rows, &ctx);
         let step = 60.0;
         for n in 0..30 {
             let (&row, &y) = before.iter().filter(|(_, y)| **y >= 0.0 && **y < 200.0).min_by_key(|(i, _)| **i).unwrap_or_else(|| panic!("step {n}: nothing in view"));
-            let (now, after) = placed(&mut rows, &ctx, Some(offset - step));
+            placed(&mut rows, &ctx, None, Some(step));
+            let after = settled(&mut rows, &ctx);
             let moved = after.get(&row).unwrap_or_else(|| panic!("step {n}: row {row} is not drawn")) - y;
             assert!((moved - step).abs() < 2.0, "step {n}: row {row} moved by {moved}, the scroll by {step}");
-            (offset, before) = (now, after);
+            before = after;
         }
     }
 }
