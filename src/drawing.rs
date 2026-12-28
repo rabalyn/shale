@@ -235,7 +235,11 @@ impl Element {
     /// Whether every place of this element lies where the canvas can draw it (DRAW-047).
     pub fn in_reach(&self) -> bool {
         let (x, y) = (self.x, self.y);
-        [x, y, x + self.width, y + self.height, self.angle].into_iter().all(within_reach) && (!self.is_linear() || self.points.iter().all(|p| [p[0], p[1], x + p[0], y + p[1]].into_iter().all(within_reach)))
+        if !self.is_linear() {
+            return [x, y, x + self.width, y + self.height, self.angle].into_iter().all(within_reach);
+        }
+        // a line is where its points are: they may lie to either side of its start, and farther from it than the reach
+        [x, y, self.angle].into_iter().all(within_reach) && self.points.iter().all(|p| within_reach(x + p[0]) && within_reach(y + p[1]))
     }
     /// The line width as it is drawn and hit.
     pub fn line_width(&self) -> f32 {
@@ -428,6 +432,16 @@ pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bo
     painter.extend(shapes);
 }
 
+/// The grey dashed outline of what is not painted; a solid one when it is too long for dashes (DRAW-047).
+fn dashed_outline(pts: Vec<Pos2>, out: &mut Vec<Shape>) {
+    let line = Stroke::new(1.0, Color32::GRAY);
+    if takes_dashes(&pts) {
+        out.extend(Shape::dashed_line(&pts, line, 6.0, 4.0));
+    } else {
+        out.push(Shape::line(pts, line));
+    }
+}
+
 pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, dark: bool, pics: &crate::drawing::pictures::Pictures, out: &mut Vec<Shape>) {
     let col = |s: &str| parse_color(s).map(|c| if dark { dark_variant(c) } else { c }).map(|c| with_opacity(c, e.opacity));
     let stroke_col = col(&e.stroke_color).unwrap_or(Color32::TRANSPARENT);
@@ -522,12 +536,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             // Unknown element types (frames, pictures that can't be shown, ...): a dashed box.
             let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-            let line = Stroke::new(1.0, Color32::GRAY);
-            if takes_dashes(&pts) {
-                out.extend(Shape::dashed_line(&pts, line, 6.0, 4.0));
-            } else {
-                out.push(Shape::line(pts, line));
-            }
+            dashed_outline(pts, out);
         }
     }
 }
@@ -1466,14 +1475,7 @@ impl DrawingDoc {
                 let d = wp - *last;
                 *last = wp;
                 if d != Vec2::ZERO {
-                    let sel = self.selection.clone();
-                    let held = self.scene.shown().filter(|e| sel.contains(&e.id)).fold(Rect::NOTHING, |r, e| r.union(e.bounds()));
-                    let d = keep_move(held, d);
-                    for e in self.scene.elements.iter_mut().filter(|e| sel.contains(&e.id)) {
-                        e.x += d.x as f64;
-                        e.y += d.y as f64;
-                    }
-                    self.changed();
+                    self.move_selection(d);
                 }
             }
             Drag::Resize { id, anchor, orig } => {
@@ -1566,6 +1568,18 @@ impl DrawingDoc {
             }
             Drag::Endpoint { .. } | Drag::None => {}
         }
+    }
+
+    /// Moves what is selected by `by`, stopping at the edge of the drawing area.
+    fn move_selection(&mut self, by: Vec2) {
+        let sel = self.selection.clone();
+        let held = self.scene.shown().filter(|e| sel.contains(&e.id)).fold(Rect::NOTHING, |r, e| r.union(e.bounds()));
+        let by = keep_move(held, by);
+        for e in self.scene.elements.iter_mut().filter(|e| sel.contains(&e.id)) {
+            e.x += by.x as f64;
+            e.y += by.y as f64;
+        }
+        self.changed();
     }
 
     fn end_drag(&mut self) {

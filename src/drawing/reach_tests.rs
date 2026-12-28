@@ -29,7 +29,7 @@ fn far() -> Vec<Value> {
         line("points", json!([[0, 0], [HUGE, -HUGE]])),
         line("odd-points", json!([[0, 0], ["NaN", null]])),
         with(rect_of("label", json!("NaN"), json!(0), json!(20), json!(20)), "containerId", json!("far")),
-        with(with(rect_of("letters", json!(-HUGE), json!(0), json!(20), json!(20)), "type", json!("text")), "text", json!("far")),
+        with(with(rect_of("farTexts", json!(-HUGE), json!(0), json!(20), json!(20)), "type", json!("text")), "text", json!("far")),
     ]
 }
 
@@ -37,7 +37,7 @@ fn far() -> Vec<Value> {
 fn near() -> Vec<Value> {
     let near = rect_of("near", json!(0), json!(0), json!(100), json!(60));
     let styled = with(with(with(rect_of("styled", json!(200), json!(0), json!(100), json!(60)), "strokeWidth", json!(HUGE)), "roughness", json!(HUGE)), "strokeStyle", json!("dashed"));
-    let words = json!({"id": "words", "type": "text", "x": 0, "y": 100, "width": 60, "height": 25, "text": "words", "fontSize": HUGE, "strokeWidth": "NaN", "opacity": null});
+    let words = json!({"id": "wordText", "type": "text", "x": 0, "y": 100, "width": 60, "height": 25, "text": "words", "fontSize": HUGE, "strokeWidth": "NaN", "opacity": null});
     vec![near, styled, words]
 }
 
@@ -191,7 +191,7 @@ fn draw_047_extreme_numbers_are_written_back_as_they_were() {
         h.settle(&mut d);
         let mut selected = d.selection.clone();
         selected.sort();
-        assert_eq!(selected, ["near", "styled", "words"], "{name}: only what is shown is selected");
+        assert_eq!(selected, ["near", "styled", "wordText"], "{name}: only what is shown is selected");
         let grab = H::screen(&d, element_of(&d, "near").bounds().center_top());
         drag(&mut h, &mut d, grab, grab + Vec2::new(20.0, 20.0));
         assert_far_kept(name, "moving all", &d);
@@ -292,7 +292,7 @@ fn draw_047_what_is_set_replaces_what_was_no_number() {
 /// A drawing with a box and an arrow bound to it near the edge of the reach.
 fn at_the_edge() -> (H, DrawingDoc) {
     let boxed = with(rect_of("box", json!(9_800_000.0), json!(0), json!(100), json!(60)), "boundElements", json!([{"id": "a", "type": "arrow"}]));
-    let words = json!({"id": "words", "type": "text", "x": 9_800_000.0, "y": 200, "width": 60, "height": 25, "text": "words", "fontSize": 20});
+    let words = json!({"id": "wordText", "type": "text", "x": 9_800_000.0, "y": 200, "width": 60, "height": 25, "text": "words", "fontSize": 20});
     let arrow = json!({"id": "a", "type": "arrow", "x": 9_799_900.0, "y": 30, "width": 100, "height": 0, "points": [[0, 0], [100, 0]], "endBinding": {"elementId": "box", "fixedPoint": [0.0, 0.5], "focus": 0, "gap": 1}});
     shown("edge.excalidraw", &json_text(&[boxed, words, arrow]))
 }
@@ -328,19 +328,19 @@ fn draw_047_a_hand_stops_at_the_edge() {
     assert_eq!(binding(&d), "box", "a resize");
 
     let (mut h, mut d) = at_the_edge();
-    d.selection = vec!["words".into()];
+    d.selection = vec!["wordText".into()];
     h.settle(&mut d);
     let corner = d.selection_bounds().unwrap().max;
     drag_far(&mut h, &mut d, corner);
-    assert_held("a text resize", &d, "words");
+    assert_held("a text resize", &d, "wordText");
 
     let (mut h, mut d) = at_the_edge();
-    d.selection = vec!["box".into(), "words".into()];
+    d.selection = vec!["box".into(), "wordText".into()];
     h.settle(&mut d);
     let corner = d.selection_bounds().unwrap().max;
     drag_far(&mut h, &mut d, corner);
     assert_held("a scale", &d, "box");
-    assert_held("a scale", &d, "words");
+    assert_held("a scale", &d, "wordText");
 
     for tool in [Tool::Rectangle, Tool::Arrow, Tool::Text] {
         let (mut h, mut d) = at_the_edge();
@@ -371,6 +371,11 @@ fn draw_047_a_hand_stops_at_the_edge() {
     d.duplicate_selection();
     h.settle(&mut d);
     assert!(d.scene.elements.iter().all(Element::in_reach), "a duplicate");
+
+    // a line across the whole area, whose second point is farther from its first than the reach
+    let line = json!({"id": "l", "type": "line", "x": 9_000_000.0, "y": 0, "width": 18_000_000.0, "height": 0, "points": [[0, 0], [-18_000_000.0, 0]]});
+    let (_, d) = shown("edge.excalidraw", &json_text(&[line]));
+    assert_held("a long line", &d, "l");
 }
 
 // spec: DRAW-047
@@ -416,8 +421,8 @@ fn draw_047_an_arrow_keeps_its_binding_to_a_shape_out_of_reach() {
 // spec: DRAW-047
 #[test]
 fn draw_047_a_label_out_of_reach_goes_with_its_shape() {
-    let label = with(with(rect_of("label", json!("NaN"), json!(0), json!(20), json!(20)), "type", json!("text")), "containerId", json!("near"));
-    let near = with(rect_of("near", json!(0), json!(0), json!(100), json!(60)), "boundElements", json!([{"id": "label", "type": "text"}]));
+    let label = with(with(rect_of("theLabel", json!("NaN"), json!(0), json!(20), json!(20)), "type", json!("text")), "containerId", json!("near"));
+    let near = with(rect_of("near", json!(0), json!(0), json!(100), json!(60)), "boundElements", json!([{"id": "theLabel", "type": "text"}]));
     let (mut h, mut d) = shown("a.excalidraw", &json_text(&[near, label]));
     d.selection = vec!["near".into()];
     d.duplicate_selection();
@@ -428,5 +433,5 @@ fn draw_047_a_label_out_of_reach_goes_with_its_shape() {
     d.selection = vec!["near".into()];
     d.delete_selection();
     h.settle(&mut d);
-    assert!(element_of(&d, "label").is_deleted);
+    assert!(element_of(&d, "theLabel").is_deleted);
 }
