@@ -3,7 +3,7 @@
 //! feeds toolbars, the card of a feed post and the card beside a link list are checked in the harnesses
 //! of those features.
 
-use super::{report, CONDITIONS};
+use super::{Look, CONDITIONS};
 use crate::app::{LeftPanel, Modal, Options, RightPanel, SettingsTab, ShaleApp, View};
 use crate::calendar::ui::CalAction;
 use crate::ui_test_support::Headless;
@@ -56,8 +56,8 @@ fn reset(app: &mut ShaleApp) {
 }
 
 /// Every view under every condition; all findings of the group at once.
-fn look(tag: &str, views: &[(String, Open)]) {
-    let (mut found, mut seen) = (vec![], 0);
+fn check(tag: &str, views: &[(String, Open)]) {
+    let (mut look, mut seen) = (Look::default(), 0);
     for condition in &CONDITIONS {
         let mut s = stage(tag);
         condition.apply(&mut s.app, s.hl.ctx());
@@ -72,12 +72,13 @@ fn look(tag: &str, views: &[(String, Open)]) {
             s.app.notify.banners.clear();
             s.hl.frames(&mut s.app, 1);
             let out = s.hl.frame(&mut s.app, vec![]);
-            found.extend(report(name, condition.name, &out, condition.screen()));
+            let sideways: Vec<_> = s.app.boards.view.board_view.into_iter().filter(|_| name == "boards").collect();
+            look.frame(name, condition.name, s.hl.ctx(), &out, condition.screen(), &sideways);
             seen += 1;
         }
     }
     assert_eq!(seen, views.len() * CONDITIONS.len(), "every view under every condition");
-    assert!(found.is_empty(), "{} layout findings:\n{}", found.len(), found.join("\n"));
+    look.finish();
 }
 
 fn left(name: &str, panel: LeftPanel, query: &'static str, form: bool) -> (String, Open) {
@@ -98,7 +99,7 @@ fn right(name: &str, note: &'static str, panel: RightPanel) -> (String, Open) {
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_sidebars() {
-    look(
+    check(
         "sidebars",
         &[
             left("files", LeftPanel::Files, "", false),
@@ -125,13 +126,13 @@ fn settings(tabs: &[SettingsTab]) -> Vec<(String, Open)> {
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_first_settings_pages() {
-    look("settings-a", &settings(&SettingsTab::ALL[..9]));
+    check("settings-a", &settings(&SettingsTab::ALL[..9]));
 }
 
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_other_settings_pages() {
-    look("settings-b", &settings(&SettingsTab::ALL[9..]));
+    check("settings-b", &settings(&SettingsTab::ALL[9..]));
 }
 
 fn modal(name: &str, make: impl Fn() -> Modal + 'static) -> (String, Open) {
@@ -172,7 +173,7 @@ fn dev_240_no_layout_faults_in_the_dialogs() {
         let ctx = s.hl.ctx().clone();
         s.app.open_palette(&ctx);
     }));
-    look("dialogs", &views);
+    check("dialogs", &views);
 }
 
 fn main_view(name: &str, shown: fn() -> View) -> (String, Open) {
@@ -182,7 +183,7 @@ fn main_view(name: &str, shown: fn() -> View) -> (String, Open) {
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_main_views() {
-    look(
+    check(
         "main",
         &[
             view("editor", |_| {}),

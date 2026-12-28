@@ -7,7 +7,11 @@ use eframe::egui::{self, Color32, CornerRadius, Pos2, RawInput, Rect, Stroke, St
 const SCREEN: Vec2 = Vec2::new(400.0, 300.0);
 
 /// The kinds found in one frame that `draw` paints.
-fn kinds(mut draw: impl FnMut(&mut egui::Ui)) -> Vec<Kind> {
+fn kinds(draw: impl FnMut(&mut egui::Ui)) -> Vec<Kind> {
+    kinds_in(draw, &[])
+}
+
+fn kinds_in(mut draw: impl FnMut(&mut egui::Ui), sideways: &[Rect]) -> Vec<Kind> {
     let ctx = egui::Context::default();
     crate::theme::apply(&ctx);
     ctx.enable_accesskit();
@@ -22,7 +26,7 @@ fn kinds(mut draw: impl FnMut(&mut egui::Ui)) -> Vec<Kind> {
     };
     frame(0.0);
     let out = frame(1.0);
-    findings(&out, screen).into_iter().map(|f| f.kind).collect()
+    findings(&out, screen, sideways).into_iter().map(|f| f.kind).collect()
 }
 
 fn text(ui: &egui::Ui, at: Pos2, words: &str) {
@@ -99,4 +103,23 @@ fn dev_240_a_popup_or_a_control_outside_the_window_is_found() {
         ui.put(at, egui::Button::new("Send"));
     });
     assert!(button.contains(&Kind::Outside), "{button:?}");
+}
+
+// spec: DEV-240
+#[test]
+fn dev_240_a_crowded_graph_and_a_sideways_scrolled_area_are_no_findings() {
+    let graph = kinds(|ui| {
+        for i in 0..14u8 {
+            let at = Pos2::new(40.0 + 6.0 * f32::from(i), 60.0);
+            ui.painter().circle_filled(at, 4.0, Color32::GRAY);
+            text(ui, at, "a note");
+        }
+    });
+    assert_eq!(graph, []);
+    let cut = Rect::from_min_size(Pos2::new(20.0, 20.0), Vec2::new(40.0, 20.0));
+    let lanes = |ui: &mut egui::Ui| {
+        ui.painter().with_clip_rect(cut).text(cut.min, egui::Align2::LEFT_TOP, "a long line of words", egui::FontId::proportional(14.0), Color32::WHITE);
+    };
+    assert_eq!(kinds(lanes), [Kind::CutText]);
+    assert_eq!(kinds_in(lanes, &[cut]), []);
 }

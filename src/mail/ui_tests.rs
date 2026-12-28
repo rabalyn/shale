@@ -6524,13 +6524,17 @@ fn mail_263_the_toolbar_goes_on_to_another_row_in_a_narrow_view() {
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_mail_view_with_an_account() {
-    use crate::layout_check::{report, CONDITIONS};
-    let mut found = vec![];
+    use crate::layout_check::{Look, CONDITIONS};
+    let mut look = Look::default();
     // the four conditions of the table, and the narrow view in which the toolbar was cut (MAIL-263)
     let narrow = Vec2::new(700.0, 900.0);
     for (i, (condition, size)) in CONDITIONS.iter().map(|c| (c, c.size())).chain([(&CONDITIONS[0], narrow)]).enumerate() {
         let mut w = W::new(&format!("layout-{i}"), true);
         condition.apply(&mut w.app, &w.ctx);
+        // the narrow cases are a view of that width: the sidebars are shut, or wide ones would take it
+        if i >= CONDITIONS.len() {
+            (w.app.cfg.show_left, w.app.cfg.show_right) = (false, false);
+        }
         w.size = size;
         w.settle();
         w.t += 0.05;
@@ -6539,7 +6543,8 @@ fn dev_240_no_layout_faults_in_the_mail_view_with_an_account() {
         let app = &mut w.app;
         let mut out = w.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
-        found.extend(report("mail with an account", condition.name, &out, screen));
+        let wide = format!("{}, {} wide", condition.name, size.x);
+        look.frame("mail with an account", &wide, &w.ctx, &out, screen, &[]);
     }
-    assert!(found.is_empty(), "{} layout findings:\n{}", found.len(), found.join("\n"));
+    look.finish();
 }

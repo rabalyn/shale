@@ -431,5 +431,7 @@ fn dev_240_no_layout_faults_in_a_high_card_beside_the_list() {
     w.hl.frames(&mut w.app, 6);
     let out = w.hl.frame(&mut w.app, vec![]);
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1500.0, HIGH));
-    crate::layout_check::assert_clean("card beside a link list", "usual width, 560 high", &out, screen);
+    let mut look = crate::layout_check::Look::default();
+    look.frame("card beside a link list", "usual width, 560 high", w.hl.ctx(), &out, screen, &[]);
+    look.finish();
 }

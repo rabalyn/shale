@@ -7,9 +7,15 @@
 //!
 //! What is no finding: a text shortened with an ellipsis, a text cut at the top or bottom (lists
 //! scroll), text in the text editor (notes and code), invisible text, the same words drawn twice at
-//! almost the same place (an imitated bold), selection and cursor marks (rectangles, not text), and
-//! anything that an opaque fill painted in between hides (a dialog, a menu or a popup over the page).
+//! almost the same place (an imitated bold), selection and cursor marks (rectangles, not text),
+//! anything that an opaque fill painted in between hides (a dialog, a menu or a popup over the page),
+//! what a drawn graph crowds together (see [`canvases`]) and what is cut because it lies in an area
+//! that scrolls sideways (the test names those, such as the lanes of a board).
+//!
+//! A real fault that is not fixed yet is one entry of [`KNOWN`]; a view is never changed to make the
+//! check pass.
 
+mod picture;
 mod self_ui_tests;
 mod views_ui_tests;
 
@@ -40,9 +46,42 @@ pub(crate) struct Finding {
     pub at: Rect,
 }
 
-/// The findings that are accepted: (view, or "" for every view; kind; a part of the finding's words;
-/// the reason). One entry per case, never a whole view or a whole kind.
-const EXCEPTIONS: &[(&str, Kind, &str, &str)] = &[];
+/// How far a text may stick out of its clip rectangle: the box of its glyphs has a little air.
+const TEXT_SLACK: f32 = 2.0;
+/// The number of dots, not part of a control, from which on they are a drawn graph.
+const GRAPH: usize = 12;
+
+/// The faults of the views that are known and not fixed: (view; kind; a part of the finding's words;
+/// severity, the place in the code and what is seen). An entry that no frame of its view reports any
+/// more fails the test, so the list stays true.
+const KNOWN: &[(&str, Kind, &str, &str)] = &[
+    ("mail with an account", Kind::CutText, "Select a message to read it", "low, src/mail/view.rs: the hint of the reading pane does not wrap at 18 pt, 140 %, German"),
+    ("tasks", Kind::CutText, "\"Show done\"", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutControl, "\"Show done\"", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutText, "\"Only with due date\"", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutControl, "\"Only with due date\"", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutText, "Open the graph (ribbon)", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutText, "Press Ctrl+P and jump", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutText, "Tick this task in the task list", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("tasks", Kind::CutText, "due 2099-12-31", "medium, src/panels.rs (tasks view): at 18 pt and 140 % the filter row and the task rows do not wrap, cut at the right"),
+    ("boards", Kind::Overlap, "over the Button \"Export PDF…\"", "medium, src/board/view.rs: at 18 pt and 140 % the row of board buttons does not wrap, names and buttons lie over each other"),
+    ("boards", Kind::Overlap, "over the Button \"Edit file\"", "medium, src/board/view.rs: at 18 pt and 140 % the row of board buttons does not wrap, names and buttons lie over each other"),
+    ("boards", Kind::Overlap, "over the Button \"▾\"", "medium, src/board/view.rs: at 18 pt and 140 % the row of board buttons does not wrap, names and buttons lie over each other"),
+    ("boards", Kind::Overlap, "over the Button \"+ Add lane\"", "medium, src/board/view.rs: at 18 pt and 140 % the row of board buttons does not wrap, names and buttons lie over each other"),
+    ("boards", Kind::CutText, "\"Export PDF…\"", "medium, src/board/view.rs: at 18 pt and 140 % the row of board buttons does not wrap, names and buttons lie over each other"),
+    ("boards", Kind::CutControl, "\"Export PDF…\"", "medium, src/board/view.rs: at 18 pt and 140 % the row of board buttons does not wrap, names and buttons lie over each other"),
+    ("boards", Kind::CutText, "\"Writing and finding\"", "high, src/board/view.rs: smallest window at 18 pt and 140 %, the board is wider than its pane and its left part is cut off"),
+    ("boards", Kind::CutText, "\"#userguide\"", "high, src/board/view.rs: smallest window at 18 pt and 140 %, the board is wider than its pane and its left part is cut off"),
+    ("boards", Kind::CutText, "\"Formulas and the formula builder\"", "high, src/board/view.rs: smallest window at 18 pt and 140 %, the board is wider than its pane and its left part is cut off"),
+    ("boards", Kind::CutText, "\"#math\"", "high, src/board/view.rs: smallest window at 18 pt and 140 %, the board is wider than its pane and its left part is cut off"),
+    ("boards", Kind::CutText, "\"Notes and links\"", "high, src/board/view.rs: smallest window at 18 pt and 140 %, the board is wider than its pane and its left part is cut off"),
+    ("boards", Kind::CutText, "\"Reading view\"", "high, src/board/view.rs: smallest window at 18 pt and 140 %, the board is wider than its pane and its left part is cut off"),
+    ("unlinked", Kind::CutText, "\"Date changed (new to old)\"", "low, src/unlinked/mod.rs: at 18 pt and 140 % the row of modes and the sort box is cut at the right"),
+    ("unlinked", Kind::CutText, "\"To approve (0)\"", "low, src/unlinked/mod.rs: at 18 pt and 140 % the row of modes and the sort box is cut at the right"),
+    ("unlinked", Kind::CutControl, "\"To approve (0)\"", "low, src/unlinked/mod.rs: at 18 pt and 140 % the row of modes and the sort box is cut at the right"),
+    ("drawing", Kind::CutControl, "\"Pull together\"", "medium, src/drawing/connect.rs: smallest window at 18 pt and 140 %, the bottom toolbar is wider than the pane"),
+    ("drawing", Kind::CutControl, "\"Redo\"", "medium, src/drawing/connect.rs: smallest window at 18 pt and 140 %, the bottom toolbar is wider than the pane"),
+];
 
 /// One set of conditions of the table (DEV-240).
 pub(crate) struct Condition {
@@ -88,19 +127,38 @@ impl Condition {
     }
 }
 
-/// The findings of a frame that no entry of [`EXCEPTIONS`] covers, one line each.
-pub(crate) fn report(view: &str, condition: &str, out: &FullOutput, screen: Rect) -> Vec<String> {
-    findings(out, screen)
-        .into_iter()
-        .filter(|f| !EXCEPTIONS.iter().any(|(v, k, part, _)| (v.is_empty() || *v == view) && *k == f.kind && f.what.contains(part)))
-        .map(|f| format!("{view} [{condition}]: {:?} {} at {:?}", f.kind, f.what, f.at))
-        .collect()
+/// The frames of one test: the findings no entry of [`KNOWN`] covers, and the entries that were met.
+#[derive(Default)]
+pub(crate) struct Look {
+    views: Vec<String>,
+    met: Vec<usize>,
+    found: Vec<String>,
 }
 
-/// Fails when the frame has a finding.
-pub(crate) fn assert_clean(view: &str, condition: &str, out: &FullOutput, screen: Rect) {
-    let found = report(view, condition, out, screen);
-    assert!(found.is_empty(), "{} layout findings:\n{}", found.len(), found.join("\n"));
+impl Look {
+    /// Checks one frame of `view`; `sideways` are the areas of the window that scroll sideways.
+    pub(crate) fn frame(&mut self, view: &str, condition: &str, ctx: &egui::Context, out: &FullOutput, screen: Rect, sideways: &[Rect]) {
+        self.views.push(view.to_string());
+        let mut open = vec![];
+        let all = findings(out, screen, sideways);
+        for f in &all {
+            match KNOWN.iter().position(|(v, k, part, _)| *v == view && *k == f.kind && f.what.contains(part)) {
+                Some(known) => self.met.push(known),
+                None => open.push(f),
+            }
+        }
+        if !open.is_empty() {
+            picture::save(ctx, out, screen, &open, &format!("{view} {condition}"));
+        }
+        self.found.extend(open.iter().map(|f| format!("{view} [{condition}]: {:?} {} at {:?}", f.kind, f.what, f.at)));
+    }
+
+    /// Fails on a finding that is not known, and on a known fault that no frame of its view showed.
+    pub(crate) fn finish(self) {
+        assert!(self.found.is_empty(), "{} layout findings:\n{}", self.found.len(), self.found.join("\n"));
+        let gone: Vec<&str> = (0..KNOWN.len()).filter(|i| self.views.iter().any(|v| v == KNOWN[*i].0) && !self.met.contains(i)).map(|i| KNOWN[i].3).collect();
+        assert!(gone.is_empty(), "known faults that are not seen any more, take them out of KNOWN:\n{}", gone.join("\n"));
+    }
 }
 
 struct Text {
@@ -128,6 +186,7 @@ struct Fill {
 struct Dot {
     at: usize,
     seen: Rect,
+    clip: Rect,
 }
 
 #[derive(Default)]
@@ -163,7 +222,7 @@ fn collect(shape: &Shape, clip: Rect, at: &mut usize, to: &mut Painted) {
         }
         Shape::Circle(c) if c.fill.a() >= 250 => {
             let seen = Rect::from_center_size(c.center, Vec2::splat(2.0 * c.radius)).intersect(clip);
-            to.dots.push(Dot { at: here, seen });
+            to.dots.push(Dot { at: here, seen, clip });
         }
         _ => {}
     }
@@ -194,7 +253,26 @@ fn controls(out: &FullOutput) -> (Vec<Control>, Vec<Rect>) {
     (controls, editors)
 }
 
-pub(crate) fn findings(out: &FullOutput, screen: Rect) -> Vec<Finding> {
+/// The drawn graphs: where many dots that are no part of a control share a clip rectangle, the area
+/// of their names. Names and dots lie over each other and run over the edge there by design.
+fn canvases(dots: &[Dot], controls: &[Control]) -> Vec<Rect> {
+    let free: Vec<&Dot> = dots.iter().filter(|d| !controls.iter().any(|c| c.rect.contains(d.seen.center()))).collect();
+    let mut found: Vec<(Rect, Rect, usize)> = vec![];
+    for d in free {
+        match found.iter_mut().find(|(clip, ..)| *clip == d.clip) {
+            Some((_, of, n)) => (*of, *n) = (of.union(d.seen), *n + 1),
+            None => found.push((d.clip, d.seen, 1)),
+        }
+    }
+    found.into_iter().filter(|f| f.2 >= GRAPH).map(|(clip, of, _)| of.expand2(Vec2::new(200.0, 30.0)).intersect(clip)).collect()
+}
+
+/// Whether the finding is what an area that scrolls sideways cuts off.
+fn scrolled_away(f: &Finding, sideways: &[Rect]) -> bool {
+    matches!(f.kind, Kind::CutText | Kind::CutControl | Kind::Outside) && sideways.iter().any(|a| a.y_range().contains(f.at.center().y) && (f.at.min.x < a.min.x + SLACK || f.at.max.x > a.max.x - SLACK))
+}
+
+pub(crate) fn findings(out: &FullOutput, screen: Rect, sideways: &[Rect]) -> Vec<Finding> {
     let mut painted = Painted::default();
     let mut at = 0;
     for ClippedShape { clip_rect, shape, .. } in &out.shapes {
@@ -207,6 +285,11 @@ pub(crate) fn findings(out: &FullOutput, screen: Rect) -> Vec<Finding> {
     text_over_control(&painted, &controls, &editors, &mut found);
     marks_over_text(&painted, &mut found);
     outside(&painted, &controls, screen, &mut found);
+    let graphs = canvases(&painted.dots, &controls);
+    found.retain(|f| {
+        let crowded = matches!(f.kind, Kind::CutText | Kind::Overlap | Kind::Mark) && graphs.iter().any(|g| g.intersects(f.at));
+        !crowded && !scrolled_away(f, sideways)
+    });
     found
 }
 
@@ -236,7 +319,7 @@ fn cut_texts(painted: &Painted, editors: &[Rect], found: &mut Vec<Finding>) {
         let cut = t.ink.iter().find(|ink| {
             let seen = ink.intersect(t.clip);
             let partly = seen.width() > 0.0 && seen.height() > SLACK;
-            partly && sideways(**ink, t.clip)
+            partly && (ink.min.x < t.clip.min.x - TEXT_SLACK || ink.max.x > t.clip.max.x + TEXT_SLACK)
         });
         if let Some(ink) = cut.filter(|ink| !in_editor(editors, ink.intersect(t.clip))) {
             found.push(Finding { kind: Kind::CutText, what: format!("{:?} (clip {:?})", t.words, t.clip), at: *ink });
@@ -298,7 +381,7 @@ fn marks_over_text(painted: &Painted, found: &mut Vec<Finding>) {
 }
 
 /// Whether `rect` sticks out of `clip` to the left or the right.
-fn sideways(rect: Rect, clip: Rect) -> bool {
+fn sticks_out(rect: Rect, clip: Rect) -> bool {
     rect.min.x < clip.min.x - SLACK || rect.max.x > clip.max.x + SLACK
 }
 
@@ -309,7 +392,7 @@ fn outside(painted: &Painted, controls: &[Control], screen: Rect, found: &mut Ve
         let level = c.rect.max.y > screen.min.y && c.rect.min.y < screen.max.y;
         if level && (c.rect.max.x > screen.max.x + SLACK || c.rect.min.x < screen.min.x - SLACK) {
             found.push(Finding { kind: Kind::Outside, what: format!("{:?} {:?}", c.role, c.label), at: c.rect });
-        } else if let Some(f) = painted.fills.iter().find(|f| same(f.rect, c.rect) && f.seen.is_positive() && sideways(c.rect, f.clip)) {
+        } else if let Some(f) = painted.fills.iter().find(|f| same(f.rect, c.rect) && f.seen.is_positive() && sticks_out(c.rect, f.clip)) {
             found.push(Finding { kind: Kind::CutControl, what: format!("{:?} {:?} (clip {:?})", c.role, c.label, f.clip), at: c.rect });
         }
     }

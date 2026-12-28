@@ -1136,8 +1136,8 @@ fn soc_087_the_counts_of_a_post_are_beside_its_buttons_or_on_a_row_of_their_own(
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_feeds_with_posts() {
-    use crate::layout_check::{report, CONDITIONS};
-    let mut found = vec![];
+    use crate::layout_check::{Look, CONDITIONS};
+    let mut look = Look::default();
     // the four conditions of the table, and the widths at which the toolbar (SOC-086) and the counts of a post
     // (SOC-087) were drawn wrong
     let narrow = [900.0, 700.0, 600.0, 480.0].map(|wide| (&CONDITIONS[0], Vec2::new(wide, 900.0)));
@@ -1146,6 +1146,10 @@ fn dev_240_no_layout_faults_in_the_feeds_with_posts() {
         let account = demo::account().account.id;
         w.app.social.timelines.get_mut(&(account, "home".into())).expect("the home feed").posts[0].reply_count = 1;
         condition.apply(&mut w.app, &w.ctx);
+        // the narrow cases are a view of that width: the sidebars are shut, or wide ones would take it
+        if i >= CONDITIONS.len() {
+            (w.app.cfg.show_left, w.app.cfg.show_right) = (false, false);
+        }
         let screen = Rect::from_min_size(Pos2::ZERO, size);
         for _ in 0..4 {
             w.frame_raw(vec![], |raw| raw.screen_rect = Some(screen));
@@ -1155,7 +1159,8 @@ fn dev_240_no_layout_faults_in_the_feeds_with_posts() {
         let app = &mut w.app;
         let mut out = w.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
-        found.extend(report("feeds with posts", condition.name, &out, screen));
+        let wide = format!("{}, {} wide", condition.name, size.x);
+        look.frame("feeds with posts", &wide, &w.ctx, &out, screen, &[]);
     }
-    assert!(found.is_empty(), "{} layout findings:\n{}", found.len(), found.join("\n"));
+    look.finish();
 }
