@@ -3,7 +3,7 @@
 - **Status**: Accepted (*owner*, 2026-12-28: "ok, lets build it like this and check out how it feels and behaves specced like this"). Points marked *orchestrator* are decided by the orchestrator, owner to confirm. Not built yet.
 - **Date**: 2026-12-28
 - **Issues**: #1734 (the epic), #1737 (reading), #1738 (writing); related: #1736 (device details without an inventory), #1427 (shapes)
-- **Specs**: EXT-540 to EXT-559 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-021 to NBX-040 ([`docs/spec/netbox.md`](../spec/netbox.md)), DEV-239 ([`docs/spec/engineering.md`](../spec/engineering.md))
+- **Specs**: EXT-540 to EXT-560 ([`docs/spec/addon-api.md`](../spec/addon-api.md)), NBX-021 to NBX-040 ([`docs/spec/netbox.md`](../spec/netbox.md)), DEV-239 ([`docs/spec/engineering.md`](../spec/engineering.md))
 - **Builds on**: [ADR-0003](0003-data-safety.md), [ADR-0056](0056-addon-api-source-protocol.md), [ADR-0082](0082-shape-catalogue.md), [ADR-0085](0085-link-sources-and-cards.md) (whose decision 9, read only, gets one narrow exception here), [ADR-0086](0086-changes-that-wait-for-an-answer.md), [ADR-0087](0087-addon-state-on-the-device.md)
 
 ## Context
