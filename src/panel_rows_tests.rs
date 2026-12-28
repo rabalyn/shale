@@ -92,6 +92,7 @@ fn perf_093_the_backlinks_panel_lays_out_only_the_mentions_in_view() {
 fn perf_093_a_click_on_a_mention_far_down_opens_its_note() {
     let mut w = backlinks("rows-click");
     w.to_the_end();
+    assert!(w.entries('U').len() < FEW, "the list is laid out in view only");
     let (name, at) = w.last_in_view('U');
     assert!(name.as_str() >= "U190", "far down: {name}");
     w.click_at(at.center());
@@ -129,6 +130,7 @@ fn perf_094_the_links_the_links_outside_the_vault_and_the_missing_links_lay_out_
 fn perf_094_a_click_on_a_missing_link_far_down_creates_its_note() {
     let mut w = links_window("rows-create", hub_of(|i| format!("[[M{i:03}]]")), vec![]);
     w.to_the_end();
+    assert!(w.entries('M').len() < FEW_LINES, "the list is laid out in view only");
     let (name, at) = w.last_in_view('M');
     assert!(name.as_str() >= "M190", "far down: {name}");
     w.click_at(at.center());
