@@ -113,6 +113,11 @@ check and before the landing, so the check is of what will land.
 
 ## 5. Check the batch with targeted tests
 
+**The slow checks run once, in the main orchestrator's shared tree (FORGE-040).** Tell it as soon as a
+lane compiles (`compiles: <branch> at <sha>`), not only when it is finished; it merges all open lanes
+into `dev/pool-<date>` and runs clippy, the cross-checks, all tests and the podman suites for all of
+them. Where the text below names such a check, run it yourself only when the main orchestrator says so.
+
 You do not run `scripts/land.sh`, not even `--check-only` (#974). On the tip of `dev/<name>` (in
 your own checkout of it) run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`
 and the tests of what the lanes touched (targeted `cargo nextest run` filters, the script tests
