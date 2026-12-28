@@ -243,13 +243,16 @@ fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_a
 
 // ---------------------------------------------------------------- media in LFS (SYNC-250)
 
-/// A picture, a PDF and twelve small pictures. Their bytes are new in every call: the server's store keeps an object once
-/// for all repositories, and it asks nobody for one whose content the account can read already.
+/// The bytes of one media file, new in every call: the server's store keeps an object once for all repositories, and it
+/// asks nobody for one whose content the account can read already.
+fn media_bytes(len: usize) -> Vec<u8> {
+    unique("media").bytes().chain((0..len).map(|i| (i % 251) as u8)).chain([0]).collect()
+}
+
+/// A picture, a PDF and twelve small pictures.
 fn media_files() -> Vec<(String, Vec<u8>)> {
-    let run = unique("media");
-    let bytes = |seed: u8, len: usize| run.bytes().chain((0..len).map(|i| seed.wrapping_add((i % 251) as u8))).chain([0, seed]).collect();
-    let mut files = vec![("Picture.png".to_string(), bytes(1, 300_000)), ("Paper.pdf".to_string(), bytes(2, 200_000))];
-    files.extend((0..12u8).map(|i| (format!("small-{i}.png"), bytes(10 + i, 2_000))));
+    let mut files = vec![("Picture.png".to_string(), media_bytes(300_000)), ("Paper.pdf".to_string(), media_bytes(200_000))];
+    files.extend((0..12).map(|i| (format!("small-{i}.png"), media_bytes(2_000))));
     files
 }
 
@@ -397,14 +400,14 @@ impl Tls {
         let tree = TreeLock::default();
         let a = self.st.connected(&self.st.git, "a", &self.url);
         crate::fsutil::write_atomic(&a.join("Note.md"), b"over https\n").unwrap();
-        crate::fsutil::write_atomic(&a.join("Picture.png"), &media_bytes(3, 40_000)).unwrap();
+        crate::fsutil::write_atomic(&a.join("Picture.png"), &media_bytes(40_000)).unwrap();
         assert!(crate::gitsync::sync(&self.st.git, &a, &options("a"), &tree).unwrap().pushed);
         let b = self.st.connected(&self.st.git, "b", &self.url);
         crate::gitsync::sync(&self.st.git, &b, &options("b"), &tree).unwrap();
         let pointer = crate::fsutil::read(b.join("Picture.png")).unwrap();
         assert!(crate::git::lfs::parse_pointer(&pointer).is_some(), "a pointer");
         let tip = said(&self.st.git, &a, &["ls-remote", "--heads", "origin"]);
-        let new = media_bytes(4, 30_000);
+        let new = media_bytes(30_000);
         crate::fsutil::write_atomic(&a.join("New.png"), &new).unwrap();
         Synced { a, b, tip, pointer, new }
     }
@@ -425,7 +428,8 @@ impl Tls {
 #[ignore = "needs the Forgejo test stack's HTTPS copy (.forgejo/scripts/env-tests.sh starts it)"]
 fn forgejo_env_https_a_vaults_media_go_to_the_server_and_come_back_with_a_token() {
     let Some(t) = tls_stack("media-tls") else { return };
-    vault_media_round(&t.st, &t.st.git, &t.url);
+    let files = media_files();
+    vault_media_round(&t.st, &t.st.git, &t.url, &files, files.len(), "https");
 }
 
 // spec: SYNC-250, SYNC-058, SEC-105
