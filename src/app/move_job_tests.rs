@@ -769,6 +769,44 @@ fn vault_072_the_mark_of_a_path_without_a_buffer_goes() {
     assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
 }
 
+/// Another program deletes `V/B.md`, then the folder `V` is moved to `into`, which the job refuses before it touches a file.
+fn delete_outside_then_fail_to_move(w: &mut W, into: &str) {
+    fs::remove_file(w.dir.join("V").join("B.md")).unwrap();
+    w.app.start_move(Path::new("V"), Path::new(into)).unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Moving “V” failed")), "{:?}", w.app.toasts);
+    assert!(w.dir.join("V").join("A.md").exists(), "nothing was moved");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_note_deleted_outside_before_a_move_that_fails_is_not_marked_unplaced() {
+    let mut w = with_open_folder("gone-before");
+    delete_outside_then_fail_to_move(&mut w, "../outside");
+    let path = Path::new("V").join("B.md");
+    assert!(!w.app.vault.as_ref().unwrap().unplaced.contains(&path), "{:?}", w.app.vault.as_ref().unwrap().unplaced);
+    type_into(&mut w, "V/B.md", "kept");
+    w.app.flush_all().unwrap();
+    assert!(read(&w, "V/B.md").contains("kept"));
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_note_deleted_outside_is_not_given_to_the_file_that_stands_where_a_failed_move_was_to_put_it() {
+    let mut w = with_open_folder("gone-taken");
+    fs::create_dir_all(w.dir.join("X")).unwrap();
+    let root = w.dir.to_path_buf();
+    // another program makes `X/V` while the job is on its way
+    w.app.move_job.hook = Some(Box::new(move || {
+        fs::create_dir_all(root.join("X").join("V")).unwrap();
+        fs::write(root.join("X").join("V").join("B.md"), "other\n").unwrap();
+    }));
+    delete_outside_then_fail_to_move(&mut w, "X");
+    assert_eq!(open_paths(&w), [Path::new("V").join("A.md"), Path::new("V").join("B.md")]);
+    assert_eq!(read(&w, "X/V/B.md"), "other\n");
+}
+
 // spec: VAULT-072, VAULT-073
 #[test]
 fn vault_072_no_scan_is_started_or_applied_while_a_move_holds_the_files() {
