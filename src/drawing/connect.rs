@@ -242,6 +242,8 @@ impl DrawingDoc {
     /// it is, whatever its binding says. Returns true if anything moved.
     pub(super) fn update_bindings(&mut self) -> bool {
         let shapes: HashMap<String, (String, Rect)> = self.scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        // a shape that is there but out of reach was not removed (DRAW-047)
+        let unshown: Vec<String> = self.scene.live().filter(|e| !e.in_reach()).map(|e| e.id.clone()).collect();
         let mut any = false;
         for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.in_reach() && is_connector(e)) {
             if e.points.len() < 2 {
@@ -262,7 +264,7 @@ impl DrawingDoc {
                     // the shape was removed: the end stays where it is, unattached. A binding to what was never there to follow
                     // (a missing element, a picture, a frame) is left as the file has it.
                     None => {
-                        if self.follow.gone((&e.id, start), &sid) {
+                        if !unshown.contains(&sid) && self.follow.gone((&e.id, start), &sid) {
                             e.extra.insert(key.into(), Value::Null);
                             moved = true;
                         }

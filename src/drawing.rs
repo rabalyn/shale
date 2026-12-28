@@ -10,9 +10,9 @@ use std::time::Instant;
 use crate::diagram_canvas::layout::{anchor_point, anchor_ratios};
 use crate::diagram_canvas::rect_within_reach;
 use crate::diagram_canvas::{
-    add_to_selection, blocker, bounded, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head,
-    paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, takes_dashes, with_opacity, within_reach,
-    zoom_controls, Camera, History, UiRects, ACCENT, CORNER_HIT_PX, HEADS, STROKE_STYLES,
+    add_to_selection, blocker, bounded, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, keep_move, keep_point, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles,
+    paint_grid, paint_head, paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, takes_dashes, with_opacity,
+    within_reach, zoom_controls, Camera, History, UiRects, ACCENT, CORNER_HIT_PX, HAND_REACH, HEADS, REACH, STROKE_STYLES,
 };
 pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 
@@ -235,7 +235,11 @@ impl Element {
     /// Whether every place of this element lies where the canvas can draw it (DRAW-047).
     pub fn in_reach(&self) -> bool {
         let (x, y) = (self.x, self.y);
-        [x, y, x + self.width, y + self.height, self.angle].into_iter().all(within_reach) && (!self.is_linear() || self.points.iter().all(|p| [p[0], p[1], x + p[0], y + p[1]].into_iter().all(within_reach)))
+        if !self.is_linear() {
+            return [x, y, x + self.width, y + self.height, self.angle].into_iter().all(within_reach);
+        }
+        // a line is where its points are: they may lie to either side of its start, and farther from it than the reach
+        [x, y, self.angle].into_iter().all(within_reach) && self.points.iter().all(|p| within_reach(x + p[0]) && within_reach(y + p[1]))
     }
     /// The line width as it is drawn and hit.
     pub fn line_width(&self) -> f32 {
@@ -428,6 +432,16 @@ pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bo
     painter.extend(shapes);
 }
 
+/// The grey dashed outline of what is not painted; a solid one when it is too long for dashes (DRAW-047).
+fn dashed_outline(pts: Vec<Pos2>, out: &mut Vec<Shape>) {
+    let line = Stroke::new(1.0, Color32::GRAY);
+    if takes_dashes(&pts) {
+        out.extend(Shape::dashed_line(&pts, line, 6.0, 4.0));
+    } else {
+        out.push(Shape::line(pts, line));
+    }
+}
+
 pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, dark: bool, pics: &crate::drawing::pictures::Pictures, out: &mut Vec<Shape>) {
     let col = |s: &str| parse_color(s).map(|c| if dark { dark_variant(c) } else { c }).map(|c| with_opacity(c, e.opacity));
     let stroke_col = col(&e.stroke_color).unwrap_or(Color32::TRANSPARENT);
@@ -522,12 +536,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             // Unknown element types (frames, pictures that can't be shown, ...): a dashed box.
             let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-            let line = Stroke::new(1.0, Color32::GRAY);
-            if takes_dashes(&pts) {
-                out.extend(Shape::dashed_line(&pts, line, 6.0, 4.0));
-            } else {
-                out.push(Shape::line(pts, line));
-            }
+            dashed_outline(pts, out);
         }
     }
 }
@@ -884,6 +893,7 @@ impl DrawingDoc {
     }
 
     pub fn new_element(&mut self, kind: &str, p: Pos2) -> Element {
+        let p = keep_point(p);
         let mut extra = Map::new();
         extra.insert("groupIds".into(), json!([]));
         extra.insert("frameId".into(), Value::Null);
@@ -1001,8 +1011,9 @@ impl DrawingDoc {
         for mut c in copies {
             let old_id = c.id.clone();
             c.id = new_id(&mut self.rng);
-            c.x += 20.0;
-            c.y += 20.0;
+            let by = keep_move(c.bounds(), Vec2::splat(20.0));
+            c.x += by.x as f64;
+            c.y += by.y as f64;
             c.seed = self.rng.next() % 2_000_000_000;
             if c.is_linear() {
                 c.extra.insert("startBinding".into(), Value::Null);
@@ -1379,6 +1390,8 @@ impl DrawingDoc {
 
     fn continue_drag(&mut self, ui: &Ui, wp: Pos2, tol: f32, shift: bool) {
         let zoom = self.camera.zoom;
+        // nothing is put out of reach by hand (DRAW-047)
+        let wp = if matches!(self.drag, Drag::Create { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } | Drag::Endpoint { .. }) { keep_point(wp) } else { wp };
         // where a connection end would snap to (not onto the shape the other end is on)
         let snap = match &self.drag {
             Drag::Create { id, bind_start, .. } if self.scene.elements.iter().any(|e| e.id == *id && matches!(e.kind.as_str(), "line" | "arrow")) => self.find_snap(wp, bind_start.as_ref().map(|b| b.0.as_str())),
@@ -1396,11 +1409,11 @@ impl DrawingDoc {
                 let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
                 let n = abs.len();
                 let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
-                abs[idx] = match &snap {
+                abs[idx] = keep_point(match &snap {
                     Some(sn) => sn.2,
                     None if shift => lock_45(other, wp),
                     None => wp,
-                };
+                });
                 set_abs_points(e, &abs);
             }
             // the dragged end is free until the button goes up; a binding that stayed would pull
@@ -1427,7 +1440,7 @@ impl DrawingDoc {
                                 None if shift => lock_45(start, wp),
                                 None => wp,
                             };
-                            let d = end - start;
+                            let d = keep_point(end) - start;
                             e.points = vec![[0.0, 0.0], [d.x as f64, d.y as f64]];
                             e.width = d.x.abs() as f64;
                             e.height = d.y.abs() as f64;
@@ -1448,7 +1461,7 @@ impl DrawingDoc {
                                 let m = d.x.abs().max(d.y.abs());
                                 d = Vec2::new(m * d.x.signum(), m * d.y.signum());
                             }
-                            let r = Rect::from_two_pos(start, start + d);
+                            let r = Rect::from_two_pos(start, keep_point(start + d));
                             e.x = r.min.x as f64;
                             e.y = r.min.y as f64;
                             e.width = r.width() as f64;
@@ -1462,12 +1475,7 @@ impl DrawingDoc {
                 let d = wp - *last;
                 *last = wp;
                 if d != Vec2::ZERO {
-                    let sel = self.selection.clone();
-                    for e in self.scene.elements.iter_mut().filter(|e| sel.contains(&e.id)) {
-                        e.x += d.x as f64;
-                        e.y += d.y as f64;
-                    }
-                    self.changed();
+                    self.move_selection(d);
                 }
             }
             Drag::Resize { id, anchor, orig } => {
@@ -1504,7 +1512,8 @@ impl DrawingDoc {
                         e.width = nr.width() as f64;
                         e.height = nr.height() as f64;
                     } else if e.kind == "text" {
-                        let s = sy.max(0.1) as f64;
+                        // the box stays within reach, whatever the factor (the font has its own limit)
+                        let s = (sy.max(0.1) as f64).min(f64::from(REACH - HAND_REACH) / orig.width.max(orig.height).max(1.0));
                         e.font_size = Some((orig.font_size.unwrap_or(20.0) * s).clamp(4.0, 400.0));
                         e.x = nr.min.x as f64;
                         e.y = nr.min.y as f64;
@@ -1559,6 +1568,18 @@ impl DrawingDoc {
             }
             Drag::Endpoint { .. } | Drag::None => {}
         }
+    }
+
+    /// Moves what is selected by `by`, stopping at the edge of the drawing area.
+    fn move_selection(&mut self, by: Vec2) {
+        let sel = self.selection.clone();
+        let held = self.scene.shown().filter(|e| sel.contains(&e.id)).fold(Rect::NOTHING, |r, e| r.union(e.bounds()));
+        let by = keep_move(held, by);
+        for e in self.scene.elements.iter_mut().filter(|e| sel.contains(&e.id)) {
+            e.x += by.x as f64;
+            e.y += by.y as f64;
+        }
+        self.changed();
     }
 
     fn end_drag(&mut self) {
