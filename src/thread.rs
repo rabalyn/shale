@@ -8,6 +8,7 @@
 //! the plan of the chain and the thread overview work unchanged.
 
 use crate::markdown;
+use crate::property_doc::{Holds, Property};
 use crate::vault::Vault;
 use std::path::{Path, PathBuf};
 
@@ -371,3 +372,16 @@ pub fn set_property(text: &str, key: &str, value: &str) -> Option<String> {
     }
     (out != text).then_some(out)
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("message-id", "property-message-id"),
+    Property::new("in-reply-to", "property-in-reply-to"),
+    Property::new("references", "property-references"),
+    Property::new("thread-id", "property-thread-id"),
+    Property::new("thread-ids", "property-thread-ids"),
+    Property::new("network", "property-network"),
+    Property::new("previous", "property-previous").holds(Holds::Note),
+    Property::new("next", "property-next").holds(Holds::Note),
+    Property::new("post-id", "property-post-id"),
+];

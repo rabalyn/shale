@@ -1,14 +1,7 @@
-//! What the book and export properties are and the values they take (EDIT-310, EDIT-314, #1295). The names are the ones the specs of the
-//! book and the exports read (BOOK-002 to BOOK-004, BOOK-019, BOOK-020, TEX-033, PDF-032), kept in code once; the values come from the
-//! types that read them, so a new style or part is listed with no second table.
+//! The values the book and export properties take (EDIT-314, #1295, BOOK-002 to BOOK-004, BOOK-019, BOOK-020, TEX-033, PDF-032): they
+//! come from the types that read them, so a new style or part is listed with no second table.
 
 use crate::bibliography::format::Style;
-
-/// The properties of a book and of its exports: the folder note (`folder-note`, `order`, `export`), the title page (`title`,
-/// `subtitle`, `author`, `date`, `logo`), the thesis (`thesis-part`, `bibliography`, `citation-style`, `language`, `float-numbering`,
-/// `table-caption`, `figure-caption`) and the LaTeX template (`latex-template`).
-pub(super) const BOOK_KEYS: &[&str] =
-    &["order", "folder-note", "export", "thesis-part", "latex-template", "bibliography", "citation-style", "language", "float-numbering", "title", "subtitle", "author", "date", "logo", "table-caption", "figure-caption"];
 
 /// The values of `language` that Shale reads as a language of its own (`thesis::Lang`).
 pub(super) const LANGUAGES: &[&str] = &["en", "de"];

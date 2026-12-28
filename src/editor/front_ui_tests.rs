@@ -29,7 +29,7 @@ fn setup(tag: &str) -> (NoteEditor, Harness, Vault, test_dir::TestDir, PathBuf) 
     write(&d, "refs.bib", "@book{a, title = {A}}\n");
     let v = Vault::open(&d).unwrap();
     let rel = Path::new("book").join("index.md");
-    let hub = Hub::default();
+    let hub = Hub::new(crate::app::property_table::ALL);
     hub.offer(Some(Arc::new(Vocab::of(&v.search_snapshot(), &AtomicBool::new(false)).unwrap())));
     let mut ed = NoteEditor::new(egui::Id::unique(tag.to_string()));
     ed.request_focus = true;
@@ -201,4 +201,19 @@ fn edit_310_a_front_matter_list_with_no_match_does_not_hold_enter() {
     assert!(!ed.assist.front.is_open(), "a list with no match is not shown");
     h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
     assert_eq!(text, "---\norder: [zzzqq\n");
+}
+
+// spec: EDIT-490
+#[test]
+fn edit_490_an_open_list_of_values_is_built_once_and_not_for_every_picture() {
+    let (mut ed, mut h, v, _d, rel) = setup("built-once");
+    let mut text = String::new();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    let before = crate::front_assist::builds();
+    h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\nstatus: ".into())]);
+    for _ in 0..5 {
+        h.frame(&mut ed, &mut text, &v, &rel, vec![]);
+    }
+    assert!(ed.assist.front.is_open(), "the list opened with no letter typed");
+    assert_eq!(crate::front_assist::builds() - before, 1);
 }

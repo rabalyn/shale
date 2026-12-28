@@ -12,6 +12,7 @@ use crate::markdown;
 use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
 use crate::pdf::write::{restyle, Bookmark, Dest, Doc, FontKind, Image, Page, Rgba, TextStyle};
+use crate::property_doc::{Holds, Property};
 use crate::theme;
 use crate::vault::{FileKind, Vault};
 use eframe::egui::{self, Color32, Pos2, Shape, Vec2};
@@ -4677,6 +4678,27 @@ pub(crate) mod tests {
         assert!(rules.iter().all(|r| (r[2] - r[0] - text_w).abs() < 0.5), "{rules:?}");
     }
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("print-paper", "property-print-paper"),
+    Property::new("print-margins", "property-print-margins"),
+    Property::new("print-font", "property-print-font"),
+    Property::new("print-font-sans", "property-print-font-sans"),
+    Property::new("print-font-mono", "property-print-font-mono"),
+    Property::new("print-font-size", "property-print-font-size"),
+    Property::new("print-line-spacing", "property-print-line-spacing"),
+    Property::new("print-paragraph-spacing", "property-print-paragraph-spacing"),
+    Property::new("print-align", "property-print-align").words(&[("justify", ""), ("left", "")]),
+    Property::new("print-heading-color", "property-print-heading-color"),
+    Property::new("print-heading-weight", "property-print-heading-weight").words(&[("bold", ""), ("normal", "")]),
+    Property::new("print-heading-sizes", "property-print-heading-sizes"),
+    Property::new("print-title", "property-print-title").holds(Holds::Flag),
+    Property::new("print-toc", "property-print-toc").holds(Holds::Flag),
+    Property::new("print-toc-page-break", "property-print-toc-page-break").holds(Holds::Flag),
+    Property::new("print-break-before", "property-print-break-before").words(&[("1", ""), ("2", ""), ("3", "")]),
+    Property::new("print-include-books", "property-print-include-books").holds(Holds::Flag).fits(&["book"]),
+];
 
 #[cfg(test)]
 mod preview {

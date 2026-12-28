@@ -6,6 +6,7 @@ use super::{BOARD, CHAT, CLIPPING, EVENT, MAIL, NOTE, PERSON};
 use crate::i18n::tr;
 use crate::markdown;
 use crate::properties::{self, Value};
+use crate::property_doc::{Holds, Property};
 
 pub const NOTE_VALUE: &str = "note";
 pub const PERSON_VALUE: &str = "person";
@@ -172,6 +173,24 @@ pub fn add_keys(text: &str, adds: &[(&str, &[&str])]) -> String {
     }
     out
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("type", "property-type").words(&[
+        ("note", "change-type-note"),
+        ("person", "change-type-person"),
+        ("group", "property-type-group"),
+        ("meeting", "change-type-meeting"),
+        ("journal", "change-type-journal"),
+        ("board", "change-type-board"),
+        ("event", "property-type-event"),
+    ]),
+    Property::new("email", "property-email").fits(&["person"]).private(),
+    Property::new("phone", "property-phone").fits(&["person"]).private(),
+    Property::new("organization", "property-organization").fits(&["person"]),
+    Property::new("role", "property-role").fits(&["person"]),
+    Property::new("birthday", "property-birthday").holds(Holds::Date).fits(&["person"]).private(),
+];
 
 #[cfg(test)]
 mod tests;

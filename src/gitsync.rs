@@ -21,7 +21,7 @@ pub mod moveout;
 pub mod names;
 mod own_merge;
 mod people_front;
-mod people_merge;
+pub(crate) mod people_merge;
 mod people_step;
 pub mod schedule;
 pub mod trail;

@@ -2,7 +2,7 @@
 //! pick writes.
 
 use super::context::{typing_at, Spot, Typing};
-use super::known::{fixed_values, BOOK_KEYS};
+use super::known::fixed_values;
 use super::sources::{Ctx, Keys, Shared, Values};
 use crate::search_form::vocab::Vocab;
 use crate::tag_assist::{complete, Candidate, Source};
@@ -51,7 +51,7 @@ fn vault(tag: &str) -> (Vault, TestDir) {
 
 /// The lists of the note `rel` of `v`, with the vocabulary of the vault in.
 fn lists(v: &Vault, rel: &str) -> (Keys, Values) {
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared::new(crate::app::property_table::ALL));
     shared.set_vocab(Some(Arc::new(Vocab::of(&v.search_snapshot(), &AtomicBool::new(false)).unwrap())));
     let ctx = Ctx { root: v.root.clone(), rel: PathBuf::from(rel), shared };
     (Keys(ctx.clone()), Values(ctx))
@@ -128,7 +128,7 @@ fn edit_310_the_names_are_the_vaults_most_used_first_then_the_book_keys_and_not_
     assert!(!names.contains(&"created"), "a time stamp is no property to add");
     assert!(!names.contains(&"title"), "the note has it");
     assert_eq!(names.iter().filter(|n| **n == "status").count(), 1);
-    for book in BOOK_KEYS.iter().filter(|k| **k != "title") {
+    for book in &["order", "latex-template", "bibliography", "folder-note", "export"] {
         assert!(names.contains(book), "{book} is a book key");
     }
     assert!(names.iter().position(|n| *n == "status_note").unwrap() < names.iter().position(|n| *n == "order").unwrap(), "the vault's own before the book keys");
@@ -201,7 +201,7 @@ fn edit_313_with_a_template_set_the_keys_are_the_fields_of_its_kind_with_the_lab
     assert_eq!(pick(&values, "---\nlatex-template: mine/thesis\ndegree: M", "MA"), "---\nlatex-template: mine/thesis\ndegree: MA");
     assert_eq!(labels(&values, "---\nlatex-template: mine/thesis\nsupervisor: Ad"), Vec::<String>::new(), "a field without choices lists what the vault has: nothing here");
     let empty = "---\nlatex-template: mine/thesis\nsupervisor: ";
-    assert_eq!(values.query(empty, empty.len()), None, "a field without choices is like any property: the list stays shut until a letter is typed");
+    assert!(labels(&values, empty).is_empty(), "a field without choices lists what the vault has: nothing here");
 }
 
 // spec: EDIT-314
@@ -225,10 +225,9 @@ fn edit_314_any_other_property_lists_the_values_other_notes_have_most_used_first
     let (v, _d) = vault("vault");
     let (_, values) = lists(&v, "book/index.md");
     let all: Vec<String> = values.load_in("---\nstatus: d", 12).into_iter().map(|c| c.label).collect();
-    assert_eq!(all, ["draft", "done"], "the value of two notes before the value of one");
-    assert_eq!(labels(&values, "---\nstatus: d"), ["done", "draft"], "what is typed ranks as in every list: the shorter prefix match first");
-    assert_eq!(values.query("---\nstatus: ", 12), None, "nothing is typed: the list stays shut");
-    assert_eq!(labels(&values, "---\nstatus: [x, do"), ["done"]);
+    assert_eq!(all, ["todo", "doing", "done", "draft"], "the words of the boards first, then what the other notes have");
+    assert_eq!(labels(&values, "---\nstatus: dr"), ["draft"]);
+    assert_eq!(labels(&values, "---\nstatus: [x, dra"), ["draft"]);
     assert_eq!(labels(&values, "---\nstatus:\n  - dr"), ["draft"]);
     assert_eq!(pick(&values, "---\nstatus: dra", "draft"), "---\nstatus: draft");
     assert!(labels(&values, "---\ncreated: 2").is_empty(), "a time stamp has no values listed");
@@ -261,11 +260,6 @@ fn edit_314_the_known_words_are_the_words_the_readers_know() {
         assert!(["chapter", "continuous"].contains(&word.as_str()));
     }
     assert!(fixed_values("status").is_none() && fixed_values("order").is_none());
-    // the book keys are the ones the specs of the book and the exports name
-    let specs = [include_str!("../../docs/spec/book-export.md"), include_str!("../../docs/spec/tex-export.md"), include_str!("../../docs/spec/word-export.md")].concat();
-    for key in BOOK_KEYS {
-        assert!(specs.contains(&format!("`{key}:")) || specs.contains(&format!("`{key}`")), "{key} is in no spec of the book or the exports");
-    }
 }
 
 // spec: EDIT-310

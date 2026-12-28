@@ -29,6 +29,20 @@ pub struct Vocab {
     value_uses: HashMap<String, HashMap<String, usize>>,
     /// the `.bib` files of the vault, as vault paths in the vault's order (EDIT-312)
     bibs: Vec<PathBuf>,
+    /// the Markdown notes of the vault, as vault paths in the vault's order (EDIT-488)
+    notes: Vec<PathBuf>,
+    /// the notes that say they are a person, a contact or a group, with that word (EDIT-488)
+    types: HashMap<PathBuf, &'static str>,
+}
+
+/// The `type:` words the lists of the properties ask for.
+const PEOPLE_TYPES: [&str; 3] = ["person", "contact", "group"];
+
+/// Which of [`PEOPLE_TYPES`] the front matter says, if any.
+fn people_type(front: &[(String, Vec<String>)]) -> Option<&'static str> {
+    let (_, values) = front.iter().find(|(k, _)| k == "type")?;
+    let first = values.first()?.trim();
+    PEOPLE_TYPES.into_iter().find(|t| first.eq_ignore_ascii_case(t))
 }
 
 /// Sort without regard to case (then by case, so that the order is the same every time) and drop
@@ -63,7 +77,7 @@ impl Vocab {
         let mut folders = HashSet::new();
         let mut values: HashMap<String, HashSet<String>> = HashMap::new();
         let (mut key_uses, mut value_uses): (HashMap<String, usize>, HashMap<String, HashMap<String, usize>>) = Default::default();
-        let mut bibs = Vec::new();
+        let (mut bibs, mut notes, mut types) = (Vec::new(), Vec::new(), HashMap::new());
         for snap in &snapshot.notes {
             if snap.file.rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("bib")) {
                 bibs.push(snap.file.rel.clone());
@@ -76,7 +90,14 @@ impl Vocab {
             folders_of(&snap.file.rel, &mut folders);
             let Some(note) = snap.note.as_ref() else { continue };
             tags.extend(note.tags.iter().cloned());
-            for (key, items) in markdown::front_matter_values(&note.text) {
+            let front = markdown::front_matter_values(&note.text);
+            if snap.file.rel.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
+                notes.push(snap.file.rel.clone());
+                if let Some(t) = people_type(&front) {
+                    types.insert(snap.file.rel.clone(), t);
+                }
+            }
+            for (key, items) in front {
                 if !key_ok(&key) || STAMPS.contains(&key.to_ascii_lowercase().as_str()) {
                     continue;
                 }
@@ -91,7 +112,17 @@ impl Vocab {
                 keys.insert(key);
             }
         }
-        Some(Vocab { tags: tidy(tags), folders: tidy(folders), keys: tidy(keys), values: values.into_iter().map(|(k, v)| (k, tidy(v))).collect(), key_uses, value_uses, bibs })
+        Some(Vocab { tags: tidy(tags), folders: tidy(folders), keys: tidy(keys), values: values.into_iter().map(|(k, v)| (k, tidy(v))).collect(), key_uses, value_uses, bibs, notes, types })
+    }
+
+    /// The Markdown notes of the vault, as vault paths (EDIT-488).
+    pub fn notes(&self) -> &[PathBuf] {
+        &self.notes
+    }
+
+    /// `person`, `contact` or `group` when the note says so.
+    pub fn people_type(&self, rel: &std::path::Path) -> Option<&'static str> {
+        self.types.get(rel).copied()
     }
 
     pub(super) fn entries(&self, slot: super::complete::Slot, key: &str) -> &[String] {

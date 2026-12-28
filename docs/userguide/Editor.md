@@ -140,20 +140,27 @@ While you type in the properties of a note, the editor lists what fits, in the s
 (↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it, and it stays closed on that line; in
 vim-style editing it works in insert mode). Nothing is listed in the text of the note.
 
-- **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, so you
-  can see what is there; the list scrolls, and typing narrows it (the letters need not be next to each other: `ltp`
-  finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose an entry
-  with the arrows or type a letter. The list has the ones used in your vault (the most used first), the properties of a
-  book and of the exports (`order`, `folder-note`, `export`, `thesis-part`, `latex-template`, `bibliography`,
-  `citation-style`, `language`, `float-numbering`, ...) and, when the note has a `latex-template:`, the fields of that
-  template, with their labels. Names the note already has are not offered. A pick writes `name: `.
+- **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, each
+  with a short description. What fits the note comes first: `members` in a group note, the contact fields in a note of
+  an address book, `attendees` in a meeting note. Then come the names your vault uses (the most used first) and then
+  everything else Shale reads. The list scrolls, and typing narrows it (the letters need not be next to each other:
+  `ltp` finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose
+  an entry with the arrows or type a letter. Names the note already has are not offered. A pick writes `name: `.
+- **Values** are listed as soon as the cursor is behind `name: `, with nothing chosen until you type or use the arrows.
+- **People** (`members`, `attendees`, `owner`, ...) lists the people of your address books; you need not type `[[`. A
+  pick writes the link in quotes, and behind `members:` it starts a list item, so you can pick the next one.
+- **`type`, `status`, `priority`** and similar list the words Shale knows, a date property today and tomorrow, a yes or
+  no property `true` and `false`.
 - **`order:`** lists the notes and folders of the note's folder that it does not list yet, also inside `[ ... ]` and in
   a list with `- `.
 - **`latex-template:`** lists the template sets and their kinds (`set/kind`); **`bibliography:`** lists the `.bib` files of
   the vault, the ones in the note's folder first; a template field with a fixed set of choices lists them.
 - **`citation-style`, `language`, `float-numbering`, `thesis-part`** and similar properties list the words they know.
   `tags:` lists your tags, as in the text.
-- **Any other property** lists the values that property has in your other notes, from the first letter on.
+- **Any other property** lists the values it has in your other notes, the most used first. An address, a phone number
+  or the name of a contact from another note is offered only where it stands in this note already.
+
+The properties card (**Edit**, and **Add property**) offers the same names and values below the field.
 
 ### Created, modified and priority
 

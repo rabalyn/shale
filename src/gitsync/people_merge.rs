@@ -5,6 +5,7 @@
 use super::people_front::{self as front, bare, Entry, Front, Item, Value};
 use crate::markdown::{cut_yaml_comment, front_matter_lines};
 use crate::people::groups::is_group;
+use crate::property_doc::Property;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// The prefixes of the keys that a source writes, with its entries in `identities` (PPL-029).
@@ -708,3 +709,6 @@ pub(super) fn properties_changed(base: &[u8], side: &[u8]) -> bool {
 pub(super) fn reads_clearly(bytes: &[u8]) -> bool {
     crate::vault::decode_note(bytes.to_vec()).is_ok_and(|(text, _)| matches!(front::parse(&text), Ok(Some(_))))
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[Property::new("identities", "property-identities"), Property::new("emails", "property-emails").private(), Property::new("links", "property-links"), Property::new("synced", "property-synced").hidden()];

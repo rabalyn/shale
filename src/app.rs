@@ -396,6 +396,7 @@ mod path_paste;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
+pub(crate) mod property_table;
 mod purge;
 mod purge_earlier;
 mod redirect_ask;
@@ -1542,7 +1543,7 @@ impl ShaleApp {
             tree: FileTree::default(),
             search: SearchBox::default(),
             search_worker: Default::default(),
-            front_hub: Default::default(),
+            front_hub: crate::front_assist::Hub::new(property_table::ALL),
             query_blocks: Default::default(),
             boards: Default::default(),
             keymap_view: Default::default(),

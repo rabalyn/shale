@@ -11,9 +11,31 @@
 
 use crate::import::people;
 use crate::markdown;
+use crate::property_doc::{Holds, Property};
 
 mod convert;
 mod links;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("start", "property-start").holds(Holds::Date).fits(&["event"]),
+    Property::new("end", "property-end").holds(Holds::Date).fits(&["event"]),
+    Property::new("all-day", "property-all-day").holds(Holds::Flag).fits(&["event"]),
+    Property::new("location", "property-location").fits(&["event", "meeting"]),
+    Property::new("repeats", "property-repeats").fits(&["event"]),
+    Property::new("calendar", "property-calendar").fits(&["event"]),
+    Property::new("event", "property-event").fits(&["meeting"]),
+    Property::new("attendees", "property-attendees").holds(Holds::People).fits(&["meeting", "event"]),
+    Property::new("organizer", "property-organizer").holds(Holds::Person).fits(&["event"]),
+    Property::new("from", "property-from").holds(Holds::Person),
+    Property::new("to", "property-to").holds(Holds::Person),
+    Property::new("cc", "property-cc").holds(Holds::Person),
+    Property::new("subject", "property-subject"),
+    Property::new("customer", "property-customer").holds(Holds::Person),
+    Property::new("owner", "property-owner").holds(Holds::Person),
+    Property::new("people", "property-people").holds(Holds::People),
+    Property::new("source", "property-source"),
+];
+
 #[cfg(test)]
 mod type_tests;
 mod types;
@@ -183,22 +205,6 @@ impl Card {
     }
 }
 
-/// The property names the notes `texts` use (EDIT-182), in lower case, the most used first and then by name, each once;
-/// technical keys (EDIT-061) are left out. They complete the name of a new property.
-pub fn names_in<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for t in texts.filter(|t| t.starts_with("---")) {
-        for (k, _, _) in markdown::front_matter_entries(t) {
-            if !is_technical(&k) {
-                *count.entry(k).or_default() += 1;
-            }
-        }
-    }
-    let mut names: Vec<(String, usize)> = count.into_iter().collect();
-    names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    names.into_iter().map(|(n, _)| n).collect()
-}
-
 /// Whether `name` can be the name of a new property: not empty, one line, no `:` or `#` in it, not starting with a
 /// character YAML gives a meaning (`- [ { & * ! | > ' " % @` or a backtick), and the same as none of `present` (case ignored).
 pub fn valid_name(name: &str, present: &[&str]) -> bool {
@@ -322,7 +328,6 @@ mod tests {
         assert_eq!(c.rows(), [("title".to_string(), "Kickoff".to_string())]);
         assert!(c.edit_rows().all(|(k, _, _)| !k.starts_with("event-")));
         assert!(!summary(note).unwrap().contains("x@y.de"));
-        assert!(names_in([note].into_iter()).iter().all(|n| !n.starts_with("event-")));
         assert_eq!(c.values("event-stamp").len(), 1, "the model still has it for the all-properties view");
     }
 

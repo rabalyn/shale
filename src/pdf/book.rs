@@ -4,6 +4,7 @@
 
 use crate::markdown;
 use crate::markdown::labels::Role;
+use crate::property_doc::{Holds, Property};
 use crate::vault::{FileKind, Vault};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -713,3 +714,23 @@ pub fn warnings(vault: &Vault, dir: &Path, only: Option<&Path>) -> Vec<Warning> 
 pub fn members(plan: &Plan) -> HashSet<PathBuf> {
     plan.notes().into_iter().collect()
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("order", "property-order").holds(Holds::Note).fits(&["book"]),
+    Property::new("folder-note", "property-folder-note").holds(Holds::Flag).fits(&["book"]),
+    Property::new("export", "property-export").holds(Holds::Flag),
+    Property::new("exports", "property-exports"),
+    Property::new("latex-template", "property-latex-template").fits(&["book"]),
+    Property::new("subtitle", "property-subtitle").fits(&["book"]),
+    Property::new("author", "property-author"),
+    Property::new("date", "property-date").holds(Holds::Date).fits(&["meeting", "journal", "event"]),
+    Property::new("logo", "property-logo").fits(&["book"]),
+    Property::new("table-caption", "property-table-caption").fits(&["book"]),
+    Property::new("figure-caption", "property-figure-caption").fits(&["book"]),
+    Property::new("templates", "property-templates").hidden(),
+    Property::new("recipient", "property-recipient"),
+    Property::new("opening", "property-opening"),
+    Property::new("closing", "property-closing"),
+    Property::new("department", "property-department"),
+];

@@ -1,9 +1,29 @@
 //! Markdown helpers: wiki-link / task / tag / heading parsing.
 //! Everything here is pure (no UI) so it is easy to unit test.
 
+use crate::property_doc::{Holds, Property};
 use std::ops::Range;
 
 pub mod blocks;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("title", "property-title"),
+    Property::new("aliases", "property-aliases"),
+    Property::new("tags", "property-tags"),
+    Property::new("tag", "property-tag").hidden(),
+    Property::new("alias", "property-alias").hidden(),
+    Property::new("cssclasses", "property-cssclasses"),
+    Property::new("float-numbering", "property-float-numbering"),
+    Property::new("thesis-part", "property-thesis-part").fits(&["book"]),
+    Property::new("language", "property-language").fits(&["book"]),
+    Property::new("citation-style", "property-citation-style").fits(&["book"]),
+    Property::new("bibliography", "property-bibliography").fits(&["book"]),
+    Property::new("numbered-headings", "property-numbered-headings").holds(Holds::Flag),
+    Property::new("created", "property-created").holds(Holds::Date).hidden(),
+    Property::new("modified", "property-modified").holds(Holds::Date).hidden(),
+    Property::new("priority", "property-priority").words(&[("highest", ""), ("high", ""), ("medium", ""), ("low", ""), ("lowest", "")]),
+];
+
 #[cfg(test)]
 mod blocks_tests;
 pub mod citations;
