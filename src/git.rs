@@ -150,13 +150,16 @@ impl Git {
 
     /// The command of a call under `plan`: a call with no network as it is, a remote call without a network and with the endpoint of its
     /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood and a broker that does not
-    /// start are errors with the reason and git does not run). The named exception is an LFS transfer on Linux and macOS: git-lfs makes
-    /// its own connections and cannot use a proxy on a unix socket, so it runs as it did before the broker, with the network by the
-    /// kind of address and the port of the remote (`plan.policy`) and no broker, until #1244. On Windows a remote call over ssh has no network:
-    /// Git's ssh cannot run in the AppContainer (#1257), and the error says so (SEC-067).
+    /// start are errors with the reason and git does not run). `git lfs` never has a network: Shale moves LFS files itself (SEC-105). On
+    /// Windows a remote call over ssh has no network: Git's ssh cannot run in the AppContainer (#1257), and the error says so (SEC-067).
     fn start(&self, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
-        if !plan.policy.network || plan.lfs_transfer {
-            return Ok((crate::program::confined(&self.program, &plan.policy), None));
+        self.start_as(&self.program, plan)
+    }
+
+    /// [`Git::start`] for `program`: git, or the ssh that asks a server for its LFS address.
+    fn start_as(&self, program: &Path, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
+        if !plan.policy.network {
+            return Ok((crate::program::confined(program, &plan.policy), None));
         }
         let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
         if server.ssh && cfg!(windows) {
@@ -170,7 +173,7 @@ impl Git {
         if server.ssh {
             policy.read.extend(std::env::current_exe().iter().flat_map(|exe| crate::sandbox::policies::install_dirs(exe)));
         }
-        let (c, endpoint) = crate::program::confined_net(&self.program, &policy, &link)?;
+        let (c, endpoint) = crate::program::confined_net(program, &policy, &link)?;
         Ok((c, Some(Brokered { socket: endpoint, ssh: server.ssh })))
     }
 
@@ -187,14 +190,18 @@ impl Git {
 
     /// The ssh command of a run through the broker at `socket` (SEC-076): the one git would use, with the relay as `ProxyCommand`.
     fn relay_command(&self, pins: &Pins, socket: &Path) -> Result<String, String> {
-        let base = self
-            .env_value("GIT_SSH_COMMAND")
+        let base = self.ssh_base(pins);
+        let exe = std::env::current_exe().map_err(|e| format!("Shale's own program is not found, so ssh cannot reach the connection broker ({e})"))?;
+        crate::sandbox::policies::git::relay_ssh_command(&base, &exe, socket).ok_or_else(|| "the path of Shale's program or of the broker's socket has a character that cannot be put into an ssh command line".to_string())
+    }
+
+    /// The ssh command git would use: `GIT_SSH_COMMAND`, `core.sshCommand`, `GIT_SSH`, else `ssh`.
+    fn ssh_base(&self, pins: &Pins) -> String {
+        self.env_value("GIT_SSH_COMMAND")
             .map(|c| c.to_string_lossy().into_owned())
             .or_else(|| pins.ssh_command.clone())
             .or_else(|| self.env_value("GIT_SSH").map(|p| format!("\"{}\"", p.to_string_lossy())))
-            .unwrap_or_else(|| "ssh".to_string());
-        let exe = std::env::current_exe().map_err(|e| format!("Shale's own program is not found, so ssh cannot reach the connection broker ({e})"))?;
-        crate::sandbox::policies::git::relay_ssh_command(&base, &exe, socket).ok_or_else(|| "the path of Shale's program or of the broker's socket has a character that cannot be put into an ssh command line".to_string())
+            .unwrap_or_else(|| "ssh".to_string())
     }
 
     /// The value of the variable `name` in the environment a run gets: this `Git`'s own, else the process's.
@@ -242,6 +249,47 @@ impl Git {
             c.env("PATH", crate::program::clean_path(&path));
         }
         c
+    }
+
+    /// Run like every git of Shale, for a command that a person can stop: a request to stop kills git between two looks.
+    /// `None`: it was stopped.
+    pub(crate) fn run_until(&self, dir: &Path, args: &[&OsStr], cancel: &crate::busy::Cancel) -> Result<Option<Out>, String> {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        // the command stays until the child has ended: it holds the right of this run to ask for a token (SEC-054)
+        let (mut command, refused) = self.prepare(dir, args);
+        if let Some(why) = refused {
+            return Err(why);
+        }
+        let mut child = crate::program::spawn(&mut command).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+        let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if cancel.is_cancelled() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = (out.join(), err.join());
+                    return Ok(None);
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                Err(e) => return Err(format!("git could not be waited for: {e}")),
+            }
+        };
+        let stdout = out.join().unwrap_or_default();
+        let stderr = hide_passwords(String::from_utf8_lossy(&err.join().unwrap_or_default()).trim());
+        Ok(Some(Out { ok: status.success(), stdout, stderr }))
     }
 
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
@@ -915,6 +963,13 @@ pub fn hide_lfs(git: &mut Git) {
         std::env::join_paths(std::iter::once(dir).chain(std::env::split_paths(&rest))).unwrap()
     });
     git.env.push(("PATH".into(), path.clone()));
+}
+
+/// Takes [`hide_lfs`] back, for a test that needs the real git-lfs (its `PATH` entry is overridden by any later one):
+/// only the tests against a real Forgejo, which run on Linux only.
+#[cfg(all(test, target_os = "linux"))]
+pub fn show_lfs(git: &mut Git) {
+    git.env.retain(|(k, _)| k != NO_LFS);
 }
 
 // the fake programs are shell scripts: these run on Unix

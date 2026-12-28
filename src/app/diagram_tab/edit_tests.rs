@@ -9,7 +9,7 @@ use crate::ui_test_support::HeldClock;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use shale_fsio::fault::{self, Fault as Disk, Step};
 use shale_source_protocol::{EditOp, DIAGRAM_EDIT, DIAGRAM_SAVE};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use test_dir::TestDir;
 
@@ -931,4 +931,63 @@ fn ext_367_kept_changes_of_a_file_whose_folder_is_missing_are_offered_and_say_so
     // break: `away` in `renamed`
     let Some(super::recover::Found::Offer(offer)) = find(&w) else { panic!("offered, the folder is not there") };
     assert!(offer.away && offer.was.is_some_and(|p| p.ends_with("Gone/Plan.boxes")));
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_clean_unplaced_diagram_keeps_its_tab_and_is_rescued() {
+    let mut w = plan_world("diagram-unplaced", SaveOut::Good);
+    let rel = Path::new("Plan.boxes");
+    std::fs::remove_file(w.vault.join(rel)).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(rel.to_path_buf());
+    let i = w.app.tabbar.tabs.iter().position(|t| t.view.path() == Some(rel)).unwrap();
+    // break: `!self.is_dirty_at(rel)` in `diagram_tab_closed`
+    w.app.close_tab(i);
+    assert!(w.app.diagram_tabs.get(rel).is_some());
+    let (rescue, _) = w.app.buffers_to_rescue();
+    // (the bytes alone: there are no edits to keep beside them)
+    assert_eq!(rescue, [(rel.to_path_buf(), PLAN.to_vec())]);
+}
+
+/// The file of the open diagram is nowhere, as a move that was cut off leaves it.
+fn lose_plan(w: &mut W) {
+    std::fs::remove_file(w.vault.join("Plan.boxes")).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(PathBuf::from("Plan.boxes"));
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_writes_a_diagram_without_edits_as_it_was_read() {
+    let mut w = plan_world("diagram-save-as", SaveOut::Good);
+    lose_plan(&mut w);
+    let dest = w.vault.join("New");
+    // break: the `BufferKind::Diagram` arm of `unplaced_content`
+    w.app.save_unplaced_as(Path::new("Plan.boxes"), &dest);
+    assert_eq!(std::fs::read(w.vault.join("New.boxes")).unwrap(), PLAN);
+    assert!(w.app.diagram_tabs.get(Path::new("New.boxes")).is_some());
+    assert!(w.app.dirty_buffers().is_empty());
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_writes_the_edits_of_a_diagram_only_as_a_checked_file() {
+    let mut w = plan_world("diagram-save-as-edits", SaveOut::Good);
+    move_a(&mut w);
+    lose_plan(&mut w);
+    let dest = w.vault.join("New");
+    // before the check is done the person is told why nothing is written yet
+    w.app.ask_save_unplaced(&eframe::egui::Context::default(), Path::new("Plan.boxes"));
+    // break: the `BufferKind::Diagram` call of `diagram_copy` in `ask_save_unplaced`
+    assert!(w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.checking()));
+    w.app.save_unplaced_as(Path::new("Plan.boxes"), &dest);
+    // break: the `doc.checking()` answer of `diagram_copy`
+    let checking = tr_args("diagram-checking", &[("name", "Plan.boxes"), ("button", &tr("unplaced-save-as-button"))]);
+    assert!(toasts(&w).contains(&checking), "{}", toasts(&w));
+    assert!(!w.vault.join("New.boxes").exists());
+    w.until("the file is checked", |w| w.app.diagram_tabs.get(Path::new("Plan.boxes")).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.built().is_some()));
+    // break: `built.bytes` replaced by `doc.base` in `diagram_copy`
+    w.app.save_unplaced_as(Path::new("Plan.boxes"), &dest);
+    assert_eq!(std::fs::read(w.vault.join("New.boxes")).unwrap(), MOVED);
+    // break: `doc.written` in `diagram_copy_written`
+    assert!(w.app.dirty_buffers().is_empty());
 }

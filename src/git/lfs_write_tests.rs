@@ -53,7 +53,7 @@ fn lfs_download(git: &Git, vault: &Path) -> Result<(), String> {
 fn sync_201_an_object_that_does_not_match_the_pointer_is_never_put_in_place() {
     let Some(env) = Env::lfs("lfs-damaged") else { return };
     let whole = sound();
-    let (_, b) = pointer_on_b(&env, &whole);
+    let (remote, b) = pointer_on_b(&env, &whole);
     let pointer = crate::fsutil::read(b.join("Big.mp3")).unwrap();
     let object = object_of(&media_dir(&env.git, &b).unwrap(), &parse_pointer(&pointer).unwrap());
     // damaged in the store, of the same size
@@ -61,7 +61,18 @@ fn sync_201_an_object_that_does_not_match_the_pointer_is_never_put_in_place() {
     damaged[1_000_000] ^= 1;
     std::fs::remove_file(&object).unwrap();
     crate::fsutil::write_atomic(&object, &damaged).unwrap();
+    // and in the remote's store, so that nothing whole can be had
+    let there = crate::git::tests::remote_object(&remote, &parse_pointer(&pointer).unwrap().oid);
+    std::fs::remove_file(&there).unwrap();
+    crate::fsutil::write_atomic(&there, &damaged).unwrap();
+    // git-lfs refuses the remote's copy by its hash
     let e = lfs_download(&env.git, &b).unwrap_err();
+    assert!(e.contains("Big.mp3") && e.contains("was not downloaded"), "{e}");
+    assert_eq!(crate::fsutil::read(b.join("Big.mp3")).unwrap(), pointer, "the pointer stays");
+    // and what is damaged in the store all the same is not written by Shale
+    crate::fsutil::write_atomic(&object, &damaged).unwrap();
+    let media = media_dir(&env.git, &b).unwrap();
+    let e = place(&TreeLock::default().hold(), &b, &media, Path::new("Big.mp3")).unwrap_err();
     assert!(e.contains("damaged or cut off"), "{e}");
     assert_eq!(crate::fsutil::read(b.join("Big.mp3")).unwrap(), pointer, "the pointer stays");
     assert_eq!(std::fs::read_dir(&b).unwrap().filter(|f| f.as_ref().unwrap().file_name().to_string_lossy().contains("shale-tmp")).count(), 0);

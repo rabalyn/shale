@@ -328,7 +328,7 @@ pub enum LfsDownload {
     /// A file is downloaded when it is played or shown and the person asks for it.
     #[default]
     OnDemand,
-    /// `git lfs pull` after every successful sync.
+    /// Every file still a pointer is downloaded after every successful sync.
     Always,
     /// A value this Shale does not know (written by a newer one): it acts as `OnDemand`, and is
     /// written back as it was until the person changes the setting (CFG-007).

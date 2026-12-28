@@ -27,7 +27,7 @@ fn redirect_target(handle: &Handle, url: &str) -> Result<Option<String>, String>
     let origin = crate::http_curl::check_url(url)?;
     let pin = crate::http_redirect::hop_pin(&origin, true, &crate::http_redirect::SYSTEM)?;
     let fetch = crate::sandbox::curl::Fetch { url, output_dir: None, timeout: Duration::from_secs(60), max_bytes: None, read_also: &[] };
-    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, pin.target, "ctan")?;
+    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, pin.target, "ctan", crate::netlimits::RUN_BUDGET)?;
     c.args(["-q", "-sS", "--max-redirs", "0"]);
     c.args(crate::sandbox::curl::proxy_args(&endpoint));
     c.args(["--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-time", "60", "-o"]).arg(null_device()).args(["-w", "%{http_code} %{redirect_url}\n"]).arg(url);

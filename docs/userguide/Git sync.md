@@ -277,7 +277,7 @@ history holds a small pointer and the file itself lives in the remote's LFS stor
 - **Old versions stay.** Files committed before that, also the ones the button moved, stay in the history
   as plain files, so the repository does not get smaller; Shale never rewrites history. To remove them, run `git lfs migrate import --include="*.mp3,*.mp4,*.png,*.jpg,*.pdf"`
   (list all the extensions you use) in the vault, then force-push. Shale never does either.
-- **Uploading.** A sync runs `git lfs push` before `git push`, so the files reach the server.
+- **Uploading.** A sync sends the files before it pushes the commits, so the files reach the server.
 - **Downloading.** Media, PDFs and pictures from other computers arrive as pointers and are
   downloaded when you play or open them ("Not downloaded (12 MB) — Download" stands in place of a
   picture or PDF until then), or after every sync if you tick "Download Git LFS files after every sync"

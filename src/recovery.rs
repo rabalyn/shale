@@ -94,6 +94,15 @@ pub fn dismiss(dirs: &[PathBuf]) {
     }
 }
 
+/// Is `file` a plain file inside the recovery folder `root`, the only kind that Shale removes (DATA-044)? Not with `..`, not a link, and not through a
+/// folder that leads out.
+pub fn is_own_file(root: &Path, file: &Path) -> bool {
+    if file.components().any(|c| c == Component::ParentDir) || !std::fs::symlink_metadata(file).is_ok_and(|m| m.is_file()) {
+        return false;
+    }
+    matches!((std::fs::canonicalize(root), std::fs::canonicalize(file)), (Ok(root), Ok(file)) if file.starts_with(&root))
+}
+
 /// Is `p` a folder inside the recovery folder (the only place [`crate::opener`] opens for this)?
 pub fn is_inside(root: &Path, p: &Path) -> bool {
     match (std::fs::canonicalize(root), std::fs::canonicalize(p)) {
@@ -206,5 +215,28 @@ mod tests {
         let days = unseen(&root);
         let flow = crate::dataflow::record(|| dismiss(&days));
         crate::dataflow::verify(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/dataflow/recovery.md"), "recovery_dismiss", &crate::dataflow::render_mermaid(&flow));
+    }
+
+    // spec: DATA-044
+    #[test]
+    fn data_044_only_a_plain_file_inside_the_recovery_folder_is_one_to_remove() {
+        let t = tmp("own-file");
+        let (root, outside) = (t.join("recovery"), t.join("outside"));
+        for dir in [&root, &outside] {
+            std::fs::create_dir_all(dir).unwrap();
+            std::fs::write(dir.join("a.md"), "a").unwrap();
+        }
+        assert!(is_own_file(&root, &root.join("a.md")));
+        assert!(!is_own_file(&root, &outside.join("a.md")));
+        // break: the check for `..` (the path leads into the folder again, and is refused all the same)
+        assert!(!is_own_file(&root, &root.join("..").join("recovery").join("a.md")));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(root.join("a.md"), root.join("link.md")).unwrap();
+            std::os::unix::fs::symlink(&outside, root.join("out")).unwrap();
+            // break: `is_file` (a link to a file of the folder), then `starts_with` (a folder that leads out)
+            assert!(!is_own_file(&root, &root.join("link.md")));
+            assert!(!is_own_file(&root, &root.join("out").join("a.md")));
+        }
     }
 }

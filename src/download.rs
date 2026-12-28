@@ -49,7 +49,7 @@ const MARK: &str = "shale-hop ";
 /// only for a stranger). Keep the command until curl ended.
 fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command, String> {
     let fetch = crate::sandbox::curl::Fetch { url: hop.url, output_dir: to.parent(), timeout: left, max_bytes: Some(r.max_bytes), read_also: &[] };
-    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download")?;
+    let (mut c, endpoint) = crate::sandbox::curl::confined_curl(&fetch, hop.pin.target, "download", crate::netlimits::RUN_BUDGET)?;
     c.args(["-q", "-sS", "-g", "-f", "--path-as-is", "--max-redirs", "0", "--proto", protos(r, hop.url), "--proto-redir", protos(r, hop.url), "--connect-timeout", "20", "--max-filesize"]).arg(r.max_bytes.to_string());
     c.args(crate::sandbox::curl::proxy_args(&endpoint));
     c.arg("-w").arg(format!("\n{MARK}%{{http_code}} %{{redirect_url}}\n"));
@@ -63,14 +63,19 @@ fn command(r: &Request, hop: &Hop, to: &Path, left: Duration) -> Result<Command,
 /// no other host allowed; any other address may lead to hosts nobody can list in advance (a mirror, the host of a release
 /// asset), public ones only, with no login (SEC-050, SEC-066).
 fn grant_for(url: &str) -> Grant {
-    let Ok(origin) = http_curl::check_url(url) else { return Grant::any() };
-    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
-    if !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public) {
+    if is_internal(url) {
         if let Ok(own) = Grant::new().own_url(url) {
             return own;
         }
     }
     Grant::any()
+}
+
+/// Whether the server of `url` is on this computer or its network.
+pub(crate) fn is_internal(url: &str) -> bool {
+    let Ok(origin) = http_curl::check_url(url) else { return false };
+    let ips = netguard::own_addresses(&origin.host, origin.port, &netguard::system_resolve).unwrap_or_default();
+    !ips.is_empty() && netguard::most_internal(&ips).is_ok_and(|kind| kind != Target::Public)
 }
 
 /// One request of the download: curl writes the answer to `to` and says the status and where it leads.

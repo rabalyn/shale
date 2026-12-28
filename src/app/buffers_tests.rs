@@ -337,3 +337,77 @@ fn data_011_a_drawing_that_cannot_be_turned_into_bytes_is_reported_at_exit_and_t
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].1.contains("D.excalidraw") && problems[0].1.contains("could not rescue"), "{problems:?}");
 }
+
+// spec: DATA-044
+#[test]
+fn data_044_a_clean_unplaced_drawing_and_text_file_are_unsaved() {
+    let (mut app, d) = app_in("unplaced-kinds", &[("D.excalidraw", crate::drawing::SAMPLE_SCENE.as_bytes()), ("T.txt", b"text\n")]);
+    app.open(Path::new("D.excalidraw"), true);
+    open_text(&mut app, "T.txt");
+    assert!(app.dirty_buffers().is_empty());
+    for name in ["D.excalidraw", "T.txt"] {
+        std::fs::remove_file(d.join(name)).unwrap();
+        app.vault.as_mut().unwrap().unplaced.insert(PathBuf::from(name));
+    }
+    assert_eq!(app.dirty_buffers(), [PathBuf::from("D.excalidraw"), PathBuf::from("T.txt")]);
+    let (rescue, problems) = app.buffers_to_rescue();
+    assert_eq!(rescue.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), [PathBuf::from("D.excalidraw"), PathBuf::from("T.txt")], "{problems:?}");
+}
+
+/// Take the file of the open buffer `name` away, as a move that was cut off leaves it.
+fn lose(app: &mut ShaleApp, d: &Path, name: &str) {
+    std::fs::remove_file(d.join(name)).unwrap();
+    app.vault.as_mut().unwrap().unplaced.insert(PathBuf::from(name));
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_writes_a_drawing_into_a_new_file_and_never_over_one() {
+    let (mut app, d) = app_in("save-as-drawing", &[("D.excalidraw", crate::drawing::SAMPLE_SCENE.as_bytes()), ("Taken.excalidraw", b"keep")]);
+    app.open(Path::new("D.excalidraw"), true);
+    let want = app.drawings[Path::new("D.excalidraw")].file_text().unwrap();
+    lose(&mut app, &d, "D.excalidraw");
+    app.save_unplaced_as(Path::new("D.excalidraw"), &d.join("Taken"));
+    assert_eq!(std::fs::read(d.join("Taken.excalidraw")).unwrap(), b"keep");
+    assert!(app.drawings.contains_key(Path::new("D.excalidraw")));
+    // break: the `Drawing` arm of `unplaced_content`, or `with_ending` in `new_place`
+    app.save_unplaced_as(Path::new("D.excalidraw"), &d.join("E"));
+    assert_eq!(std::fs::read_to_string(d.join("E.excalidraw")).unwrap(), want);
+    assert!(app.drawings.contains_key(Path::new("E.excalidraw")) && !app.drawings.contains_key(Path::new("D.excalidraw")));
+    assert!(app.dirty_buffers().is_empty());
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_keeps_the_character_set_and_the_line_ends_of_a_text_file() {
+    let bytes: &[u8] = b"Gr\xfc\xdfe aus K\xf6ln\r\nzweite Zeile\r\n";
+    let (mut app, d) = app_in("save-as-text", &[("T.txt", bytes)]);
+    open_text(&mut app, "T.txt");
+    lose(&mut app, &d, "T.txt");
+    // break: `doc.render()` in `unplaced_content` (the buffer's text as UTF-8 differs)
+    app.save_unplaced_as(Path::new("T.txt"), &d.join("U"));
+    assert_eq!(std::fs::read(d.join("U.txt")).unwrap(), bytes);
+    assert!(app.dirty_buffers().is_empty());
+    assert!(!doc_of(&app, "U.txt").dirty);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // break: `create_new_private` in `create_bytes_private`
+        assert_eq!(std::fs::metadata(d.join("U.txt")).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_refuses_text_that_the_character_set_cannot_hold() {
+    let (mut app, d) = app_in("save-as-charset", &[("T.txt", LATIN)]);
+    open_text(&mut app, "T.txt");
+    type_typed(&mut app, "T.txt");
+    lose(&mut app, &d, "T.txt");
+    // break: `doc.render()` replaced by `doc.rescue_bytes()` in `unplaced_content`
+    // break: the `button` argument of the message there
+    app.save_unplaced_as(Path::new("T.txt"), &d.join("U.txt"));
+    assert!(!d.join("U.txt").exists());
+    assert!(toasted(&app, &crate::i18n::tr("text-save-utf8-button")), "{:?}", app.toasts);
+    assert_eq!(app.dirty_buffers(), [PathBuf::from("T.txt")]);
+}

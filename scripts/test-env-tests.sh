@@ -219,6 +219,8 @@ suites_case "the Forgejo environment" "forgejo_env" tests/forgejo-env/forgejo-en
 suites_case "the askpass fake keyring" "forgejo_env" tests/askpass/secret-tool
 suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_tests.rs
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
+suites_case "Shale's LFS transfer" "forgejo_env" src/git/lfs/transfer.rs
+suites_case "the file transfers of curl" "forgejo_env" src/http_curl/file.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
 suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, NetBox, Immich, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs crates/shale-addon-forge/src/k.rs crates/shale-addon-netbox/src/l.rs tests/immich-env/m

@@ -232,6 +232,11 @@ impl Doc {
         self.built.as_ref().filter(|b| self.idle() && b.covered == self.log.len())
     }
 
+    /// The changes are not yet in a checked file, and one is being made.
+    pub(crate) fn checking(&self) -> bool {
+        self.building.is_some() || !self.idle()
+    }
+
     /// A save that was asked for is on its way.
     pub(crate) fn saving(&self) -> bool {
         self.want_save && self.changed()

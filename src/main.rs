@@ -212,6 +212,8 @@ mod known_vaults;
 mod landing;
 mod latex_engine;
 mod layout;
+#[cfg(test)]
+mod layout_check;
 mod limits;
 mod link_assist;
 mod link_beside;
@@ -332,6 +334,8 @@ mod registry;
 mod release_notes;
 mod remote_text;
 // the mark of a run: how the next start finds out that the last one did not end properly (CRASH-009, CRASH-010)
+#[cfg(test)]
+mod panel_rows_tests;
 mod run_mark;
 mod sandbox;
 #[cfg(test)]

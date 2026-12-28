@@ -101,6 +101,12 @@ This file is read by opencode and by Claude desktop alike; several sessions of b
 - **Removing worktrees**: only one that is no process's working directory, has no uncommitted
   change, and whose branch is in `origin/main` (or whose issue was closed another way). Remove the
   worktrees you made for subagents once their branches are in `origin/main`; leave your own to the tool or the owner.
+- **One shared tree for the slow checks** (FORGE-040, owner's rule for this machine): never let each
+  branch run its own clippy of the whole workspace, `scripts/cross-check.sh`, wide test filters or
+  podman suites. As soon as two branches have code that compiles, the main orchestrator merges all of
+  them into the local `dev/pool-<date>` and runs everything there **once**; failures go back to their
+  branches. A lane runs only its own compile, its new tests with their proofs, the direct tests of code
+  that writes files, and a look in a real window. The pool is never pushed or merged back.
 - **A batch of issues**: load the `lead` skill (`.claude/skills/lead/SKILL.md`) and orchestrate
   subagents from one session in batch mode, the rule for every orchestrator: lanes branch from and merge into one
   local `dev/<name>`, checked with fmt, clippy and targeted tests (never `land.sh`, #974); when the batch is done,
