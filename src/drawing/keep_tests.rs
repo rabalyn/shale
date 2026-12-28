@@ -3,6 +3,7 @@
 
 use super::ui_tests::H;
 use super::*;
+use crate::drawing::excalidraw_md::lz_string;
 use eframe::egui::{Event, Modifiers, PointerButton};
 
 const PLUGIN: &str = include_str!("../testdata/plugin-drawing.excalidraw.md");
@@ -37,11 +38,11 @@ fn with(mut element: Value, key: &str, value: Value) -> Value {
 fn elements() -> Vec<Value> {
     let ends = |a: &str, b: &str, form| (binding(form, a, [1.0, 0.5]), binding(form, b, [0.0, 0.5]));
     let mut all = vec![
-        shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)),
-        shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0)),
+        with(shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), "boundElements", json!([{"id": "off0", "type": "arrow"}, {"id": "inside", "type": "text"}])),
+        with(shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0)), "boundElements", json!([{"id": "off0", "type": "arrow"}])),
         shape("far", "rectangle", (600.0, 500.0), (80.0, 60.0)),
         with(shape("turned", "rectangle", (0.0, 200.0), (100.0, 60.0)), "angle", json!(0.6)),
-        shape("picture", "image", (300.0, 200.0), (100.0, 60.0)),
+        with(shape("picture", "image", (300.0, 200.0), (100.0, 60.0)), "boundElements", json!([{"id": "to-picture", "type": "arrow"}])),
         shape("frame", "frame", (0.0, 320.0), (100.0, 60.0)),
         with(shape("inside", "text", (20.0, 20.0), (40.0, 20.0)), "containerId", json!("boxa")),
         with(shape("removed", "rectangle", (300.0, 320.0), (100.0, 60.0)), "isDeleted", json!(true)),
@@ -99,17 +100,35 @@ fn same(a: &Value, b: &Value) -> bool {
     }
 }
 
-/// The lines of the saved `text` are those of the file it came from: byte for byte as Shale writes that file when nothing was shown
-/// or edited, and value for value as the file has them.
+/// The shape that [`edit_elsewhere`] changes: no line is bound to it.
+const EDITED: [&str; 2] = ["far", "8EfXyTcf"];
+
+/// Every element as Shale writes it, but for the edited one and the labels, which are laid out anew on every frame.
+fn others(scene: &Scene) -> Vec<String> {
+    scene.elements.iter().filter(|e| !EDITED.contains(&e.id.as_str()) && container_of(e).is_none()).map(|e| serde_json::to_string(e).unwrap()).collect()
+}
+
+/// The elements as the file itself has them, read as plain JSON.
+fn as_in_file(original: &str) -> Vec<Value> {
+    if original != PLUGIN {
+        return elements();
+    }
+    let data = original.split_once("```compressed-json\n").and_then(|(_, rest)| rest.split_once("\n```")).unwrap().0;
+    let data: String = data.chars().filter(|c| !c.is_whitespace()).collect();
+    let json: Value = serde_json::from_str(&lz_string::decompress_from_base64(&data).unwrap()).unwrap();
+    json["elements"].as_array().unwrap().clone()
+}
+
+/// The saved `text` has the elements of the file it came from: byte for byte as Shale writes that file when nothing was shown or
+/// edited, and value for value as the file itself has them.
 pub(crate) fn assert_kept(name: &str, original: &str, text: &str) {
     let saved = Scene::from_file_text(Path::new(name), text).unwrap();
     let untouched = Scene::from_file_text(Path::new(name), &open(name, original).file_text().unwrap()).unwrap();
     assert!(!lines(&untouched).is_empty(), "{name}");
     assert_eq!(lines(&saved), lines(&untouched), "{name}: the lines as written");
-    if original == PLUGIN {
-        return;
-    }
-    for element in elements().iter().filter(|e| e["type"] == "arrow") {
+    assert_eq!(others(&saved), others(&untouched), "{name}: the other elements as written");
+    let from_file = as_in_file(original);
+    for element in from_file.iter().filter(|e| e["type"] != "text" && !EDITED.iter().any(|id| e["id"] == *id)) {
         let found = saved.elements.iter().find(|e| Some(e.id.as_str()) == element["id"].as_str()).unwrap();
         let written = serde_json::to_value(found).unwrap();
         for (key, value) in element.as_object().unwrap() {
@@ -127,11 +146,7 @@ fn shown(name: &str, text: &str) -> (H, DrawingDoc) {
 
 /// Change the colour of a shape no line is bound to.
 fn edit_elsewhere(h: &mut H, d: &mut DrawingDoc) {
-    let id = match d.scene.live().find(|e| e.id == "far") {
-        Some(e) => e.id.clone(),
-        None => d.scene.live().find(|e| e.kind == "text" && container_of(e).is_none()).unwrap().id.clone(),
-    };
-    d.selection = vec![id];
+    d.selection = vec![d.scene.live().find(|e| EDITED.contains(&e.id.as_str())).unwrap().id.clone()];
     h.settle(d);
     h.click(d, "stroke:#e03131");
     assert!(d.dirty, "the edit is a change");
@@ -146,6 +161,46 @@ fn draw_003_opening_and_editing_something_else_keeps_every_arrow() {
         h.settle(&mut d);
         assert_kept(name, &text, &d.file_text().unwrap());
     }
+}
+
+/// A box, an element of `kind` named `target` (none for an empty `kind`) and an arrow from the box to it, whose start stands at
+/// `from`: after an edit elsewhere the arrow is as the file has it.
+fn one_arrow_is_kept(target: &str, kind: &str, from: (f64, f64)) {
+    let line = arrow("one", &[from, (294.0, 30.0)], binding(0, "boxa", [1.0, 0.5]), binding(0, target, [0.0, 0.5]));
+    let mut all = vec![shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), shape("far", "rectangle", (600.0, 500.0), (80.0, 60.0)), line.clone()];
+    if !kind.is_empty() {
+        all.push(shape(target, kind, (300.0, 0.0), (100.0, 60.0)));
+    }
+    let (mut h, mut d) = shown("a.excalidraw", &json_text(&all));
+    edit_elsewhere(&mut h, &mut d);
+    let written = serde_json::to_value(element_of(&d, "one")).unwrap();
+    for key in ["x", "y", "points", "startBinding", "endBinding", "version"] {
+        assert!(same(&written[key], &line[key]), "arrow at {target}: {key} is {}, the file has {}", written[key], line[key]);
+    }
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_an_arrow_at_a_picture_keeps_its_binding() {
+    one_arrow_is_kept("picture", "image", (100.0, 30.0));
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_an_arrow_at_a_frame_keeps_its_binding() {
+    one_arrow_is_kept("frame", "frame", (100.0, 30.0));
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_an_arrow_at_a_missing_element_keeps_its_binding() {
+    one_arrow_is_kept("nothing", "", (100.0, 30.0));
+}
+
+// spec: DRAW-003, DRAW-009
+#[test]
+fn draw_003_an_end_off_its_fixed_point_is_not_shifted() {
+    one_arrow_is_kept("boxb", "rectangle", (106.0, 33.0));
 }
 
 // spec: DRAW-003, DRAW-009
@@ -296,6 +351,76 @@ fn draw_003_a_deleted_shape_lets_go_of_its_ends_and_undo_binds_them_again() {
     assert_eq!(lines(&d.scene), before);
 }
 
+/// The arrows from "boxa" to something Shale cannot use: (id, where the end is in the file).
+const FROM_BOXA: [(&str, f32); 4] = [("to-picture", 150.0), ("to-frame", 170.0), ("to-nothing", 190.0), ("to-removed", 210.0)];
+
+/// The full file shown, and "boxa" selected.
+fn boxa_selected() -> (H, DrawingDoc) {
+    let (mut h, mut d) = shown("a.excalidraw", &json_text(&elements()));
+    d.selection = vec!["boxa".into()];
+    h.settle(&mut d);
+    (h, d)
+}
+
+/// The end of each arrow of [`FROM_BOXA`] and its binding are as the file has them; the start is at `start`.
+fn assert_other_end_kept(d: &DrawingDoc, start: Pos2) {
+    for (id, y) in FROM_BOXA {
+        let file = elements().into_iter().find(|e| e["id"] == id).unwrap();
+        assert!(close(end_of(d, id, true), start), "{id}: start {:?}, expected {start:?}", end_of(d, id, true));
+        assert!(close(end_of(d, id, false), Pos2::new(200.0, y)), "{id}: end {:?}", end_of(d, id, false));
+        let binding = &element_of(d, id).extra["endBinding"];
+        assert!(same(binding, &file["endBinding"]), "{id}: {binding}");
+    }
+}
+
+fn undo_restores(h: &mut H, d: &mut DrawingDoc, before: &[String]) {
+    h.click(d, "undo");
+    h.settle(d);
+    assert_eq!(lines(&d.scene), before, "undo");
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_moving_the_bound_shape_leaves_the_unusable_end_alone() {
+    let (mut h, mut d) = boxa_selected();
+    let before = lines(&d.scene);
+    let grab = H::screen(&d, Pos2::new(80.0, 0.0));
+    let to = H::screen(&d, Pos2::new(80.0, -40.0));
+    drag(&mut h, &mut d, grab, to);
+    let by = element_of(&d, "boxa").bounds().min - Pos2::ZERO;
+    assert!(by.y < -30.0, "the shape moved: {by:?}");
+    assert_other_end_kept(&d, Pos2::new(106.0, 30.0) + by);
+    undo_restores(&mut h, &mut d, &before);
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_resizing_the_bound_shape_leaves_the_unusable_end_alone() {
+    let (mut h, mut d) = boxa_selected();
+    let before = lines(&d.scene);
+    let grab = H::screen(&d, Pos2::new(100.0, 60.0)) + Vec2::splat(4.0);
+    let to = H::screen(&d, Pos2::new(200.0, 120.0));
+    drag(&mut h, &mut d, grab, to);
+    let b = element_of(&d, "boxa").bounds();
+    assert!(b.width() > 180.0, "resized: {b:?}");
+    assert_other_end_kept(&d, Pos2::new(b.max.x + 6.0, b.center().y));
+    undo_restores(&mut h, &mut d, &before);
+}
+
+// spec: DRAW-003
+#[test]
+fn draw_003_deleting_the_bound_shape_frees_only_its_own_end() {
+    let (mut h, mut d) = boxa_selected();
+    let before = lines(&d.scene);
+    h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
+    h.settle(&mut d);
+    for (id, _) in FROM_BOXA {
+        assert_eq!(element_of(&d, id).extra["startBinding"], Value::Null, "{id}");
+    }
+    assert_other_end_kept(&d, Pos2::new(106.0, 30.0));
+    undo_restores(&mut h, &mut d, &before);
+}
+
 // spec: DRAW-003
 #[test]
 fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
@@ -308,12 +433,29 @@ fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
     all.push(json!({"id": "short", "type": "arrow", "x": 0, "y": 0, "points": [[0, 0]], "startBinding": {"elementId": "boxa"}}));
     let text = json_text(&all);
     let (mut h, mut d) = shown("a.excalidraw", &text);
+    let points = |d: &DrawingDoc, id: &str| {
+        let e = element_of(d, id);
+        e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect::<Vec<_>>()
+    };
+    let shapes = |d: &DrawingDoc| d.scene.elements.iter().filter(|e| e.kind != "arrow" && e.id != "boxa").map(|e| (e.x, e.y, e.width, e.height)).collect::<Vec<_>>();
+    let ids = ["odd0", "odd1", "odd2", "odd3", "odd4", "short"];
+    let before: Vec<Vec<Pos2>> = ids.iter().map(|id| points(&d, id)).collect();
+    let others = shapes(&d);
     d.selection = vec!["boxa".into()];
     h.settle(&mut d);
     let grab = H::screen(&d, Pos2::new(50.0, 0.0));
     drag(&mut h, &mut d, grab, grab + Vec2::new(30.0, 30.0));
+    let by = element_of(&d, "boxa").bounds().min - Pos2::ZERO;
+    assert!(by.x > 20.0, "the shape moved: {by:?}");
+    assert_eq!(shapes(&d), others, "no other shape moved");
     for e in d.scene.elements.iter().filter(|e| e.kind == "arrow") {
         assert!(e.x.is_finite() && e.y.is_finite() && e.points.iter().all(|p| p[0].is_finite() && p[1].is_finite()), "{}: {:?}", e.id, e.points);
     }
-    assert_eq!(end_of(&d, "odd2", false), Pos2::new(294.0, 30.0), "an end bound to nothing stays");
+    for (id, old) in ids.into_iter().zip(before) {
+        // odd0 and odd4 are bound to "boxa" (their `fixedPoint` is absurd or too short to use), so both their ends go with it;
+        // the others are bound to a shape that stays, or to nothing
+        let step = if id == "odd0" || id == "odd4" { by } else { Vec2::ZERO };
+        let now = points(&d, id);
+        assert!(now.len() == old.len() && now.iter().zip(&old).all(|(n, o)| close(*n, *o + step)), "{id}: {old:?} -> {now:?}");
+    }
 }
