@@ -423,6 +423,20 @@ fn draw_003_deleting_the_bound_shape_frees_only_its_own_end() {
 
 // spec: DRAW-003
 #[test]
+fn draw_003_binding_an_end_to_the_same_shape_again_keeps_unknown_keys() {
+    let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
+    d.selection = vec!["line0".into()];
+    h.settle(&mut d);
+    let grab = H::screen(&d, Pos2::new(294.0, 20.0));
+    let to = H::screen(&d, Pos2::new(300.0, 30.0));
+    drag(&mut h, &mut d, grab, to);
+    assert_eq!(end_of(&d, "line0", false), Pos2::new(300.0, 30.0), "the end snapped");
+    let binding = &element_of(&d, "line0").extra["endBinding"];
+    assert!(binding["elementId"] == "boxb" && binding["later"] == json!([1]), "{binding}");
+}
+
+// spec: DRAW-003
+#[test]
 fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
     let huge = 1e308;
     let odd = [json!({"elementId": "boxa", "fixedPoint": [huge, -huge]}), json!({"elementId": "endless", "fixedPoint": [0.5, 0.5]}), json!({"elementId": null}), json!([1]), json!({"elementId": "boxa", "fixedPoint": [0]})];
