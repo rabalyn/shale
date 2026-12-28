@@ -2,7 +2,7 @@
 //! member in the order of `members`, without markers.
 
 use super::block;
-use super::model::person_notes;
+use super::model::{found_members, member_link};
 use crate::file_drag::links::link_for;
 use crate::vault::Vault;
 use std::path::Path;
@@ -32,8 +32,15 @@ pub fn for_group(vault: &Vault, books: &[String], group: &Path, from: Option<&Pa
         How::Link => vec![],
         How::People => {
             let note = vault.notes.get(group)?;
-            person_notes(vault, books, group, &note.text).iter().filter_map(|p| link_for(vault, p, from)).collect()
+            // with the name the group writes for each (PPL-072)
+            found_members(vault, books, group, &note.text).0.iter().filter_map(|(p, alias)| member_link(vault, p, alias.as_deref(), from)).collect()
         }
     };
     Some(text(how, &group_link, &people))
+}
+
+/// The members of the group note `group` that no person note answers to, by the name written for each (PPL-071): a block of its people
+/// is without them.
+pub fn not_found(vault: &Vault, books: &[String], group: &Path) -> Vec<String> {
+    vault.notes.get(group).map_or_else(Vec::new, |note| found_members(vault, books, group, &note.text).1)
 }

@@ -95,6 +95,8 @@ members:
 ---
 ```
 
+Written by hand, the members may also stand in one line: `members: [[Anna]], [[Ben]]`.
+
 A group is not a person: it is not offered as a person, not matched to mail senders and has no contact card of its own. A person's card
 shows a **Groups** line with a link to each group the person is in.
 
@@ -107,6 +109,9 @@ shows a **Groups** line with a link to each group the person is in.
 > - [[Anna]]
 > - [[Ben]]
 ```
+
+  Each person is written with the name the group gives them (`[[261212_Anna|Anna]]`). A member that no person note answers to is left
+  out, and Shale says how many there are and names them.
 
   Use the group question on a line of its own in a template, not behind a prefix such as `- `.
 - **The block follows the group**: when the members of a group change, or the note of a member really changes, Shale marks the group blocks

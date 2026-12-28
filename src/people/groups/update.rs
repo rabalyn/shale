@@ -5,6 +5,7 @@
 use super::block::{self, Block, Item};
 use super::change::{Change, Looked};
 use super::markers::{self, Mark, Words};
+use super::model;
 use crate::vault::{Vault, NOTE_TRIES};
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
@@ -158,7 +159,7 @@ impl NotePlan {
 
 /// The notes to update for `changes` (PPL-046): the notes that link to a changed group (the vault's backlinks, never a scan of the
 /// vault) and, by the text of the index, hold a block of it. One plan for each note, with the changes of all the groups it holds.
-pub fn plan(vault: &Vault, changes: &[Change]) -> Vec<NotePlan> {
+pub fn plan(vault: &Vault, books: &[String], changes: &[Change]) -> Vec<NotePlan> {
     let mut plans: BTreeMap<PathBuf, NotePlan> = BTreeMap::new();
     for change in changes.iter().filter(|c| !c.is_empty()) {
         for (src, _) in vault.backlinks(&change.group) {
@@ -170,7 +171,8 @@ pub fn plan(vault: &Vault, changes: &[Change]) -> Vec<NotePlan> {
             }
             let entry = plans.entry(src.clone()).or_insert_with(|| NotePlan { rel: src.clone(), resolve, ..NotePlan::default() });
             for p in &change.added {
-                if let Some(link) = crate::file_drag::links::link_for(vault, p, Some(&src)) {
+                let alias = model::alias_of(vault, books, &change.group, p);
+                if let Some(link) = model::member_link(vault, p, alias.as_deref(), Some(&src)) {
                     entry.links.insert(p.clone(), link);
                 }
             }

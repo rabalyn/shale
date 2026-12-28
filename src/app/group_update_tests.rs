@@ -273,3 +273,15 @@ fn ppl_044_the_update_of_a_block_inside_an_open_person_note_changes_no_other_not
     assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (2, 2));
     assert!(!w.read("Meeting.md").contains("changed") && !w.read("Plan.md").contains("changed"));
 }
+
+// spec: PPL-071
+#[test]
+fn ppl_071_inserting_all_people_names_the_members_that_were_not_found() {
+    let mut w = W::with("not-found", &[("Adressbuch/Team A.md", "---\ntype: group\nmembers: [[Anna]], [[Nobody]]\n---\n")]);
+    w.app.open(Path::new("Host.md"), false);
+    w.hl.frames(&mut w.app, 3);
+    w.app.insert_group(Path::new("Host.md"), &group(), How::People);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.buffer("Host.md").contains("> - [[Anna]]"), "{}", w.buffer("Host.md"));
+    assert!(w.hl.text.iter().any(|(t, _)| t.contains("left out: 1 (Nobody)")), "{:?}", w.hl.text);
+}

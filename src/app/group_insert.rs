@@ -2,7 +2,7 @@
 //! the text goes in at the cursor of the open note in place of the selection, as the insert of a template does. The people are the
 //! group block of PPL-042. The same question is part of the people question of a template (`template_people.rs`).
 
-use super::template_people::{group_notes, group_step};
+use super::template_people::{group_notes, group_step, missing_text};
 use super::{ShaleApp, View};
 use crate::callout::attendees;
 use crate::i18n::tr;
@@ -26,7 +26,8 @@ impl ShaleApp {
             return;
         };
         let Some(how) = flow.choice(1) else {
-            self.palette.ask(group_step());
+            let missing = self.vault.as_ref().zip(groups.get(pick)).map_or_else(Vec::new, |(v, g)| insert::not_found(v, &books, g));
+            self.palette.ask(group_step(&missing));
             return;
         };
         let (Some(note), Some(group)) = (self.current_path(), groups.get(pick)) else { return };
@@ -44,6 +45,13 @@ impl ShaleApp {
             return;
         };
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        let missing = match (how, self.vault.as_ref()) {
+            (How::People, Some(v)) => insert::not_found(v, &books, group),
+            _ => vec![],
+        };
+        if !missing.is_empty() {
+            self.toast(missing_text(&missing));
+        }
         let replace = match &self.ctx {
             Some(c) => tab.editor.selection_bytes(c, &doc),
             None => doc.len()..doc.len(),

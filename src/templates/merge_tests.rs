@@ -224,3 +224,13 @@ fn tpl_077_overwrite_all_the_rest_leaves_the_owned_keys() {
     let template = "---\ncreated: 2026-12-12\ntid: 2\nstatus: done\ntags: [b]\n---\n";
     assert_eq!(merged(note, template, &[Choice::OverwriteRest]), "---\ncreated: 2026-01-01\ntid: 1\nstatus: done\ntags: [b]\n---\nB\n");
 }
+
+// spec: TPL-078, EDIT-478
+#[test]
+fn edit_478_a_merge_of_a_template_into_a_row_of_links_keeps_each_link_whole() {
+    let note = "---\nattendees: [[Anna]], [[Ben]]\n---\nB\n";
+    let out = merged(note, "---\nattendees: [[Carl]]\n---\n", &[Choice::Add]);
+    let values = crate::markdown::front_matter_values(&out);
+    assert_eq!(values[0].1, ["[[Anna]]", "[[Ben]]", "[[Carl]]"], "{out}");
+    assert!(out.contains("\"[[Carl]]\""), "quoted, so it stays valid YAML: {out}");
+}

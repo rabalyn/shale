@@ -136,3 +136,11 @@ fn tpl_106_a_person_added_goes_into_the_attendee_list_box() {
     assert_eq!(apply(note, new, WORD), want);
     assert_eq!(apply("> [!attendees]\n> - [ ] \n", new, WORD), "> [!attendees]\n> - [ ] Carl (accepted)\n");
 }
+
+// spec: TPL-088, EDIT-478
+#[test]
+fn edit_478_a_person_added_to_a_property_that_is_a_row_of_links_keeps_the_others_whole() {
+    let note = "---\nevent: u\nattendees: [[Anna]], [[Ben|B]]\n---\nText\n";
+    let out = apply(note, &added(&["[[Carl]]"]), WORD);
+    assert_eq!(out, "---\nevent: u\nattendees: [\"[[Anna]]\", \"[[Ben|B]]\", \"[[Carl]]\"]\n---\nText\n");
+}
