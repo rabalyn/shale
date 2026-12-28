@@ -286,7 +286,7 @@ fn the_setting_is_put_right(d: &Path) {
     assert_eq!(journals_of(d), 0);
 }
 
-// spec: ADDON-008, VAULT-075
+// spec: ADDON-008, VAULT-075, VAULT-079
 #[test]
 fn addon_008_a_power_cut_between_the_folder_rename_and_the_setting_is_put_right_at_the_next_start() {
     let _cfg = crate::config::testing::TestConfig::new("addons-move-cut");
@@ -300,7 +300,7 @@ fn addon_008_a_power_cut_between_the_folder_rename_and_the_setting_is_put_right_
     the_setting_is_put_right(&d);
 }
 
-// spec: ADDON-008, VAULT-075
+// spec: ADDON-008, VAULT-075, VAULT-079
 #[test]
 fn addon_008_a_setting_that_cannot_be_saved_keeps_the_journal_of_the_folder_move() {
     let _cfg = crate::config::testing::TestConfig::new("addons-move-unsaved");
@@ -316,7 +316,7 @@ fn addon_008_a_setting_that_cannot_be_saved_keeps_the_journal_of_the_folder_move
     the_setting_is_put_right(&d);
 }
 
-// spec: ADDON-008
+// spec: ADDON-008, VAULT-079
 #[test]
 fn addon_008_a_folder_move_that_is_saved_leaves_no_journal() {
     let _cfg = crate::config::testing::TestConfig::new("addons-move-saved");
