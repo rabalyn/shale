@@ -35,6 +35,13 @@ fn edit_470_two_boxes_count_their_own_lines_and_a_box_in_a_code_block_is_none() 
     assert_eq!(counts("> [!attendees] Only a title\n"), [(0, 0)]);
 }
 
+// spec: EDIT-470, EDIT-474
+#[test]
+fn edit_470_an_empty_tick_line_is_nobody_and_is_not_counted() {
+    assert_eq!(counts("> [!attendees]\n> - [ ] \n"), [(0, 0)], "a new box says no count");
+    assert_eq!(counts("> [!attendees]\r\n> - [x] [[A]]\r\n> - [ ] \r\n> - [x]\r\n> - [ ] A guest\r\n"), [(1, 2)]);
+}
+
 // spec: EDIT-470
 #[test]
 fn edit_470_a_quote_or_callout_inside_a_box_does_not_count_and_a_group_inside_does() {
