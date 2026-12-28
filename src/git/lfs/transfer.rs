@@ -146,12 +146,13 @@ impl<'a> Session<'a> {
         }
     }
 
-    /// The files of `members`, all for the server `origin`, by one run of curl with the grant and the headers of `act`; `true`
-    /// at the ones that are done. Every other one is left to `act`, which follows redirects and says what is wrong.
+    /// The requests of `members`, all of one kind and for the server `origin`, by one run of curl with the grant and the
+    /// headers of `act`; `true` at the ones that are done. Every other one is left to `act`, which follows redirects and says what is wrong.
     fn together(&self, members: &[Member], origin: &Origin) -> Vec<bool> {
         let Some(first) = members.first() else { return Vec::new() };
         let grant = action_grant(&self.grant, origin, first.payload);
-        let upload = matches!(first.payload, Payload::Put { .. });
+        // a file or a body that is sent
+        let upload = !matches!(first.payload, Payload::Get { .. });
         let sizes: Vec<u64> = members.iter().map(|m| m.size).collect();
         request_group(members, &self.account, &grant, &self.tls, &|out| group::results(out, &sizes, upload)).unwrap_or_else(|_| vec![false; members.len()])
     }
@@ -371,9 +372,22 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
         #[cfg(test)]
         UPLOADS.with(|n| n.set(n.get() + uploads.len()));
         let sent = put_together(&session, media, &uploads);
-        for ((p, name, answer), sent) in uploads.into_iter().zip(sent) {
-            put(&session, media, p, &answer, sent).map_err(|why| not_sent(name, &why))?;
+        let (mut there, mut failed) = (Vec::with_capacity(uploads.len()), None);
+        for (upload, sent) in uploads.into_iter().zip(sent) {
+            if !sent {
+                // after a failure nothing more is sent on its own; what a run has sent is still confirmed
+                if failed.is_some() {
+                    continue;
+                }
+                if let Err(why) = put(&session, media, upload.0, &upload.2) {
+                    failed = Some(not_sent(upload.1, &why));
+                    continue;
+                }
+            }
+            there.push(upload);
         }
+        let confirmed = confirm(&session, &there);
+        failed.map_or(confirmed, Err)?;
     }
     Ok(())
 }
@@ -426,19 +440,70 @@ fn put_together(session: &Session, media: &Path, uploads: &[(&Pointer, &String, 
     sent
 }
 
-/// Send one file, unless `sent` says a group has, and have the server confirm it where it asks for that.
-fn put(session: &Session, media: &Path, p: &Pointer, answer: &Answered, sent: bool) -> Result<(), String> {
+/// Send one file on its own.
+fn put(session: &Session, media: &Path, p: &Pointer, answer: &Answered) -> Result<(), String> {
     let Some(upload) = &answer.upload else { return Ok(()) };
-    if !sent {
-        session.act(upload, &put_headers(upload), Payload::Put { from: &object_of(media, p) })?;
+    session.act(upload, &put_headers(upload), Payload::Put { from: &object_of(media, p) }).map(|_| ())
+}
+
+/// The confirmation that the server asks for after the upload of the file `name`.
+struct Confirmation<'a> {
+    name: &'a str,
+    verify: &'a Action,
+    headers: Vec<String>,
+    body: String,
+}
+
+impl<'a> Confirmation<'a> {
+    fn new(name: &'a str, p: &Pointer, verify: &'a Action) -> Confirmation<'a> {
+        let mut headers = verify.headers.clone();
+        for header in ["Accept", "Content-Type"] {
+            if !headers.iter().any(|h| h.to_ascii_lowercase().starts_with(&format!("{}:", header.to_ascii_lowercase()))) {
+                headers.push(format!("{header}: {}", batch::MEDIA_TYPE));
+            }
+        }
+        let body = serde_json::json!({"oid": p.oid, "size": p.size}).to_string();
+        Confirmation { name, verify, headers, body }
     }
-    let Some(verify) = &answer.verify else { return Ok(()) };
-    let mut headers = verify.headers.clone();
-    for name in ["Accept", "Content-Type"] {
-        if !headers.iter().any(|h| h.to_ascii_lowercase().starts_with(&format!("{}:", name.to_ascii_lowercase()))) {
-            headers.push(format!("{name}: {}", batch::MEDIA_TYPE));
+}
+
+/// Have the server confirm the files of `uploaded`, which it has, where it asks for that: together, and every one that is
+/// not clearly done on its own. The first one that fails is the error.
+fn confirm(session: &Session, uploaded: &[(&Pointer, &String, Answered)]) -> Result<(), String> {
+    let asked: Vec<Confirmation> = uploaded.iter().filter_map(|(p, name, answer)| answer.verify.as_ref().map(|verify| Confirmation::new(name, p, verify))).collect();
+    let done = confirm_together(session, &asked);
+    for (c, done) in asked.iter().zip(done) {
+        if !done {
+            session.act(c.verify, &c.headers, Payload::Json(&c.body)).map_err(|e| not_sent(c.name, &format!("the server did not confirm the upload: {e}")))?;
         }
     }
-    let body = serde_json::json!({"oid": p.oid, "size": p.size}).to_string();
-    session.act(verify, &headers, Payload::Json(&body)).map(|_| ()).map_err(|e| format!("the server did not confirm the upload: {e}"))
+    Ok(())
+}
+
+/// The confirmations of `asked` that can go together, a group by each run of curl; `true` at the ones that are done.
+fn confirm_together(session: &Session, asked: &[Confirmation]) -> Vec<bool> {
+    let mut done = vec![false; asked.len()];
+    let planned: Vec<Planned> = asked
+        .iter()
+        .enumerate()
+        .filter_map(|(at, c)| {
+            let (origin, headers) = session.aim(c.verify, &c.headers, false).ok()?;
+            Some(Planned { at, action: c.verify, origin, headers })
+        })
+        .collect();
+    let keys: Vec<(&Origin, u64)> = planned.iter().map(|f| (&f.origin, asked[f.at].body.len() as u64)).collect();
+    for group in group::split(&keys) {
+        let members: Vec<Member> = group
+            .iter()
+            .map(|&i| {
+                let request = &planned[i];
+                let body = &asked[request.at].body;
+                Member { url: &request.action.href, headers: &request.headers, payload: Payload::Json(body), size: body.len() as u64 }
+            })
+            .collect();
+        for (&i, ok) in group.iter().zip(session.together(&members, &planned[group[0]].origin)) {
+            done[planned[i].at] = ok;
+        }
+    }
+    done
 }

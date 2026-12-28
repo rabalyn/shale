@@ -338,7 +338,8 @@ Shale therefore speaks the LFS batch API itself through its confined `curl`, whi
 `file://` remotes. The named exception of 2026-12-13 ends, also on Windows. SEC-105 and SYNC-250 say how.
 The media of a published site go by the same transfer, which the Cancel of the publish stops (SITE-065, SITE-069).
 Small files of one server go by one `curl` run with one broker (#1728): a run per file cost a new process, broker and
-connection each, about 100 times `git-lfs` for 200 small files. Each file keeps its own options and its own result.
+connection each, about 100 times `git-lfs` for 200 small files. The `verify` requests after the uploads go together in the
+same way. Each file and each confirmation keeps its own options and its own result.
 
 - The grant is the LFS server (the one of the remote). The hosts of a batch answer are added for the transfer of its files
   only, https only, with the address rules of SEC-073. This allows no more than today's exception does (any host at port

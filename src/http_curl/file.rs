@@ -118,25 +118,25 @@ pub(crate) fn request_scoped(url: &str, headers: &[String], acct: &Account, payl
     http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send).map(|(r, _)| r)
 }
 
-// ---------------------------------------------------------------- many files by one run
+// ---------------------------------------------------------------- many requests by one run
 
 /// What begins each result line of a grouped run.
 pub(crate) const RESULT_MARK: &str = "__SHALE__";
-/// Where the answer to an upload goes: never to standard output, where a server could write result lines of its own.
+/// Where the answer to an upload or a confirmation goes: never to standard output, where a server could write result lines of its own.
 const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
-/// One file of [`request_group`]: its address, its headers and its file.
+/// One request of [`request_group`]: its address, its headers and what it carries.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Member<'a> {
     pub url: &'a str,
     pub headers: &'a [String],
-    /// [`Payload::Get`] or [`Payload::Put`], the same kind for every file of the run
+    /// the same kind for every request of the run
     pub payload: Payload<'a>,
-    /// the size of the file
+    /// the size of the file, or of the body of a [`Payload::Json`]
     pub size: u64,
 }
 
-/// What the result lines of a grouped run say: which files are done, and the bytes moved for the connection log.
+/// What the result lines of a grouped run say: which requests are done, and the bytes moved for the connection log.
 pub(crate) struct Tally {
     pub done: Vec<bool>,
     pub sent: u64,
@@ -149,19 +149,21 @@ thread_local! {
     pub(crate) static GROUP_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Move the files of `members`, which are all of one scheme, host and port and one kind, by one confined curl with one
-/// broker (SYNC-250, SEC-105). The grant and the address rules are applied to that server as to a first hop, before curl
-/// starts. No redirect is followed and nothing is asked again: `read` says from curl's output which files are done, and
-/// every other one is for the caller to request on its own. The exit status of the whole run decides nothing.
+/// Make the requests of `members`, which are all of one scheme, host and port and one kind (downloads, uploads or
+/// confirmations), by one confined curl with one broker (SYNC-250, SEC-105). The grant and the address rules are applied to
+/// that server as to a first hop, before curl starts. No redirect is followed and nothing is asked again: `read` says from
+/// curl's output which requests are done, and every other one is for the caller to request on its own. The exit status of the whole run decides nothing.
 pub(crate) fn request_group(members: &[Member], acct: &Account, grant: &Grant, tls: &Tls, read: &dyn Fn(&[u8]) -> Tally) -> Result<Vec<bool>, HttpError> {
     let first = members.first().ok_or("there is no file to move")?;
     let origin = check_url(first.url)?;
-    let put = matches!(first.payload, Payload::Put { .. });
-    if members.iter().any(|m| !check_url(m.url).is_ok_and(|o| o == origin) || matches!(m.payload, Payload::Put { .. }) != put) {
+    let kind = std::mem::discriminant(&first.payload);
+    // an upload and a confirmation send a body, which goes only where data may go
+    let sends = !matches!(first.payload, Payload::Get { .. });
+    if members.iter().any(|m| !check_url(m.url).is_ok_and(|o| o == origin) || std::mem::discriminant(&m.payload) != kind) {
         return Err("the files of one run are not for one server".into());
     }
     let who = grant.key().map_or_else(|| grant.connector(), str::to_string);
-    let own = http_redirect::admit(grant, &who, &origin, put)?;
+    let own = http_redirect::admit(grant, &who, &origin, sends)?;
     let pin = http_redirect::admitted_pin(grant, &who, &origin, own, &http_redirect::SYSTEM)?;
     let (mut curl, cfg) = group_command(members, pin.target, own, acct, tls)?;
     #[cfg(test)]
@@ -186,22 +188,26 @@ fn group_command(members: &[Member], target: crate::sandbox::Target, own: bool, 
     let tls = &tls.for_hop(own);
     let test_ca = test_ca();
     let mut reads: Vec<&Path> = test_ca.iter().map(PathBuf::as_path).chain(tls.reads()).collect();
-    let (mut folder, mut largest, mut sum) = (None, 0, 0u64);
+    let (mut folder, mut largest, mut sum, mut confirms) = (None, 0, 0u64, false);
     for m in members {
         match m.payload {
             Payload::Get { to, max } => (folder, largest) = (to.parent(), answer_cap(max).max(largest)),
             Payload::Put { from } => reads.push(from),
-            Payload::Json(_) => return Err("only files are moved together".into()),
+            Payload::Json(_) => confirms = true,
         }
         sum = sum.saturating_add(m.size);
     }
     let url = members.first().map_or("", |m| m.url);
-    let fetch = crate::sandbox::curl::Fetch { url, output_dir: folder, timeout: std::time::Duration::from_secs(86400), max_bytes: folder.map(|_| largest), read_also: &reads };
+    // files have no time limit of their own; confirmations have the one of a single request each, a few at a time
+    let turns = members.len().div_ceil(crate::netlimits::MAX_CONNECTIONS) as u64;
+    let seconds = if confirms { ANSWER_TIME.parse::<u64>().unwrap_or(30) * (turns + 1) } else { 86400 };
+    let fetch = crate::sandbox::curl::Fetch { url, output_dir: folder, timeout: std::time::Duration::from_secs(seconds), max_bytes: folder.map(|_| largest), read_also: &reads };
     let (mut curl, endpoint) = crate::sandbox::curl::confined_curl(&fetch, target, "curl", budget_for(sum))?;
     // these alone are for the whole run; `next` resets every other option
     curl.args(["-q", "-sS", "--parallel", "--parallel-max", &crate::netlimits::MAX_CONNECTIONS.to_string(), "-K", "-"]);
     // the configuration holds the login and the headers: sized ahead so that it is never reallocated, zeroed when dropped (SEC-017)
-    let room = members.iter().map(|m| (16 << 10) + m.url.len() + m.headers.iter().map(|h| h.len() + 16).sum::<usize>() + acct.username.len() + acct.password.len()).sum::<usize>();
+    let body = |m: &Member| if let Payload::Json(text) = m.payload { text.len() } else { 0 };
+    let room = members.iter().map(|m| (16 << 10) + body(m) + m.url.len() + m.headers.iter().map(|h| h.len() + 16).sum::<usize>() + acct.username.len() + acct.password.len()).sum::<usize>();
     let mut cfg = Zeroizing::new(String::with_capacity(2 * room));
     for (n, m) in members.iter().enumerate() {
         if n > 0 {
@@ -212,27 +218,32 @@ fn group_command(members: &[Member], target: crate::sandbox::Target, own: bool, 
     Ok((curl, cfg))
 }
 
-/// The group of one file in the configuration: every option of a single run, its own headers and login, its result line and
-/// its address.
+/// The group of one request in the configuration: every option of a single run, its own headers, login and body, its
+/// result line and its address.
 fn push_member(cfg: &mut String, n: usize, m: &Member, acct: &Account, endpoint: &Path, tls: &Tls) -> Result<(), String> {
-    let (method, cap) = match m.payload {
-        Payload::Get { max, .. } => ("GET", answer_cap(max)),
-        Payload::Put { .. } => ("PUT", MAX_ANSWER),
-        Payload::Json(_) => return Err("only files are moved together".into()),
+    let (method, max_time, cap, body) = match m.payload {
+        Payload::Get { max, .. } => ("GET", "86400", answer_cap(max), ""),
+        Payload::Put { .. } => ("PUT", "86400", MAX_ANSWER, ""),
+        // the body is Shale's own JSON; one that began with `@` would name a file for curl to read
+        Payload::Json(text) if text.starts_with('{') && text.len() <= CONFIG_BODY_MAX => ("POST", ANSWER_TIME, MAX_ANSWER, text),
+        Payload::Json(_) => return Err("this body cannot go with others".into()),
     };
     let lines: Vec<&str> = m.headers.iter().map(String::as_str).collect();
     let nobody = nobody();
     let login = if signed(&lines) { &nobody } else { acct };
-    check_hop(method, "", &lines, login)?;
-    let mut args = transfer_args("86400", cap, method, m.url, endpoint, tls)?;
+    check_hop(method, body, &lines, login)?;
+    let mut args = transfer_args(max_time, cap, method, m.url, endpoint, tls)?;
     match m.payload {
         Payload::Get { to, .. } => args.extend(["-o".into(), to.into()]),
         Payload::Put { from } => args.extend(["-T".into(), from.into(), "-o".into(), NOWHERE.into()]),
-        Payload::Json(_) => {}
+        Payload::Json(_) => args.extend(["-o".into(), NOWHERE.into()]),
     }
-    args.extend(stall_args().map(OsString::from));
+    if !matches!(m.payload, Payload::Json(_)) {
+        args.extend(stall_args().map(OsString::from));
+    }
     push_options(cfg, &args)?;
     push_user(cfg, login);
+    push_payload(cfg, body, None, None);
     push_headers(cfg, &lines);
     cfg.push_str("write-out = ");
     // the number is written by Shale and again by curl (`urlnum`): a line counts only where both agree
@@ -294,8 +305,8 @@ mod tests {
     }
 
     /// The options of the single run of `file`, as lines of a configuration; what is not an option of the transfer is left out.
-    fn single_lines(url: &str, method: &str, cap: u64, file: FileIo, tls: &Tls) -> Vec<String> {
-        let curl = curl_command("86400", cap, method, url, crate::sandbox::Target::Loopback, file, tls).unwrap();
+    fn single_lines(url: &str, method: &str, max_time: &str, cap: u64, file: FileIo, tls: &Tls) -> Vec<String> {
+        let curl = curl_command(max_time, cap, method, url, crate::sandbox::Target::Loopback, file, tls).unwrap();
         let mut args = curl.get_args().map(OsString::from).skip_while(|a| a != "-q").skip(1);
         let mut kept = Vec::new();
         while let Some(flag) = args.next() {
@@ -330,8 +341,8 @@ mod tests {
         std::fs::create_dir(dir.join("cas")).unwrap();
         let tls = Tls { ca_info: Some(dir.join("ca.pem")), ca_path: Some(dir.join("cas")), cert: Some(dir.join("c.pem")), key: Some(dir.join("c.key")), ..Tls::default() };
         let urls = ["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"];
-        let (get, put) = (Payload::Get { to: &a, max: 100_000 }, Payload::Put { from: &a });
-        for (first, second) in [(get, Payload::Get { to: &b, max: 200_000 }), (put, Payload::Put { from: &b })] {
+        let (get, put, confirm) = (Payload::Get { to: &a, max: 100_000 }, Payload::Put { from: &a }, Payload::Json(r#"{"oid":"a"}"#));
+        for (first, second) in [(get, Payload::Get { to: &b, max: 200_000 }), (put, Payload::Put { from: &b }), (confirm, Payload::Json(r#"{"oid":"b"}"#))] {
             let members = [Member { url: urls[0], headers: &[], payload: first, size: 1 }, Member { url: urls[1], headers: &[], payload: second, size: 1 }];
             let acct = Account { url: String::new(), username: "ada".into(), password: crate::secret::Secret::new("pw") };
             let (_curl, stranger) = group_command(&members, crate::sandbox::Target::Loopback, false, &acct, &tls).unwrap();
@@ -342,9 +353,14 @@ mod tests {
             assert_eq!(groups.len(), 2, "{}", cfg.as_str());
             for (group, m) in groups.iter().zip(&members) {
                 let lines = match m.payload {
-                    Payload::Get { to, max } => single_lines(m.url, "GET", answer_cap(max), FileIo::Sink { to, max: answer_cap(max) }, &tls),
-                    Payload::Put { from } => single_lines(m.url, "PUT", MAX_ANSWER, FileIo::Send(from), &tls),
-                    Payload::Json(_) => unreachable!(),
+                    Payload::Get { to, max } => single_lines(m.url, "GET", "86400", answer_cap(max), FileIo::Sink { to, max: answer_cap(max) }, &tls),
+                    Payload::Put { from } => single_lines(m.url, "PUT", "86400", MAX_ANSWER, FileIo::Send(from), &tls),
+                    Payload::Json(text) => {
+                        let mut body = String::new();
+                        push_payload(&mut body, text, None, None);
+                        assert!(group.lines().any(|l| l == body.trim_end()) && !group.contains("--speed-"), "{group}");
+                        single_lines(m.url, "POST", "30", MAX_ANSWER, FileIo::No, &tls)
+                    }
                 };
                 assert!(lines.len() > 12, "{lines:?}");
                 for line in lines {
@@ -353,7 +369,11 @@ mod tests {
                     assert!(found, "a group lacks `{line}`:\n{group}");
                 }
             }
-            assert_eq!(groups[0].contains(&format!("-o \"{NOWHERE}\"")), matches!(first, Payload::Put { .. }), "{}", groups[0]);
+            assert_eq!(groups[0].contains(&format!("-o \"{NOWHERE}\"")), !matches!(first, Payload::Get { .. }), "{}", groups[0]);
         }
+        // curl reads the file that a body names after `@`
+        let named = format!("@{}", a.display());
+        let members = [Member { url: urls[0], headers: &[], payload: Payload::Json(&named), size: 1 }];
+        assert!(group_command(&members, crate::sandbox::Target::Loopback, true, &nobody(), &tls).is_err());
     }
 }

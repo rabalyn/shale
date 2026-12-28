@@ -639,7 +639,7 @@ fn request_hop_to(hop: &http_redirect::Hop, headers: &[&str], acct: &Account, ma
     } else if max_bytes > 10_000_000 || upload.is_some() {
         "300"
     } else {
-        "30"
+        ANSWER_TIME
     };
     let file = match (sink, upload) {
         (Some(to), _) => FileIo::Sink { to, max: max_bytes },
@@ -736,6 +736,9 @@ fn parsed_answer(out: std::process::Output, url: &str, max_bytes: u64, whole: Op
 /// The most of a request body that goes into curl's configuration as a line of its own: a longer one goes through a file.
 /// Escaping can double it, and curl 7.88 (Debian 12) refuses a line of more than about 100,000 bytes (exit 26).
 const CONFIG_BODY_MAX: usize = 32 << 10;
+
+/// The `--max-time` of a request that moves no file and whose answer is small.
+const ANSWER_TIME: &str = "30";
 
 /// A request body that is too long for a line of curl's configuration, in a file that only this user can read, in a folder only
 /// this user can enter, and removed when this is dropped. Not a second pipe: a

@@ -135,6 +135,11 @@ fn runs() -> usize {
     GROUP_RUNS.with(std::cell::Cell::get)
 }
 
+/// Every run of curl started on this thread, grouped or not.
+fn every_run() -> usize {
+    crate::http_curl::CURL_RUNS.with(std::cell::Cell::get)
+}
+
 /// The files of `0..n` that are whole in the store; a file with other bytes fails the test.
 fn stored(f: &Fixture, n: usize) -> Vec<usize> {
     (0..n).filter(|&i| f.stored(&content(i)).inspect(|held| assert_eq!(*held, content(i))).is_some()).collect()
@@ -269,19 +274,113 @@ fn sync_250_uploads_go_by_one_run_and_each_is_confirmed_and_a_refused_one_stops_
         f.keep(&content(i), &content(i));
     }
     let server = uploads(None);
-    let before = runs();
+    let (before, all) = (runs(), every_run());
     f.send(server_at(&server.url), files(4)).unwrap();
-    assert_eq!(runs() - before, 1);
+    assert_eq!(runs() - before, 2, "the uploads, then the confirmations");
+    assert_eq!(every_run() - all, 3, "the batch request and the two, and no file or confirmation on its own");
     for i in 0..4 {
         let put = server.requests(&format!("/o/{i}"));
         assert!(put.len() == 1 && put[0].method == "PUT" && put[0].body == content(i), "file {i}");
-        assert_eq!(server.count(&format!("/verify/{i}")), 1);
+        let asked = server.requests(&format!("/verify/{i}"));
+        let [confirmation] = asked.as_slice() else { panic!("file {i} confirmed {} times", asked.len()) };
+        let body: Value = serde_json::from_str(&confirmation.body).unwrap();
+        assert_eq!((confirmation.method.as_str(), body), ("POST", json!({"oid": pointer(&content(i)).oid, "size": content(i).len()})));
     }
     let server = uploads(Some(2));
     let error = f.send(server_at(&server.url), files(4)).unwrap_err();
     assert!(error.contains("file 2") && error.contains("nothing was pushed") && error.contains("500"), "{error}");
     assert_eq!(server.count("/o/2"), 2, "in the run and on its own");
-    assert_eq!([0, 1, 2].map(|i| server.count(&format!("/verify/{i}"))), [1, 1, 0]);
+    assert_eq!([0, 1, 2, 3].map(|i| server.count(&format!("/verify/{i}"))), [1, 1, 0, 1], "what went is confirmed");
+}
+
+// spec: SYNC-250, SEC-105
+#[test]
+fn sync_250_a_confirmation_that_is_not_done_in_the_run_is_asked_again_alone_and_stops_the_push() {
+    let Some(f) = fixture("lfs-group-verify") else { return };
+    for i in 0..4 {
+        f.keep(&content(i), &content(i));
+    }
+    // a redirect that makes a GET of the confirmation: its 200 must not pass for "done"
+    for (status, why) in [(500, "500"), (303, "turned the request into another one")] {
+        let server = pretend(move |base, r| {
+            if r.path.ends_with("/objects/batch") {
+                return batch(r, &|i| json!({"upload": {"href": format!("{base}/o/{i}")}, "verify": {"href": format!("{base}/verify/{i}")}}));
+            }
+            match r.path.as_str() {
+                "/verify/2" => Some(Reply { status, headers: "Location: /there\r\n".into(), body: String::new(), length: 0 }),
+                _ => reply(200, ""),
+            }
+        });
+        let error = f.send(server_at(&server.url), files(4)).unwrap_err();
+        assert!(["file 2", "nothing was pushed", "did not confirm", why].iter().all(|w| error.contains(w)), "{status}: {error}");
+        assert_eq!([0, 1, 2, 3].map(|i| server.count(&format!("/verify/{i}"))), [1, 1, 2, 1], "{status}");
+        assert_eq!(server.count("/there"), 0);
+    }
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_each_confirmation_of_a_group_has_its_own_headers_and_the_login_stays_at_the_server() {
+    let Some(mut f) = fixture("lfs-group-verify-headers") else { return };
+    let config = f.env.folder("home").join("config");
+    std::fs::write(&config, "[http]\n\textraheader = X-Gate: person\n").unwrap();
+    f.env.git.env.push(("GIT_CONFIG_GLOBAL".into(), config.into_os_string()));
+    for i in 0..4 {
+        f.keep(&content(i), &content(i));
+    }
+    let other = pretend(|_, _| reply(200, ""));
+    let there = other.url.clone();
+    let server = pretend(move |base, r| {
+        if !r.path.ends_with("/objects/batch") {
+            return reply(200, "");
+        }
+        batch(r, &|i| {
+            let at = if i < 2 { base } else { there.as_str() };
+            let mut header = json!({"X-Ticket": format!("t{i}")});
+            if i == 1 {
+                header["Authorization"] = json!("Token own");
+            }
+            json!({"upload": {"href": format!("{base}/o/{i}")}, "verify": {"href": format!("{at}/verify/{i}"), "header": header}})
+        })
+    });
+    let before = runs();
+    f.send(signed_at(&server.url), files(4)).unwrap();
+    assert_eq!(runs() - before, 3, "the uploads, then a run of confirmations for each server");
+    for i in 0..4 {
+        let seen = if i < 2 { &server } else { &other }.requests(&format!("/verify/{i}"));
+        let [request] = seen.as_slice() else { panic!("file {i} confirmed {} times", seen.len()) };
+        let h = &request.headers;
+        assert!(h.contains(&format!("x-ticket: t{i}\r\n")) && h.matches("x-ticket").count() == 1, "{h}");
+        assert!(h.contains("content-type: application/vnd.git-lfs+json") && h.contains("accept: application/vnd.git-lfs+json"), "{h}");
+        assert_eq!(h.contains("x-gate: person"), i < 2, "{h}");
+        match i {
+            0 => assert!(h.contains(SIGNED), "{h}"),
+            1 => assert!(h.contains("authorization: token own") && h.matches("authorization").count() == 1, "{h}"),
+            _ => assert!(!h.contains("authorization"), "{h}"),
+        }
+    }
+}
+
+// spec: SEC-105
+#[test]
+fn sec_105_no_run_of_curl_confirms_at_another_port_of_the_servers_machine() {
+    let Some(f) = fixture("lfs-group-verify-port") else { return };
+    for i in 0..2 {
+        f.keep(&content(i), &content(i));
+    }
+    let server = pretend(|base, r| {
+        if r.path.ends_with("/objects/batch") {
+            return batch(r, &|i| json!({"upload": {"href": format!("{base}/o/{i}")}, "verify": {"href": format!("http://127.0.0.1:1/verify/{i}")}}));
+        }
+        reply(200, "")
+    });
+    crate::netguard::ENFORCE.with(|e| e.set(true));
+    let before = runs();
+    let error = f.send(server_at(&server.url), files(2)).unwrap_err();
+    crate::netguard::ENFORCE.with(|e| e.set(false));
+    assert!(["file 0", "did not confirm", "127.0.0.1:1"].iter().all(|w| error.contains(w)), "{error}");
+    assert_eq!(runs() - before, 1, "the run of the uploads alone");
+    assert_eq!([0, 1].map(|i| server.count(&format!("/o/{i}"))), [1, 1]);
 }
 
 // spec: SEC-105
