@@ -1,7 +1,7 @@
 //! The long lists of the backlinks and the outgoing links panels lay out only the entries in view (PERF-093, PERF-094, PERF-095),
 //! inside the whole window: the entries are counted in the accessibility tree, which has every widget laid out, in view or not.
 
-use crate::app::{RightPanel, View};
+use crate::app::RightPanel;
 use crate::sidebar::Item;
 use crate::sidebar_tests::W;
 use eframe::egui::Rect;

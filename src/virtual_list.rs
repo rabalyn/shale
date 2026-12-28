@@ -5,7 +5,7 @@
 //! what is in view stays where it is (PERF-095). The row with the keyboard focus and the ones next
 //! to it are always drawn, and a row the focus moves to is scrolled to.
 
-use eframe::egui::{self, style::ScrollAnimation, Id, Ui, UiBuilder, Vec2};
+use eframe::egui::{style::ScrollAnimation, Id, Ui, UiBuilder, Vec2};
 use std::collections::HashMap;
 
 /// How far above and below the visible part rows are drawn too, so a scroll step finds them ready.
@@ -61,7 +61,7 @@ impl RowHeights {
             if at - end > 0.0 {
                 ui.add_space(at - end);
             }
-            let shown = ui.scope_builder(UiBuilder::new().id(id.with(i)), |ui| row(ui, i));
+            let shown = ui.scope_builder(UiBuilder::new().scope_id(id.with(i)), |ui| row(ui, i));
             let rect = shown.response.rect;
             let height = rect.height() + gap;
             if top + at + taken <= clip.min.y {
@@ -106,12 +106,6 @@ impl RowLists {
     pub fn show(&mut self, ui: &mut Ui, name: &str, n: usize, estimate: f32, row: impl FnMut(&mut Ui, usize)) {
         let id = ui.make_persistent_id(("rows", name));
         self.0.entry(id).or_default().show_as(ui, id, n, estimate, row);
-    }
-
-    /// How many rows of the lists `name` were drawn last, over all places (tests).
-    #[cfg(test)]
-    pub fn drawn(&self) -> usize {
-        self.0.values().map(RowHeights::drawn).sum()
     }
 }
 
