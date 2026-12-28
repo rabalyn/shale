@@ -265,7 +265,7 @@ pub struct State {
     pub(crate) lane_offsets: Vec<f32>,
     pub(crate) board_offset: f32,
     /// the part of the window the lanes scroll in
-    board_view: Option<Rect>,
+    pub(crate) board_view: Option<Rect>,
     /// how far the drag scrolls in the next frame
     auto: AutoScroll,
     /// where the "+ Add lane" button was drawn (a folder dropped on it makes a lane, BOARD-037)

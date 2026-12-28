@@ -310,7 +310,7 @@ fn dev_124_every_top_level_module_is_in_exactly_one_layer() {
     assert!(s.modules.len() > 100, "the modules of src/ are found ({})", s.modules.len());
 }
 
-// spec: DEV-124
+// spec: DEV-124, DEV-241
 #[test]
 fn dev_124_no_module_uses_a_higher_layer_or_a_sibling_feature_except_the_listed_pairs() {
     let s = scan();
