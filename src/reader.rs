@@ -3131,6 +3131,15 @@ pub(crate) mod tests {
         (job.text, spans)
     }
 
+    // spec: EDIT-476
+    #[test]
+    fn edit_476_the_reading_view_shows_an_address_in_angle_brackets_without_them() {
+        let (text, spans) = painted_line("**Join:** <https://a.org/x_y_z> or <ada@b.org>");
+        assert_eq!(text, "Join: https://a.org/x_y_z or ada@b.org");
+        assert_eq!(spans.iter().map(|s| s.1.target.as_str()).collect::<Vec<_>>(), ["https://a.org/x_y_z", "mailto:ada@b.org"]);
+        assert_eq!(painted_line("`<https://a.org>`").0, "<https://a.org>", "code stays as written");
+    }
+
     // spec: EXT-316, FRG-206
     #[test]
     fn frg_206_a_bare_address_an_add_on_knows_is_a_chip_with_the_state_and_the_words_of_a_link_keep_their_state_in_front() {

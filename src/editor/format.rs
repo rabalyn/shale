@@ -640,7 +640,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     for (r, ok) in &input.cites {
         set(&mut fmts, r.clone(), |f| f.link = if *ok { 1 } else { 2 });
     }
-    for w in crate::lists::find_web_links(text) {
+    for w in crate::link_preview::links_in(text) {
         if code_ranges.iter().any(|c| c.contains(&w.range.start)) {
             continue;
         }
@@ -1170,6 +1170,25 @@ mod tests {
         let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
         let (job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
         job.sections.iter().filter(|s| s.format.color != Color32::TRANSPARENT).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect()
+    }
+
+    // spec: EDIT-476, CAL-056
+    #[test]
+    fn edit_476_the_preview_shows_no_angle_brackets_and_an_event_link_looks_like_a_link() {
+        assert_eq!(shown_text("a <https://a.org/x> b <ada@b.org> c"), "a https://a.org/x b ada@b.org c");
+        assert_eq!(shown_text("`<https://a.org>`"), "<https://a.org>", "code keeps its brackets");
+        assert_eq!(shown_text("**Join:** <https://a.org/x>"), "Join: https://a.org/x");
+        let event = "go [Open in calendar](shale://event/u1) now";
+        assert_eq!(shown_text(event), "go Open in calendar now");
+        let link = theme::palette().link;
+        for (text, word) in [("x <https://a.org> y", "https"), (event, "Open")] {
+            let (job, _) = FormatCache::default().highlight(text, &[], &fonts(), &[], Some(99..99));
+            let at = text.find(word).unwrap();
+            assert!(job.sections.iter().any(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0 && s.format.color == link), "{text:?}");
+        }
+        // on the line of the cursor the text is as written
+        let (job, _) = FormatCache::default().highlight("<https://a.org>", &[], &fonts(), &[], Some(0..1));
+        assert!(job.sections.iter().all(|s| s.format.color != Color32::TRANSPARENT));
     }
 
     // spec: EDIT-016, LINK-001, #1210
