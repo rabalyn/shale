@@ -437,6 +437,31 @@ fn draw_003_binding_an_end_to_the_same_shape_again_keeps_unknown_keys() {
 
 // spec: DRAW-003
 #[test]
+fn draw_003_undoing_twice_brings_a_dragged_end_back() {
+    let mut all: Vec<Value> = serde_json::from_str::<Value>(&bound_boxes()).unwrap()["elements"].as_array().unwrap().clone();
+    all.push(shape("far", "rectangle", (600.0, 500.0), (80.0, 60.0)));
+    let text = json_text(&all);
+    let (mut h, mut d) = shown("a.excalidraw", &text);
+    let file = lines(&Scene::from_file_text(Path::new("a.excalidraw"), &text).unwrap());
+    assert_eq!(lines(&d.scene), file);
+    d.selection = vec!["line0".into()];
+    h.settle(&mut d);
+    // from the left side of boxb to its top
+    let grab = H::screen(&d, Pos2::new(294.0, 20.0));
+    let to = H::screen(&d, Pos2::new(350.0, 0.0));
+    drag(&mut h, &mut d, grab, to);
+    assert_eq!(end_of(&d, "line0", false), Pos2::new(350.0, 0.0), "the end snapped");
+    let dragged = lines(&d.scene);
+    edit_elsewhere(&mut h, &mut d);
+    for (step, expected) in [("undo", &dragged), ("undo", &file), ("redo", &dragged), ("redo", &dragged)] {
+        h.click(&mut d, step);
+        h.settle(&mut d);
+        assert_eq!(&lines(&d.scene), expected, "{step}");
+    }
+}
+
+// spec: DRAW-003
+#[test]
 fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
     let huge = 1e308;
     let odd = [json!({"elementId": "boxa", "fixedPoint": [huge, -huge]}), json!({"elementId": "endless", "fixedPoint": [0.5, 0.5]}), json!({"elementId": null}), json!([1]), json!({"elementId": "boxa", "fixedPoint": [0]})];
