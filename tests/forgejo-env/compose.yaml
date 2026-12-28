@@ -17,7 +17,8 @@ services:
       FORGEJO__database__DB_TYPE: sqlite3
       FORGEJO__server__DOMAIN: 127.0.0.1
       FORGEJO__server__HTTP_PORT: "3000"
-      FORGEJO__server__ROOT_URL: http://127.0.0.1:${SHALE_FORGEJO_ENV_P_HTTP:-13000}/
+      # forgejo-env.sh sets it: the plain port, or the TLS front with SHALE_FORGEJO_ENV_HTTPS=yes
+      FORGEJO__server__ROOT_URL: ${SHALE_FORGEJO_ENV_ROOT_URL:-http://127.0.0.1:13000/}
       FORGEJO__server__DISABLE_SSH: "false"
       FORGEJO__server__START_SSH_SERVER: "true"
       FORGEJO__server__SSH_DOMAIN: 127.0.0.1
