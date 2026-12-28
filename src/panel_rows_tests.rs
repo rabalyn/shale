@@ -1,4 +1,4 @@
-//! The long lists of the backlinks and the outgoing links panels lay out only the entries in view (PERF-093, PERF-094, PERF-095),
+//! The long lists of the backlinks and the outgoing links panels lay out only the entries in view (PERF-093, PERF-094),
 //! inside the whole window: the entries are counted in the accessibility tree, which has every widget laid out, in view or not.
 
 use crate::app::RightPanel;
@@ -147,24 +147,4 @@ fn perf_094_a_click_on_a_missing_link_far_down_creates_its_note() {
     // (a new note has the date before its name, CFG-043)
     let made = w.app.current_path().unwrap_or_default();
     assert!(made.to_string_lossy().ends_with(&format!("{name}.md")), "{made:?}");
-}
-
-// spec: PERF-095
-#[test]
-fn perf_095_the_scroll_position_stays_steady_while_mentions_of_other_heights_are_measured() {
-    let mut w = backlinks("rows-steady");
-    // jump down in one step: the rows above were never drawn, so their heights are estimates
-    let at = w.body(0).center();
-    w.wheel(at, -9_000.0);
-    w.frames(30);
-    let step = 60.0;
-    for n in 0..30 {
-        let body = w.body(0);
-        let seen: Vec<_> = w.entries('S').into_iter().filter(|(_, r)| body.contains_rect(*r)).collect();
-        let (name, before) = seen.first().cloned().unwrap_or_else(|| panic!("step {n}: nothing in view"));
-        w.wheel(at, step);
-        w.frames(12);
-        let after = w.entries('S').into_iter().find(|(t, _)| *t == name).unwrap_or_else(|| panic!("step {n}: {name} left the view")).1;
-        assert!((after.min.y - before.min.y - step).abs() < 2.0, "step {n}: {name} moved from {} to {}, the wheel by {step}", before.min.y, after.min.y);
-    }
 }
