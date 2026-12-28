@@ -125,6 +125,7 @@ The box shows "1 of 2 present" at the right of its title. A ticked person has a 
 - **Make one**: "Attendee list" in the Insert menu (formatting toolbar or right-click), in the command palette (no default key; bind `note.attendees`), or type `> [!att`.
 - **Add person**: the button in the title row asks for a person and adds a line at the end of the box.
 - **Or just type**: Enter behind the title of a box with no line writes `> - [ ] `, and Enter at the end of a line writes the next one (vim's `o` too). Type a few letters of a name and pick the person from the list; Enter writes the link in place of what you typed. On the empty line the list is already open, but nothing is chosen: arrow keys choose, and Enter on the empty line leaves the box. A name without a note can stay as plain text (Esc closes the list if it offers someone else).
+- **Nobody twice**: who stands in the box already is left out of both lists, also when written another way (another name of the note, or the path). When everyone who matches is in the box, the list says "Already in the list".
 - **An existing list**: right-click a tick list of people under an "Attendees" heading and choose **Turn into attendee list**. Nothing is turned by itself.
 - Shale writes into the box for you: the meeting examples, **Update from event** ([[Templates]]) and a group of people ([[Tags and people]]). A note that only has the older list under the heading keeps being updated there.
 

@@ -337,6 +337,16 @@ pub fn group_lines(block: &str, marks: &str, eol: &str) -> String {
     block.lines().map(line).collect::<Vec<_>>().join(eol)
 }
 
+/// The link targets on the tick lines of the attendee list that holds line `line` of `text`, group blocks inside included, without
+/// those of line `skip`: who is in the box already (EDIT-475).
+pub fn linked(text: &str, line: usize, skip: Option<usize>) -> Vec<String> {
+    let lines = markdown::lines_with_offsets(text);
+    let fenced = fenced_lines(text, &lines);
+    let boxes = super::model::find(text);
+    let Some(c) = boxes.iter().filter(|c| c.kind == Kind::Attendees && c.lines.contains(&line)).max_by_key(|c| c.lines.start) else { return Vec::new() };
+    own_lines(&lines, &fenced, c).into_iter().filter(|(n, cut)| Some(*n) != skip && presence(&lines[*n].1[*cut..]).is_some()).flat_map(|(n, cut)| markdown::find_links(&lines[n].1[cut..])).map(|link| link.target).collect()
+}
+
 /// The lines of the box `c` of `text` that count: its own presence lines (see `own_lines`), on the smallest indent.
 pub fn entries(text: &str, c: &Callout) -> Vec<Entry> {
     let lines = markdown::lines_with_offsets(text);
