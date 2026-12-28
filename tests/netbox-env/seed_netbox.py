@@ -32,18 +32,20 @@ KINDS = [
 
 
 class Api:
-    def __init__(self, base):
+    def __init__(self, base, authorization=ADMIN, opener=urllib.request.urlopen):
         self.base = base
+        self.authorization = authorization
+        self.opener = opener
 
     def call(self, method, path, body=None, expect=(200, 201, 204)):
         data = None if body is None else json.dumps(body).encode()
         request = urllib.request.Request(self.base + path, data=data, method=method)
-        request.add_header("Authorization", ADMIN)
+        request.add_header("Authorization", self.authorization)
         request.add_header("Accept", "application/json")
         if data is not None:
             request.add_header("Content-Type", "application/json")
         try:
-            with urllib.request.urlopen(request, timeout=120) as answer:
+            with self.opener(request, timeout=120) as answer:
                 raw = answer.read()
                 status = answer.status
         except urllib.error.HTTPError as error:
