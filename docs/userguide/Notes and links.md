@@ -199,6 +199,10 @@ busy with the files, Shale waits for it first, and only that wait has **Cancel**
 A name with a character that does not work on Windows (such as `:` or `?`) is not refused: the file gets
 a name without it and the message says so ([[Vault settings]]).
 
+If a move fails in the middle and the file of an open note is then neither at the old nor at the new place, Shale makes no file for it at a guessed place. Its
+text stays open, and above the note stands **Save as…**: pick a folder and a name, and the text is written into a new file there (never over one that
+exists). From then on it is a note like any other.
+
 # The note menu
 
 ![[more-menu.webp]]

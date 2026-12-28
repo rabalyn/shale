@@ -3050,6 +3050,17 @@ impl Vault {
         Ok(rel.to_path_buf())
     }
 
+    /// A new file with the text exactly as it is, never over an existing one (`AlreadyExists`): the text of an open note that gets a new file (VAULT-078), so
+    /// no date is taken from it or added to it.
+    pub(crate) fn create_file_as_is(&mut self, tree: &TreeGuard, rel: &Path, text: &str) -> io::Result<()> {
+        tree.covers(&self.root)?;
+        let abs = self.abs_checked(rel)?;
+        check_note_text(text)?;
+        fsutil::create_new(&abs, text.as_bytes())?;
+        self.rescan();
+        Ok(())
+    }
+
     /// [`Vault::create_file`] for a note that only the owner may read (mode 0600, SEC-048): a saved
     /// chat holds decrypted messages.
     pub fn create_file_private(&mut self, tree: &TreeGuard, rel: &Path, content: &str) -> io::Result<PathBuf> {

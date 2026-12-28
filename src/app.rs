@@ -363,6 +363,7 @@ mod state_privacy;
 #[cfg(test)]
 mod state_privacy_tests;
 mod trash_job;
+mod unplaced_save;
 #[cfg(test)]
 mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;

@@ -903,3 +903,90 @@ fn vault_072_a_claimed_note_whose_buffer_could_not_be_read_keeps_the_journal() {
     assert_eq!(left(&w), 1);
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Linker")), "{:?}", w.app.toasts);
 }
+
+/// The open note `W/B.md` with the typed word `kept` and no file at either place of a failed rename.
+fn lost_note(tag: &str) -> W {
+    let mut w = with_open_folder(tag);
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    type_into(&mut w, "W/B.md", "kept");
+    assert!(w.app.flush_all().is_err());
+    w
+}
+
+/// Nothing changed: the buffer is where it was, unsaved, and still refused.
+fn still_unplaced(w: &W) {
+    let path = Path::new("W").join("B.md");
+    assert!(w.app.vault.as_ref().unwrap().unplaced.contains(&path));
+    assert!(w.app.notes[&path].dirty && w.app.notes[&path].text.contains("kept"));
+    assert!(!w.dir.join(&path).exists());
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_writes_a_new_file_and_the_note_is_a_normal_one_from_then_on() {
+    let mut w = lost_note("save-as");
+    let new = Path::new("W").join("C.md");
+    let text = w.app.notes[&Path::new("W").join("B.md")].text.to_string();
+    let dest = w.dir.join("W").join("C");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), text, "the text as it is, under the name with its ending");
+    assert_eq!(open_paths(&w), [Path::new("W").join("A.md"), new.clone()]);
+    assert_eq!(w.app.current_path(), Some(new), "the tab follows");
+    assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
+    type_into(&mut w, "W/C.md", " and more");
+    w.app.flush_all().unwrap();
+    assert!(read(&w, "W/C.md").contains("and more"));
+    assert!(!w.dir.join("W").join("B.md").exists(), "nothing is made at the old path");
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_never_writes_over_a_file() {
+    let mut w = lost_note("save-as-taken");
+    // (a file that came after the choice: the index does not know it)
+    fs::write(w.dir.join("W").join("C.md"), "theirs\n").unwrap();
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), "theirs\n");
+    still_unplaced(&w);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains(&crate::i18n::tr("unplaced-save-as-taken"))), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_makes_nothing_at_a_place_that_is_not_one_for_a_note() {
+    let mut w = lost_note("save-as-places");
+    let outside = test_dir::TestDir::new("save-as-outside");
+    fs::create_dir_all(w.dir.join(".trash")).unwrap();
+    let inside = w.dir.join("W");
+    let places = [outside.join("C.md"), w.dir.join(".trash").join("C.md"), inside.join(".C.md"), inside.join("C?.md"), inside.join("C.excalidraw.md")];
+    for dest in places {
+        w.app.toasts.clear();
+        w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+        assert!(!dest.exists(), "{}", dest.display());
+        assert!(!w.app.toasts.is_empty(), "{}: told why", dest.display());
+        still_unplaced(&w);
+    }
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
+    use crate::file_picker::{Answers, Host, NoSystem};
+    let mut w = lost_note("save-as-dialog");
+    let path = Path::new("W").join("B.md");
+    let ctx = w.app.ctx.clone();
+    // no system dialog: Shale's own picker is open and the person has not answered
+    w.app.pick = Host::with_native(std::sync::Arc::new(NoSystem));
+    w.app.ask_save_unplaced(&ctx, &path);
+    w.hl.frames(&mut w.app, 2);
+    still_unplaced(&w);
+    let dest = w.dir.join("W").join("C.md");
+    w.app.pick = Host::with_native(std::sync::Arc::new(Answers(vec![dest.clone()])));
+    w.app.ask_save_unplaced(&ctx, &path);
+    crate::ui_test_support::poll_until("the new file", || {
+        w.hl.frame(&mut w.app, vec![]);
+        dest.exists()
+    });
+    assert!(read(&w, "W/C.md").contains("kept"));
+}

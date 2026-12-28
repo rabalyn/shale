@@ -142,6 +142,8 @@ pub(crate) struct MoveJob {
     left: bool,
     /// The "Rename all" that has ended and is not told yet: it is, once the files are free.
     pub(super) report: Option<Box<Batch>>,
+    /// The unplaced note that "Save as…" was asked for, and its vault (VAULT-078).
+    pub(super) save_as: Option<(PathBuf, PathBuf)>,
     /// What a test does on the job's thread before the move: wait for a gate, arm a fault, panic.
     #[cfg(test)]
     pub(crate) hook: Option<Box<dyn FnOnce() + Send>>,
@@ -356,6 +358,7 @@ impl ShaleApp {
     /// Take the next step of the move, if it is due. Never blocks. `now` is the window's clock, for the wait for the lock.
     pub(crate) fn move_job_poll(&mut self, now: f64) {
         self.settle_retry();
+        self.unplaced_save_answer();
         let Some(stage) = self.move_job.stage.take() else { return self.tell_batch() };
         self.move_job.stage = match stage {
             Stage::Waiting { ask, since } => self.move_wait(ask, since.unwrap_or(now), now),
