@@ -4559,11 +4559,7 @@ impl ShaleApp {
                 Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
-                Action::InsertGroup => {
-                    if let Some(ctx) = self.ctx.clone() {
-                        self.start_insert_group(&ctx);
-                    }
-                }
+                Action::InsertGroup => self.insert_group_asked(),
                 Action::OpenUrl(url) => self.open_address(&url),
                 Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),

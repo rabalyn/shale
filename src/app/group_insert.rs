@@ -34,6 +34,13 @@ impl ShaleApp {
         self.insert_group(&note, group, if how == 1 { How::People } else { How::Link });
     }
 
+    /// The `!` menu asked for a contact group (EDIT-484).
+    pub(crate) fn insert_group_asked(&mut self) {
+        if let Some(ctx) = self.ctx.clone() {
+            self.start_insert_group(&ctx);
+        }
+    }
+
     /// "Contact group…" of a menu or its key (EDIT-484): the questions of the command.
     pub(crate) fn start_insert_group(&mut self, ctx: &eframe::egui::Context) {
         self.register_palette_builtins();

@@ -567,8 +567,7 @@ fn br_len(s: &str) -> Option<usize> {
 /// `people`: a link to a person is drawn in the person's colour (the screen); the exports draw links as the theme says and colour them from
 /// the spans (PPL-013).
 fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool, people: bool) -> Painted {
-    let screen = people;
-    let people = people.then(crate::people::colour::with_colours).flatten();
+    let (screen, people) = (people, people.then(crate::people::colour::with_colours).flatten());
     let mut job = LayoutJob::default();
     let mut paints: Vec<Paint> = Vec::new();
     let runs = colour_tags::find(line);

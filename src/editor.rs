@@ -3070,7 +3070,6 @@ impl NoteEditor {
         let hover = ui.input(|i| i.pointer.hover_pos());
         let modifiers = ui.input(|i| i.modifiers);
         let follow_ok = !ctrl_to_follow || modifiers.command;
-        let cite_marks_now = cite_marks.clone();
         if let Some(hp) = hover.filter(|p| resp.rect.contains(*p)) {
             // a painted task box (EDIT-016): a click ticks the task
             let box_hit = crate::task_box::check_under(&task_boxes, hp);
@@ -3091,7 +3090,7 @@ impl NoteEditor {
                 }
                 added_mark_tip(&resp, text, byte);
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
-                if let Some(mark) = view.to_slice_byte(byte).and_then(|b| cite::at(&cite_marks_now, b)) {
+                if let Some(mark) = view.to_slice_byte(byte).and_then(|b| cite::at(&cite_marks, b)) {
                     let (shown, doc) = (mark.clone(), self.thesis.clone());
                     resp.clone().on_hover_ui_at_pointer(|ui| {
                         cite::peek_ui(ui, &shown, &doc, false);
@@ -3148,7 +3147,7 @@ impl NoteEditor {
                 }
             }
         }
-        self.show_pinned_peek(ui, &cite_marks_now, base, resp.clicked() && !modifiers.command);
+        self.show_pinned_peek(ui, &cite_marks, base, resp.clicked() && !modifiers.command);
         // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
         if std::mem::take(&mut self.vim_follow) {
             let byte = markdown::char_to_byte(text, self.vim.cursor);

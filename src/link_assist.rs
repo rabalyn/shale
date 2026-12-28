@@ -486,6 +486,12 @@ impl LinkAssist {
         }
     }
 
+    /// What this frame's lists asked the app to do: a contact group of the `!` menu (EDIT-484), or the vault's settings.
+    fn asked(&mut self, notice: bool) -> Option<EditorAction> {
+        let group = std::mem::take(&mut self.asked_group).then_some(EditorAction::InsertGroup);
+        group.or_else(|| notice.then_some(EditorAction::OpenVaultSettings))
+    }
+
     /// After the text box: the `[[` list and the `[!` picker. `typing` = keys type text (not
     /// vim's normal mode); `handled` = [`Keys::handled`] of this frame.
     pub fn after(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, output: &egui::text_edit::TextEditOutput, typing: bool, handled: bool) -> (bool, Option<EditorAction>) {
@@ -724,11 +730,8 @@ impl LinkAssist {
         changed |= self.tags.after_in(ui, self.id, text, &crate::tag_assist::Tags(vault), out, typing);
         let (listed, notice) = self.note_lists(ui, text, out, typing);
         changed |= listed;
-        if notice {
-            action = Some(EditorAction::OpenVaultSettings);
-        }
-        if std::mem::take(&mut self.asked_group) {
-            action = Some(EditorAction::InsertGroup);
+        if let Some(asked) = self.asked(notice) {
+            action = Some(asked);
         }
         // While a suggestion popup is open, switch the desktop input method (IBus, Fcitx, dead
         // keys) off for this window: otherwise it may keep Esc and the arrow keys for itself and
