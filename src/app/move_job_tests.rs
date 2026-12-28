@@ -1118,3 +1118,24 @@ fn data_044_save_as_leaves_a_recovery_file_with_other_text() {
     assert_eq!(read(&w, "W/C.md"), "b\n");
     assert_eq!(fs::read_to_string(file).unwrap(), "other\n");
 }
+
+// spec: DATA-044
+#[test]
+fn data_044_a_canvas_without_a_file_blocks_nothing_and_says_that_it_is_gone() {
+    let mut w = W::new("canvas-gone");
+    let rel = Path::new("C.canvas");
+    fs::write(w.dir.join(rel), r#"{"nodes":[{"id":"a","type":"text","text":"hi","x":0,"y":0,"width":100,"height":50}],"edges":[]}"#).unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(rel, true);
+    w.quiet();
+    fs::remove_file(w.dir.join(rel)).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(rel.to_path_buf());
+    // break: `d.read_only.is_none()` in the `Drawing` arm of `unsaved`
+    assert!(w.app.dirty_buffers().is_empty());
+    let (rescue, problems) = w.app.buffers_to_rescue();
+    assert!(rescue.is_empty() && problems.is_empty(), "{problems:?}");
+    w.hl.frames(&mut w.app, 2);
+    let want = crate::i18n::tr_args("unplaced-canvas-gone", &[("name", "C.canvas")]);
+    assert!(w.hl.text.iter().any(|(t, _)| t.contains(&want)), "{:?}", w.hl.text);
+    assert!(w.app.prepare_vault_switch(), "{:?}", w.app.toasts);
+}

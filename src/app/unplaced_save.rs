@@ -36,15 +36,19 @@ impl Content {
 }
 
 impl ShaleApp {
+    /// Whether `rel` is unplaced (VAULT-072) and no file is there.
+    fn is_gone(&self, rel: &Path) -> bool {
+        self.vault.as_ref().is_some_and(|v| v.unplaced.contains(rel) && v.abs(rel).symlink_metadata().is_err())
+    }
+
     /// The kind of the open buffer at `rel` when it holds something and has no file that a save may go to.
     fn unplaced_kind(&self, rel: &Path) -> Option<BufferKind> {
-        let v = self.vault.as_ref()?;
-        if !v.unplaced.contains(rel) || v.abs(rel).symlink_metadata().is_ok() {
+        if !self.is_gone(rel) {
             return None;
         }
         if self.notes.get(rel).is_some_and(|d| d.unreadable.is_none()) {
             Some(BufferKind::Note)
-        } else if self.drawings.get(rel).is_some_and(|d| d.error.is_none()) {
+        } else if self.drawings.get(rel).is_some_and(|d| d.error.is_none() && d.read_only.is_none()) {
             Some(BufferKind::Drawing)
         } else if self.text_tabs.get(rel).is_some_and(|t| t.doc.is_some()) {
             Some(BufferKind::Text)
@@ -62,6 +66,11 @@ impl ShaleApp {
 
     /// The offer above an unplaced file; with the reason when no save has failed yet to give it.
     pub(crate) fn unplaced_bar(&mut self, ui: &mut Ui, rel: &Path) {
+        // a canvas is only shown: nothing to save, but the view does not show it as if its file were there
+        if self.drawings.get(rel).is_some_and(|d| d.read_only.is_some()) && self.is_gone(rel) {
+            ui.label(RichText::new(tr_args("unplaced-canvas-gone", &[("name", rel_to_string(rel).as_str())])).small().color(crate::theme::palette().link_missing));
+            return;
+        }
         let Some(kind) = self.unplaced_kind(rel) else { return };
         // (the bars of a note and of a text file show the error of their save themselves)
         let said = match kind {

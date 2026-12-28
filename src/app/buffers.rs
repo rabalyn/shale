@@ -70,7 +70,8 @@ impl ShaleApp {
         match kind {
             // (a buffer of a file that could not be read holds nothing)
             BufferKind::Note => self.notes.get(p).is_some_and(|d| d.dirty || (d.unreadable.is_none() && self.no_file_for(p))),
-            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.dirty || (d.error.is_none() && self.no_file_for(p))),
+            // (a canvas is only shown: it holds no text that a file would have to keep)
+            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.dirty || (d.error.is_none() && d.read_only.is_none() && self.no_file_for(p))),
             BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty || self.no_file_for(p)),
             BufferKind::Diagram => self.diagram_tabs.get(p).is_some_and(|t| t.dirty() || (t.doc.is_some() && self.no_file_for(p))),
         }
@@ -90,7 +91,7 @@ impl ShaleApp {
             if let Some(d) = self.notes.get_mut(rel).filter(|d| d.unreadable.is_none() && d.base != there) {
                 d.dirty = true;
             }
-            if let Some(d) = self.drawings.get_mut(rel).filter(|d| d.error.is_none() && d.base != there) {
+            if let Some(d) = self.drawings.get_mut(rel).filter(|d| d.error.is_none() && d.read_only.is_none() && d.base != there) {
                 d.dirty = true;
             }
             if let Some(d) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| d.base != there) {

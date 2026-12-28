@@ -1210,6 +1210,7 @@ unplaced-save-as-outside = that place is outside the vault
 unplaced-save-as-hidden = no file is made in a hidden folder or with a hidden name
 unplaced-save-as-kind = the new name is of another kind of file; keep the ending of the old name
 unplaced-save-as-charset = “{ $char }” on line { $line } is not in { $set }; choose “Save as UTF-8” first
+unplaced-canvas-gone = the file of “{ $name }” is gone
 unplaced-unsaved = “{ $name }” has no file: open it and use “Save as…”, then try again
 move-job-panicked = an internal error stopped it; what is left is finished at the next start
 close-hold-moving-title = Files are being moved

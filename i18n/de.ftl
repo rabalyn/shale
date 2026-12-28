@@ -1209,6 +1209,7 @@ unplaced-save-as-outside = dieser Ort liegt außerhalb des Vaults
 unplaced-save-as-hidden = in einem versteckten Ordner oder unter einem versteckten Namen wird keine Datei angelegt
 unplaced-save-as-kind = der neue Name gehört zu einer anderen Dateiart; behalte die Endung des alten Namens
 unplaced-save-as-charset = „{ $char }“ in Zeile { $line } gibt es in { $set } nicht; wähle zuerst „Save as UTF-8“
+unplaced-canvas-gone = die Datei von „{ $name }“ ist nicht mehr da
 unplaced-unsaved = „{ $name }“ hat keine Datei: öffne sie, nutze „Speichern unter…“ und versuche es dann erneut
 move-job-panicked = ein interner Fehler hat es gestoppt; was fehlt, wird beim nächsten Start nachgeholt
 close-hold-moving-title = Dateien werden verschoben
