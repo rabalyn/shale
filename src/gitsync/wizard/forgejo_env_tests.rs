@@ -241,6 +241,82 @@ fn forgejo_env_ssh_a_host_that_was_not_confirmed_and_a_host_with_a_changed_key_a
     assert_eq!(std::fs::read_to_string(&known_hosts).unwrap(), wrong, "a refusal changes nothing");
 }
 
+// ---------------------------------------------------------------- media in LFS (SYNC-250)
+
+/// The bytes of one media file of the tests, different for every `seed`.
+fn media_bytes(seed: u8, len: usize) -> Vec<u8> {
+    (0..len).map(|i| seed.wrapping_add((i % 251) as u8)).chain([0, seed]).collect()
+}
+
+/// Vault A syncs a picture, a PDF and twelve small pictures to the empty repository at `url`; vault B, another computer,
+/// gets pointers, downloads one and then the rest; a second copy of a file the server holds is not sent again.
+fn vault_media_round(st: &Stack, git: &Git, url: &str) {
+    let tree = TreeLock::default();
+    let sent = || crate::git::lfs::UPLOADS.with(std::cell::Cell::get);
+    let a = st.connected(git, "a", url);
+    let mut files = vec![("Picture.png".to_string(), media_bytes(1, 300_000)), ("Paper.pdf".to_string(), media_bytes(2, 200_000))];
+    files.extend((0..12u8).map(|i| (format!("small-{i}.png"), media_bytes(10 + i, 2_000))));
+    for (name, bytes) in &files {
+        crate::fsutil::write_atomic(&a.join(name), bytes).unwrap();
+    }
+    let before = sent();
+    assert!(crate::gitsync::sync(git, &a, &options("a"), &tree).unwrap().pushed);
+    assert_eq!(sent() - before, files.len(), "every file went to the LFS store");
+
+    let b = st.connected(git, "b", url);
+    crate::gitsync::sync(git, &b, &options("b"), &tree).unwrap();
+    for (name, bytes) in &files {
+        let pointer = crate::git::lfs::parse_pointer(&crate::fsutil::read(b.join(name)).unwrap()).expect("a pointer");
+        assert_eq!(pointer.size, bytes.len() as u64, "{name}");
+    }
+    let (first, content) = &files[0];
+    crate::git::lfs::download(git, &b, Path::new(first), &tree).unwrap();
+    assert!(crate::fsutil::read(b.join(first)).unwrap() == *content, "{first}");
+    crate::git::lfs::pull_all(git, &b, &tree).unwrap();
+    for (name, bytes) in &files {
+        assert!(crate::fsutil::read(b.join(name)).unwrap() == *bytes, "{name}");
+    }
+
+    crate::fsutil::write_atomic(&a.join("Copy.png"), &files[0].1).unwrap();
+    let before = sent();
+    assert!(crate::gitsync::sync(git, &a, &options("a"), &tree).unwrap().pushed);
+    assert_eq!(sent(), before, "the server has it");
+}
+
+/// The stack with the real git-lfs, which its hermetic git hides; `None` (and a note) without git-lfs (BUILD-018).
+fn media_stack(tag: &str) -> Option<Stack> {
+    if crate::dataflow::skip_without("git-lfs", Git::default().lfs_version().is_some()) {
+        return None;
+    }
+    let mut st = Stack::new(tag);
+    crate::git::show_lfs(&mut st.git);
+    Some(st)
+}
+
+// The stack's ROOT_URL is its plain http address on 127.0.0.1, so this is the address of the remote too: file addresses of
+// another origin on this computer (the TLS front, port 13443) are refused by design (SEC-105).
+// spec: SYNC-250, SEC-105
+#[test]
+#[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]
+fn forgejo_env_a_vaults_media_go_to_the_server_and_come_back_with_a_token() {
+    let Some(st) = media_stack("media") else { return };
+    let token = make_token();
+    let name = new_repo("media");
+    st.keep("shale", token.expose());
+    vault_media_round(&st, &st.git, &server().https_remote("shale", "shale", &name));
+}
+
+// spec: SYNC-250, SEC-105, SYNC-081
+#[test]
+#[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]
+fn forgejo_env_ssh_a_vaults_media_go_to_the_server_and_come_back_with_a_key() {
+    let Some(st) = media_stack("media-ssh") else { return };
+    let key = make_key(&st.root, "plain", "");
+    register_key(&public_of(&key));
+    let git = st.ssh_git(&key, &st.root.join("no-agent.sock"));
+    vault_media_round(&st, &git, &ssh_remote(&new_repo("media-ssh")));
+}
+
 // spec: DEV-109
 #[test]
 #[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]

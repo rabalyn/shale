@@ -465,10 +465,9 @@ pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, bran
         return if folder { push_to_folder(git, vault, tip, cancel) } else { Ok(()) };
     }
     let media = media_dir(git, vault)?;
-    transfer::make_again(vault, &media, &files);
     if folder {
         // git-lfs copies an object of the right size as it is, damaged or not
-        transfer::check_stored(&media, &files)?;
+        transfer::check_stored(vault, &media, &files)?;
         return push_to_folder(git, vault, tip, cancel);
     }
     crate::http_curl::stoppable(cancel.flag(), || transfer::send(git, vault, &media, server, files, branch))
@@ -729,7 +728,7 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
     )
 }
 
-/// Whether a finished sync is followed by `git lfs pull`: the vault's setting says `always` and
+/// Whether a finished sync is followed by [`pull_all`]: the vault's setting says `always` and
 /// the repository sends files to LFS (SYNC-020).
 pub fn pull_after_sync(setting: &crate::vault_state::LfsDownload, vault: &Path) -> bool {
     *setting == crate::vault_state::LfsDownload::Always && in_use(vault)

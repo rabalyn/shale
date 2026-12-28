@@ -2,7 +2,7 @@
 
 use super::batch::MAX_OBJECTS;
 use super::server::{self, Server, Web};
-use super::transfer::{check_stored, fetch, make_again, send, Wanted};
+use super::transfer::{check_stored, fetch, send, Wanted};
 use super::*;
 use crate::git::tests::Env;
 use crate::http_curl::tests::mock_http_with;
@@ -248,6 +248,36 @@ fn sync_250_a_file_the_server_has_is_not_sent_and_need_not_be_here() {
 
 // spec: SYNC-250
 #[test]
+fn sync_250_a_damaged_object_of_a_file_the_server_has_is_left_alone() {
+    let Some(env) = Env::lfs("lfs-has-damaged") else { return };
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let vault = env.folder("vault");
+    let (base, handle) = lfs_server(1, CONTENT, "", (500, ""));
+    env.git(&vault, &["init", "--quiet"]);
+    env.git(&vault, &["config", "user.name", "t"]);
+    env.git(&vault, &["config", "user.email", "t@example.org"]);
+    env.git(&vault, &["remote", "add", "origin", "https://git.example.org/a/b.git"]);
+    env.git(&vault, &["config", "lfs.url", &base]);
+    let p = pointer(CONTENT);
+    std::fs::write(vault.join("a.mp3"), format!("{POINTER_VERSION}\noid sha256:{}\nsize {}\n", p.oid, p.size)).unwrap();
+    env.git(&vault, &["add", "a.mp3"]);
+    env.git(&vault, &["commit", "--quiet", "-m", "a"]);
+    let tip = env.git(&vault, &["rev-parse", "HEAD"]);
+    // the file of the work tree is the right one, so a repair would change the object
+    std::fs::write(vault.join("a.mp3"), CONTENT).unwrap();
+    let object = object_of(&vault.join(".git").join("lfs").join("objects"), &p);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    let damaged = "x".repeat(CONTENT.len());
+    std::fs::write(&object, &damaged).unwrap();
+    push(&env.git, &vault, &tip, None, "main", &crate::busy::Cancel::default()).unwrap();
+    assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged, "neither needed for the push nor made again");
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250
+#[test]
 fn sync_250_a_file_the_server_lacks_and_this_computer_does_not_have_stops_the_push() {
     let Some(f) = fixture("lfs-lacks") else { return };
     let (base, handle) = lfs_server(1, CONTENT, UPLOAD, (200, ""));
@@ -278,9 +308,8 @@ fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_thr
     // another file of the same size at that name: nothing is made of it, and the push stops
     f.keep(CONTENT, &damaged);
     std::fs::write(&file, "y".repeat(CONTENT.len())).unwrap();
-    make_again(&f.vault, &f.media, &files);
+    assert!(check_stored(&f.vault, &f.media, &files).unwrap_err().contains("a.mp3"));
     assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
-    assert!(check_stored(&f.media, &files).unwrap_err().contains("a.mp3"));
     // a link to the right content is not followed
     #[cfg(unix)]
     {
@@ -288,12 +317,12 @@ fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_thr
         std::fs::write(&elsewhere, CONTENT).unwrap();
         std::fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
-        make_again(&f.vault, &f.media, &files);
+        assert!(check_stored(&f.vault, &f.media, &files).is_err());
         assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
         std::fs::remove_file(&file).unwrap();
     }
     std::fs::write(&file, CONTENT).unwrap();
-    make_again(&f.vault, &f.media, &files);
+    check_stored(&f.vault, &f.media, &files).unwrap();
     assert_eq!(std::fs::read_to_string(&object).unwrap(), CONTENT);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
 }

@@ -301,28 +301,30 @@ fn not_sent(name: &str, why: &str) -> String {
 }
 
 /// Every object of `files` that the store holds is the one its pointer names, before git-lfs copies them to a folder remote
-/// (SYNC-250). One that the store lacks is left to `git lfs push`, which names it and fails.
-pub(super) fn check_stored(media: &Path, files: &[Wanted]) -> Result<(), String> {
+/// (SYNC-250): each is read once, a damaged one made again first ([`whole_or_made_again`]). One that the store lacks is
+/// left to `git lfs push`, which names it and fails.
+pub(super) fn check_stored(vault: &Path, media: &Path, files: &[Wanted]) -> Result<(), String> {
     for (p, name) in files {
         if !matches!(object_of(media, p).try_exists(), Ok(false)) {
-            whole(media, p).map_err(|why| not_sent(name, &why))?;
+            whole_or_made_again(vault, media, p, name).map_err(|why| not_sent(name, &why))?;
         }
     }
     Ok(())
 }
 
-/// A damaged object of a file of the push is made again from the file of the work tree of the same name, when that one is the
-/// file the pointer names: git-lfs keeps an object of the right size as it is, so a damaged one would stop every later push
-/// (SYNC-250). The work tree is only read. What cannot be made stays as it is and stops the push.
-pub(super) fn make_again(vault: &Path, media: &Path, files: &[Wanted]) {
-    for (p, name) in files {
-        if !read_object(media, p).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData) {
-            continue;
-        }
-        if let Err(e) = copy_again(vault, media, p, name) {
-            tracing::warn!("the damaged LFS object of “{name}” was not made again: {e}");
+/// The store holds the object of the file `name`, with the size and hash of its pointer. A damaged one is made again from
+/// the file of the work tree of the same name, when that one is the file the pointer names: git-lfs keeps an object of the
+/// right size as it is, so a damaged one would stop every later push (SYNC-250). The work tree is only read. What cannot be
+/// made stays as it is and is the error.
+fn whole_or_made_again(vault: &Path, media: &Path, p: &Pointer, name: &str) -> Result<(), String> {
+    let Err(e) = read_object(media, p) else { return Ok(()) };
+    if e.kind() == std::io::ErrorKind::InvalidData {
+        match copy_again(vault, media, p, name) {
+            Ok(()) => return read_object(media, p).map_err(|e| unusable(&e)),
+            Err(why) => tracing::warn!("the damaged LFS object of “{name}” was not made again: {why}"),
         }
     }
+    Err(unusable(&e))
 }
 
 /// The work tree file `name`, checked against `p` while it is copied, put into the store in place of the damaged object.
@@ -362,7 +364,7 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
                 return Err(not_sent(name, e));
             }
             if answer.upload.is_some() {
-                whole(media, p).map_err(|why| not_sent(name, &why))?;
+                whole_or_made_again(vault, media, p, name).map_err(|why| not_sent(name, &why))?;
                 uploads.push((p, name, answer));
             }
         }
@@ -376,13 +378,13 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
     Ok(())
 }
 
-/// The store holds the object, with the size and hash of its pointer.
-fn whole(media: &Path, p: &Pointer) -> Result<(), String> {
-    read_object(media, p).map_err(|e| match e.kind() {
+/// Why an object of the store that could not be read whole cannot be sent.
+fn unusable(e: &std::io::Error) -> String {
+    match e.kind() {
         std::io::ErrorKind::NotFound => "the server lacks it and this computer does not have it (sync on the computer that added it)".to_string(),
         std::io::ErrorKind::InvalidData => e.to_string(),
         _ => format!("it could not be read from the LFS store ({e})"),
-    })
+    }
 }
 
 /// The headers of the upload of one file.

@@ -965,6 +965,12 @@ pub fn hide_lfs(git: &mut Git) {
     git.env.push(("PATH".into(), path.clone()));
 }
 
+/// Takes [`hide_lfs`] back, for a test that needs the real git-lfs (its `PATH` entry is overridden by any later one).
+#[cfg(test)]
+pub fn show_lfs(git: &mut Git) {
+    git.env.retain(|(k, _)| k != NO_LFS);
+}
+
 // the fake programs are shell scripts: these run on Unix
 #[cfg(test)]
 pub(crate) mod askpass_channel_tests;
