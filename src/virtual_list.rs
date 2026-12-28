@@ -226,7 +226,7 @@ mod tests {
                     });
                 })
                 .state
-                .offset()
+                .clamped_offset()
                 .y;
         });
         out.textures_delta.clear();

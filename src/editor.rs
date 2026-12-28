@@ -833,7 +833,7 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let mut font_id = font_id;
     if let Some(bg) = f.bg {
         let ink = if f.own_mark == 2 { theme::palette().muted } else { color };
-        let (under, text) = crate::themes::mapping::on_mark(bg, theme::palette().bg_primary, ink, f.own_mark > 0, f.fg.is_some());
+        let (under, text) = crate::themes::on_mark(bg, theme::palette().bg_primary, ink, f.own_mark > 0, f.fg.is_some());
         (marked, color) = (Some(under), text);
     }
     // the word and date of a marker are small behind the name
