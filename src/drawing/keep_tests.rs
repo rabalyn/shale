@@ -358,6 +358,25 @@ fn draw_003_a_deleted_shape_lets_go_of_its_ends_and_undo_binds_them_again() {
     assert_eq!(lines(&d.scene), before);
 }
 
+// spec: DRAW-003
+#[test]
+fn draw_003_delete_right_after_undo_still_lets_go() {
+    let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
+    let grab = H::screen(&d, Pos2::new(350.0, 0.0));
+    let to = H::screen(&d, Pos2::new(350.0, 100.0));
+    drag(&mut h, &mut d, grab, to);
+    // no frame between the undo and the key: the ends are not seen again before the edit
+    d.undo();
+    d.selection = vec!["boxb".into()];
+    h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
+    h.settle(&mut d);
+    for form in 0..3 {
+        let id = format!("line{form}");
+        assert!(element_of(&d, "boxb").is_deleted, "boxb was deleted");
+        assert_eq!(element_of(&d, &id).extra["endBinding"], Value::Null, "{id}");
+    }
+}
+
 /// The arrows from "boxa" to something Shale cannot use: (id, where the end is in the file).
 const FROM_BOXA: [(&str, f32); 4] = [("to-picture", 150.0), ("to-frame", 170.0), ("to-nothing", 190.0), ("to-removed", 210.0)];
 
