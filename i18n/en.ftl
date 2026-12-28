@@ -1637,6 +1637,7 @@ panel-no-note-sections = Open a note to see its sections.
 panel-no-note-graph = Open a note to see its graph.
 attendees-add-person = Add person
 attendees-box-gone = The attendee list is not there any more; nothing was changed.
+attendees-already = Already in the list
 attendee-words-empty = An empty word cannot be used.
 attendee-words-characters = "{ $word }": only letters, digits, - and _, at most 32.
 attendee-words-twice = "{ $word }" is already a word for attendee lists.
