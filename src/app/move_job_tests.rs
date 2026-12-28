@@ -985,6 +985,7 @@ fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
     w.app.pick = Host::with_native(std::sync::Arc::new(Answers(vec![dest.clone()])));
     w.app.cfg.system_file_dialog = true;
     w.app.ask_save_unplaced(&ctx, &path);
+    // break: `unplaced_save_answer` in `pick_tick` (no move runs, so only the usual frame takes the answer)
     crate::ui_test_support::poll_until("the new file", || {
         w.hl.frame(&mut w.app, vec![]);
         dest.exists()
