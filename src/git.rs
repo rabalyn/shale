@@ -965,8 +965,9 @@ pub fn hide_lfs(git: &mut Git) {
     git.env.push(("PATH".into(), path.clone()));
 }
 
-/// Takes [`hide_lfs`] back, for a test that needs the real git-lfs (its `PATH` entry is overridden by any later one).
-#[cfg(test)]
+/// Takes [`hide_lfs`] back, for a test that needs the real git-lfs (its `PATH` entry is overridden by any later one):
+/// only the tests against a real Forgejo, which run on Linux only.
+#[cfg(all(test, target_os = "linux"))]
 pub fn show_lfs(git: &mut Git) {
     git.env.retain(|(k, _)| k != NO_LFS);
 }
