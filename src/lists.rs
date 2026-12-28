@@ -304,6 +304,31 @@ pub fn is_web_url(u: &str) -> bool {
     l.starts_with("http://") || l.starts_with("https://") || l.starts_with("mailto:") || l.starts_with("www.")
 }
 
+/// The autolinks of a line, an address or a mail address in angle brackets (EDIT-476): where each stands, brackets included, and
+/// the address it leads to. Only web and mail addresses; after a backslash the `<` is text.
+fn angle_links(line: &str) -> Vec<(Range<usize>, String)> {
+    let mail = |a: &str| {
+        let Some((name, domain)) = a.split_once('@') else { return false };
+        let named = |c: char| c.is_ascii_alphanumeric() || ".!#$%&'*+/=?^_`{|}~-".contains(c);
+        !name.is_empty() && name.chars().all(named) && domain.split('.').all(|l| !l.is_empty() && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    };
+    let mut out = Vec::new();
+    for (s, _) in line.match_indices('<') {
+        let Some(e) = line[s + 1..].find(['<', '>']).map(|e| s + 1 + e).filter(|e| line.as_bytes()[*e] == b'>') else { continue };
+        let inner = &line[s + 1..e];
+        if inner.contains(char::is_whitespace) || line[..s].bytes().rev().take_while(|b| *b == b'\\').count() % 2 == 1 {
+            continue;
+        }
+        let scheme = inner.split_once(':').filter(|(_, rest)| !rest.is_empty()).map(|(s, _)| s.to_ascii_lowercase());
+        match scheme.as_deref() {
+            Some("http" | "https" | "mailto") => out.push((s..e + 1, inner.to_string())),
+            None if mail(inner) => out.push((s..e + 1, format!("mailto:{inner}"))),
+            _ => {}
+        }
+    }
+    out
+}
+
 /// Find web links in `text` (skips fenced and inline code).
 pub fn find_web_links(text: &str) -> Vec<WebLink> {
     let fenced = crate::markdown::fenced_code_lines(text);
@@ -372,6 +397,15 @@ pub fn find_web_links(text: &str) -> Vec<WebLink> {
             out.push(WebLink { range: off + s..off + end, label_range: off + s..off + end, label, url: src.trim().to_string() });
             taken.push(s..end);
             i = end;
+        }
+        // <https://…>, <mailto:…>, <a@b.c>
+        for (r, url) in angle_links(line) {
+            if in_code(r.start) || taken.iter().any(|t| t.contains(&r.start)) {
+                continue;
+            }
+            let words = r.start + 1..r.end - 1;
+            out.push(WebLink { range: off + r.start..off + r.end, label_range: off + words.start..off + words.end, label: line[words].to_string(), url });
+            taken.push(r);
         }
         // bare URLs
         for scheme in ["https://", "http://"] {
@@ -767,6 +801,31 @@ mod tests {
         let w = find_web_links(t);
         let got: Vec<(&str, &str, &str)> = w.iter().map(|l| (&t[l.range.clone()], l.label.as_str(), l.url.as_str())).collect();
         assert_eq!(got, [("<iframe src=\"https://e.org/v?x=1\" width=\"5\"></iframe>", "https://e.org/v?x=1", "https://e.org/v?x=1"), ("<IFRAME title=\"A video\" src='http://e.org/w'>", "A video", "http://e.org/w")]);
+    }
+
+    // spec: EDIT-476
+    #[test]
+    fn edit_476_an_address_in_angle_brackets_is_a_link_without_them() {
+        let t = "a <https://a.org/x?y=1> b <MAILTO:ada@b.org> c <ada.l+x@b.org> <http://c.org/p_(1).>";
+        let got: Vec<(String, String, String)> = find_web_links(t).iter().map(|w| (t[w.range.clone()].to_string(), t[w.label_range.clone()].to_string(), w.url.clone())).collect();
+        let want = [
+            ("<https://a.org/x?y=1>", "https://a.org/x?y=1", "https://a.org/x?y=1"),
+            ("<MAILTO:ada@b.org>", "MAILTO:ada@b.org", "MAILTO:ada@b.org"),
+            ("<ada.l+x@b.org>", "ada.l+x@b.org", "mailto:ada.l+x@b.org"),
+            ("<http://c.org/p_(1).>", "http://c.org/p_(1).", "http://c.org/p_(1)."),
+        ];
+        assert_eq!(got, want.map(|(a, b, c)| (a.to_string(), b.to_string(), c.to_string())));
+    }
+
+    // spec: EDIT-476
+    #[test]
+    fn edit_476_what_is_no_autolink_stays_as_it_is() {
+        for t in ["`<https://a.org>`", "```\n<https://a.org>\n```", "<div> <a b@c.org> <file:///x> <https:> <shale://event/u> <@b.org> <a@.org>"] {
+            let w = find_web_links(t);
+            assert!(w.iter().all(|w| !t[w.range.clone()].starts_with('<')), "{t:?}: {w:?}");
+        }
+        let w = find_web_links("\\<https://a.org> [w](<https://b.org>)");
+        assert_eq!(w.iter().map(|w| (w.label.as_str(), w.url.as_str())).collect::<Vec<_>>(), [("https://a.org", "https://a.org"), ("w", "https://b.org")], "after a backslash the address is a bare one; a destination is no autolink");
     }
 
     // spec: LINK-001

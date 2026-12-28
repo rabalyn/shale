@@ -44,7 +44,9 @@ pub fn segments(value: &str) -> Vec<Segment> {
             (l.range, Segment::Note { label, target: l.target, heading: l.heading })
         })
         .collect();
-    found.extend(lists::find_web_links(head).into_iter().filter(|w| is_http(&w.url) && head[w.range.clone()].starts_with(['[', 'h', 'H'])).map(|w| (w.range, Segment::Url { label: w.label, url: w.url })));
+    found.extend(
+        lists::find_web_links(head).into_iter().filter(|w| is_http(&w.url) && (head[w.range.clone()].starts_with(['[', 'h', 'H']) || w.label_range.len() + 2 == w.range.len())).map(|w| (w.range, Segment::Url { label: w.label, url: w.url })),
+    );
     found.sort_by_key(|(r, _)| r.start);
     let (mut out, mut at) = (Vec::new(), 0);
     for (range, seg) in found {
@@ -80,6 +82,12 @@ mod tests {
     }
     fn url(label: &str, url: &str) -> Segment {
         Segment::Url { label: label.into(), url: url.into() }
+    }
+
+    // spec: EDIT-476
+    #[test]
+    fn edit_476_an_address_in_angle_brackets_is_a_web_link_of_a_value() {
+        assert_eq!(segments("see <https://a.org/x>"), vec![text("see "), url("https://a.org/x", "https://a.org/x")]);
     }
 
     // spec: EDIT-218
