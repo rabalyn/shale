@@ -43,6 +43,13 @@ fn dms_061_an_address_that_is_neither_the_base_nor_an_alias_is_not_touched() {
     assert_eq!(rewrite(text, &rec), None, "other servers, look-alikes, other pages of the server and links that are on the base already");
 }
 
+// spec: EDIT-476, DMS-061
+#[test]
+fn edit_476_an_address_in_angle_brackets_is_rewritten_and_keeps_its_brackets() {
+    let rec = recogniser();
+    assert_eq!(rewrite("see <https://paperless.lan/documents/1/details> now\n", &rec), Some(("see <https://paperless.example/documents/1/details> now\n".to_string(), 1)));
+}
+
 // spec: DMS-060
 #[test]
 fn dms_060_the_plan_lists_the_notes_with_links_to_change_in_path_order_with_their_first_examples() {
