@@ -111,11 +111,8 @@ fn hub_of(link: impl Fn(usize) -> String) -> String {
 #[test]
 fn perf_094_the_links_the_links_outside_the_vault_and_the_missing_links_lay_out_only_the_entries_in_view() {
     let targets = (0..MANY).map(|i| (format!("T{i:03}.md"), String::new())).collect();
-    let cases: [(&str, char, String, Vec<(String, String)>); 3] = [
-        ("rows-links", 'T', hub_of(|i| format!("[[T{i:03}]]")), targets),
-        ("rows-outside", 'p', hub_of(|i| format!("![](../elsewhere/p{i:03}.png)")), vec![]),
-        ("rows-missing", 'M', hub_of(|i| format!("[[M{i:03}]]")), vec![]),
-    ];
+    let cases: [(&str, char, String, Vec<(String, String)>); 3] =
+        [("rows-links", 'T', hub_of(|i| format!("[[T{i:03}]]")), targets), ("rows-outside", 'p', hub_of(|i| format!("![](../elsewhere/p{i:03}.png)")), vec![]), ("rows-missing", 'M', hub_of(|i| format!("[[M{i:03}]]")), vec![])];
     for (tag, letter, hub, files) in cases {
         let mut w = links_window(tag, hub, files);
         let laid_out = |w: &mut W| w.right_nodes().into_iter().filter(|(t, _)| t.starts_with(letter) && t[1..].starts_with(|c: char| c.is_ascii_digit())).count();
@@ -137,7 +134,7 @@ fn perf_094_a_click_on_a_missing_link_far_down_creates_its_note() {
     w.click_at(at.center());
     w.frames(3);
     // the question where to make the note (LINK-042); Enter takes the first line
-    assert!(w.app.palette.is_open() && w.hl.text.iter().any(|(t, _)| t.contains(&format!("Make “{name}”"))), "{:?}", w.hl.text);
+    assert!(w.app.palette.is_open() && w.window_has(&format!("Make “{name}”")), "no question for {name}");
     let key = |pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
     w.frame(vec![key(true)]);
     w.frame(vec![key(false)]);

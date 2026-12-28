@@ -123,6 +123,11 @@ impl W {
         self.hl.text.iter().filter(|(_, p)| p.x >= x).map(|(t, _)| t.clone()).collect()
     }
 
+    /// Whether any part of the window says `text`.
+    pub fn window_has(&self, text: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
     pub fn right_has(&self, text: &str) -> bool {
         self.right_text().iter().any(|t| t.contains(text))
     }

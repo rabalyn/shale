@@ -871,4 +871,3 @@ fn perf_096_a_job_that_writes_many_files_wakes_the_window_once_not_for_each_even
     gates.scan_now();
     gates.deliver();
 }
-
