@@ -937,6 +937,38 @@ fn a_download_without_git_lfs_or_outside_the_vault_says_why_and_changes_nothing(
     assert!(lfs::pull_all(&env.git, &v, &TreeLock::default()).unwrap_err().contains("not installed"));
 }
 
+// spec: SYNC-250
+#[test]
+fn sync_250_a_damaged_object_is_brought_again_from_a_folder_remote_and_kept_when_that_lacks_it() {
+    let Some(env) = Env::lfs("lfs-damaged-folder") else { return };
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    let (song, damaged) = (media(13), media(14));
+    crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();
+    assert!(env.sync(&a).pushed);
+    let b = env.vault("b", &remote);
+    env.sync(&b);
+    let p = lfs::parse_pointer(&crate::fsutil::read(b.join("Song.mp3")).unwrap()).unwrap();
+    let store = b.join(".git").join("lfs");
+    let object = store.join("objects").join(&p.oid[..2]).join(&p.oid[2..4]).join(&p.oid);
+    let kept = store.join("bad").join(&p.oid);
+    fs::create_dir_all(object.parent().unwrap()).unwrap();
+    crate::fsutil::write_atomic(&object, &damaged).unwrap();
+    // the remote cannot deliver
+    let away = env.root.join("away");
+    fs::rename(remote_object(&remote, &p.oid), &away).unwrap();
+    let e = lfs::download(&env.git, &b, Path::new("Song.mp3"), &TreeLock::default()).unwrap_err();
+    assert!(e.contains("Song.mp3"), "{e}");
+    assert_eq!(crate::fsutil::read(&kept).unwrap(), damaged, "the damaged object is kept");
+    assert_eq!(lfs::parse_pointer(&crate::fsutil::read(b.join("Song.mp3")).unwrap()), Some(p.clone()));
+    // it can, and the object is damaged again
+    fs::rename(&away, remote_object(&remote, &p.oid)).unwrap();
+    crate::fsutil::write_atomic(&object, &damaged).unwrap();
+    lfs::download(&env.git, &b, Path::new("Song.mp3"), &TreeLock::default()).unwrap();
+    assert_eq!(crate::fsutil::read(b.join("Song.mp3")).unwrap(), song);
+    assert_eq!(crate::fsutil::read(&object).unwrap(), song);
+}
+
 // spec: SYNC-020
 #[test]
 fn a_pointer_is_downloaded_on_demand_from_the_remote_and_only_that_file() {

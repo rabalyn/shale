@@ -482,10 +482,28 @@ fn push_to_folder(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
 fn fetch(git: &Git, vault: &Path, media: &Path, rels: &[PathBuf], folder_args: &[&OsStr]) -> Result<(), String> {
     let server = server::find(git, vault, false)?;
     if matches!(server, server::Server::Folder) {
-        return git.ok(vault, folder_args).map(|_| ());
+        rels.iter().filter_map(|rel| pointer_of(&vault.join(rel))).for_each(|p| set_damaged_aside(media, &p));
+        return git.ok(vault, folder_args).map(|_| ()).map_err(|e| match rels {
+            [rel] => format!("“{}” was not downloaded: {e}", super::names::show(rel)),
+            _ => e,
+        });
     }
     let wanted = rels.iter().filter_map(|rel| Some((pointer_of(&vault.join(rel))?, super::names::show(rel)))).collect();
     transfer::fetch(git, vault, media, server, wanted)
+}
+
+/// git-lfs looks only at the size of an object it holds: a damaged one is moved to `lfs/bad`, where `git lfs fsck` puts
+/// them, so that it is brought again (SYNC-250). Only one that was read whole and is wrong is moved.
+fn set_damaged_aside(media: &Path, p: &Pointer) {
+    let object = object_of(media, p);
+    let read = crate::fsutil::open_read(&object).and_then(|file| copy_checked(file, &mut std::io::sink(), p));
+    if !read.is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData) {
+        return;
+    }
+    let bad = media.parent().unwrap_or(media).join("bad");
+    if let Err(e) = std::fs::create_dir_all(&bad).and_then(|()| crate::fsutil::rename_replace(&object, &bad.join(&p.oid))) {
+        tracing::warn!("a damaged LFS object could not be moved to {}: {e}", bad.display());
+    }
 }
 
 /// What an LFS pointer file says.
@@ -702,15 +720,19 @@ pub fn pull_after_sync(setting: &crate::vault_state::LfsDownload, vault: &Path) 
 
 /// For a conflict copy (SYNC-022): the real file when `blob` is a pointer whose object this
 /// repository holds, so the copy is playable at once; `git add` turns it back into the same
-/// pointer. Anything else (not a pointer, object not here, too big) stays as it is, so a pointer
-/// never becomes a broken file and raw media never bypasses LFS.
+/// pointer. Anything else (not a pointer, object not here or damaged, too big) stays as it is, so
+/// a pointer never becomes a broken file and raw media never bypasses LFS.
 pub(crate) fn expand(git: &Git, vault: &Path, blob: Vec<u8>) -> Vec<u8> {
     let Some(p) = parse_pointer(&blob).filter(|p| p.size <= MAX_EXPAND) else { return blob };
     let Ok(common) = git.run(vault, args!["rev-parse", "--git-common-dir"]) else { return blob };
     let object = object_of(&vault.join(common.text()).join("lfs").join("objects"), &p);
-    match crate::fsutil::read(&object) {
-        Ok(real) if real.len() as u64 == p.size => real,
-        _ => blob,
+    if !std::fs::metadata(&object).is_ok_and(|m| m.is_file() && m.len() == p.size) {
+        return blob;
+    }
+    let mut real = Vec::new();
+    match crate::fsutil::open_read(&object).and_then(|file| copy_checked(file, &mut real, &p)) {
+        Ok(()) => real,
+        Err(_) => blob,
     }
 }
 

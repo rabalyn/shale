@@ -191,8 +191,10 @@ impl Drop for Temp {
     }
 }
 
+/// The store holds the object, undamaged. The size is looked at first, so a missing or short object costs no read; only
+/// files that are still pointers in the vault are asked for, so in the usual case nothing is read twice.
 fn held(media: &Path, p: &Pointer) -> bool {
-    std::fs::metadata(object_of(media, p)).is_ok_and(|m| m.is_file() && m.len() == p.size)
+    std::fs::metadata(object_of(media, p)).is_ok_and(|m| m.is_file() && m.len() == p.size) && whole(media, p).is_ok()
 }
 
 /// The same object once, in the order given.

@@ -46,8 +46,9 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
         "std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;",
         "the folder of a file that comes back after a pull that did not finish, whose path went through `vault::write_path` just before; the file itself is made with `create_new`",
     ),
-    ("src/git/lfs/transfer.rs", "std::fs::create_dir_all(&folder).map_err(io)?;", "`tmp` of the LFS folder of the git folder, not a file of the vault"),
-    ("src/git/lfs/transfer.rs", "std::fs::create_dir_all(parent).map_err(io)?;", "the folder of an object in the LFS store of the git folder, not a file of the vault"),
+    ("src/git/lfs/transfer.rs", "std::fs::create_dir_all(&folder).map_err(unwritable)?;", "`tmp` of the LFS folder of the git folder, not a file of the vault"),
+    ("src/git/lfs/transfer.rs", "std::fs::create_dir_all(parent).map_err(unwritable)?;", "the folder of an object in the LFS store of the git folder, not a file of the vault"),
+    ("src/git/lfs.rs", "if let Err(e) = std::fs::create_dir_all(&bad).and_then(|()| crate::fsutil::rename_replace(&object, &bad.join(&p.oid))) {", "`bad` of the LFS folder of the git folder, not a file of the vault"),
     ("src/git/exclude.rs", "std::fs::create_dir_all(&info)?;", "`info` in the git folder, not a file of the vault, after `ensure_no_links`"),
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];

@@ -736,3 +736,47 @@ fn sec_105_only_the_files_themselves_may_be_at_another_port_of_the_servers_machi
     assert_eq!((ports(Payload::Get { to: file, max: 1 }), ports(Payload::Put { from: file }), ports(Payload::Json(""))), (vec![443], vec![443], vec![]));
     assert!(!action_grant(&server, &storage, Payload::Put { from: file }).is_own("lfs.lan.example", 9000));
 }
+
+/// Other bytes of the size of [`CONTENT`].
+const DAMAGED: &str = "THE bytes of one media file";
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_damaged_object_of_the_right_size_is_fetched_once_more() {
+    let Some(f) = fixture("lfs-damaged") else { return };
+    f.keep(CONTENT, DAMAGED);
+    let (base, handle) = lfs_server(2, CONTENT, DOWNLOAD, (200, CONTENT));
+    f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap();
+    assert_eq!((f.stored(CONTENT).as_deref(), f.left_over()), (Some(CONTENT), 0));
+    assert_eq!(handle.join().unwrap().len(), 2);
+    // undamaged now: a request to this address would fail
+    f.fetch(server_at("http://127.0.0.1:1"), wanted(CONTENT, "a.mp3")).unwrap();
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_damaged_object_stays_when_the_server_cannot_deliver() {
+    let Some(f) = fixture("lfs-damaged-stays") else { return };
+    f.keep(CONTENT, DAMAGED);
+    let (base, handle) = lfs_server(2, CONTENT, DOWNLOAD, (404, ""));
+    let error = f.fetch(server_at(&base), wanted(CONTENT, "a.mp3")).unwrap_err();
+    assert!(error.contains("a.mp3") && error.contains("404"), "{error}");
+    assert_eq!((f.stored(CONTENT).as_deref(), f.left_over()), (Some(DAMAGED), 0));
+    handle.join().unwrap();
+}
+
+// spec: SYNC-250, SYNC-022
+#[test]
+fn sync_250_a_damaged_object_is_not_written_for_its_pointer() {
+    let env = Env::new("lfs-expand-damaged");
+    let vault = env.folder("vault");
+    env.git(&vault, &["init", "--quiet"]);
+    let p = pointer(CONTENT);
+    let text = format!("version https://git-lfs.github.com/spec/v1\noid sha256:{}\nsize {}\n", p.oid, p.size).into_bytes();
+    let object = object_of(&vault.join(".git").join("lfs").join("objects"), &p);
+    std::fs::create_dir_all(object.parent().unwrap()).unwrap();
+    std::fs::write(&object, CONTENT).unwrap();
+    assert_eq!(expand(&env.git, &vault, text.clone()), CONTENT.as_bytes());
+    std::fs::write(&object, DAMAGED).unwrap();
+    assert_eq!(expand(&env.git, &vault, text.clone()), text);
+}
