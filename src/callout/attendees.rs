@@ -370,7 +370,9 @@ pub fn box_lines(text: &str, callouts: &[Callout]) -> HashMap<usize, Option<bool
 
 /// How many of the box are present, and how many there are. Computed for display, never written.
 pub fn count(text: &str, c: &Callout) -> (usize, usize) {
-    let e = entries(text, c);
+    // (a line with nothing behind its box is nobody yet)
+    let named = |e: &Entry| text[e.offset + 2..].lines().next().is_some_and(|rest| !rest.trim().is_empty());
+    let e: Vec<Entry> = entries(text, c).into_iter().filter(named).collect();
     (e.iter().filter(|e| e.present).count(), e.len())
 }
 
