@@ -52,27 +52,32 @@ impl Unkept {
     }
 }
 
-/// Where the text of each id was put, for the next call: the recovery file or the copy that the person made.
+/// Where the text of each id was put (the newest last), for the next call: the recovery file or the copy that the person made.
 #[derive(Default)]
 pub(crate) struct Placed {
-    files: HashMap<String, PathBuf>,
+    files: HashMap<String, Vec<PathBuf>>,
 }
 
 impl Placed {
     /// The text of `id` was put in `file`.
     pub(crate) fn remember(&mut self, id: &str, file: PathBuf) {
-        self.files.insert(id.to_string(), file);
+        self.files.entry(id.to_string()).or_default().push(file);
+    }
+
+    /// Every file the text `id` was put in, forgotten here: for a text that has a file of its own now.
+    pub(crate) fn take(&mut self, id: &str) -> Vec<PathBuf> {
+        self.files.remove(id).unwrap_or_default()
     }
 
     /// The file that holds exactly `bytes` for the text `id`, read now; none when it was never put anywhere, or the file is gone, unreadable or different.
     pub(crate) fn holds(&self, id: &str, bytes: &[u8]) -> Option<PathBuf> {
-        let file = self.files.get(id)?;
+        let file = self.files.get(id)?.last()?;
         (crate::fsutil::read(file).ok()? == bytes).then(|| file.clone())
     }
 }
 
 /// The id of an open buffer (a note, a drawing or a text file) at `rel`.
-fn buffer_id(rel: &Path) -> String {
+pub(super) fn buffer_id(rel: &Path) -> String {
     format!("file:{}", rel_to_string(rel))
 }
 

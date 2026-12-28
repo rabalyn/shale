@@ -932,3 +932,19 @@ fn ext_367_kept_changes_of_a_file_whose_folder_is_missing_are_offered_and_say_so
     let Some(super::recover::Found::Offer(offer)) = find(&w) else { panic!("offered, the folder is not there") };
     assert!(offer.away && offer.was.is_some_and(|p| p.ends_with("Gone/Plan.boxes")));
 }
+
+// spec: DATA-044
+#[test]
+fn data_044_a_clean_unplaced_diagram_keeps_its_tab_and_is_rescued() {
+    let mut w = plan_world("diagram-unplaced", SaveOut::Good);
+    let rel = Path::new("Plan.boxes");
+    std::fs::remove_file(w.vault.join(rel)).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(rel.to_path_buf());
+    let i = w.app.tabbar.tabs.iter().position(|t| t.view.path() == Some(rel)).unwrap();
+    // break: `!self.is_dirty_at(rel)` in `diagram_tab_closed`
+    w.app.close_tab(i);
+    assert!(w.app.diagram_tabs.get(rel).is_some());
+    let (rescue, _) = w.app.buffers_to_rescue();
+    // (the bytes alone: there are no edits to keep beside them)
+    assert_eq!(rescue, [(rel.to_path_buf(), PLAN.to_vec())]);
+}

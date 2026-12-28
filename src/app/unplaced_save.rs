@@ -1,5 +1,5 @@
 //! "Save as…" for an open note whose file is at neither place after a failed move (VAULT-078, #1735): the text goes into a new file that the person picks,
-//! never over one that is there, and the note is from then on a note like any other.
+//! never over one that is there and readable by the owner alone, and the note is from then on a note like any other.
 
 use crate::app::ShaleApp;
 use crate::git::TreeGuard;
@@ -91,6 +91,10 @@ impl ShaleApp {
             doc.retry.clear();
         }
         self.history.note_saved(&new);
+        // the new file holds the text now: what a close put into the recovery folder under the old name is not offered at the next start (DATA-044)
+        for file in self.close_hold.placed.take(&crate::app::keep_texts::buffer_id(rel)) {
+            self.remove_safety_copy(&file);
+        }
         Ok(new)
     }
 }

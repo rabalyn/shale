@@ -504,7 +504,12 @@ impl Sim {
         }
         let first = self.app.flush_all();
         let second = self.app.flush_all();
-        let dirty = self.app.dirty_buffers();
+        // (a buffer without an edit that is the only copy of its text stays unsaved until the person saves it somewhere, DATA-044)
+        let edited = |p: &PathBuf| {
+            let app = &self.app;
+            app.notes.get(p).is_some_and(|d| d.dirty) || app.drawings.get(p).is_some_and(|d| d.dirty) || app.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty)
+        };
+        let dirty: Vec<PathBuf> = self.app.dirty_buffers().into_iter().filter(edited).collect();
         assert!(dirty.is_empty(), "{}", self.why_unsaved(&dirty, &format!("{first:?}, then {second:?}")));
         let before = holders(&self.app, &self.root);
         self.check(&before, &HashMap::new(), &[]).unwrap();

@@ -990,3 +990,85 @@ fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
     });
     assert!(read(&w, "W/C.md").contains("kept"));
 }
+
+/// The open note `W/B.md` as it was read, without a single edit, and no file at either place of a failed rename.
+fn clean_lost_note(tag: &str) -> (W, test_dir::TestDir) {
+    let mut w = with_open_folder(tag);
+    let recovery = test_dir::TestDir::new(&format!("recovery-{tag}"));
+    w.app.recovery.root = recovery.to_path_buf();
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    assert!(!w.app.notes[&Path::new("W").join("B.md")].dirty);
+    (w, recovery)
+}
+
+/// The text of every file below `dir`.
+fn texts_below(dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(dir).into_iter().flatten().map(Result::unwrap);
+    entries.flat_map(|e| if e.path().is_dir() { texts_below(&e.path()) } else { vec![fs::read_to_string(e.path()).unwrap()] }).collect()
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_close_puts_a_clean_unplaced_note_into_the_recovery_folder() {
+    let (mut w, recovery) = clean_lost_note("clean-close");
+    assert!(w.app.keep_texts(std::time::Duration::ZERO).is_empty());
+    assert_eq!(texts_below(&recovery), ["b\n"]);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_the_vault_is_not_switched_over_a_clean_unplaced_note() {
+    let (mut w, _recovery) = clean_lost_note("clean-switch");
+    assert!(!w.app.prepare_vault_switch());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("B.md")), "{:?}", w.app.toasts);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_the_folder_of_a_clean_unplaced_note_is_not_moved() {
+    let (mut w, _recovery) = clean_lost_note("clean-move");
+    let path = Path::new("W").join("B.md");
+    let started = w.app.start_rename(Path::new("W"), "Z");
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(!w.dir.join("Z").exists(), "{started:?}");
+    w.app.start_trash(Path::new("W"), Vec::new());
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(w.dir.join("W").join("A.md").exists(), "{:?}", w.app.toasts);
+    assert_eq!(w.app.notes[&path].text.as_str(), "b\n");
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_file_that_comes_back_with_other_text_does_not_replace_a_clean_unplaced_note() {
+    let (mut w, _recovery) = clean_lost_note("clean-back");
+    fs::write(w.dir.join("W").join("B.md"), "theirs\n").unwrap();
+    w.app.rescan();
+    w.app.flush_all().unwrap();
+    let texts = texts_below(&w.dir.join("W"));
+    assert!(texts.iter().any(|t| t == "b\n") && texts.iter().any(|t| t == "theirs\n"), "{texts:?}");
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_save_as_removes_the_recovery_copy_of_the_old_name() {
+    let (mut w, recovery) = clean_lost_note("clean-save-as");
+    assert!(w.app.keep_texts(std::time::Duration::ZERO).is_empty());
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), "b\n");
+    assert!(texts_below(&recovery).is_empty());
+    assert!(w.app.dirty_buffers().is_empty());
+}
+
+// spec: VAULT-078
+#[cfg(unix)]
+#[test]
+fn vault_078_save_as_makes_a_file_only_the_owner_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = lost_note("save-as-private");
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(fs::metadata(dest).unwrap().permissions().mode() & 0o777, 0o600);
+}

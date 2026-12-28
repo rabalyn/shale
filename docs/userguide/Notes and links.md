@@ -201,7 +201,9 @@ a name without it and the message says so ([[Vault settings]]).
 
 If a move fails in the middle and the file of an open note is then neither at the old nor at the new place, Shale makes no file for it at a guessed place. Its
 text stays open, and above the note stands **Save as…**: pick a folder and a name, and the text is written into a new file there (never over one that
-exists). From then on it is a note like any other.
+exists). Only you can read the new file. From then on it is a note like any other.
+Until you have saved it, Shale treats the text as not saved, even if you typed nothing: closing Shale puts it into the recovery folder, and switching the vault
+or moving or trashing its folder is refused.
 
 # The note menu
 

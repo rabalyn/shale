@@ -365,7 +365,7 @@ impl ShaleApp {
         if let View::Diagram(rel) = view {
             if !self.all_tabs().any(|t| t.view == *view) {
                 // (edits keep the tab until they are written; `look_at_diagrams` asks about a save that did not work)
-                if !self.diagram_tabs.get(rel).is_some_and(|t| t.dirty()) {
+                if !self.is_dirty_at(rel) {
                     self.diagram_tabs.forget(rel);
                 }
             }

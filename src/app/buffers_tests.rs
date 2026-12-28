@@ -337,3 +337,19 @@ fn data_011_a_drawing_that_cannot_be_turned_into_bytes_is_reported_at_exit_and_t
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].1.contains("D.excalidraw") && problems[0].1.contains("could not rescue"), "{problems:?}");
 }
+
+// spec: DATA-044
+#[test]
+fn data_044_a_clean_unplaced_drawing_and_text_file_are_unsaved() {
+    let (mut app, d) = app_in("unplaced-kinds", &[("D.excalidraw", crate::drawing::SAMPLE_SCENE.as_bytes()), ("T.txt", b"text\n")]);
+    app.open(Path::new("D.excalidraw"), true);
+    open_text(&mut app, "T.txt");
+    assert!(app.dirty_buffers().is_empty());
+    for name in ["D.excalidraw", "T.txt"] {
+        std::fs::remove_file(d.join(name)).unwrap();
+        app.vault.as_mut().unwrap().unplaced.insert(PathBuf::from(name));
+    }
+    assert_eq!(app.dirty_buffers(), [PathBuf::from("D.excalidraw"), PathBuf::from("T.txt")]);
+    let (rescue, problems) = app.buffers_to_rescue();
+    assert_eq!(rescue.iter().map(|r| r.0.clone()).collect::<Vec<_>>(), [PathBuf::from("D.excalidraw"), PathBuf::from("T.txt")], "{problems:?}");
+}
