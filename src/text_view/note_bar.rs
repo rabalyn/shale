@@ -15,6 +15,7 @@ impl ShaleApp {
         if let Some(why) = self.notes.get(rel).and_then(|d| d.save_error.as_deref()) {
             ui.label(RichText::new(why).small().color(crate::theme::palette().link_missing));
         }
+        self.unplaced_bar(ui, rel);
         let Some(set) = self.vault.as_ref().and_then(|v| v.note_charset(rel)) else { return };
         let key = rel_to_string(rel);
         if self.vdata.state.keep_encoding.contains(&key) {

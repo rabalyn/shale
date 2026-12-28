@@ -307,6 +307,7 @@ impl ShaleApp {
 
     /// The tab of the diagram `rel` (a frame of the layout). The session starts here, with the first frame the tab is shown in: a restored tab that is never shown starts no helper.
     pub(crate) fn diagram_view(&mut self, ui: &mut Ui, rel: PathBuf) {
+        self.unplaced_bar(ui, &rel);
         let Some(vault) = &*self.vault else { return };
         let abs = vault.abs(&rel);
         let indexed = vault.file(&rel).and_then(|f| f.modified);
@@ -365,7 +366,7 @@ impl ShaleApp {
         if let View::Diagram(rel) = view {
             if !self.all_tabs().any(|t| t.view == *view) {
                 // (edits keep the tab until they are written; `look_at_diagrams` asks about a save that did not work)
-                if !self.diagram_tabs.get(rel).is_some_and(|t| t.dirty()) {
+                if !self.is_dirty_at(rel) {
                     self.diagram_tabs.forget(rel);
                 }
             }

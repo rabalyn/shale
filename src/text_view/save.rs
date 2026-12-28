@@ -26,7 +26,7 @@ impl ShaleApp {
             Ok(r) => r,
             Err((c, line)) => {
                 // the character set cannot hold it: nothing is written, and the tab offers UTF-8 (EDIT-315)
-                let m = format!("“{name}” was not saved: “{c}” on line {line} is not in {}. Save as UTF-8 to keep it.", doc.charset.name());
+                let m = format!("“{name}” was not saved: “{c}” on line {line} is not in {}. {} to keep it.", doc.charset.name(), crate::i18n::tr("text-save-utf8-button"));
                 let first = doc.blocked.is_none();
                 (doc.blocked, doc.save_error) = (Some((c, line)), Some(m.clone()));
                 doc.retry.failed(doc.last_edit, crate::scheduler::now());

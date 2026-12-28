@@ -1201,6 +1201,18 @@ move-job-failed = Moving “{$name}” failed: {$why}
 move-job-note-unsaved = its new links are in the open note but not saved yet
 move-job-note-unread = it could not be read, so its links are not changed yet
 move-job-unplaced = the move ended without telling where “{ $name }” is now, so no file is made for it; your text stays open
+unplaced-save-as-button = Save as…
+unplaced-save-as-title = Save the open file as a new file
+unplaced-save-as-done = Saved as “{ $name }”
+unplaced-save-as-failed = “{ $name }” was not saved as a new file: { $why }
+unplaced-save-as-taken = a file or an open note has that name already; choose another one
+unplaced-save-as-outside = that place is outside the vault
+unplaced-save-as-hidden = no file is made in a hidden folder or with a hidden name
+unplaced-save-as-kind = the new name is of another kind of file; keep the ending of the old name
+text-save-utf8-button = Save as UTF-8
+unplaced-save-as-charset = “{ $char }” on line { $line } is not in { $set }; choose “{ $button }” first
+unplaced-canvas-gone = the file of “{ $name }” is gone
+unplaced-unsaved = “{ $name }” has no file: open it and use “Save as…”, then try again
 move-job-panicked = an internal error stopped it; what is left is finished at the next start
 close-hold-moving-title = Files are being moved
 close-hold-moving-body = Moving “{$from}” to “{$to}”. Shale closes by itself when that is done. If you close it now, the move stops where it is and goes on at the next start.
@@ -1500,6 +1512,7 @@ diagram-dropped = { $name }: { $count ->
    *[other] { $count } changes were
 } not made: { $why }
 diagram-not-checked = { $name }: the changes are not finished or could not be checked, so there is no file to save.
+diagram-checking = { $name }: the changes are still being checked; choose “{ $button }” again in a moment.
 diagram-leave-saving = Saving the diagrams…
 diagram-leave-still-saving = A diagram is still being saved, so the vault is not left.
 diagram-save-separate = Save my version as a separate file

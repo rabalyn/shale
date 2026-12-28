@@ -570,3 +570,29 @@ fn vault_072_rename_all_goes_on_after_a_rename_that_moved_nothing() {
     assert!(told(&w, "Renamed 1 file or folder") && told(&w, &format!("Not renamed: “{NOTE}”")), "{:?}", w.app.toasts);
     checked(&mut w);
 }
+
+// spec: DATA-044
+#[test]
+fn data_044_a_safety_copy_of_a_clean_unplaced_note_stays() {
+    let mut w = note("clean-copy");
+    let copy = test_dir::TestDir::new("clean-copy-recovery");
+    w.app.recovery.root = copy.to_path_buf();
+    let file = copy.join("Target.md");
+    fs::write(&file, "the target\n").unwrap();
+    fs::remove_file(w.dir.join(NOTE)).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(PathBuf::from(NOTE));
+    w.app.move_job.copies.insert(PathBuf::from(NOTE), super::SafetyCopy { file: Some(file.clone()), bytes: Vec::new(), at: crate::scheduler::now() });
+    w.app.drop_safety_copies();
+    assert!(file.exists());
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_file_outside_the_recovery_folder_is_never_removed_as_a_safety_copy() {
+    let mut w = note("outside-copy");
+    let recovery = test_dir::TestDir::new("outside-copy-recovery");
+    w.app.recovery.root = recovery.to_path_buf();
+    // break: `is_own_file` in `remove_safety_copy`
+    w.app.remove_safety_copy(&w.dir.join(NOTE));
+    assert_eq!(fs::read_to_string(w.dir.join(NOTE)).unwrap(), "the target\n");
+}

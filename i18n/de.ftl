@@ -1200,6 +1200,18 @@ move-job-failed = „{$name}“ konnte nicht verschoben werden: {$why}
 move-job-note-unsaved = die neuen Links stehen in der offenen Notiz, sind aber noch nicht gespeichert
 move-job-note-unread = sie konnte nicht gelesen werden, ihre Links sind noch nicht geändert
 move-job-unplaced = nach dem abgebrochenen Verschieben ist unklar, wo „{ $name }“ jetzt liegt, deshalb wird keine Datei dafür angelegt; dein Text bleibt offen
+unplaced-save-as-button = Speichern unter…
+unplaced-save-as-title = Die offene Datei als neue Datei speichern
+unplaced-save-as-done = Als „{ $name }“ gespeichert
+unplaced-save-as-failed = „{ $name }“ wurde nicht als neue Datei gespeichert: { $why }
+unplaced-save-as-taken = eine Datei oder eine offene Notiz hat diesen Namen schon; wähle einen anderen
+unplaced-save-as-outside = dieser Ort liegt außerhalb des Vaults
+unplaced-save-as-hidden = in einem versteckten Ordner oder unter einem versteckten Namen wird keine Datei angelegt
+unplaced-save-as-kind = der neue Name gehört zu einer anderen Dateiart; behalte die Endung des alten Namens
+text-save-utf8-button = Als UTF-8 speichern
+unplaced-save-as-charset = „{ $char }“ in Zeile { $line } gibt es in { $set } nicht; wähle zuerst „{ $button }“
+unplaced-canvas-gone = die Datei von „{ $name }“ ist nicht mehr da
+unplaced-unsaved = „{ $name }“ hat keine Datei: öffne sie, nutze „Speichern unter…“ und versuche es dann erneut
 move-job-panicked = ein interner Fehler hat es gestoppt; was fehlt, wird beim nächsten Start nachgeholt
 close-hold-moving-title = Dateien werden verschoben
 close-hold-moving-body = „{$from}“ wird nach „{$to}“ verschoben. Shale schließt sich von selbst, wenn das fertig ist. Schließt du jetzt, bleibt das Verschieben stehen und geht beim nächsten Start weiter.
@@ -1498,6 +1510,7 @@ diagram-dropped = { $name }: { $count ->
    *[other] { $count } Änderungen wurden
 } nicht ausgeführt: { $why }
 diagram-not-checked = { $name }: Die Änderungen sind noch nicht fertig oder konnten nicht geprüft werden, es gibt keine Datei zum Speichern.
+diagram-checking = { $name }: Die Änderungen werden noch geprüft; wähle gleich noch einmal „{ $button }“.
 diagram-leave-saving = Diagramme werden gespeichert…
 diagram-leave-still-saving = Ein Diagramm wird noch gespeichert, deshalb wird der Tresor nicht verlassen.
 diagram-save-separate = Meine Fassung als eigene Datei speichern

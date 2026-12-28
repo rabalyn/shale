@@ -337,6 +337,7 @@ impl ShaleApp {
     /// there again and the buffer holds nothing unsaved, so it is a note like any other from here on. Left set, it would refuse every
     /// later save of a note that was deleted elsewhere.
     fn release_unplaced(&mut self) {
+        self.hold_on_to_only_copies();
         let Some(v) = self.vault.as_ref().filter(|v| !v.unplaced.is_empty()) else { return };
         let buffers: HashSet<PathBuf> = self.buffer_paths().into_iter().collect();
         let settled = |p: &&PathBuf| !buffers.contains(*p) || (!self.is_dirty_at(p) && v.abs(p).symlink_metadata().is_ok());
@@ -349,6 +350,7 @@ impl ShaleApp {
     /// The index was swapped or read during a move, so the next scan finds nothing new: every open buffer without unsaved edits takes
     /// what the disk holds now (DATA-002), and a tab of a file that is gone is emptied.
     pub(super) fn settle_after_swap(&mut self) {
+        self.hold_on_to_only_copies();
         let Some(v) = self.vault.as_ref() else { return };
         let differs = |rel: &PathBuf, d: &crate::app::NoteDoc| v.notes.get(rel).is_some_and(|n| !d.holds_failed_text(n) && (d.text.as_str() != n.text.as_str() || d.unreadable != n.unreadable));
         let notes: Vec<PathBuf> = self.notes.iter().filter(|(rel, d)| !d.dirty && differs(rel, d)).map(|(rel, _)| rel.clone()).collect();
