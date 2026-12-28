@@ -511,10 +511,6 @@ fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
     let others = shapes(&d);
     d.selection = vec!["boxa".into()];
     h.settle(&mut d);
-    // the first fit over a box of 1e308 gives no usable view (not an arrow's matter): the test sets one
-    // (the content away from the style panel on the left)
-    d.camera.offset = Vec2::new(600.0, 400.0);
-    d.camera.zoom = 1.0;
     let grab = H::screen(&d, Pos2::new(50.0, 0.0));
     drag(&mut h, &mut d, grab, grab + Vec2::new(30.0, 30.0));
     let by = element_of(&d, "boxa").bounds().min - Pos2::ZERO;

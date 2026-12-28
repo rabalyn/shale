@@ -128,7 +128,7 @@ fn text_element(e: &Element, view: &View, out: &mut String) {
         return;
     }
     let (kind, family) = font(e);
-    let size = e.font_size.unwrap_or(20.0) as f32 * view.zoom;
+    let size = e.letter_size() * view.zoom;
     let color = drawing::parse_color(&e.stroke_color).unwrap_or(Color32::BLACK);
     let color = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), (e.opacity.clamp(0.0, 100.0) / 100.0 * 255.0) as u8);
     let left = view.to_screen(Pos2::new(e.x as f32, e.y as f32));
@@ -196,7 +196,7 @@ pub fn scene_svg(scene: &Scene, pictures: &HashMap<String, image::RgbaImage>, hr
     let ctx = egui::Context::default();
     let painter = egui::Painter::new(ctx, egui::LayerId::background(), egui::Rect::EVERYTHING);
     let no_textures = drawing::pictures::Pictures::new();
-    for e in scene.live() {
+    for e in scene.shown() {
         let mut part = String::new();
         let picture = if e.kind == "image" { e.extra.get("fileId").and_then(|v| v.as_str()).and_then(|id| pictures.get(id)).and_then(picture_href) } else { None };
         if let Some(data) = picture {

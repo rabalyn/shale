@@ -8,10 +8,11 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use crate::diagram_canvas::layout::{anchor_point, anchor_ratios};
+use crate::diagram_canvas::rect_within_reach;
 use crate::diagram_canvas::{
-    add_to_selection, blocker, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head,
-    paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, with_opacity, zoom_controls, Camera, History,
-    UiRects, ACCENT, CORNER_HIT_PX, HEADS, STROKE_STYLES,
+    add_to_selection, blocker, bounded, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles, paint_grid, paint_head,
+    paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, takes_dashes, with_opacity, within_reach,
+    zoom_controls, Camera, History, UiRects, ACCENT, CORNER_HIT_PX, HEADS, STROKE_STYLES,
 };
 pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 
@@ -25,6 +26,9 @@ mod groups;
 #[cfg(test)]
 pub(crate) mod keep_tests;
 mod keys;
+mod numbers;
+#[cfg(test)]
+mod reach_tests;
 use connect::*;
 use text_box::{close_box, measure_box, BoxEdit};
 #[cfg(test)]
@@ -121,7 +125,7 @@ pub struct Scene {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Element {
     pub id: String,
     #[serde(rename = "type")]
@@ -165,6 +169,9 @@ pub struct Element {
     /// Every other field (bindings, groups, arrowheads, ...) is kept as-is.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+    /// What stood where a number belongs and is none (a text, `null`): it is written back as it was (`numbers`).
+    #[serde(skip)]
+    pub unread: Map<String, Value>,
 }
 
 impl Default for Scene {
@@ -205,10 +212,15 @@ impl Scene {
     pub fn live(&self) -> impl Iterator<Item = &Element> {
         self.elements.iter().filter(|e| !e.is_deleted)
     }
+    /// The visible elements that the canvas can show: those within its reach (DRAW-047). Only these are painted, hit, selected and
+    /// arranged; the others stay in the file as they are.
+    pub fn shown(&self) -> impl Iterator<Item = &Element> {
+        self.live().filter(|e| e.in_reach())
+    }
     /// World bounds of all visible elements.
     pub fn bounds(&self) -> Option<Rect> {
         let mut r: Option<Rect> = None;
-        for e in self.live() {
+        for e in self.shown() {
             let b = e.bounds();
             r = Some(match r {
                 Some(x) => x.union(b),
@@ -220,6 +232,19 @@ impl Scene {
 }
 
 impl Element {
+    /// Whether every place of this element lies where the canvas can draw it (DRAW-047).
+    pub fn in_reach(&self) -> bool {
+        let (x, y) = (self.x, self.y);
+        [x, y, x + self.width, y + self.height, self.angle].into_iter().all(within_reach) && (!self.is_linear() || self.points.iter().all(|p| [p[0], p[1], x + p[0], y + p[1]].into_iter().all(within_reach)))
+    }
+    /// The line width as it is drawn and hit.
+    pub fn line_width(&self) -> f32 {
+        bounded(self.stroke_width, 1000.0)
+    }
+    /// The letter size of a text as it is drawn.
+    pub fn letter_size(&self) -> f32 {
+        bounded(self.font_size.unwrap_or(20.0), 1000.0)
+    }
     pub fn is_linear(&self) -> bool {
         matches!(self.kind.as_str(), "line" | "arrow" | "freedraw")
     }
@@ -394,7 +419,7 @@ fn hatch_lines(poly: &[Pos2], gap: f32, angle: f32) -> Vec<[Pos2; 2]> {
 /// Paint all elements. `dark` turns colours into their dark-canvas variants.
 pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bool, skip_id: Option<&str>, pics: &crate::drawing::pictures::Pictures) {
     let mut shapes = Vec::new();
-    for e in scene.live() {
+    for e in scene.shown() {
         if Some(e.id.as_str()) == skip_id {
             continue;
         }
@@ -406,10 +431,10 @@ pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bo
 pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, dark: bool, pics: &crate::drawing::pictures::Pictures, out: &mut Vec<Shape>) {
     let col = |s: &str| parse_color(s).map(|c| if dark { dark_variant(c) } else { c }).map(|c| with_opacity(c, e.opacity));
     let stroke_col = col(&e.stroke_color).unwrap_or(Color32::TRANSPARENT);
-    let width = (e.stroke_width as f32 * view.zoom).max(0.6);
+    let width = (e.line_width() * view.zoom).max(0.6);
     let stroke = Stroke::new(width, stroke_col);
     let mut rng = Rng::new(e.seed.wrapping_add(7));
-    let rough = e.roughness as f32 * 1.4;
+    let rough = bounded(e.roughness, 100.0) * 1.4;
     let to_s = |pts: Vec<Pos2>| pts.into_iter().map(|p| view.to_screen(p)).collect::<Vec<_>>();
     match e.kind.as_str() {
         "rectangle" | "diamond" | "ellipse" => {
@@ -418,8 +443,8 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
                 match e.fill_style.as_str() {
                     "solid" => out.push(Shape::convex_polygon(to_s(poly.clone()), bg, Stroke::NONE)),
                     style => {
-                        let gap = (e.stroke_width as f32 * 4.0).max(6.0) + 2.0;
-                        let hs = Stroke::new((e.stroke_width as f32 * 0.6 * view.zoom).max(0.6), bg);
+                        let gap = (e.line_width() * 4.0).max(6.0) + 2.0;
+                        let hs = Stroke::new((e.line_width() * 0.6 * view.zoom).max(0.6), bg);
                         let mut lines = hatch_lines(&poly, gap, -0.715);
                         if style == "cross-hatch" {
                             lines.extend(hatch_lines(&poly, gap, 0.855));
@@ -454,10 +479,10 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             let solid = Stroke::new(width, stroke_col);
             if let Some(k) = e.arrowhead("endArrowhead") {
-                paint_head(&k, pts[pts.len() - 1], pts[pts.len() - 2], e.stroke_width as f32, solid, view, out);
+                paint_head(&k, pts[pts.len() - 1], pts[pts.len() - 2], e.line_width(), solid, view, out);
             }
             if let Some(k) = e.arrowhead("startArrowhead") {
-                paint_head(&k, pts[0], pts[1], e.stroke_width as f32, solid, view, out);
+                paint_head(&k, pts[0], pts[1], e.line_width(), solid, view, out);
             }
         }
         "freedraw" => {
@@ -497,7 +522,12 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             // Unknown element types (frames, pictures that can't be shown, ...): a dashed box.
             let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-            out.extend(Shape::dashed_line(&pts, Stroke::new(1.0, Color32::GRAY), 6.0, 4.0));
+            let line = Stroke::new(1.0, Color32::GRAY);
+            if takes_dashes(&pts) {
+                out.extend(Shape::dashed_line(&pts, line, 6.0, 4.0));
+            } else {
+                out.push(Shape::line(pts, line));
+            }
         }
     }
 }
@@ -521,7 +551,7 @@ pub fn hit(e: &Element, p: Pos2, tol: f32) -> bool {
             let poly = outline(e);
             hit_outline(p, &poly, tol)
         }
-        "line" | "arrow" | "freedraw" => hit_path(p, &linear_points(e), tol, e.stroke_width as f32),
+        "line" | "arrow" | "freedraw" => hit_path(p, &linear_points(e), tol, e.line_width()),
         _ => e.bounds().expand(tol * 0.5).contains(p),
     }
 }
@@ -894,6 +924,7 @@ impl DrawingDoc {
             text: None,
             font_size: None,
             extra,
+            unread: Map::new(),
         };
         match kind {
             "line" | "arrow" => {
@@ -928,13 +959,13 @@ impl DrawingDoc {
     }
 
     fn topmost_hit(&self, p: Pos2, tol: f32) -> Option<String> {
-        let live: Vec<&Element> = self.scene.live().collect();
+        let live: Vec<&Element> = self.scene.shown().collect();
         live.into_iter().rev().filter(|e| !(e.kind == "text" && container_of(e).is_some())).find(|e| hit(e, p, tol)).map(|e| e.id.clone())
     }
 
     fn selection_bounds(&self) -> Option<Rect> {
         let mut r: Option<Rect> = None;
-        for e in self.scene.live().filter(|e| self.selection.contains(&e.id)) {
+        for e in self.scene.shown().filter(|e| self.selection.contains(&e.id)) {
             let b = e.bounds();
             r = Some(r.map(|x| x.union(b)).unwrap_or(b));
         }
@@ -1067,7 +1098,7 @@ impl DrawingDoc {
         if self.remeasure_free_text {
             self.remeasure_free_text = false;
             let ctx = ui.ctx().clone();
-            for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.kind == "text" && container_of(e).is_none()) {
+            for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.in_reach() && e.kind == "text" && container_of(e).is_none()) {
                 let sz = ctx.fonts_mut(|f| f.layout_job(text_job(e, 1.0, Color32::WHITE, None))).size();
                 e.width = sz.x as f64;
                 e.height = sz.y as f64;
@@ -1122,7 +1153,7 @@ impl DrawingDoc {
         // inline text editor
         if let Some(id) = self.box_of_a_live_element() {
             if let Some(e) = self.scene.elements.iter().find(|e| e.id == id).cloned() {
-                let size = e.font_size.unwrap_or(20.0) as f32 * self.camera.zoom;
+                let size = e.letter_size() * self.camera.zoom;
                 let fid = font_id_for(font_family_of(&e), size);
                 let color = parse_color(&e.stroke_color).map(|c| if dark { dark_variant(c) } else { c }).unwrap_or(Color32::GRAY);
                 let galley = ui.painter().layout_no_wrap(format!("{}WW", self.text_buf), fid.clone(), color);
@@ -1574,7 +1605,7 @@ impl DrawingDoc {
             }
             Drag::Marquee { .. } => {
                 if let Some(m) = self.marquee.take() {
-                    let ids: Vec<String> = self.scene.live().filter(|e| m.contains_rect(e.bounds())).map(|e| e.id.clone()).collect();
+                    let ids: Vec<String> = self.scene.shown().filter(|e| m.contains_rect(e.bounds())).map(|e| e.id.clone()).collect();
                     let ids = self.whole_groups(&ids);
                     add_to_selection(&mut self.selection, ids);
                 }
@@ -1597,7 +1628,7 @@ impl DrawingDoc {
             return;
         }
         let hit_text = {
-            let live: Vec<&Element> = self.scene.live().collect();
+            let live: Vec<&Element> = self.scene.shown().collect();
             live.iter().rev().find(|e| e.kind == "text" && hit(e, wp, tol)).map(|e| e.id.clone())
         };
         match self.tool {
