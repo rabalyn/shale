@@ -38,13 +38,13 @@ fn with(mut element: Value, key: &str, value: Value) -> Value {
 fn elements() -> Vec<Value> {
     let ends = |a: &str, b: &str, form| (binding(form, a, [1.0, 0.5]), binding(form, b, [0.0, 0.5]));
     let mut all = vec![
-        with(shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), "boundElements", json!([{"id": "off0", "type": "arrow"}, {"id": "inside", "type": "text"}])),
+        with(shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), "boundElements", json!([{"id": "off0", "type": "arrow"}, {"id": "insidelb", "type": "text"}])),
         with(shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0)), "boundElements", json!([{"id": "off0", "type": "arrow"}])),
         shape("far", "rectangle", (600.0, 500.0), (80.0, 60.0)),
         with(shape("turned", "rectangle", (0.0, 200.0), (100.0, 60.0)), "angle", json!(0.6)),
         with(shape("picture", "image", (300.0, 200.0), (100.0, 60.0)), "boundElements", json!([{"id": "to-picture", "type": "arrow"}])),
         shape("frame", "frame", (0.0, 320.0), (100.0, 60.0)),
-        with(shape("inside", "text", (20.0, 20.0), (40.0, 20.0)), "containerId", json!("boxa")),
+        with(shape("insidelb", "text", (20.0, 20.0), (40.0, 20.0)), "containerId", json!("boxa")),
         with(shape("removed", "rectangle", (300.0, 320.0), (100.0, 60.0)), "isDeleted", json!(true)),
     ];
     // ends that stand off their `fixedPoint`, in every form
@@ -52,7 +52,7 @@ fn elements() -> Vec<Value> {
         let (start, end) = ends("boxa", "boxb", form);
         all.push(arrow(&format!("off{form}"), &[(106.0, 33.0), (294.0, 31.0)], start, end));
     }
-    for (i, target) in ["picture", "frame", "nothing", "removed", "inside", "turned"].into_iter().enumerate() {
+    for (i, target) in ["picture", "frame", "nothing", "removed", "insidelb", "turned"].into_iter().enumerate() {
         all.push(arrow(&format!("to-{target}"), &[(106.0, 30.0), (200.0, 150.0 + 20.0 * i as f64)], binding(i % 3, "boxa", [1.0, 0.5]), binding(i % 3, target, [0.5, 0.0])));
     }
     let (start, end) = ends("boxa", "boxb", 1);
@@ -261,6 +261,13 @@ fn drag(h: &mut H, d: &mut DrawingDoc, from: Pos2, to: Pos2) {
     h.settle(d);
 }
 
+/// Delete, with the pointer over an empty place of the canvas (the keys are the canvas's only then).
+fn delete_key(h: &mut H, d: &mut DrawingDoc) {
+    let over = H::screen(d, Pos2::new(250.0, 450.0));
+    h.frame(d, vec![Event::PointerMoved(over)]);
+    h.key(d, egui::Key::Delete, Modifiers::NONE);
+}
+
 fn end_of(d: &DrawingDoc, id: &str, start: bool) -> Pos2 {
     let e = d.scene.elements.iter().find(|e| e.id == id).unwrap();
     let p = if start { e.points[0] } else { e.points[e.points.len() - 1] };
@@ -339,7 +346,7 @@ fn draw_003_a_deleted_shape_lets_go_of_its_ends_and_undo_binds_them_again() {
     let before = lines(&d.scene);
     d.selection = vec!["boxb".into()];
     h.settle(&mut d);
-    h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
+    delete_key(&mut h, &mut d);
     h.settle(&mut d);
     for form in 0..3 {
         let id = format!("line{form}");
@@ -412,7 +419,7 @@ fn draw_003_resizing_the_bound_shape_leaves_the_unusable_end_alone() {
 fn draw_003_deleting_the_bound_shape_frees_only_its_own_end() {
     let (mut h, mut d) = boxa_selected();
     let before = lines(&d.scene);
-    h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
+    delete_key(&mut h, &mut d);
     h.settle(&mut d);
     for (id, _) in FROM_BOXA {
         assert_eq!(element_of(&d, id).extra["startBinding"], Value::Null, "{id}");
@@ -423,16 +430,19 @@ fn draw_003_deleting_the_bound_shape_frees_only_its_own_end() {
 
 // spec: DRAW-003
 #[test]
-fn draw_003_binding_an_end_to_the_same_shape_again_keeps_unknown_keys() {
-    let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
-    d.selection = vec!["line0".into()];
-    h.settle(&mut d);
-    let grab = H::screen(&d, Pos2::new(294.0, 20.0));
-    let to = H::screen(&d, Pos2::new(300.0, 30.0));
+fn draw_003_an_end_shale_binds_anew_to_its_shape_keeps_unknown_keys() {
+    let line = arrow("line0", &[(100.0, 30.0), (300.0, 30.0)], binding(0, "boxa", [1.0, 0.5]), binding(0, "boxb", [0.0, 0.5]));
+    let text = json_text(&[shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0)), line]);
+    let (mut h, mut d) = shown("a.excalidraw", &text);
+    // boxb goes to the other side of boxa: the line would run through both
+    let grab = H::screen(&d, Pos2::new(380.0, 0.0));
+    let to = H::screen(&d, Pos2::new(-220.0, 0.0));
     drag(&mut h, &mut d, grab, to);
-    assert_eq!(end_of(&d, "line0", false), Pos2::new(300.0, 30.0), "the end snapped");
-    let binding = &element_of(&d, "line0").extra["endBinding"];
-    assert!(binding["elementId"] == "boxb" && binding["later"] == json!([1]), "{binding}");
+    for (key, shape) in [("startBinding", "boxa"), ("endBinding", "boxb")] {
+        let binding = &element_of(&d, "line0").extra[key];
+        assert!(binding["elementId"] == shape && binding["later"] == json!([1]), "{key}: {binding}");
+    }
+    assert_eq!(element_of(&d, "line0").extra["startBinding"]["fixedPoint"], json!([0.0, 0.5]), "the other anchor");
 }
 
 // spec: DRAW-003
@@ -482,6 +492,10 @@ fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
     let others = shapes(&d);
     d.selection = vec!["boxa".into()];
     h.settle(&mut d);
+    // the first fit over a box of 1e308 gives no usable view (not an arrow's matter): the test sets one
+    // (the content away from the style panel on the left)
+    d.camera.offset = Vec2::new(600.0, 400.0);
+    d.camera.zoom = 1.0;
     let grab = H::screen(&d, Pos2::new(50.0, 0.0));
     drag(&mut h, &mut d, grab, grab + Vec2::new(30.0, 30.0));
     let by = element_of(&d, "boxa").bounds().min - Pos2::ZERO;
