@@ -7,9 +7,8 @@
 use super::*;
 use crate::git::host::diagnose::{self, Facts};
 use crate::git::host::diagnose_tests::{make_key, public_of};
-use crate::git::host::forgejo_fixture_tests::{make_token, new_repo, register_key, server, ssh_remote, unique, Stack, PORT};
+use crate::git::host::forgejo_fixture_tests::{make_token, new_repo, register_key, server, ssh_remote, unique, Instance, Stack};
 use crate::git::host::test_sync::Problem;
-use crate::http_curl::{self, Account};
 use crate::secret::Secret;
 use crate::site_export::test_support::Fixture;
 
@@ -47,28 +46,22 @@ pub(super) fn tip(git: &Git, dir: &Path, url: &str) -> String {
     run_ok(git, dir, &["ls-remote", url, "refs/heads/site"]).split_whitespace().next().unwrap_or("").to_string()
 }
 
-/// Does the LFS store of the repository hold the object? The batch API says it has a download for it.
+/// Does the LFS store of the repository of the normal stack hold the object?
 fn lfs_holds(token: &Secret, repo: &str, oid: &str, size: usize) -> bool {
-    let account = Account { url: String::new(), username: "shale".into(), password: token.clone() };
-    let body = serde_json::json!({"operation": "download", "transfers": ["basic"], "objects": [{"oid": oid, "size": size}]}).to_string();
-    let url = format!("http://127.0.0.1:{PORT}/shale/{repo}.git/info/lfs/objects/batch");
-    let r = http_curl::request_with("POST", &url, &["Content-Type: application/vnd.git-lfs+json", "Accept: application/vnd.git-lfs+json"], &body, &account).unwrap();
-    assert_eq!(r.status, 200, "{}", r.body);
-    let v: serde_json::Value = serde_json::from_str(&r.body).unwrap();
-    v["objects"][0]["actions"]["download"].is_object()
+    Instance::plain().lfs_holds(token, repo, oid, size)
 }
 
 // spec: SITE-062, SITE-064, SITE-068, SITE-075, SITE-066, SITE-052
 #[test]
 #[ignore = "needs the Forgejo test stack: tests/forgejo-env/forgejo-env.sh up"]
-fn forgejo_env_publish_over_https_with_a_token_makes_one_snapshot_and_the_next_replaces_it() {
-    let st = Stack::new("pub-https");
+fn forgejo_env_publish_over_http_with_a_token_makes_one_snapshot_and_the_next_replaces_it() {
+    let st = Stack::new("pub-http");
     let token = make_token();
     st.keep("shale", token.expose());
     let repo = unique("site");
     crate::git::host::api::create(&server(), &token, &repo, "made by a test").unwrap();
     let url = server().https_remote("shale", "shale", &repo);
-    let f = vault("pub-https", &url, &[("Open.md", "A note about the harbour.\n"), ("Secret.md", "---\npublish: false\n---\nthe launch codes\n")]);
+    let f = vault("pub-http", &url, &[("Open.md", "A note about the harbour.\n"), ("Secret.md", "---\npublish: false\n---\nthe launch codes\n")]);
     let base = f.root.join("data");
 
     let first = go(&st.git, &f, &base, false).unwrap();
@@ -208,6 +201,40 @@ fn forgejo_env_publish_media_go_to_the_lfs_store_once_and_the_branch_holds_point
     f.file("Songs.md", "No song now\n");
     go(&git, &f, &base, false).unwrap();
     assert!(lfs_holds(&token, &repo, &oid, song.len()));
+}
+
+// spec: SITE-069, SYNC-250, SEC-105
+#[test]
+#[ignore = "needs the Forgejo test stack's HTTPS copy (.forgejo/scripts/env-tests.sh starts it)"]
+fn forgejo_env_https_publish_media_go_to_the_lfs_store_and_the_branch_holds_pointers() {
+    if crate::dataflow::skip_without("git-lfs", Git::default().lfs_version().is_some()) {
+        return;
+    }
+    let copy = Instance::https();
+    let mut st = Stack::new("pub-tls");
+    st.trust(&copy);
+    let git = with_lfs(&st);
+    let token = copy.make_token();
+    st.keep_for(&copy.server(), "shale", token.expose());
+    let repo = copy.new_repo("site-tls");
+    let url = copy.server().https_remote("shale", "shale", &repo);
+    assert!(url.starts_with("https://"), "{url}");
+    let f = vault("pub-tls", &url, &[("Songs.md", "Listen ![[tune.mp3]]\n")]);
+    let song = format!("not an mp3 but some bytes of one, {}", unique("song")).into_bytes();
+    f.bytes("tune.mp3", &song);
+    let sent = || crate::git::lfs::UPLOADS.with(std::cell::Cell::get);
+    let before = sent();
+
+    let first = go(&git, &f, &f.root.join("data"), false).unwrap();
+    assert_eq!(sent() - before, 1, "the song was sent");
+    assert_eq!(tip(&git, &st.root, &url), first.commit, "the branch is on the server");
+    let oid = crate::digest::sha256_hex(&song);
+    assert!(copy.lfs_holds(&token, &repo, &oid, song.len()), "the LFS store of the server holds the song");
+    let clone = st.root.join("clone");
+    run_ok(&git, &st.root, &["clone", "--quiet", &url, clone.to_str().unwrap()]);
+    run_ok(&git, &clone, &["checkout", "--quiet", "site"]);
+    let pointer = std::fs::read_to_string(clone.join("static/media/files/tune.mp3")).unwrap();
+    assert!(pointer.contains(&format!("oid sha256:{oid}")), "the branch holds a pointer: {pointer}");
 }
 
 // spec: SITE-064, SITE-074, SITE-075

@@ -343,3 +343,155 @@ fn forgejo_env_dev_109_the_stack_has_the_seeded_repository_with_its_two_commits(
         assert!(raw.body.contains(text), "{file}: {}", raw.body);
     }
 }
+
+// ---------------------------------------------------------------- over HTTPS with the stack's own certificate authority
+
+/// The HTTPS copy of the stack: an empty repository, its token in the keyring, and a git that trusts the copy's authority.
+struct Tls {
+    st: Stack,
+    copy: Instance,
+    token: Secret,
+    repo: String,
+    url: String,
+}
+
+/// `None` (and a note) without git-lfs.
+fn tls_stack(tag: &str) -> Option<Tls> {
+    let mut st = media_stack(tag)?;
+    let copy = Instance::https();
+    st.trust(&copy);
+    let token = copy.make_token();
+    st.keep_for(&copy.server(), "shale", token.expose());
+    let repo = copy.new_repo(tag);
+    let url = copy.server().https_remote("shale", "shale", &repo);
+    assert!(url.starts_with("https://"), "{url}");
+    Some(Tls { st, copy, token, repo, url })
+}
+
+/// What git says to `args` in `vault`, which must succeed.
+fn said(git: &Git, vault: &Path, args: &[&str]) -> String {
+    let args: Vec<&std::ffi::OsStr> = args.iter().map(std::ffi::OsStr::new).collect();
+    git.ok(vault, &args).unwrap().text()
+}
+
+/// A vault with one note and one picture that the server holds, a second vault that has the picture's pointer only, and a new
+/// picture in the first that was not sent yet.
+struct Synced {
+    a: PathBuf,
+    b: PathBuf,
+    tip: String,
+    pointer: Vec<u8>,
+    new: Vec<u8>,
+}
+
+impl Tls {
+    fn synced(&self) -> Synced {
+        let tree = TreeLock::default();
+        let a = self.st.connected(&self.st.git, "a", &self.url);
+        crate::fsutil::write_atomic(&a.join("Note.md"), b"over https\n").unwrap();
+        crate::fsutil::write_atomic(&a.join("Picture.png"), &media_bytes(3, 40_000)).unwrap();
+        assert!(crate::gitsync::sync(&self.st.git, &a, &options("a"), &tree).unwrap().pushed);
+        let b = self.st.connected(&self.st.git, "b", &self.url);
+        crate::gitsync::sync(&self.st.git, &b, &options("b"), &tree).unwrap();
+        let pointer = crate::fsutil::read(b.join("Picture.png")).unwrap();
+        assert!(crate::git::lfs::parse_pointer(&pointer).is_some(), "a pointer");
+        let tip = said(&self.st.git, &a, &["ls-remote", "--heads", "origin"]);
+        let new = media_bytes(4, 30_000);
+        crate::fsutil::write_atomic(&a.join("New.png"), &new).unwrap();
+        Synced { a, b, tip, pointer, new }
+    }
+
+    /// Nothing reached the server and nothing changed in the vaults. Called with git's settings as the server accepts them again.
+    fn unchanged(&self, s: &Synced, sent: usize) {
+        assert_eq!(crate::git::lfs::UPLOADS.with(std::cell::Cell::get), sent, "nothing was uploaded");
+        assert_eq!(said(&self.st.git, &s.a, &["ls-remote", "--heads", "origin"]), s.tip, "nothing was pushed");
+        let oid = crate::digest::sha256_hex(&s.new);
+        assert!(!self.copy.lfs_holds(&self.token, &self.repo, &oid, s.new.len()), "the LFS store does not have the new picture");
+        assert!(crate::fsutil::read(s.a.join("New.png")).unwrap() == s.new, "the new picture is as it was");
+        assert!(crate::fsutil::read(s.b.join("Picture.png")).unwrap() == s.pointer, "the pointer is as it was");
+    }
+}
+
+// spec: SYNC-250, SEC-105, SYNC-054, SYNC-066
+#[test]
+#[ignore = "needs the Forgejo test stack's HTTPS copy (.forgejo/scripts/env-tests.sh starts it)"]
+fn forgejo_env_https_a_vaults_media_go_to_the_server_and_come_back_with_a_token() {
+    let Some(t) = tls_stack("media-tls") else { return };
+    vault_media_round(&t.st, &t.st.git, &t.url);
+}
+
+// spec: SYNC-250, SYNC-058, SEC-105
+#[test]
+#[ignore = "needs the Forgejo test stack's HTTPS copy (.forgejo/scripts/env-tests.sh starts it)"]
+fn forgejo_env_https_a_wrong_token_is_told_in_plain_words_and_changes_nothing() {
+    let Some(t) = tls_stack("wrong-tls") else { return };
+    let s = t.synced();
+    let tree = TreeLock::default();
+    let sent = crate::git::lfs::UPLOADS.with(std::cell::Cell::get);
+    let wrong = "this-is-not-the-token";
+    t.st.keep_for(&t.copy.server(), "shale", wrong);
+
+    // the sync stops at git's own question to the server
+    let raw = crate::gitsync::sync(&t.st.git, &s.a, &options("a"), &tree).unwrap_err();
+    assert_eq!(test_sync::classify(&raw), Problem::Sign, "{raw}");
+    assert!(!raw.contains(wrong), "{raw}");
+    // and Shale's own transfer, asked directly, says it of the LFS server, up and down
+    let up = crate::git::lfs::push(&t.st.git, &s.a, &said(&t.st.git, &s.a, &["rev-parse", "HEAD"]), None, "main", &crate::busy::Cancel::default()).unwrap_err();
+    let down = crate::git::lfs::download(&t.st.git, &s.b, Path::new("Picture.png"), &tree).unwrap_err();
+    for e in [&up, &down] {
+        assert!(e.contains("the Git LFS server did not accept the login") && !e.contains(wrong), "{e}");
+    }
+
+    t.st.keep_for(&t.copy.server(), "shale", t.token.expose());
+    t.unchanged(&s, sent);
+}
+
+// spec: SYNC-250, SEC-105
+#[test]
+#[ignore = "needs the Forgejo test stack's HTTPS copy (.forgejo/scripts/env-tests.sh starts it)"]
+fn forgejo_env_https_an_untrusted_certificate_is_refused_by_git_and_by_the_transfer() {
+    let Some(mut t) = tls_stack("untrusted-tls") else { return };
+    let s = t.synced();
+    let tree = TreeLock::default();
+    let sent = crate::git::lfs::UPLOADS.with(std::cell::Cell::get);
+    // the person's configuration without `http.sslCAInfo`: the test's authority is nobody's
+    t.st.http_settings("");
+
+    let v = t.st.vault("fresh");
+    let err = connect_and_inspect(&t.st.git, &v, &t.url, super::Ssh::default(), &t.st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
+    assert_eq!(err, Problem::Certificate.words(), "{err}");
+    let raw = crate::gitsync::sync(&t.st.git, &s.a, &options("a"), &tree).unwrap_err();
+    assert_eq!(test_sync::classify(&raw), Problem::Certificate, "{raw}");
+    // Shale's own transfer does not reach the server either; it was git alone that the sync came to
+    let up = crate::git::lfs::push(&t.st.git, &s.a, &said(&t.st.git, &s.a, &["rev-parse", "HEAD"]), None, "main", &crate::busy::Cancel::default()).unwrap_err();
+    let down = crate::git::lfs::download(&t.st.git, &s.b, Path::new("Picture.png"), &tree).unwrap_err();
+    for e in [&up, &down] {
+        assert!(e.contains("certificate is not trusted") && e.contains("(curl error 60)"), "{e}");
+        assert!(!e.contains("unchecked certificate"), "the check is on: {e}");
+    }
+
+    t.st.trust(&t.copy);
+    t.unchanged(&s, sent);
+}
+
+// spec: SYNC-250, SEC-105
+#[test]
+#[ignore = "needs the Forgejo test stack's HTTPS copy (.forgejo/scripts/env-tests.sh starts it)"]
+fn forgejo_env_https_a_switched_off_certificate_check_is_refused_with_the_setting_named() {
+    let Some(mut t) = tls_stack("unchecked-tls") else { return };
+    let s = t.synced();
+    let tree = TreeLock::default();
+    let sent = crate::git::lfs::UPLOADS.with(std::cell::Cell::get);
+    // git itself goes on without the check; Shale's LFS transfer does not (owner: "Refuse both")
+    t.st.http_settings("\tsslVerify = false\n");
+
+    // the sync gets past git's fetch and stops at the files, so the pointers never go (SYNC-021)
+    let up = crate::gitsync::sync(&t.st.git, &s.a, &options("a"), &tree).unwrap_err();
+    let down = crate::git::lfs::download(&t.st.git, &s.b, Path::new("Picture.png"), &tree).unwrap_err();
+    for e in [&up, &down] {
+        assert!(e.contains("unchecked certificate") && e.contains("http.sslCAInfo"), "{e}");
+    }
+
+    t.st.trust(&t.copy);
+    t.unchanged(&s, sent);
+}

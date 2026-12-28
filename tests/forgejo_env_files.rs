@@ -143,3 +143,40 @@ fn dev_170_up_makes_the_certificates_and_waits_for_the_tls_front_and_the_lock_co
     assert!(conf.contains("Listen 3443") && conf.contains("ProxyPass / http://127.0.0.1:3000/"), "{conf}");
     assert!(std::fs::read_to_string(root().join(".gitignore")).unwrap().lines().any(|l| l == "/tests/forgejo-env/certs/"), "the CA and key are never committed");
 }
+
+// spec: DEV-196
+#[test]
+fn dev_196_the_https_switch_makes_the_tls_front_the_servers_own_address_and_takes_only_yes_or_no() {
+    let rig = Rig::new("https");
+    let compose = rig.dir.join("bin/fake-compose");
+    std::fs::write(&compose, "#!/bin/sh\necho \"$SHALE_FORGEJO_ENV_ROOT_URL\" >> \"$FAKE/root-url\"\n").unwrap();
+    std::fs::set_permissions(&compose, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let status = |https: Option<&str>, port: Option<&str>| {
+        let path = format!("{}:{}", rig.dir.join("bin").display(), std::env::var("PATH").unwrap_or_default());
+        let mut c = Command::new("sh");
+        c.arg(root().join("tests/forgejo-env/forgejo-env.sh"))
+            .arg("status")
+            .env("PATH", path)
+            .env("FAKE", rig.dir.join("fake"))
+            .env("SHALE_FORGEJO_ENV_COMPOSE", "fake-compose")
+            .env_remove("SHALE_FORGEJO_ENV_PROJECT")
+            .env_remove("SHALE_FORGEJO_ENV_PORT")
+            .env_remove("SHALE_FORGEJO_ENV_HTTPS");
+        if let Some(v) = https {
+            c.env("SHALE_FORGEJO_ENV_HTTPS", v);
+        }
+        if let Some(v) = port {
+            c.env("SHALE_FORGEJO_ENV_PORT", v);
+        }
+        c.output().expect("sh runs")
+    };
+    for (https, port) in [(None, None), (Some("no"), None), (Some("yes"), Some("15000"))] {
+        let out = status(https, port);
+        assert!(out.status.success(), "{}", stderr(&out));
+    }
+    let bad = status(Some("maybe"), None);
+    assert_eq!(bad.status.code(), Some(2), "{}", stderr(&bad));
+    assert_eq!(rig.fake("root-url"), "http://127.0.0.1:13000/\nhttp://127.0.0.1:13000/\nhttps://127.0.0.1:15443/\n", "the refused value ran nothing");
+    let file = std::fs::read_to_string(root().join("tests/forgejo-env/compose.yaml")).unwrap();
+    assert!(file.contains("FORGEJO__server__ROOT_URL: ${SHALE_FORGEJO_ENV_ROOT_URL:-http://127.0.0.1:13000/}"), "{file}");
+}

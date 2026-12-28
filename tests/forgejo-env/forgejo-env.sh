@@ -56,6 +56,14 @@ LOG_LEVEL=${SHALE_FORGEJO_ENV_LOG_LEVEL:-Warn}
 case $LOG_LEVEL in Trace | Debug | Info | Warn | Error) ;; *) echo "SHALE_FORGEJO_ENV_LOG_LEVEL must be Trace, Debug, Info, Warn or Error" >&2; exit 2 ;; esac
 export SHALE_FORGEJO_ENV_LOG_LEVEL=$LOG_LEVEL
 export SHALE_FORGEJO_ENV_PROJECT=$PROJECT SHALE_FORGEJO_ENV_P_HTTP=$PORT SHALE_FORGEJO_ENV_P_SSH=$((PORT + 22)) SHALE_FORGEJO_ENV_P_TLS=$((PORT + 443))
+# SHALE_FORGEJO_ENV_HTTPS (yes or no, default no): with yes the server's own address (ROOT_URL), which it writes into the file addresses of Git LFS, is its TLS
+# front instead of the plain port. Both ports answer either way. It takes effect when `up` creates the container.
+case ${SHALE_FORGEJO_ENV_HTTPS:-no} in
+  no) SHALE_FORGEJO_ENV_ROOT_URL=http://127.0.0.1:$SHALE_FORGEJO_ENV_P_HTTP/ ;;
+  yes) SHALE_FORGEJO_ENV_ROOT_URL=https://127.0.0.1:$SHALE_FORGEJO_ENV_P_TLS/ ;;
+  *) echo "SHALE_FORGEJO_ENV_HTTPS must be yes or no" >&2; exit 2 ;;
+esac
+export SHALE_FORGEJO_ENV_ROOT_URL
 URL=${SHALE_FORGEJO_ENV_URL:-http://127.0.0.1:$PORT} # a test of add-key names a stand-in server
 USER_NAME=shale
 USER_PASSWORD=shale-forgejo-test-1
