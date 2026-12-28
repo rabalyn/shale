@@ -32,6 +32,10 @@ pub struct Target {
 /// What a chosen entry asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum What {
+    /// "Contact group…" (EDIT-484)
+    Group,
+    /// "Put in its people" for a line holding only a link to a group (EDIT-482)
+    GroupPeople,
     Entry(Entry),
     Cut,
     Copy,
@@ -65,7 +69,7 @@ pub type Templates = Arc<dyn Fn(&mut Ui) -> Option<String> + Send + Sync>;
 
 impl Default for Env {
     fn default() -> Self {
-        Env { templates: Arc::new(|_| None), thesis: false, keys: Arc::default(), highlight: Vec::new(), font: Vec::new(), types: Arc::default(), type_off: None }
+        Env { templates: Arc::new(|_| None), thesis: false, keys: Arc::default(), highlight: Vec::new(), font: Vec::new(), types: Arc::default(), type_off: None, group_line: false }
     }
 }
 
@@ -83,6 +87,8 @@ pub struct Env {
     pub types: Arc<Vec<(&'static str, String, bool)>>,
     /// why the type cannot be changed
     pub type_off: Option<String>,
+    /// the clicked line of an attendee list holds a link to a group and nothing else (EDIT-482)
+    pub group_line: bool,
 }
 
 #[derive(Clone)]
@@ -368,6 +374,7 @@ fn pick(ui: &mut Ui, at: &Target, env: &Env, (item, columns): (&Item, Columns), 
         note_entries::What::Source(owner) => ask(ui, at, env, (What::LinkList(owner.clone()), item, at.grid, columns), out),
         note_entries::What::Formula => ask(ui, at, env, (What::Formula, item, false, columns), out),
         note_entries::What::Insert(owner) => ask(ui, at, env, (What::LinkDownload(owner.clone()), item, at.grid, columns), out),
+        note_entries::What::Group => ask(ui, at, env, (What::Group, item, table || at.grid, columns), out),
         // the templates are a list of their own
         note_entries::What::Template => {}
     }
@@ -454,11 +461,14 @@ fn entries(ui: &mut Ui, at: &Target, env: &Env) -> Option<What> {
     for (e, typed) in context.iter().zip(&typed) {
         entry(ui, at, (*e, context_label(*e), typed), columns, &mut out);
     }
+    if env.group_line && button(ui, tr("menu-group-people"), String::new(), at.grid.then(|| tr("menu-off-grid"))) {
+        out = Some(What::GroupPeople);
+    }
     let code = super::Place::of(&at.text, at.sel.start).code;
     if code && button(ui, tr("menu-copy-code"), hint(env, Some(Action::NoteCopyCode)), None) {
         out = Some(What::CopyCode);
     }
-    if code || !context.is_empty() {
+    if code || env.group_line || !context.is_empty() {
         ui.separator();
     }
 

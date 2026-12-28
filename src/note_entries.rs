@@ -55,6 +55,8 @@ pub enum What {
     Formula,
     /// the list of templates
     Template,
+    /// a contact group, its link or its people, asked as the command does (EDIT-484)
+    Group,
     /// the search list of notes, or of people, at the place (EDIT-330)
     LinkNote,
     LinkPerson,
@@ -88,7 +90,7 @@ pub fn actions() -> impl Iterator<Item = Action> {
     BUTTON_KEYS
         .iter()
         .map(|(a, _)| *a)
-        .chain([Action::NoteHighlightColour, Action::NoteHighlightPalette, Action::NoteFontColour, Action::NoteFontPalette, Action::NoteHeading, Action::NoteCallout, Action::NoteTurnIntoNote, Action::NoteChangeType])
+        .chain([Action::NoteHighlightColour, Action::NoteHighlightPalette, Action::NoteFontColour, Action::NoteFontPalette, Action::NoteHeading, Action::NoteCallout, Action::NoteTurnIntoNote, Action::NoteChangeType, Action::NoteGroup])
         .chain([Action::NoteFormula, Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteCopyCode, Action::LinkDownload])
 }
 
@@ -196,6 +198,10 @@ pub fn template() -> Item {
     Item::new(tr("menu-template"), "", None, What::Template)
 }
 
+pub fn group() -> Item {
+    Item::new(tr("menu-group"), "", Some(Action::NoteGroup), What::Group)
+}
+
 /// The first part of the link list: a note, a person, a web address (EDIT-330).
 pub fn links() -> Vec<Item> {
     let note = Item { name: tr("menu-link-note"), what: What::LinkNote, ..of(Cmd::WikiLink) };
@@ -222,7 +228,7 @@ fn typed(prefix: Option<&str>) -> String {
 /// The entries of the insert list in their order (EDIT-331); the callouts are a list of their own. Behind them stands what the
 /// link sources in use can insert (EXT-445): the typed way to it is the prefix and then the key that switches to Download.
 pub fn inserts() -> Vec<Item> {
-    let mut list = vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Attendees), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()];
+    let mut list = vec![of(Cmd::Embed), of(Cmd::Carousel), of(Cmd::Attendees), group(), of(Cmd::Table), callouts(), of(Cmd::CodeBlock), formula(), of(Cmd::Rule), of(Cmd::PageBreak), template()];
     list.extend(crate::link_prefix::entries().into_iter().filter_map(|e| {
         let insert = e.insert?;
         let item = Item::new(insert.label, typed(e.prefix.as_deref()), Some(Action::LinkDownload), What::Insert(e.owner));

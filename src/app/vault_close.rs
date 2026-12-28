@@ -233,6 +233,7 @@ impl ShaleApp {
         }
         // (the window keeps painting while the add-ons make the files)
         self.ask_diagrams_to_save();
+        self.groups_compare_held();
         if self.defer_leave(what.clone()) || !self.prepare_vault_switch() {
             return false;
         }

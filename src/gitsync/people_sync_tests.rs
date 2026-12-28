@@ -467,3 +467,15 @@ fn ppl_061_a_book_that_git_ignores_keeps_its_waiting_files_out_of_every_commit_a
     let tracked = env.git(&remote, &["ls-tree", "-r", "--name-only", "main"]);
     assert!(tracked.contains("Note.md") && !tracked.contains("Adressbuch"), "{tracked}");
 }
+
+// spec: SYNC-130, EDIT-478
+#[test]
+fn edit_478_a_members_row_the_merge_refuses_keeps_both_versions() {
+    let group = |members: &str| person(&format!("type: group\nmembers: {members}\n"));
+    let (base, at_a, at_b) = (group("[[Anna]]"), group("[[Anna]], [[Carl]]"), group("[[Anna]], [[Dana]]"));
+    let (env, _remote, _a, b) = two("member-rows", ANNA, &base, &at_a, &at_b);
+    let r = env.sync(&b);
+    assert_eq!(r.conflicts.len(), 1, "{r:?}");
+    assert_eq!(read(&b, ANNA), at_a);
+    assert_eq!(copies(&b), [at_b]);
+}

@@ -47,7 +47,7 @@ fn tikz_path(kind: Kind) -> String {
 /// a box that may break across pages, where a table may (as the one of code).
 pub fn preamble(breakable: bool) -> String {
     let mut t = String::new();
-    for kind in Kind::BUILTIN.into_iter().chain([Kind::Attendees]) {
+    for kind in Kind::BUILTIN.into_iter().chain([Kind::Attendees, Kind::Group]) {
         let (n, c) = (name(kind), palette::print(kind));
         let _ = writeln!(t, "\\definecolor{{shalecallbar{n}}}{{RGB}}{{{}}}\\definecolor{{shalecalltint{n}}}{{RGB}}{{{}}}\\definecolor{{shalecalltitle{n}}}{{RGB}}{{{}}}", rgb(c.bar), rgb(c.tint), rgb(c.title));
         // 24 units of the grid are 1.2 em; the baseline of the icon is 5 units above its bottom

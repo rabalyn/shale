@@ -290,11 +290,11 @@ fn ppl_045_every_block_of_the_group_is_updated_and_the_blocks_of_other_groups_ar
 #[test]
 fn ppl_043_a_line_keeps_only_its_latest_state_whatever_the_earlier_marker_or_language() {
     let c = |removed: &[&str], added: &[&str], changed: &[&str]| Change { removed: removed.iter().map(|n| p(n)).collect(), added: added.iter().map(|n| p(n)).collect(), changed: changed.iter().map(|n| p(n)).collect(), ..change("Team A") };
-    // removed, then added again: added, on the same line, not a second one
+    // removed, then added again before anyone answered: the line is plain again, not a second one (PPL-074)
     let removed = apply(NOTE, &c(&["Anna"], &[], &[]), &german()).unwrap();
     assert!(removed.contains("(entfernt 2026-12-14)"));
     let again = apply(&removed, &c(&[], &["Anna"], &[]), &english()).unwrap();
-    assert_eq!(again, NOTE.replace("> - [[Anna]]", "> - <mark style=\"background: #c6efce;\">[[Anna]] (added 2026-12-14)</mark>"));
+    assert_eq!(again, NOTE);
     // added, then changed: changed
     let added = apply(NOTE, &c(&[], &["Cara"], &[]), &english()).unwrap();
     let changed = apply(&added, &c(&[], &[], &["Cara"]), &german()).unwrap();
@@ -577,8 +577,8 @@ fn ppl_045_added_then_changed_then_removed_leaves_the_text_once_and_one_marker()
         assert_eq!(text.matches("[[Anna]]").count(), 1);
         assert_eq!(text.matches(" (").count(), 1, "one marker: {text}");
     }
-    // removed, then added again, comes back to one green marker
-    assert_eq!(anna(&removed, Mark::Added), block_of(&[&format!("> - Chair: {G_OPEN}[[Anna]] (added {DAY}){CLOSE_MARK} brings it")]));
+    // removed, then added again before anyone answered, comes back to the line as it was (PPL-074)
+    assert_eq!(anna(&removed, Mark::Added), first);
 }
 
 // spec: PPL-045

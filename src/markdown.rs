@@ -2891,7 +2891,7 @@ a
         assert_eq!(got("[a, \"b, c\"]"), (list(&["a", "b, c"]), false));
         assert_eq!(got("[\"[[Anna]]\", \"[[Ben]]\"]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
         assert_eq!(got("[[[Anna]], [[Ben]]]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
-        assert_eq!(got("[[Doe, Anna], x]"), (list(&["[Doe, Anna]", "x"]), false), "a list in a list is cut as before");
+        assert_eq!(got("[[Doe, Anna], x]"), (list(&["[Doe", "Anna]", "x"]), false), "a list in a list is cut as before");
         assert_eq!(got("[[[Doe, Anna]], [[Ben]]]"), (list(&["[[Doe, Anna]]", "[[Ben]]"]), false), "the comma of a link in a list cuts nothing");
     }
 

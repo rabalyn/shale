@@ -298,6 +298,9 @@ impl ShaleApp {
         if self.vault_load.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
+        if self.vault_load.arrived() {
+            self.groups_compare_held();
+        }
         // the vault that is open is not left while updates of its group lists run or wait: they are finished first (#1431)
         if self.vault.is_some() && self.groups_pending() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));

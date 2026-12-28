@@ -345,3 +345,20 @@ fn ppl_075_the_mark_of_an_added_person_says_why_it_is_there() {
     assert_eq!(crate::people::groups::added_tip(&text, at("and more")), None);
     assert_eq!(crate::people::groups::added_tip(&text, at("[!group]")), None);
 }
+
+// spec: PPL-064, PPL-076
+#[test]
+fn ppl_076_a_row_listed_before_the_blocks_changed_takes_no_line_of_another_block() {
+    let block = "> [!group] [[Choir]]\n> - ~~[[Cara]]~~ (removed 2026-12-14)\n";
+    let dir = TestDir::new("answer-moved");
+    let root: &Path = &dir;
+    put(root, "Book/List.md", block);
+    let old = listed(root);
+    let row = old.iter().find(|e| matches!(e.what, What::Block { .. })).unwrap();
+    // the same group inserted above, while the list on screen is the old one
+    let now = format!("> [!group] [[Choir]]\n> - ~~[[Dana]]~~ (removed 2026-12-15)\n\n{block}");
+    put(root, "Book/List.md", &now);
+    let answered = answer(&TreeLock::default().hold(), root, Path::new("Book"), &old, row, Answer::UpdateList, &mut Disk(root));
+    assert_eq!(answered, Err(Refused::Changed));
+    assert_eq!(read(root, "Book/List.md"), now);
+}

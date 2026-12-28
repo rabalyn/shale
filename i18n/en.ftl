@@ -714,7 +714,7 @@ group-insert-pick = Group to insert
 group-insert-how = Insert the group
 group-insert-link = Insert the link to the group
 group-insert-people = Insert all its people
-group-insert-none = There is no group in the address books
+group-insert-none = There is no group in the address books yet. To make one, write a note there with "type: group" and its people in "members".
 group-insert-missing = Members without a person note, left out: { $n } ({ $names })
 palette-insert-group = Insert group…
 group-update-failed = The group lists in the notes were not updated ({ $why }). Notes: { $notes }. Change the group or the person again, or add the markers by hand.
@@ -1423,6 +1423,8 @@ sync-name-more =
 # Turn selection into note (EDIT-450), Change type to (EDIT-460)
 menu-turn-into-note = Turn selection into note
 menu-change-type = Change type to
+menu-group = Contact group…
+menu-group-people = Put in its people
 menu-attendees = Attendee list
 menu-make-attendees = Turn into attendee list
 palette-turn-into-note = Turn the selection into a note
@@ -1642,6 +1644,13 @@ panel-no-note-sections = Open a note to see its sections.
 panel-no-note-graph = Open a note to see its graph.
 attendees-add-person = Add person
 attendees-box-gone = The attendee list is not there any more; nothing was changed.
+attendees-group-row = { $name } (group, { $people })
+attendees-group-people = { $count ->
+    [one] { $shown } person
+   *[other] { $shown } people
+}
+attendees-group-empty = The group { $name } has no members.
+attendees-group-already = In the list already, not added again: { $names }.
 attendees-already = Already in the list
 attendee-words-empty = An empty word cannot be used.
 attendee-words-characters = "{ $word }": only letters, digits, - and _, at most 32.

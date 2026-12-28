@@ -772,6 +772,32 @@ fn dim_colour(link: u8, person: Option<Color32>) -> Color32 {
     }
 }
 
+/// The marker of a person added to a group says on hover why it is there (PPL-075).
+fn added_mark_tip(resp: &egui::Response, text: &str, byte: usize) {
+    if let Some(tip) = crate::people::groups::added_tip(text, byte) {
+        resp.clone().on_hover_text(tip);
+    }
+}
+
+/// What a `<mark>` behind the text changes (EDIT-479, EDIT-480): the background it gives back, a colour that can be read on it (a link,
+/// a person, faint or grey text too) and the small word and date of a marker behind the name.
+fn on_mark_look(f: &Fmt, color: &mut Color32, font_id: &mut FontId) -> Option<Color32> {
+    let mut marked = None;
+    if let Some(bg) = f.bg {
+        let ink = if f.own_mark == 2 { theme::palette().muted } else { *color };
+        let (under, text) = crate::themes::on_mark(bg, theme::palette().bg_primary, ink, f.own_mark > 0, f.fg.is_some());
+        marked = Some(under);
+        // (the dimmed tags of a mark or a span inside a mark stay faint: they are markup, not text)
+        if !f.dim {
+            *color = text;
+        }
+    }
+    if f.own_mark == 2 {
+        font_id.size *= 0.8;
+    }
+    marked
+}
+
 fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     let area = if f.rendered { &fonts.rendered } else { &fonts.raw };
     let (family, base) = (area.family.clone(), area.size);
@@ -828,18 +854,8 @@ fn to_format(f: Fmt, fonts: &EditorFonts) -> TextFormat {
     if f.absent {
         color = theme::palette().muted;
     }
-    // text on a coloured highlight can be read, whatever it is: a link, a person, faint or grey text (EDIT-479, EDIT-480)
-    let mut marked = None;
     let mut font_id = font_id;
-    if let Some(bg) = f.bg {
-        let ink = if f.own_mark == 2 { theme::palette().muted } else { color };
-        let (under, text) = crate::themes::on_mark(bg, theme::palette().bg_primary, ink, f.own_mark > 0, f.fg.is_some());
-        (marked, color) = (Some(under), text);
-    }
-    // the word and date of a marker are small behind the name
-    if f.own_mark == 2 {
-        font_id.size *= 0.8;
-    }
+    let marked = on_mark_look(&f, &mut color, &mut font_id);
     let mut tf = TextFormat { font_id, color, italics: if mono { f.italic || f.quote } else { styled.fake_italic }, line_height: Some(size * 1.5 + f.math_extra as f32 / 4.0), ..Default::default() };
     if (f.fence && !f.boxed) || (f.code && !f.dim) {
         tf.background = theme::palette().code_bg;
@@ -966,6 +982,8 @@ pub enum EditorAction {
     Pasted(String),
     /// something the person asked of the editor was not done: say why
     Say(String),
+    /// ask for a contact group to insert (EDIT-484)
+    InsertGroup,
     /// the pasted text has headings, all of them `##` or deeper: ask whether to lift them (EDIT-038);
     /// the text is held back and comes back with [`NoteEditor::pending_paste`]
     AskLiftHeadings(String),
@@ -3052,7 +3070,6 @@ impl NoteEditor {
         let hover = ui.input(|i| i.pointer.hover_pos());
         let modifiers = ui.input(|i| i.modifiers);
         let follow_ok = !ctrl_to_follow || modifiers.command;
-        let cite_marks_now = cite_marks.clone();
         if let Some(hp) = hover.filter(|p| resp.rect.contains(*p)) {
             // a painted task box (EDIT-016): a click ticks the task
             let box_hit = crate::task_box::check_under(&task_boxes, hp);
@@ -3071,12 +3088,9 @@ impl NoteEditor {
                         crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Link { target: l.target.clone(), heading: l.heading.clone(), from: rel.to_path_buf() }, anchor });
                     }
                 }
-                // the marker of a person added to a group says why it is there (PPL-075)
-                if let Some(tip) = crate::people::groups::added_tip(text, byte) {
-                    resp.clone().on_hover_text(tip);
-                }
+                added_mark_tip(&resp, text, byte);
                 // a citation or a reference: its entry or number in a tooltip, and Ctrl+click keeps it open (EDIT-125)
-                if let Some(mark) = view.to_slice_byte(byte).and_then(|b| cite::at(&cite_marks_now, b)) {
+                if let Some(mark) = view.to_slice_byte(byte).and_then(|b| cite::at(&cite_marks, b)) {
                     let (shown, doc) = (mark.clone(), self.thesis.clone());
                     resp.clone().on_hover_ui_at_pointer(|ui| {
                         cite::peek_ui(ui, &shown, &doc, false);
@@ -3133,7 +3147,7 @@ impl NoteEditor {
                 }
             }
         }
-        self.show_pinned_peek(ui, &cite_marks_now, base, resp.clicked() && !modifiers.command);
+        self.show_pinned_peek(ui, &cite_marks, base, resp.clicked() && !modifiers.command);
         // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
         if std::mem::take(&mut self.vim_follow) {
             let byte = markdown::char_to_byte(text, self.vim.cursor);
