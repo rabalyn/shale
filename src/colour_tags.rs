@@ -99,7 +99,7 @@ pub fn parse_hex(s: &str) -> Option<[u8; 4]> {
 
 /// Whether text on this background is best drawn dark (a bright background) or light.
 pub fn dark_text_on(bg: [u8; 4]) -> bool {
-    crate::themes::mapping::readable_ink(eframe::egui::Color32::from_rgb(bg[0], bg[1], bg[2])) == eframe::egui::Color32::BLACK
+    crate::themes::readable_ink(eframe::egui::Color32::from_rgb(bg[0], bg[1], bg[2])) == eframe::egui::Color32::BLACK
 }
 
 /// A parsed opening tag: what it is, its length, and its colour if the style has one.

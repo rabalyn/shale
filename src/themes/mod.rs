@@ -13,7 +13,7 @@ use crate::theme::{self, Palette};
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
-pub use mapping::{contrast, lift_all, mix, palette_of, TEXT_CONTRAST};
+pub use mapping::{contrast, lift_all, mix, on_mark, palette_of, readable_ink, TEXT_CONTRAST};
 
 /// The name of Shale's own theme, the default.
 pub const SHALE: &str = "Shale";

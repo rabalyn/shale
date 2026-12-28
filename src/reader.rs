@@ -255,7 +255,7 @@ fn on_marked(st: &Inline, screen: bool, f: &mut TextFormat) {
     let Some(bg) = st.bg else { return };
     let page = if screen { theme::palette().bg_primary } else { Color32::WHITE };
     let ink = if st.own_mark == 2 { theme::palette().muted } else { f.color };
-    (f.background, f.color) = crate::themes::mapping::on_mark(bg, page, ink, st.own_mark > 0, st.fg.is_some());
+    (f.background, f.color) = crate::themes::on_mark(bg, page, ink, st.own_mark > 0, st.fg.is_some());
     if st.own_mark == 2 {
         f.font_id.size *= 0.8;
     }

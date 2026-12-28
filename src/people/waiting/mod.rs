@@ -336,26 +336,42 @@ fn own_text(line: &str, range: &std::ops::Range<usize>, kept: &str) -> bool {
 fn of_blocks(notes: &Notes, only: Option<&HashSet<&Path>>, out: &mut Listing) {
     let words = markers::Words::current();
     for (rel, index) in notes.iter().filter(|(rel, n)| wanted(only, rel) && n.text.contains("[!")) {
-        let blocks = block::find(&index.text);
-        for (at, found) in blocks.iter().enumerate() {
-            let total = blocks.iter().filter(|b| b.group == found.group).count();
-            let nth = (total > 1).then(|| (blocks[..=at].iter().filter(|b| b.group == found.group).count(), total));
-            let (mut added, mut removed, mut day) = (vec![], vec![], String::new());
-            for item in &found.items {
-                let Some((mark, date, own_text)) = marked(&index.text, item, &words) else { continue };
-                match mark {
-                    markers::Mark::Added => added.push(item.target.clone()),
-                    markers::Mark::Removed => {
-                        out.entries.push(Entry { note: rel.clone(), missing: false, source: found.group.clone(), day: date.clone(), what: What::Removed { group: found.group.clone(), person: item.target.clone(), own_text, nth } });
-                        removed.push(item.target.clone());
-                    }
-                    markers::Mark::Changed => continue,
+        block_entries(rel, &index.text, &words, &mut out.entries);
+    }
+}
+
+/// Whether the group block that the row `entry` is about still asks the same in `text`, the note as it is now: its number among the
+/// blocks of the group and its added and removed people (PPL-076). True for a row that is about no block.
+fn still_asks(text: &str, entry: &Entry) -> bool {
+    if !matches!(entry.what, What::Block { .. } | What::Removed { .. }) {
+        return true;
+    }
+    let mut now = vec![];
+    block_entries(&entry.note, text, &markers::Words::current(), &mut now);
+    now.iter().any(|e| e.what == entry.what)
+}
+
+/// The rows of the marks of the group blocks of the note `rel` with the text `text`.
+fn block_entries(rel: &Path, text: &str, words: &markers::Words, out: &mut Vec<Entry>) {
+    let blocks = block::find(text);
+    for (at, found) in blocks.iter().enumerate() {
+        let total = blocks.iter().filter(|b| b.group == found.group).count();
+        let nth = (total > 1).then(|| (blocks[..=at].iter().filter(|b| b.group == found.group).count(), total));
+        let (mut added, mut removed, mut day) = (vec![], vec![], String::new());
+        for item in &found.items {
+            let Some((mark, date, own_text)) = marked(text, item, words) else { continue };
+            match mark {
+                markers::Mark::Added => added.push(item.target.clone()),
+                markers::Mark::Removed => {
+                    out.push(Entry { note: rel.to_path_buf(), missing: false, source: found.group.clone(), day: date.clone(), what: What::Removed { group: found.group.clone(), person: item.target.clone(), own_text, nth } });
+                    removed.push(item.target.clone());
                 }
-                day = day.max(date);
+                markers::Mark::Changed => continue,
             }
-            if !added.is_empty() || !removed.is_empty() {
-                out.entries.push(Entry { note: rel.clone(), missing: false, source: found.group.clone(), day, what: What::Block { group: found.group.clone(), added, removed, nth } });
-            }
+            day = day.max(date);
+        }
+        if !added.is_empty() || !removed.is_empty() {
+            out.push(Entry { note: rel.to_path_buf(), missing: false, source: found.group.clone(), day, what: What::Block { group: found.group.clone(), added, removed, nth } });
         }
     }
 }

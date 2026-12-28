@@ -3,7 +3,7 @@
 //! note on disk holds the answer, and an undo restores a file before it takes a value out of a note again. So at every moment a value
 //! that the person has not thrown away is in the note or in a waiting file.
 
-use super::{declined_hash, Entry, What};
+use super::{declined_hash, still_asks, Entry, What};
 use crate::git::TreeGuard;
 use crate::markdown;
 use crate::people::groups::{block, markers};
@@ -274,10 +274,16 @@ fn answer_note(tree: &TreeGuard, root: &Path, book: &Path, listed: &[Entry], ent
     if !matches!(answer, Answer::Keep | Answer::Discard) {
         // the entries whose value the note cannot take, as found on the text that was changed
         let form = std::cell::RefCell::new(Vec::new());
+        // PPL-076: the rows whose block the text no longer has as it was listed; the list may be older than the text
+        let gone = std::cell::RefCell::new(Vec::new());
         let wrote = notes.change(tree, &note, &|text| {
             let mut new = text.to_string();
             let mut cannot = vec![];
+            *gone.borrow_mut() = (0..wanted.len()).filter(|&i| !still_asks(text, wanted[i])).collect();
             for (i, entry) in wanted.iter().enumerate() {
+                if gone.borrow().contains(&i) {
+                    continue;
+                }
                 match edit(&new, entry, answer) {
                     Some(next) => new = next,
                     None => cannot.push(i),
@@ -286,9 +292,17 @@ fn answer_note(tree: &TreeGuard, root: &Path, book: &Path, listed: &[Entry], ent
             *form.borrow_mut() = cannot;
             (new != text).then_some(new)
         });
-        let cannot = form.into_inner();
-        for &i in cannot.iter().rev() {
-            refused.push((wanted.remove(i).clone(), Refused::Form));
+        let (cannot, gone) = (form.into_inner(), gone.into_inner());
+        for i in (0..wanted.len()).rev() {
+            if gone.contains(&i) {
+                refused.push((wanted.remove(i).clone(), Refused::Changed));
+            } else if cannot.contains(&i) {
+                refused.push((wanted.remove(i).clone(), Refused::Form));
+            }
+        }
+        // (every row may be gone, and then nothing was to be written)
+        if wanted.is_empty() {
+            return (None, refused);
         }
         let why = match wrote {
             Err(e) => Some(Refused::Write(e)),
