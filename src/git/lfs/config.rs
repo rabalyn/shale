@@ -44,7 +44,7 @@ fn readable(named: Option<(PathBuf, String)>, folder: bool) -> Result<Option<Pat
     if !path.is_absolute() {
         return Err(cannot("it is not an absolute path"));
     }
-    let opened = if folder { std::fs::read_dir(&path).map(drop) } else { std::fs::File::open(&path).map(drop) };
+    let opened = if folder { std::fs::read_dir(&path).map(drop) } else { crate::fsutil::open_read(&path).map(drop) };
     opened.map_err(|e| cannot(&e.to_string()))?;
     Ok(Some(path))
 }

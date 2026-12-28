@@ -212,6 +212,8 @@ mod known_vaults;
 mod landing;
 mod latex_engine;
 mod layout;
+#[cfg(test)]
+mod layout_check;
 mod limits;
 mod link_assist;
 mod link_beside;

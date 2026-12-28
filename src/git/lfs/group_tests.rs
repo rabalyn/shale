@@ -397,7 +397,9 @@ fn sec_105_no_run_of_curl_starts_for_another_machine_of_the_local_network() {
     let down = empty.fetch(server_at(&server.url), files(2)).unwrap_err();
     let up = f.send(server_at(&server.url), files(2)).unwrap_err();
     crate::netguard::ENFORCE.with(|e| e.set(false));
-    assert!(down.contains("192.168.1.5") && up.contains("192.168.1.5"), "{down}\n{up}");
+    for why in [&down, &up] {
+        assert!(why.contains("192.168.1.5") && why.contains("not the server itself"), "{down}\n{up}");
+    }
     assert_eq!(runs() - before, 0);
     assert!(stored(&empty, 2).is_empty());
 }

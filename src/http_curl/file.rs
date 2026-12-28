@@ -349,6 +349,12 @@ mod tests {
             assert!(!["user = ", "--key ", "--cert ", "c.pem", "c.key"].iter().any(|s| stranger.contains(s)), "{}", stranger.as_str());
             let (_curl, cfg) = group_command(&members, crate::sandbox::Target::Loopback, true, &acct, &tls).unwrap();
             assert_eq!(cfg.matches("user = \"ada:pw\"").count(), 2);
+            // a file that brings its own login is not given the account's
+            let ticket = ["Authorization: Token own".to_string()];
+            let own = [Member { url: urls[0], headers: &ticket, payload: first, size: 1 }, Member { url: urls[1], headers: &[], payload: second, size: 1 }];
+            let (_curl, mixed) = group_command(&own, crate::sandbox::Target::Loopback, true, &acct, &tls).unwrap();
+            let logins: Vec<bool> = mixed.split("next\n").map(|group| group.contains("user = ")).collect();
+            assert_eq!(logins, [false, true]);
             let groups: Vec<&str> = cfg.split("next\n").collect();
             assert_eq!(groups.len(), 2, "{}", cfg.as_str());
             for (group, m) in groups.iter().zip(&members) {
