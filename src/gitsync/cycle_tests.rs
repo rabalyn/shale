@@ -969,6 +969,84 @@ fn sync_250_a_damaged_object_is_brought_again_from_a_folder_remote_and_kept_when
     assert_eq!(crate::fsutil::read(&object).unwrap(), song);
 }
 
+/// A song committed and not pushed, whose object is damaged here, and a file of `there`'s bytes as the remote's copy of it.
+/// Returns the song, the pointer's oid and the remote's copy.
+fn damaged_before_the_push(env: &Env, a: &Path, remote: &Path, there: &[u8]) -> (Vec<u8>, String, PathBuf) {
+    let song = media(15);
+    crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();
+    env.git(a, &["add", "-A"]);
+    env.git(a, &["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "song"]);
+    let p = stored_pointer(env, a, "HEAD:Song.mp3").expect("committed as a pointer");
+    let object = a.join(".git").join("lfs").join("objects").join(&p.oid[..2]).join(&p.oid[2..4]).join(&p.oid);
+    crate::fsutil::write_atomic(&object, &media(16)).unwrap();
+    let copy = remote_object(remote, &p.oid);
+    std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+    std::fs::write(&copy, there).unwrap();
+    (song, p.oid, copy)
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_damaged_copy_in_a_folder_remote_is_replaced_when_the_object_here_was_damaged() {
+    let Some(env) = Env::lfs("lfs-remote-damaged") else { return };
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "a note\n");
+    assert!(env.sync(&a).pushed);
+    let (song, _, copy) = damaged_before_the_push(&env, &a, &remote, &media(17));
+    assert_eq!(media(17).len(), media(15).len(), "a damaged copy of the right size");
+    assert!(env.sync(&a).pushed);
+    assert_eq!(crate::fsutil::read(&copy).unwrap(), song);
+}
+
+// spec: SYNC-250
+#[test]
+fn sync_250_a_whole_copy_in_a_folder_remote_is_left_alone() {
+    let Some(env) = Env::lfs("lfs-remote-whole") else { return };
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "a note\n");
+    assert!(env.sync(&a).pushed);
+    let (song, _, copy) = damaged_before_the_push(&env, &a, &remote, &media(15));
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    std::fs::File::options().write(true).open(&copy).unwrap().set_modified(long_ago).unwrap();
+    assert!(env.sync(&a).pushed);
+    assert_eq!(std::fs::metadata(&copy).unwrap().modified().unwrap(), long_ago, "not written again");
+    assert_eq!(crate::fsutil::read(&copy).unwrap(), song);
+}
+
+// spec: SYNC-250
+#[cfg(unix)]
+#[test]
+fn sync_250_a_damaged_copy_in_a_folder_remote_that_cannot_be_replaced_stops_the_push_every_time() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(env) = Env::lfs("lfs-remote-locked") else { return };
+    let remote = env.bare();
+    let a = env.vault("a", &remote);
+    write(&a, "Note.md", "a note\n");
+    assert!(env.sync(&a).pushed);
+    let before = env.git(&remote, &["rev-parse", "main"]);
+    let (song, _, copy) = damaged_before_the_push(&env, &a, &remote, &media(17));
+    let folder = copy.parent().unwrap();
+    let set = |mode| std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    set(0o555);
+    if std::fs::File::create(folder.join("probe")).is_ok() {
+        set(0o755);
+        eprintln!("skipping: a read-only folder still takes files here (running as root)");
+        return;
+    }
+    // twice: what the first try left behind must not make the second one pass
+    let errors = [env.try_sync(&a), env.try_sync(&a)].map(|r| r.err());
+    set(0o755);
+    for e in errors {
+        let e = e.expect("the sync fails");
+        assert!(e.contains("Song.mp3") && e.contains("remote folder is damaged") && e.contains("nothing was pushed"), "{e}");
+    }
+    assert_eq!(env.git(&remote, &["rev-parse", "main"]), before, "the branch has not moved");
+    assert!(env.sync(&a).pushed);
+    assert_eq!(crate::fsutil::read(&copy).unwrap(), song);
+}
+
 // spec: SYNC-250
 #[test]
 fn sync_250_a_damaged_object_is_made_again_from_the_file_and_stops_the_push_when_the_file_differs_too() {

@@ -53,7 +53,7 @@ fn lfs_download(git: &Git, vault: &Path) -> Result<(), String> {
 fn sync_201_an_object_that_does_not_match_the_pointer_is_never_put_in_place() {
     let Some(env) = Env::lfs("lfs-damaged") else { return };
     let whole = sound();
-    let (_, b) = pointer_on_b(&env, &whole);
+    let (remote, b) = pointer_on_b(&env, &whole);
     let pointer = crate::fsutil::read(b.join("Big.mp3")).unwrap();
     let object = object_of(&media_dir(&env.git, &b).unwrap(), &parse_pointer(&pointer).unwrap());
     // damaged in the store, of the same size
@@ -61,6 +61,10 @@ fn sync_201_an_object_that_does_not_match_the_pointer_is_never_put_in_place() {
     damaged[1_000_000] ^= 1;
     std::fs::remove_file(&object).unwrap();
     crate::fsutil::write_atomic(&object, &damaged).unwrap();
+    // and in the remote's store, so that nothing whole can be had
+    let there = crate::git::tests::remote_object(&remote, &parse_pointer(&pointer).unwrap().oid);
+    std::fs::remove_file(&there).unwrap();
+    crate::fsutil::write_atomic(&there, &damaged).unwrap();
     let e = lfs_download(&env.git, &b).unwrap_err();
     assert!(e.contains("damaged or cut off"), "{e}");
     assert_eq!(crate::fsutil::read(b.join("Big.mp3")).unwrap(), pointer, "the pointer stays");

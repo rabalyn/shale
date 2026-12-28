@@ -35,12 +35,18 @@ pub(super) struct SshRemote {
 /// The server of the vault's LFS files: the address set for LFS (the person's and the repository's configuration, then
 /// `.lfsconfig`, which [`check_config`] keeps to the remote's host), else the one of the remote.
 pub(super) fn find(git: &Git, vault: &Path, upload: bool) -> Result<Server, String> {
+    let (url, derived) = address(git, vault, upload)?;
+    classify(&url, derived)
+}
+
+/// The address [`find`] classifies; `true`: it is the remote's.
+pub(super) fn address(git: &Git, vault: &Path, upload: bool) -> Result<(String, bool), String> {
     let keys = [upload.then_some("lfs.pushurl"), Some("lfs.url"), upload.then_some("remote.origin.lfspushurl"), Some("remote.origin.lfsurl")];
     match keys.into_iter().flatten().find_map(|key| setting(git, vault, key)) {
-        Some(url) => classify(&url, false),
+        Some(url) => Ok((url, false)),
         None => {
             let out = if upload { git.ok(vault, args!["remote", "get-url", "--push", REMOTE]) } else { git.ok(vault, args!["remote", "get-url", REMOTE]) }?;
-            classify(&out.text(), true)
+            Ok((out.text(), true))
         }
     }
 }

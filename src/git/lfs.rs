@@ -10,6 +10,7 @@ mod batch;
 mod config;
 #[cfg(test)]
 mod config_tests;
+mod folder;
 mod group;
 #[cfg(test)]
 mod group_tests;
@@ -467,7 +468,7 @@ pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, bran
     let media = media_dir(git, vault)?;
     if folder {
         // git-lfs copies an object of the right size as it is, damaged or not
-        transfer::check_stored(vault, &media, &files)?;
+        transfer::check_stored(vault, &media, &files, &|p, from| folder::mend(git, vault, p, from))?;
         return push_to_folder(git, vault, tip, cancel);
     }
     crate::http_curl::stoppable(cancel.flag(), || transfer::send(git, vault, &media, server, files, branch))

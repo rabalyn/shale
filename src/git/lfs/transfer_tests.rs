@@ -308,7 +308,7 @@ fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_thr
     // another file of the same size at that name: nothing is made of it, and the push stops
     f.keep(CONTENT, &damaged);
     std::fs::write(&file, "y".repeat(CONTENT.len())).unwrap();
-    assert!(check_stored(&f.vault, &f.media, &files).unwrap_err().contains("a.mp3"));
+    assert!(check_stored(&f.vault, &f.media, &files, &|_, _| Ok(())).unwrap_err().contains("a.mp3"));
     assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
     // a link to the right content is not followed
     #[cfg(unix)]
@@ -317,7 +317,7 @@ fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_thr
         std::fs::write(&elsewhere, CONTENT).unwrap();
         std::fs::remove_file(&file).unwrap();
         std::os::unix::fs::symlink(&elsewhere, &file).unwrap();
-        assert!(check_stored(&f.vault, &f.media, &files).is_err());
+        assert!(check_stored(&f.vault, &f.media, &files, &|_, _| Ok(())).is_err());
         assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
         std::fs::remove_file(&file).unwrap();
         // nor is a folder that is a link
@@ -325,11 +325,11 @@ fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_thr
         std::fs::create_dir(&folder).unwrap();
         std::fs::write(folder.join("a.mp3"), CONTENT).unwrap();
         std::os::unix::fs::symlink(&folder, f.vault.join("sub")).unwrap();
-        assert!(check_stored(&f.vault, &f.media, &wanted(CONTENT, "sub/a.mp3")).is_err());
+        assert!(check_stored(&f.vault, &f.media, &wanted(CONTENT, "sub/a.mp3"), &|_, _| Ok(())).is_err());
         assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
     }
     std::fs::write(&file, CONTENT).unwrap();
-    check_stored(&f.vault, &f.media, &files).unwrap();
+    check_stored(&f.vault, &f.media, &files, &|_, _| Ok(())).unwrap();
     assert_eq!(std::fs::read_to_string(&object).unwrap(), CONTENT);
     assert_eq!(std::fs::read_to_string(&file).unwrap(), CONTENT);
 }

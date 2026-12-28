@@ -170,11 +170,11 @@ pub(super) fn action_grant(server: &Grant, origin: &Origin, payload: Payload) ->
 }
 
 /// A file that is removed when this is dropped.
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
 
 impl Temp {
     /// A name of its own in the temporary folder of the LFS folder of the store `media`.
-    fn beside(media: &Path) -> Result<Temp, String> {
+    pub(super) fn beside(media: &Path) -> Result<Temp, String> {
         static N: AtomicUsize = AtomicUsize::new(0);
         let folder = media.parent().unwrap_or(media).join("tmp");
         std::fs::create_dir_all(&folder).map_err(unwritable)?;
@@ -296,6 +296,9 @@ fn keep(media: &Path, temp: &Temp, p: &Pointer) -> Result<(), String> {
     Ok(())
 }
 
+/// Another store's copy of a damaged object, given the checked copy that replaces it.
+pub(super) type Elsewhere<'a> = &'a dyn Fn(&Pointer, &Path) -> Result<(), String>;
+
 /// Why the file `name` stops the push.
 fn not_sent(name: &str, why: &str) -> String {
     format!("“{name}” was not uploaded, so nothing was pushed: {why}")
@@ -303,11 +306,11 @@ fn not_sent(name: &str, why: &str) -> String {
 
 /// Every object of `files` that the store holds is the one its pointer names, before git-lfs copies them to a folder remote
 /// (SYNC-250): each is read once, a damaged one made again first ([`whole_or_made_again`]). One that the store lacks is
-/// left to `git lfs push`, which names it and fails.
-pub(super) fn check_stored(vault: &Path, media: &Path, files: &[Wanted]) -> Result<(), String> {
+/// left to `git lfs push`, which names it and fails. `remote` is told of each damaged one, see [`whole_or_made_again`].
+pub(super) fn check_stored(vault: &Path, media: &Path, files: &[Wanted], remote: Elsewhere) -> Result<(), String> {
     for (p, name) in files {
         if !matches!(object_of(media, p).try_exists(), Ok(false)) {
-            whole_or_made_again(vault, media, p, name).map_err(|why| not_sent(name, &why))?;
+            whole_or_made_again(vault, media, p, name, remote).map_err(|why| not_sent(name, &why))?;
         }
     }
     Ok(())
@@ -317,19 +320,26 @@ pub(super) fn check_stored(vault: &Path, media: &Path, files: &[Wanted]) -> Resu
 /// the file of the work tree of the same name, when that one is the file the pointer names: git-lfs keeps an object of the
 /// right size as it is, so a damaged one would stop every later push (SYNC-250). The work tree is only read. What cannot be
 /// made stays as it is and is the error.
-fn whole_or_made_again(vault: &Path, media: &Path, p: &Pointer, name: &str) -> Result<(), String> {
+///
+/// `elsewhere` gets the checked copy before it takes the damaged object's place: when it fails, the object here stays
+/// damaged, so that the next push looks again.
+fn whole_or_made_again(vault: &Path, media: &Path, p: &Pointer, name: &str, elsewhere: Elsewhere) -> Result<(), String> {
     let Err(e) = read_object(media, p) else { return Ok(()) };
     if e.kind() == std::io::ErrorKind::InvalidData {
         match copy_again(vault, media, p, name) {
-            Ok(()) => return read_object(media, p).map_err(|e| unusable(&e)),
+            Ok(temp) => {
+                elsewhere(p, &temp.0)?;
+                keep(media, &temp, p)?;
+                return read_object(media, p).map_err(|e| unusable(&e));
+            }
             Err(why) => tracing::warn!("the damaged LFS object of “{name}” was not made again: {why}"),
         }
     }
     Err(unusable(&e))
 }
 
-/// The work tree file `name`, checked against `p` while it is copied, put into the store in place of the damaged object.
-fn copy_again(vault: &Path, media: &Path, p: &Pointer, name: &str) -> Result<(), String> {
+/// The work tree file `name`, checked against `p` while it is copied into a temporary file of the store.
+fn copy_again(vault: &Path, media: &Path, p: &Pointer, name: &str) -> Result<Temp, String> {
     let path = crate::vault_path::VaultPath::new(Path::new(name)).map_err(|e| e.to_string())?;
     let abs = vault.join(path.as_path());
     // no link in the way, and the file itself is opened without following one
@@ -341,7 +351,7 @@ fn copy_again(vault: &Path, media: &Path, p: &Pointer, name: &str) -> Result<(),
     }
     let temp = Temp::beside(media)?;
     crate::fsutil::create_new_scratch_with(&temp.0, |to| copy_checked(from, to, p)).map_err(|e| e.to_string())?;
-    keep(media, &temp, p)
+    Ok(temp)
 }
 
 #[cfg(test)]
@@ -365,7 +375,7 @@ pub(super) fn send(git: &Git, vault: &Path, media: &Path, server: Server, files:
                 return Err(not_sent(name, e));
             }
             if answer.upload.is_some() {
-                whole_or_made_again(vault, media, p, name).map_err(|why| not_sent(name, &why))?;
+                whole_or_made_again(vault, media, p, name, &|_, _| Ok(())).map_err(|why| not_sent(name, &why))?;
                 uploads.push((p, name, answer));
             }
         }
