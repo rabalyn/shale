@@ -236,7 +236,7 @@ fn cut_texts(painted: &Painted, editors: &[Rect], found: &mut Vec<Finding>) {
         let cut = t.ink.iter().find(|ink| {
             let seen = ink.intersect(t.clip);
             let partly = seen.width() > 0.0 && seen.height() > SLACK;
-            partly && (ink.min.x < t.clip.min.x - SLACK || ink.max.x > t.clip.max.x + SLACK)
+            partly && sideways(**ink, t.clip)
         });
         if let Some(ink) = cut.filter(|ink| !in_editor(editors, ink.intersect(t.clip))) {
             found.push(Finding { kind: Kind::CutText, what: format!("{:?} (clip {:?})", t.words, t.clip), at: *ink });
@@ -297,6 +297,11 @@ fn marks_over_text(painted: &Painted, found: &mut Vec<Finding>) {
     }
 }
 
+/// Whether `rect` sticks out of `clip` to the left or the right.
+fn sideways(rect: Rect, clip: Rect) -> bool {
+    rect.min.x < clip.min.x - SLACK || rect.max.x > clip.max.x + SLACK
+}
+
 /// Controls outside the window, controls whose frame is cut sideways, and windows or popups that reach
 /// outside the window.
 fn outside(painted: &Painted, controls: &[Control], screen: Rect, found: &mut Vec<Finding>) {
@@ -304,10 +309,8 @@ fn outside(painted: &Painted, controls: &[Control], screen: Rect, found: &mut Ve
         let level = c.rect.max.y > screen.min.y && c.rect.min.y < screen.max.y;
         if level && (c.rect.max.x > screen.max.x + SLACK || c.rect.min.x < screen.min.x - SLACK) {
             found.push(Finding { kind: Kind::Outside, what: format!("{:?} {:?}", c.role, c.label), at: c.rect });
-        } else if let Some(f) = painted.fills.iter().find(|f| same(f.rect, c.rect) && f.seen.is_positive()) {
-            if c.rect.min.x < f.clip.min.x - SLACK || c.rect.max.x > f.clip.max.x + SLACK {
-                found.push(Finding { kind: Kind::CutControl, what: format!("{:?} {:?} (clip {:?})", c.role, c.label, f.clip), at: c.rect });
-            }
+        } else if let Some(f) = painted.fills.iter().find(|f| same(f.rect, c.rect) && f.seen.is_positive() && sideways(c.rect, f.clip)) {
+            found.push(Finding { kind: Kind::CutControl, what: format!("{:?} {:?} (clip {:?})", c.role, c.label, f.clip), at: c.rect });
         }
     }
     let windows = painted.fills.iter().filter(|f| f.opaque && f.framed && f.clip.contains_rect(screen.shrink(SLACK)));
