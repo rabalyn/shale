@@ -552,8 +552,9 @@ impl Vim {
                 let e = line_end(c, pos);
                 self.mode = Mode::Insert;
                 fx.changed = true;
-                // on a line of a carousel `o` is Enter at its end (EDIT-207)
-                if let Some((new, at)) = crate::carousel::continue_slide(text, crate::markdown::char_to_byte(text, e)) {
+                // on a line of a carousel or an attendee list `o` is Enter at its end (EDIT-207, EDIT-474)
+                let at = crate::markdown::char_to_byte(text, e);
+                if let Some((new, at)) = crate::carousel::continue_slide(text, at).or_else(|| crate::callout::attendees::enter(text, at)) {
                     *text = new;
                     self.cursor = crate::markdown::byte_to_char(text, at);
                     return Step::Done;

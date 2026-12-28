@@ -29,6 +29,7 @@ fn values() -> EventValues {
         url: "https://x.example/m".into(),
         calendar: "Work".into(),
         people: vec![],
+        more: Default::default(),
     }
 }
 

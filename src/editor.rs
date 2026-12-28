@@ -2129,6 +2129,15 @@ impl NoteEditor {
     /// it has one (EXT-438), else the tooltip says what a click does. True for a document of the vault's Paperless server, which has a preview in
     /// the tooltip and a menu (DMS-058, DMS-059).
     fn web_hover(resp: &egui::Response, at: (Option<Rect>, f32), w: &crate::lists::WebLink, ctrl_to_follow: bool) -> bool {
+        // a link to a calendar event says what and when it is; nothing is fetched (CAL-056)
+        if crate::event_link::is_address(&w.url) {
+            let hint = if ctrl_to_follow { crate::i18n::tr("calendar-link-hint-ctrl") } else { crate::i18n::tr("calendar-link-hint") };
+            resp.clone().on_hover_ui_at_pointer(|ui| {
+                crate::event_link::hover_ui(ui, &w.url);
+                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+            });
+            return false;
+        }
         if let Some(row) = at.0 {
             let anchor = Rect::from_min_max(Pos2::new(at.1, row.min.y), Pos2::new(at.1, row.max.y));
             crate::link_preview::report_hover(&resp.ctx, crate::link_preview::Hover { target: crate::link_preview::Target::Web { url: w.url.clone() }, anchor });
@@ -2616,6 +2625,10 @@ impl NoteEditor {
             undo.of(rel).checkpoint(text);
         }
         let (changed, action) = self.assist.after_or_at(ui, (rel, text), vault, output, self.typing(), media_handled);
+        if let Some(before) = self.assist.tick_written.take() {
+            undo.of(rel).checkpoint(&before);
+            undo.of(rel).checkpoint(text);
+        }
         if picking && changed {
             undo.of(rel).checkpoint(text);
         }

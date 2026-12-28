@@ -60,6 +60,28 @@ impl W {
         self.hl.frames(&mut self.app, 3);
     }
 
+    /// The cursor behind the first `what` of the note.
+    fn cursor_after(&mut self, what: &str) {
+        let text = self.text();
+        let at = text.find(what).unwrap() + what.len();
+        let tab = self.app.tabbar.active;
+        self.app.tabbar.tabs[tab].editor.pending_cursor = Some(crate::markdown::byte_to_char(&text, at));
+        self.hl.frames(&mut self.app, 4);
+    }
+
+    fn enter(&mut self) {
+        self.key(Key::Enter, Modifiers::NONE);
+    }
+
+    fn undo(&mut self) {
+        self.key(Key::Z, Modifiers::COMMAND);
+    }
+
+    /// Is the list of people on the screen?
+    fn lists(&self) -> bool {
+        self.shows(&crate::i18n::tr("menu-link-person"))
+    }
+
     fn add_person(&mut self) {
         let label = crate::i18n::tr("attendees-add-person");
         let r = self.hl.find_label(&mut self.app, &label);
@@ -211,4 +233,171 @@ fn edit_469_all_people_of_a_group_go_into_the_box_of_the_cursor() {
     assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] by hand\n> > [!group] [[Team]]\n> > - [ ] [[Ada Roe]]\n> > - [ ] [[Ben Roe]]\n\nafter\n");
     w.key(Key::Z, Modifiers::COMMAND);
     assert_eq!(plain(&w.text()), note, "one step of undo");
+}
+
+/// Every painted rectangle below `shape`: where it is, its fill and its outline.
+fn rectangles(shape: &eframe::egui::Shape, out: &mut Vec<(eframe::egui::Rect, eframe::egui::Color32, eframe::egui::Stroke)>) {
+    match shape {
+        eframe::egui::Shape::Rect(r) => out.push((r.rect, r.fill, r.stroke)),
+        eframe::egui::Shape::Vec(v) => v.iter().for_each(|s| rectangles(s, out)),
+        _ => {}
+    }
+}
+
+// spec: EDIT-469
+#[test]
+fn edit_469_the_tick_boxes_of_a_callout_have_an_outline_that_stands_out_from_its_tint() {
+    use crate::callout::{palette::tokens, Kind};
+    use crate::theme::Palette;
+    let note = "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n> - [ ] [[Ben Roe]]\n\n> [!note]\n> - [ ] quoted\n\n- [ ] outside\n";
+    let light = crate::themes::Themes::load(None).get("Catppuccin Latte").expect("a built-in light theme").palette;
+    let mut w = W::new("outline", note, &[]);
+    for palette in [Palette::shale(), light] {
+        for reading in [false, true] {
+            let what = format!("dark: {}, reading view: {reading}", palette.dark);
+            let tab = w.app.tabbar.active;
+            w.app.tabbar.tabs[tab].reading = reading;
+            crate::theme::switch_palette(w.hl.ctx(), palette);
+            w.hl.frames(&mut w.app, 4);
+            let mut painted = Vec::new();
+            w.hl.frame(&mut w.app, vec![]).shapes.iter().for_each(|c| rectangles(&c.shape, &mut painted));
+            let square = |r: &eframe::egui::Rect| (r.width() - r.height()).abs() < 0.5 && (6.0..=24.0).contains(&r.width());
+            // (in the editor a task of another callout stays text: no box is painted for it)
+            for (kind, boxes) in [(Kind::Attendees, 2), (Kind::Note, usize::from(reading))] {
+                let tint = tokens(&palette, kind).tint;
+                let areas: Vec<_> = painted.iter().filter(|(_, fill, _)| *fill == tint).map(|(r, _, _)| *r).collect();
+                // (egui also paints an empty rectangle around a box, where it takes clicks: nothing of it shows)
+                let inside: Vec<_> = painted.iter().filter(|(r, fill, stroke)| (fill.a() > 0 || stroke.width > 0.0) && square(r) && areas.iter().any(|a| a.contains_rect(*r))).collect();
+                assert_eq!(inside.len(), boxes, "{what}, {kind:?}: {inside:?}");
+                for (_, _, stroke) in inside {
+                    assert!(stroke.width >= 1.0, "{what}, {kind:?}: no outline");
+                    let ratio = crate::themes::contrast(stroke.color, tint);
+                    assert!(ratio >= 3.0, "{what}, {kind:?}: the outline has {ratio} to 1 against the tint");
+                }
+            }
+        }
+    }
+    crate::theme::switch_palette(w.hl.ctx(), Palette::shale());
+}
+
+// spec: EDIT-474
+#[test]
+fn edit_474_enter_writes_the_lines_of_a_box_and_a_second_enter_leaves_it_and_picks_nobody() {
+    let note = "# M\n\n> [!attendees]\n\nafter\n";
+    let mut w = W::new("enter", note, &[]);
+    w.cursor_after("[!attendees]");
+    w.enter();
+    let one = "# M\n\n> [!attendees]\n> - [ ] \n\nafter\n";
+    assert_eq!(plain(&w.text()), one);
+    assert!(w.lists(), "the list is open on the new line");
+    w.enter();
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n\n\nafter\n", "the empty line goes and nobody was picked");
+    assert!(!w.lists());
+    w.undo();
+    assert_eq!(plain(&w.text()), one, "one step of undo");
+    w.undo();
+    assert_eq!(plain(&w.text()), note);
+}
+
+// spec: EDIT-474
+#[test]
+fn edit_474_enter_in_the_middle_of_a_box_writes_one_line_and_one_undo_takes_it_back() {
+    let note = "# M\r\n\r\n> [!attendees]\r\n> - [x] [[Ada Roe]]\r\n> - [ ] [[Ben Roe]]\r\n";
+    let mut w = W::new("middle", note, &[]);
+    w.cursor_after("[[Ada Roe]]");
+    w.enter();
+    assert_eq!(plain(&w.text()), note.replacen("]]\r\n", "]]\r\n> - [ ] \r\n", 1));
+    w.undo();
+    assert_eq!(plain(&w.text()), note);
+}
+
+// spec: EDIT-467, EDIT-474
+#[test]
+fn edit_474_picking_the_attendee_word_writes_the_first_line_and_another_kind_gets_none() {
+    let note = "# M\n\n> [!att\n\n> [!no\n";
+    let mut w = W::new("pick-kind", note, &[]);
+    w.cursor_after("[!att");
+    // (`atte` alone would offer "attention" first)
+    w.type_text("end");
+    w.enter();
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] \n\n> [!no\n");
+    assert!(w.lists());
+    w.cursor_after("[!no");
+    w.type_text("t");
+    w.enter();
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [ ] \n\n> [!note]\n");
+    assert!(!w.lists(), "no list outside an attendee list");
+}
+
+// spec: EDIT-474, EDIT-012
+#[test]
+fn edit_474_vim_o_writes_the_next_line_of_a_box() {
+    let note = "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n\nafter\n";
+    let mut w = W::new("vim", note, &[]);
+    w.app.cfg.vim_mode = true;
+    w.hl.frames(&mut w.app, 4);
+    w.cursor_after("[[Ada");
+    w.type_text("o");
+    assert_eq!(plain(&w.text()), "# M\n\n> [!attendees]\n> - [x] [[Ada Roe]]\n> - [ ] \n\nafter\n");
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_typed_text_on_a_line_picks_a_person_in_its_place_in_one_step() {
+    let note = "# M\r\n\r\n> [!attendees]\r\n> - [ ] \r\n\r\nafter\r\n";
+    let mut w = W::new("typed", note, &[]);
+    w.cursor_after("- [ ] ");
+    assert!(!w.lists(), "a line that was not just made opens nothing by itself");
+    w.type_text("Ad");
+    assert!(w.lists());
+    w.enter();
+    let picked = note.replacen("> - [ ] \r\n", "> - [ ] [[Ada Roe]]\r\n", 1);
+    assert_eq!(plain(&w.text()), picked);
+    assert!(!w.lists());
+    w.saved();
+    assert_eq!(plain(&w.file()), picked);
+    w.undo();
+    assert_eq!(plain(&w.text()), note.replacen("> - [ ] \r\n", "> - [ ] Ad\r\n", 1), "one step of undo, only the typed text comes back");
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_an_arrow_chooses_on_the_empty_line() {
+    let mut w = W::new("arrow", "> [!attendees]\n", &[]);
+    w.cursor_after("[!attendees]");
+    w.enter();
+    w.key(Key::ArrowDown, Modifiers::NONE);
+    w.enter();
+    assert_eq!(plain(&w.text()), "> [!attendees]\n> - [ ] [[Ada Roe]]\n");
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_a_name_without_a_note_stays_text_and_esc_closes_the_list_of_the_line() {
+    let mut w = W::new("text", "> [!attendees]\n> - [ ] \n", &[]);
+    w.cursor_after("- [ ] ");
+    w.type_text("Zed");
+    w.enter();
+    assert_eq!(plain(&w.text()), "> [!attendees]\n> - [ ] Zed\n> - [ ] \n");
+    assert!(!w.dir.join(Path::new(crate::import::people::DEFAULT_DIR)).join("Zed.md").exists(), "no contact is made");
+    w.type_text("Be");
+    assert!(w.lists());
+    w.key(Key::Escape, Modifiers::NONE);
+    assert!(!w.lists());
+    w.type_text("n");
+    assert!(!w.lists(), "closed for this line");
+    w.enter();
+    assert_eq!(plain(&w.text()), "> [!attendees]\n> - [ ] Zed\n> - [ ] Ben\n> - [ ] \n");
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_no_list_opens_behind_a_link_or_outside_an_attendee_list() {
+    let note = "> [!attendees]\n> - [ ] [[Ben Roe]]\n\n> [!note]\n> - [ ] \n\n- [ ] \n";
+    let mut w = W::new("none", note, &[]);
+    for place in ["[[Ben Roe]]", "[!note]\n> - [ ] ", "\n\n- [ ] "] {
+        w.cursor_after(place);
+        w.type_text(" Ad");
+        assert!(!w.lists(), "{place:?}");
+    }
 }

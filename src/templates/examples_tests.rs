@@ -187,7 +187,7 @@ fn tpl_072_the_examples_name_their_keys_and_the_capture_help_lists_them() {
     let meeting = find("New notes/Meeting").text.clone();
     assert!(meeting.contains("\n> [!attendees]\n> - [ ] {{event:attendees}}\n") && !meeting.contains("{{people:"), "the attendees come from the event (TPL-082)");
     assert!(
-        meeting.contains("title: {{event:title}}\nlocation: {{event:location}}\ndate: {{event:date}}\n") && meeting.contains("> [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}\n> {{event:location}}\n"),
+        meeting.contains("title: {{event:title}}\nlocation: {{event:location}}\ndate: {{event:date}}\n") && meeting.contains("> [!info] {{event:start:HH:mm}} – {{event:end:HH:mm}}\n> {{event:details}}\n"),
         "TPL-085: properties and callout: {meeting}"
     );
     assert!(meeting.contains("\n---\n# {{event:title}}\n\n> [!info]"), "TPL-094: a level 1 heading from the title of the event: {meeting}");

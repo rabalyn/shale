@@ -535,6 +535,9 @@ impl Expander<'_> {
         if let Ph::Event(Field::Attendees) = ph {
             return Some(self.ctx.event.as_ref().map(|e| e.attendees.clone()).unwrap_or_default());
         }
+        if let Ph::Event(Field::Details) = ph {
+            return Some(self.ctx.event.as_ref().map(|e| super::event_details::lines(e).into_iter().map(|(_, l)| l).collect()).unwrap_or_default());
+        }
         let i = match ph {
             Ph::People(label) => self.prompts.iter().position(|q| q.label == *label)?,
             Ph::PeopleRef(n) if *n <= self.prompts.len() => n - 1,
@@ -587,6 +590,8 @@ impl Expander<'_> {
     fn put(&self, ph: &Ph, raw: &str, place: Place, out: &mut String, cursor: &mut Option<usize>) {
         let val = match ph {
             Ph::Event(f) if place != Place::Body => Val::Text(self.event_text(f, true)),
+            // words of other people's calendars start nothing in a note (TPL-109)
+            Ph::Event(f @ (Field::Categories | Field::Repeats)) => Val::Text(crate::event_link::inert(&self.event_text(f, false))),
             _ => self.value(ph),
         };
         match val {
@@ -806,8 +811,11 @@ fn event_entries(src: &str, ev: &EventValues) -> Vec<event::Entry> {
 }
 
 /// `text` with the keys that tie it to the event (TPL-083) and the cursor where it stands then: the keys go into the front matter, before the body.
-fn tie_to_event(text: String, cursor: usize, ev: &EventValues, snapshot: &[event::Entry]) -> (String, usize) {
-    let tied = event::with_keys(&text, ev, snapshot);
+fn tie_to_event(text: String, cursor: usize, ev: &EventValues, snapshot: &[event::Entry], template: &str) -> (String, usize) {
+    // the lines are remembered only for a note that was given them (TPL-110)
+    let detailed = tokens(template).iter().any(|t| matches!(t, Token::Ph(Ph::Event(Field::Details), _)));
+    let details = if detailed { super::event_details::lines(ev) } else { Vec::new() };
+    let tied = event::with_keys(&text, ev, snapshot, &details);
     let shifted = if cursor >= super::merge::front_len(&text) { cursor + tied.len() - text.len() } else { cursor };
     (tied, shifted)
 }
@@ -824,7 +832,7 @@ pub fn expand(t: &Template, mode: Mode, answers: &[String], ctx: &Context) -> Ex
     named.all(&tokens(&t.filename), Place::Body, &mut name, &mut none);
     let mut cursor = cursor.unwrap_or(text.len());
     if let (Some(ev), true) = (&ctx.event, matches!(mode, Mode::NewNote | Mode::Insert) && e.prompts.iter().any(|p| p.event)) {
-        (text, cursor) = tie_to_event(text, cursor, ev, &event_entries(&src, ev));
+        (text, cursor) = tie_to_event(text, cursor, ev, &event_entries(&src, ev), &src);
     }
     Expanded { cursor, text, file_name: escape::file_name(&name) }
 }

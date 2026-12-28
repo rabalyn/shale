@@ -137,11 +137,24 @@ pub struct CalendarUi {
     pub jobs: Vec<(crate::calendar::store::Job, String)>,
     /// the calendar the last event was saved to (the default for the next new one)
     pub last_event_calendar: Option<String>,
+    /// an event link that waits for its calendar (CAL-056)
+    pub link: Option<PendingLink>,
+}
+
+/// An event link that was followed and whose event is not there yet.
+pub struct PendingLink {
+    pub uid: String,
+    /// the date of the address
+    pub day: Option<i64>,
+    /// the date of the address, else what the note knows of the event
+    pub note_day: Option<i64>,
+    /// what the person looked at when they followed it: the tab and the days of the two calendar views
+    pub from: (u64, i64, i64),
 }
 
 impl CalendarUi {
     pub fn new() -> Self {
-        Self { side: CalendarView::new(Size::Small), main: CalendarView::new(Size::Medium), jobs: vec![], last_event_calendar: None }
+        Self { side: CalendarView::new(Size::Small), main: CalendarView::new(Size::Medium), jobs: vec![], last_event_calendar: None, link: None }
     }
 }
 
@@ -158,6 +171,11 @@ pub struct CalendarView {
     scroll_done: bool,
     popup_rect: Option<Rect>,
     frame: u64,
+    /// the occurrence an event link asked for, its card to open once it is laid out (CAL-056)
+    jump: Option<Occ>,
+    jump_at: Option<Rect>,
+    /// the hour the time grid starts at after a jump
+    scroll_hours: Option<f32>,
     /// "Import" chosen in the right-click menu of an event (CAL-034), handed out by `show`
     import_asked: Option<Occ>,
     /// moving and resizing by dragging (CAL-036 to CAL-038)
@@ -216,16 +234,22 @@ pub fn rrule_text(rule: &str) -> String {
 
 /// "Thu, 12 Nov 2026 · 14:00 – 15:30", "Fri, 20 Nov – Sun, 22 Nov 2026 (3 days)", …
 pub fn when_text(o: &Occ) -> String {
-    if o.all_day {
-        let (a, b) = (o.start_day(), o.end_day());
+    span_text(o.start, o.end, o.all_day)
+}
+
+/// [`when_text`] of a span: the end of an all-day one is exclusive.
+pub fn span_text(start: i64, end: i64, all_day: bool) -> String {
+    if all_day {
+        let a = start.div_euclid(86_400);
+        let b = (end - 1).div_euclid(86_400).max(a);
         if a == b {
             format!("{} · all day", t::long_date(a))
         } else {
             format!("{} – {} ({} days)", t::long_date(a), t::long_date(b), b - a + 1)
         }
     } else {
-        let (sd, ss) = t::utc_to_local(o.start);
-        let (ed, es) = t::utc_to_local(o.end);
+        let (sd, ss) = t::utc_to_local(start);
+        let (ed, es) = t::utc_to_local(end);
         if sd == ed || (ed == sd + 1 && es == 0) {
             format!("{} · {} – {}", t::long_date(sd), t::hhmm(ss), if es == 0 && ed > sd { "24:00".into() } else { t::hhmm(es) })
         } else {
@@ -299,7 +323,22 @@ fn button_w(ui: &Ui, text: &str, small: bool) -> f32 {
 impl CalendarView {
     pub fn new(size: Size) -> Self {
         let today = t::today();
-        CalendarView { mode: Mode::Month, size, anchor: today, selected: today, popup: None, rects: vec![], scroll_done: false, popup_rect: None, frame: 0, import_asked: None, drag: drag::State::default() }
+        CalendarView {
+            mode: Mode::Month,
+            size,
+            anchor: today,
+            selected: today,
+            popup: None,
+            rects: vec![],
+            scroll_done: false,
+            popup_rect: None,
+            frame: 0,
+            jump: None,
+            jump_at: None,
+            scroll_hours: None,
+            import_asked: None,
+            drag: drag::State::default(),
+        }
     }
 
     fn rec(&mut self, key: impl Into<String>, r: Rect) {
@@ -499,9 +538,7 @@ impl CalendarView {
                 action = Some(CalAction::NewEventAt(start));
             }
         }
-        if let Some((occ, pos)) = clicked {
-            self.popup = Some(Popup { occ, pos, opened_frame: self.frame, confirm: None });
-        }
+        self.open_card(ui, clicked);
         if let Some(a) = self.popup_ui(ui, store) {
             action = Some(a);
         }
@@ -512,6 +549,44 @@ impl CalendarView {
             action = Some(a);
         }
         action
+    }
+
+    /// Show `occ` in the mode the view has, its day and time, and open its card when it is drawn (CAL-056).
+    pub fn jump_to(&mut self, occ: Occ) {
+        self.show_day(occ.start_day());
+        let hour = if occ.all_day { 0 } else { (t::utc_to_local(occ.start).1 / 3600 - 1).max(0) };
+        self.scroll_hours = Some(hour as f32);
+        self.jump = Some(occ);
+    }
+
+    /// Show the day `day` in the mode the view has.
+    pub fn show_day(&mut self, day: i64) {
+        self.anchor = day;
+        self.selected = day;
+        self.popup = None;
+        self.scroll_done = false;
+    }
+
+    /// The card of the event that was clicked, or that a link asked for and is drawn now: at its place, or at its day's.
+    fn open_card(&mut self, ui: &mut Ui, clicked: Option<(Occ, Pos2)>) {
+        let jumped = self.jump.take().map(|occ| {
+            let day = format!("day:{}", occ.start_day());
+            let rect = self.jump_at.take().or_else(|| self.rects.iter().find(|(key, _)| *key == day).map(|r| r.1));
+            if let Some(rect) = rect {
+                ui.scroll_to_rect(rect, None);
+            }
+            (occ, rect.unwrap_or_else(|| ui.min_rect()).center())
+        });
+        if let Some((occ, pos)) = clicked.or(jumped) {
+            self.popup = Some(Popup { occ, pos, opened_frame: self.frame, confirm: None });
+        }
+    }
+
+    /// Keep the place of the occurrence a link asked for.
+    fn mark_jump(&mut self, o: &Occ, rect: Rect) {
+        if self.jump.as_ref() == Some(o) {
+            self.jump_at.get_or_insert(rect);
+        }
     }
 
     fn step(&mut self, dir: i64) {
@@ -543,6 +618,7 @@ impl CalendarView {
         p.text(rect.left_center() + Vec2::new(if o.all_day { 4.0 } else { 6.0 }, 0.0), Align2::LEFT_CENTER, label, crate::fonts::font(size), if o.all_day { Color32::WHITE } else { theme::palette().text });
         let resp = ui.interact(rect, ui.scope_id().with((&key, o.start)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
         self.rec(key, rect);
+        self.mark_jump(o, rect);
         self.event_menu(&resp, o);
         if resp.clicked() {
             *clicked = Some((o.clone(), resp.interact_pointer_pos().unwrap_or(rect.center())));
@@ -744,7 +820,7 @@ impl CalendarView {
         let height = if large { ui.available_height().max(200.0) } else { 380.0 };
         let mut sa = egui::ScrollArea::vertical().id_salt(("cal-hours", large)).max_height(height).auto_shrink([false, false]);
         if !self.scroll_done {
-            sa = sa.vertical_scroll_offset(7.0 * hour_h);
+            sa = sa.vertical_scroll_offset(self.scroll_hours.take().unwrap_or(7.0) * hour_h);
             self.scroll_done = true;
         }
         sa.show(ui, |ui| {
@@ -851,6 +927,7 @@ impl CalendarView {
             }
         }
         let resp = ui.interact(r, ui.scope_id().with((&key, o.start)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        self.mark_jump(o, r);
         if resp.drag_started() {
             if let Some(d) = CalDrag::new(store, o) {
                 egui::DragAndDrop::set_payload(ui.ctx(), d);
@@ -976,16 +1053,7 @@ impl CalendarView {
                     if !e.alarms.is_empty() {
                         row(ui, "Reminders", &e.alarms.iter().map(reminder_text).collect::<Vec<_>>().join("\n"));
                     }
-                    if !e.url.is_empty() {
-                        ui.horizontal(|ui| {
-                            popup_key(ui, "Link");
-                            let l = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(&e.url).color(theme::palette().link)).wrap());
-                            rects.push(("popup-url".into(), l.rect));
-                            if l.clicked() {
-                                action = Some(CalAction::OpenUrl(e.url.clone()));
-                            }
-                        });
-                    }
+                    link_rows(ui, &e, &mut rects, &mut action);
                     if !e.description.is_empty() {
                         ui.separator();
                         egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
@@ -1030,6 +1098,7 @@ impl CalendarView {
                             close = true;
                         }
                         meeting_note_button(ui, store, &e, &occ, &mut rects, &mut action, &mut close);
+                        copy_link_button(ui, &e, &occ, series, &mut rects);
                         if !series {
                             let b = ui.button("Edit").on_hover_text("Change the event or move it to another calendar");
                             rects.push(("popup-edit".into(), b.rect));
@@ -1061,6 +1130,40 @@ impl CalendarView {
             p.confirm = new_confirm;
         }
         action
+    }
+}
+
+/// The rows of the event's addresses on its card: the join link when it is not the Link (CAL-055), and the Link.
+fn link_rows(ui: &mut Ui, e: &crate::calendar::ics::Event, rects: &mut Vec<(String, Rect)>, action: &mut Option<CalAction>) {
+    let join = crate::calendar::join::link(e).filter(|j| *j != e.url);
+    let rows = [("Join", "popup-join", join), ("Link", "popup-url", Some(e.url.as_str()).filter(|u| !u.is_empty()))];
+    for (label, key, address) in rows.into_iter().filter_map(|(l, k, a)| Some((l, k, a?))) {
+        ui.horizontal(|ui| {
+            popup_key(ui, label);
+            let l = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(address).color(theme::palette().link)).wrap());
+            rects.push((key.into(), l.rect));
+            if l.clicked() {
+                *action = Some(CalAction::OpenUrl(address.to_string()));
+            }
+        });
+    }
+}
+
+/// The link `[title · date](shale://event/…)` of an occurrence, for a note (CAL-057); none for a uid that no address can hold.
+pub fn event_link_of(e: &crate::calendar::ics::Event, occ: &Occ, series: bool) -> Option<String> {
+    let day = occ.start_day();
+    let address = crate::event_link::address(&e.uid, series.then(|| civil_from_days(day)))?;
+    let title = if e.summary.trim().is_empty() { crate::i18n::tr("tpl-event-fallback-title") } else { e.summary.clone() };
+    Some(format!("[{}]({address})", crate::event_link::label(&format!("{title} · {}", t::long_date(day)))))
+}
+
+/// "Copy link" on the card of an event (CAL-057).
+fn copy_link_button(ui: &mut Ui, e: &crate::calendar::ics::Event, occ: &Occ, series: bool, rects: &mut Vec<(String, Rect)>) {
+    let Some(link) = event_link_of(e, occ, series) else { return };
+    let b = ui.button(crate::i18n::tr("calendar-copy-link")).on_hover_text(crate::i18n::tr("calendar-copy-link-hover"));
+    rects.push(("popup-copy-link".into(), b.rect));
+    if b.clicked() {
+        ui.ctx().copy_text(link);
     }
 }
 

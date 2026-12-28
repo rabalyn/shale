@@ -116,6 +116,11 @@ fn edit_295_the_list_equals_the_expanders_table() {
         "event:description",
         "event:url",
         "event:calendar",
+        "event:details",
+        "event:join",
+        "event:categories",
+        "event:status",
+        "event:repeats",
     ] {
         assert!(is_placeholder(known), "{known}");
         assert!(samples.iter().any(|s| s == known), "the expander knows {known}, the table does not list it");
