@@ -134,3 +134,83 @@ fn edit_467_the_command_writes_the_vaults_word_with_an_empty_line_for_the_person
     assert_eq!(&out[..sel.start], "text\n\n> [!presence]\n> - [ ] ");
     assert_eq!(crate::format::apply(crate::format::Cmd::Attendees, "", 0..0).unwrap().0, "> [!attendees]\n> - [ ] \n");
 }
+
+/// `enter` at the place of `|` in `marked`: the new text with `|` at the cursor.
+fn entered(marked: &str) -> Option<String> {
+    let at = marked.find('|').unwrap();
+    let text = marked.replacen('|', "", 1);
+    let (new, cursor) = attendees::enter(&text, at)?;
+    Some(format!("{}|{}", &new[..cursor], &new[cursor..]))
+}
+
+// spec: EDIT-474, CFG-097
+#[test]
+fn edit_474_enter_at_the_end_of_a_title_with_no_line_writes_the_first_tick_line() {
+    for (from, to) in [
+        ("> [!attendees]|", "> [!attendees]\n> - [ ] |"),
+        ("> [!attendees] Board|\n\ntext\n", "> [!attendees] Board\n> - [ ] |\n\ntext\n"),
+        (">[!Attendees]|", ">[!Attendees]\n> - [ ] |"),
+        ("> [!attendees]|\r\n\r\ntext\r\n", "> [!attendees]\r\n> - [ ] |\r\n\r\ntext\r\n"),
+        ("> [!note]\n> > [!attendees]|\n> after\n", "> [!note]\n> > [!attendees]\n> > - [ ] |\n> after\n"),
+    ] {
+        assert_eq!(entered(from).as_deref(), Some(to), "{from:?}");
+    }
+    for plain in ["> [!attendees]|\n> - [ ] [[A]]\n", "> [!note]|", "> [!attendees] Bo|ard", "```\n> [!attendees]|\n```\n", "> [!presence]|", "text|"] {
+        assert_eq!(entered(plain), None, "{plain:?}");
+    }
+    attendees::set(&json!(["presence"]), &json!("presence"), &[]);
+    let own = entered("> [!presence]|");
+    attendees::set(&Value::Null, &Value::Null, &[]);
+    assert_eq!(own.as_deref(), Some("> [!presence]\n> - [ ] |"), "the vault's own word");
+}
+
+// spec: EDIT-474
+#[test]
+fn edit_474_enter_on_a_presence_line_writes_an_open_one_below() {
+    for (from, to) in [
+        ("> [!attendees]\n> - [ ] [[A]]|", "> [!attendees]\n> - [ ] [[A]]\n> - [ ] |"),
+        ("> [!attendees]\n> - [x] [[A]]|\n> - [ ] [[B]]\n", "> [!attendees]\n> - [x] [[A]]\n> - [ ] |\n> - [ ] [[B]]\n"),
+        ("> [!attendees]\r\n> - [x] [[A]]|\r\n\r\nafter\r\n", "> [!attendees]\r\n> - [x] [[A]]\r\n> - [ ] |\r\n\r\nafter\r\n"),
+        ("> [!attendees]\n> * [ ] Ann| and Bo", "> [!attendees]\n> * [ ] Ann\n> * [ ] |and Bo"),
+        ("> [!attendees]\n>   - [ ] deeper|", "> [!attendees]\n>   - [ ] deeper\n>   - [ ] |"),
+        ("> [!attendees]\n> > [!group] [[T]]\n> > - [x] [[A]]|\n", "> [!attendees]\n> > [!group] [[T]]\n> > - [x] [[A]]\n> > - [ ] |\n"),
+    ] {
+        assert_eq!(entered(from).as_deref(), Some(to), "{from:?}");
+    }
+    for plain in ["> [!note]\n> - [ ] a|", "- [ ] a|", "> [!attendees]\n> - [| ] a", "> [!attendees]\n> a word|", "> [!attendees]\n> > - [ ] quoted|"] {
+        assert_eq!(entered(plain), None, "{plain:?}");
+    }
+}
+
+// spec: EDIT-474
+#[test]
+fn edit_474_enter_on_an_empty_tick_line_at_the_end_leaves_the_box() {
+    for (from, to) in [
+        ("> [!attendees]\n> - [ ] [[A]]\n> - [ ] |", "> [!attendees]\n> - [ ] [[A]]\n|"),
+        ("> [!attendees]\r\n> - [ ] |\r\n\r\nafter\r\n", "> [!attendees]\r\n|\r\n\r\nafter\r\n"),
+        ("> [!note]\n> > [!attendees]\n> > - [ ] |\n> after\n", "> [!note]\n> > [!attendees]\n> |\n> after\n"),
+    ] {
+        assert_eq!(entered(from).as_deref(), Some(to), "{from:?}");
+    }
+    assert_eq!(entered("> [!attendees]\n> - [ ] |\n> - [ ] [[B]]\n"), None, "in the middle of the box it is the plain break");
+}
+
+// spec: EDIT-475
+#[test]
+fn edit_475_only_plain_text_at_the_end_of_a_presence_line_is_typed_for_the_list() {
+    let typed = |marked: &str| attendees::typed_at(&marked.replacen('|', "", 1), marked.find('|').unwrap()).map(|t| t.text);
+    assert_eq!(typed("> [!attendees]\n> - [ ] |").as_deref(), Some(""));
+    assert_eq!(typed("> [!attendees]\r\n> - [x] An Ro|\r\n").as_deref(), Some("An Ro"));
+    for none in [
+        "> [!attendees]\n> - [ ] [[A]] x|",
+        "> [!attendees]\n> - [ ] [[A|",
+        "> [!attendees]\n> - [ ] @ke|",
+        "> [!attendees]\n> - [ ] #ta|",
+        "> [!attendees]\n> - [ ] !|",
+        "> [!attendees]\n> - [ ] An| Ro",
+        "> [!note]\n> - [ ] An|",
+        "- [ ] An|",
+    ] {
+        assert_eq!(typed(none), None, "{none:?}");
+    }
+}
