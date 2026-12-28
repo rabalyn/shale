@@ -41,7 +41,7 @@ Facts from NetBox 4.7.7 (source and documentation, read 2026-12-28) that shaped 
 
 - A vault that is synced to a server carries the drafts, with names and addresses of devices, until they are written or discarded. The guide says so.
 - Changing 40 devices is 40 steps and at least 80 requests. They run one after the other for an account; the list shows the progress and can be stopped at any step.
-- Approving row by row is slow for many equal changes. The owner asked for it; whether several equal rows may be approved together is decided after trying it.
+- Equal changes of several objects are approved with one tick in a group row that opens to the single objects (*owner*, 2026-12-28); every other change has a row of its own (EXT-554).
 - Taking back a write brings the old values back. It can't remove what was made new.
 - Without an `ETag` two people who write the same field in the same moment can still overwrite each other. NetBox's change log holds both values.
 
