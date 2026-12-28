@@ -2,7 +2,6 @@
 
 use super::transfer::Wanted;
 use super::transfer_tests::{fixture, pointer, server_at, signed_at, wanted, Fixture, SIGNED};
-use super::*;
 use crate::http_curl::GROUP_RUNS;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -237,7 +236,7 @@ fn sync_250_a_server_that_dies_in_a_group_leaves_only_whole_files_and_the_next_f
             note.lock().unwrap().push(serde_json::from_str::<Value>(&r.body).unwrap()["objects"].as_array().unwrap().len());
             return batch(r, &|i| download(base, i));
         }
-        budget.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).ok()?;
+        budget.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).ok()?;
         reply(200, &content(number(&r.path)))
     });
     let error = f.fetch(server_at(&server.url), files(12)).unwrap_err();
