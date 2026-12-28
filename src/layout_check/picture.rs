@@ -16,7 +16,7 @@ pub(super) fn save(ctx: &egui::Context, out: &FullOutput, screen: Rect, found: &
     for primitive in ctx.tessellate(out.shapes.clone(), scale) {
         let Primitive::Mesh(mesh) = primitive.primitive else { continue };
         let texture = (mesh.texture_id == TextureId::default()).then_some(&atlas);
-        for triangle in mesh.indices.chunks_exact(3) {
+        for triangle in mesh.indices.as_chunks::<3>().0 {
             let corners = [0, 1, 2].map(|i| mesh.vertices[triangle[i] as usize]);
             fill(&mut picture, corners, primitive.clip_rect, scale, texture);
         }
