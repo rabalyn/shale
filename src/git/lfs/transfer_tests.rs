@@ -320,6 +320,13 @@ fn sync_250_a_damaged_object_is_made_again_only_from_the_very_file_and_never_thr
         assert!(check_stored(&f.vault, &f.media, &files).is_err());
         assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
         std::fs::remove_file(&file).unwrap();
+        // nor is a folder that is a link
+        let folder = f.vault.with_file_name("elsewhere");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("a.mp3"), CONTENT).unwrap();
+        std::os::unix::fs::symlink(&folder, f.vault.join("sub")).unwrap();
+        assert!(check_stored(&f.vault, &f.media, &wanted(CONTENT, "sub/a.mp3")).is_err());
+        assert_eq!(std::fs::read_to_string(&object).unwrap(), damaged);
     }
     std::fs::write(&file, CONTENT).unwrap();
     check_stored(&f.vault, &f.media, &files).unwrap();
