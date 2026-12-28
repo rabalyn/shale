@@ -4,11 +4,13 @@
 use crate::app::RightPanel;
 use crate::sidebar::Item;
 use crate::sidebar_tests::W;
-use eframe::egui::Rect;
+use eframe::egui::{Event, Key, Modifiers, Rect};
 use std::path::PathBuf;
 
 /// How many entries a list may have that is laid out: those in view and some ahead of them.
 const FEW: usize = 40;
+/// The same for a list of links, whose entries are one line each.
+const FEW_LINES: usize = 80;
 /// How many entries the lists of the tests have.
 const MANY: usize = 200;
 
@@ -91,7 +93,7 @@ fn perf_093_a_click_on_a_mention_far_down_opens_its_note() {
     let mut w = backlinks("rows-click");
     w.to_the_end();
     let (name, at) = w.last_in_view('U');
-    assert!(name >= "U190".to_string(), "far down: {name}");
+    assert!(name.as_str() >= "U190", "far down: {name}");
     w.click_at(at.center());
     assert_eq!(w.app.current_path(), Some(PathBuf::from(format!("{name}.md"))));
 }
@@ -118,10 +120,10 @@ fn perf_094_the_links_the_links_outside_the_vault_and_the_missing_links_lay_out_
         let mut w = links_window(tag, hub, files);
         let laid_out = |w: &mut W| w.right_nodes().into_iter().filter(|(t, _)| t.starts_with(letter) && t[1..].starts_with(|c: char| c.is_ascii_digit())).count();
         let top = laid_out(&mut w);
-        assert!(top > 0 && top < FEW, "{tag}: {top} laid out at the top");
+        assert!(top > 0 && top < FEW_LINES, "{tag}: {top} laid out at the top");
         w.to_the_end();
         let end = laid_out(&mut w);
-        assert!(end > 0 && end < FEW, "{tag}: {end} laid out at the end");
+        assert!(end > 0 && end < FEW_LINES, "{tag}: {end} laid out at the end");
     }
 }
 
@@ -131,8 +133,14 @@ fn perf_094_a_click_on_a_missing_link_far_down_creates_its_note() {
     let mut w = links_window("rows-create", hub_of(|i| format!("[[M{i:03}]]")), vec![]);
     w.to_the_end();
     let (name, at) = w.last_in_view('M');
-    assert!(name >= "M190".to_string(), "far down: {name}");
+    assert!(name.as_str() >= "M190", "far down: {name}");
     w.click_at(at.center());
+    w.frames(3);
+    // the question where to make the note (LINK-042); Enter takes the first line
+    assert!(w.app.palette.is_open() && w.hl.text.iter().any(|(t, _)| t.contains(&format!("Make “{name}”"))), "{:?}", w.hl.text);
+    let key = |pressed| Event::Key { key: Key::Enter, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+    w.frame(vec![key(true)]);
+    w.frame(vec![key(false)]);
     w.settle();
     assert_eq!(w.app.current_path(), Some(PathBuf::from(format!("{name}.md"))));
 }
