@@ -13,7 +13,7 @@ use eframe::egui::{self, Id, Key, Modifiers, Rect, RichText, Ui};
 use egui::text::{CCursor, CCursorRange};
 
 /// The most the list shows before it scrolls.
-pub(super) const MAX_HEIGHT: f32 = 170.0;
+const MAX_HEIGHT: f32 = 170.0;
 
 /// Which field of a row has a list.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -200,11 +200,6 @@ impl Complete {
         }
     }
 
-    /// Is a list drawn under a row?
-    pub(super) fn listing(&self) -> bool {
-        self.field.is_some() && self.shown
-    }
-
     /// Draw the list under row `row`, when it is the row of the open one; the entry clicked, with the
     /// field it is for.
     pub(super) fn list(&mut self, ui: &mut Ui, row: usize) -> Option<(Slot, String)> {
@@ -232,10 +227,6 @@ impl Complete {
                 }
             });
         });
-        // (the rows of the form scroll: the list is brought into view when it opens and when it grows)
-        if self.rect.map(|r| r.height()) != Some(frame.response.rect.height()) {
-            frame.response.scroll_to_me(None);
-        }
         self.rect = Some(frame.response.rect);
         let picked = clicked.and_then(|i| self.items.get(i).cloned())?;
         // the click took the keyboard from the field: give it back, the cursor behind the entry
