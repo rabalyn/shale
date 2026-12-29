@@ -296,6 +296,11 @@ impl List {
     pub fn for_insert(&self) -> Vec<&Entry> {
         self.entries.iter().filter(|e| e.kinds.iter().any(|k| matches!(k, Kind::NewNote | Kind::Insert))).collect()
     }
+
+    /// The ids of "Insert template" with their names, the folders before them (the Insert list by keyboard, EDIT-492).
+    pub fn names_for_insert(&self) -> Vec<(String, String)> {
+        self.for_insert().into_iter().map(|e| (e.id.clone(), e.folders.iter().chain([&e.name]).cloned().collect::<Vec<_>>().join(" / "))).collect()
+    }
 }
 
 /// `entries` by group in the order of the menus: the vault's first, then the sources' in the order they were offered.

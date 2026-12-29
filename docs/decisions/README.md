@@ -93,6 +93,8 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0087](0087-addon-state-on-the-device.md) | What an add-on keeps on the computer goes over the protocol (#1395): `device/state`, documents declared in the manifest and written by the core; damaged is never empty; only declared SDK databases stay with the add-on | Accepted |
 | [0088](0088-inventories.md) | Inventories: an add-on offers rooms, devices and cables to the drawing editor, and writes single approved changes; NetBox is the first (#1734) | Accepted |
 | [0090](0090-loose-coupling.md) | Modules and systems are loosely coupled; a tight coupling needs the owner's approval; what is coupled today waits for the split of the core (#1633) | Accepted |
+| [0091](0091-shared-lists-and-records.md) | Shared lists and records: an add-on says what a thing is, the core draws it, keeps the changes and asks; lines as icon packs; KitchenOwl is the first (#1776) | Proposed |
+| [0092](0092-texts-of-add-ons.md) | Texts of add-ons: each brings its own language files and sends keys with values, the core makes the sentence; plain text stays valid (#1230) | Proposed |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

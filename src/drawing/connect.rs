@@ -245,6 +245,7 @@ impl DrawingDoc {
         // a shape that is there but out of reach was not removed (DRAW-047)
         let unshown: Vec<String> = self.scene.live().filter(|e| !e.in_reach()).map(|e| e.id.clone()).collect();
         let mut any = false;
+        let mut freed = false;
         for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.in_reach() && is_connector(e)) {
             if e.points.len() < 2 {
                 continue;
@@ -266,17 +267,17 @@ impl DrawingDoc {
                     None => {
                         if !unshown.contains(&sid) && self.follow.gone((&e.id, start), &sid) {
                             e.extra.insert(key.into(), Value::Null);
-                            moved = true;
+                            (moved, freed) = (true, true);
                         }
                     }
                 }
             }
             if moved && abs.iter().all(|p| p.is_finite()) {
-                set_abs_points(e, &abs);
-                any = true;
+                any |= elbow::set_path(e, &abs);
             }
         }
-        any
+        // a binding that was emptied is a change, also where the arrow itself stayed
+        any || freed
     }
 
     /// After shapes moved: a connection that now runs through one of its own shapes switches to
@@ -285,7 +286,7 @@ impl DrawingDoc {
     pub(super) fn tidy_connections(&mut self, moved: &[String]) {
         let shapes: HashMap<String, (String, Rect)> = self.scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
         let mut fixes: Vec<BindingFix> = Vec::new();
-        for e in self.scene.shown().filter(|e| e.is_linear() && e.points.len() == 2) {
+        for e in self.scene.shown().filter(|e| e.is_linear() && e.points.len() == 2 && !elbow::is_elbow(e)) {
             let (Some((a, Some(fa))), Some((b, Some(fb)))) = (binding_of(e, "startBinding"), binding_of(e, "endBinding")) else { continue };
             if !moved.contains(&a) && !moved.contains(&b) {
                 continue;
@@ -357,6 +358,10 @@ impl DrawingDoc {
             }
         }
         for (a, b, line) in edges {
+            // the sides an elbow arrow leaves and enters by are part of its route
+            if self.scene.elements.iter().any(|e| &e.id == line && elbow::is_elbow(e)) {
+                continue;
+            }
             let (i, j) = lay::best_anchor_pair(&nodes[*a].0, rects[*a], &nodes[*b].0, rects[*b]);
             self.set_binding(line, true, Some((ids[*a].clone(), anchor_ratios(&nodes[*a].0)[i])));
             self.set_binding(line, false, Some((ids[*b].clone(), anchor_ratios(&nodes[*b].0)[j])));

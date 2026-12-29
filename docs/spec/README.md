@@ -23,6 +23,7 @@ How they work: [ADR-0001](../decisions/0001-spec-driven-development.md).
 | [cli.md](cli.md) | The command line: verb groups, one table, exit codes, JSON output, where a command runs, the vault lock, the user-only socket, credentials, MCP | CLI |
 | [addon-api.md](addon-api.md) | The add-on API: helper executables, the versioned Shale Source Protocol, the host's powers, packages and signing, engines, file formats and diagrams (Proposed, all SHOULD BE) | EXT |
 | [netbox.md](netbox.md) | The NetBox add-on: account and token, the search behind `[[n `, the card of an object, the inventory for drawings | NBX |
+| [kitchenowl.md](kitchenowl.md) | The KitchenOwl add-on: account and token, shopping lists, amounts, item pictures (Proposed, all SHOULD BE) | KOW |
 | [immich.md](immich.md) | The Immich add-on: account and key, the search behind `[[i `, the card of a picture, the download | IMM |
 | [mermaid.md](mermaid.md) | Mermaid diagrams: a native Rust renderer, the first scope, on screen and in the exports (Proposed, all SHOULD BE) | MERM |
 | [engineering.md](engineering.md) | Forge and work tracking, development rules, build and release, background jobs, performance | FORGE, DEV, BUILD, JOB, PERF |

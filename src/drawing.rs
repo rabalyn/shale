@@ -19,6 +19,11 @@ pub use crate::diagram_canvas::{dark_variant, parse_color, View};
 pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
+mod elbow;
+#[cfg(test)]
+mod elbow_repro_tests;
+#[cfg(test)]
+mod elbow_tests;
 mod follow;
 #[cfg(test)]
 mod group_tests;
@@ -1405,21 +1410,13 @@ impl DrawingDoc {
         if let Drag::Endpoint { id, start, target } = &mut self.drag {
             let (id, start) = (id.clone(), *start);
             *target = snap.as_ref().map(|sn| (sn.0.clone(), sn.1));
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
-                let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
-                let n = abs.len();
-                let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
-                abs[idx] = keep_point(match &snap {
+            self.move_end(&id, start, |other| {
+                keep_point(match &snap {
                     Some(sn) => sn.2,
                     None if shift => lock_45(other, wp),
                     None => wp,
-                });
-                set_abs_points(e, &abs);
-            }
-            // the dragged end is free until the button goes up; a binding that stayed would pull
-            // it back to its shape on the next frame
-            self.set_binding(&id, start, None);
-            self.changed();
+                })
+            });
             return;
         }
         if let Drag::Create { bind_end, .. } = &mut self.drag {
@@ -1540,6 +1537,10 @@ impl DrawingDoc {
                     if o.is_linear() && !o.points.is_empty() {
                         let abs: Vec<Pos2> = o.points.iter().map(|p| Pos2::new(fx(o.x + p[0]) as f32, fy(o.y + p[1]) as f32)).collect();
                         set_abs_points(e, &abs);
+                        if elbow::is_elbow(o) {
+                            // the whole arrow is scaled, so it stays at right angles; from the held one, so frames do not add up
+                            elbow::place_segments(e, o.extra.get("fixedSegments"));
+                        }
                     } else if o.kind == "text" {
                         // the font follows the height, as when one text is resized
                         let size = (o.font_size.unwrap_or(20.0) * ky.abs().max(0.1) as f64).clamp(4.0, 400.0);
@@ -1570,6 +1571,40 @@ impl DrawingDoc {
         }
     }
 
+    /// Moves one end of a line to where `to` says, given the point beside it, and lets go of its shape.
+    fn move_end(&mut self, id: &str, start: bool, to: impl FnOnce(Pos2) -> Pos2) {
+        if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
+            let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
+            let n = abs.len();
+            let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
+            abs[idx] = to(other);
+            // an elbow arrow that cannot go there stays, and stays bound
+            if !elbow::set_path(e, &abs) {
+                return;
+            }
+        }
+        // the dragged end is free until the button goes up; a binding that stayed would pull
+        // it back to its shape on the next frame
+        self.set_binding(id, start, None);
+        self.changed();
+    }
+
+    /// The dragged end of a line is let go of, over the anchor `target` or over nothing.
+    fn attach_end(&mut self, id: &str, start: bool, target: Option<(String, [f32; 2])>) {
+        // an arrow that cannot be moved was not: it stays as the file has it, down to its `updated`
+        if self.scene.elements.iter().find(|e| e.id == id).is_some_and(elbow::stuck) {
+            return;
+        }
+        let to = target.as_ref().and_then(|t| Some(anchor_point(self.scene.shown().find(|e| e.id == t.0)?.bounds(), t.1)));
+        // an elbow arrow is not tied to a place it cannot reach; a free end was let go of while it was dragged
+        if self.scene.elements.iter().find(|e| e.id == id).is_some_and(|e| elbow::reaches(e, start, to)) {
+            self.set_binding(id, start, target);
+        }
+        self.update_bindings();
+        self.touch_ids(&[id.to_string()]);
+        self.changed();
+    }
+
     /// Moves what is selected by `by`, stopping at the edge of the drawing area.
     fn move_selection(&mut self, by: Vec2) {
         let sel = self.selection.clone();
@@ -1585,12 +1620,7 @@ impl DrawingDoc {
     fn end_drag(&mut self) {
         self.snap_hint = None;
         match std::mem::replace(&mut self.drag, Drag::None) {
-            Drag::Endpoint { id, start, target } => {
-                self.set_binding(&id, start, target);
-                self.update_bindings();
-                self.touch_ids(std::slice::from_ref(&id));
-                self.changed();
-            }
+            Drag::Endpoint { id, start, target } => self.attach_end(&id, start, target),
             Drag::Create { id, bind_start, bind_end, .. } => {
                 let is_line = self.scene.elements.iter().any(|e| e.id == id && matches!(e.kind.as_str(), "line" | "arrow"));
                 if is_line {

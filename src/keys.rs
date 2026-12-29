@@ -394,6 +394,7 @@ actions! {
     NoteChangeType => "note.change_type", "Note: change the type", NoteView, [];
     NoteGroup => "note.group", "Note: Contact group (a link to it, or its people)", NoteView, [];
     NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
+    NoteInsertMenu => "note.insert_menu", "Note: Insert menu (every entry usable by keyboard)", NoteView, ["Alt+Shift+I"];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
     // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
     NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, [];
@@ -1181,7 +1182,7 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3 + 2 + 1 + 1);
+        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3 + 2 + 1 + 1 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
@@ -1193,8 +1194,9 @@ mod tests {
         // (+ the attendee list, EDIT-467: a 1, no default)
         // (+ the differing private notes, SYNC-223: a 1, no default)
         // (+ the new diagram, EXT-513: a 1, no default)
-        // (+ the contact groups in the insert menus, #1746: the last 1, no default)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1);
+        // (+ the contact groups in the insert menus, #1746: a 1, no default)
+        // (+ the Insert list by keyboard, KEY-090: the last 1)
+        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1 + 1);
     }
 
     // spec: KEY-074, PAL-001, PAL-009
@@ -1279,7 +1281,7 @@ mod tests {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
         let alt: Vec<&Def> = defs().filter(|d| d.action.is_alt_key()).collect();
         // (the left sidebar has Ctrl+B besides Alt+, since #1157, so it is no Alt key: KEY-074)
-        assert_eq!(alt.len(), 27 + 12 + 9 - 1);
+        assert_eq!(alt.len(), 27 + 12 + 10 - 1);
         for d in &alt {
             assert!(!linux.bindings(d.action).is_empty(), "{} has a default on Linux", d.id);
             assert!(mac.bindings(d.action).is_empty(), "{} has none on macOS", d.id);

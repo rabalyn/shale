@@ -13,6 +13,7 @@ pub mod groups;
 mod history;
 pub mod layout;
 mod marks;
+mod route;
 mod select;
 mod stroke;
 mod view;
@@ -30,6 +31,8 @@ mod history_tests;
 #[cfg(test)]
 mod marks_tests;
 #[cfg(test)]
+mod route_tests;
+#[cfg(test)]
 mod select_tests;
 #[cfg(test)]
 mod stroke_tests;
@@ -42,6 +45,7 @@ pub use color::{dark_variant, parse_color, with_opacity};
 pub use geom::{hit_outline, hit_path, path_midpoint, rotate_about};
 pub use history::History;
 pub use marks::{link_mark_rect, paint_anchor_markers, paint_corner_handles, paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, ACCENT};
+pub use route::move_square_ends;
 pub use select::{add as add_to_selection, box_scale, far_corner, marquee_rect, min_scale, pick, resize_corners, selection_box, CORNER_HIT_PX};
 pub use snap::{lock_45, snap, SnapShape};
 pub use stroke::{head_cut, paint_head, stroke_shapes, takes_dashes, HEADS, STROKE_STYLES};

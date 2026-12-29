@@ -26,6 +26,7 @@ fn commands() -> Vec<Command> {
         command("settings.tab", "Open a tab of the settings", "Settings", When::Always),
         command("graph.new", &crate::i18n::tr("graph-view-new"), "Graph", When::Always),
         command("group.insert", &crate::i18n::tr("palette-insert-group"), "Editor", When::EditorFocused),
+        command("note.insert_menu", &crate::i18n::tr("palette-insert-menu"), "Editor", When::EditorFocused),
         command("note.fold_all", "Fold every block of the note", "Editor", When::EditorFocused),
         command("note.unfold_all", "Unfold every block of the note", "Editor", When::EditorFocused),
         command("note.bold", "Bold the selection", "Editor", When::SelectionInEditor),
@@ -177,7 +178,7 @@ mod tests {
     fn edit_484_every_command_of_the_palette_that_inserts_into_a_note_is_in_the_insert_list() {
         // each command of the app's own for the editor is said here to insert or not: a new one has to be put in one of the two
         let inserts_into_a_note = [("shale:group.insert", What::Group)];
-        let no_insert = ["shale:note.fold_all", "shale:note.unfold_all", "shale:note.bold", "shale:note.italic"];
+        let no_insert = ["shale:note.fold_all", "shale:note.unfold_all", "shale:note.bold", "shale:note.italic", "shale:note.insert_menu"];
         let list = inserts();
         for (id, what) in &inserts_into_a_note {
             assert!(list.iter().any(|i| i.what == *what), "{id} is in no insert menu");

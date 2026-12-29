@@ -3500,6 +3500,12 @@ impl ShaleApp {
     /// there (the toolbar in the reading view, the preview button there) or greyed out does nothing (KEY-015).
     fn note_key(&mut self, ctx: &egui::Context, a: KeyAction) {
         let active = self.tabbar.active;
+        // a key that does something to the note or leaves it closes the list of the Insert key first (EDIT-492)
+        if a != KeyAction::NoteInsertMenu {
+            if let Some(t) = self.tabbar.tabs.get_mut(active) {
+                t.editor.close_insert_keys();
+            }
+        }
         let Some(tab) = self.tabbar.tabs.get(active) else { return };
         let (View::Note(rel), reading, tab_id) = (&tab.view, tab.reading, tab.id) else { return };
         let bar = self.cfg.format_toolbar && !reading && self.notes.get(rel).is_some_and(|d| d.unreadable.is_none());
@@ -3559,6 +3565,7 @@ impl ShaleApp {
             KeyAction::NoteHeading if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Heading),
             KeyAction::NoteCallout if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Callout),
             // the buttons of the thesis bar, and the key that shows it (EDIT-130, EDIT-150)
+            KeyAction::NoteInsertMenu if !reading => self.tabbar.tabs[active].editor.key_insert_menu(),
             KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
             a if a.is_thesis_button() => self.thesis_key(a),
             _ => {
@@ -4353,7 +4360,7 @@ impl ShaleApp {
         }
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         match &tab.view {
-            View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx),
+            View::Note(_) if !tab.reading => !tab.editor.insert_keys_open() && tab.editor.vim_normal_keys(ctx),
             View::Drawing(_) | View::Diagram(_) => false,
             // the view of a source may keep the keys of normal mode for itself (Space and f are mail keys, MAIL-061, MAIL-110)
             View::Source(s) if !s.descriptor().vim_normal => false,
@@ -4373,7 +4380,7 @@ impl ShaleApp {
         }
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return false };
         match &tab.view {
-            View::Note(_) if !tab.reading => tab.editor.vim_normal_keys(ctx) || ctx.memory(|m| m.focused().is_none()),
+            View::Note(_) if !tab.reading => !tab.editor.insert_keys_open() && (tab.editor.vim_normal_keys(ctx) || ctx.memory(|m| m.focused().is_none())),
             View::Drawing(_) | View::Diagram(_) => false,
             View::Boards if self.boards.peek.as_ref().is_some_and(|p| p.editor.vim_normal_keys(ctx)) => true,
             // a view of a source says when the keys are read in it (the compose window of mail keeps them)
@@ -5418,6 +5425,8 @@ mod graph_left_out_tests;
 mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod insert_keys_tests;
 #[cfg(test)]
 mod job_note_tests;
 #[cfg(test)]

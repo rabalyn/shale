@@ -1382,8 +1382,6 @@ impl NoteEditor {
     /// `colours` are the current colours of the two colour buttons, which the vault remembers (NAV-040): they
     /// are put into the bar before it is drawn and taken back from it after. What the app has to do itself is returned.
     pub fn toolbar(&mut self, ui: &mut Ui, text: &str, palettes: &crate::format_bar::Palettes, colours: &mut [[u8; 3]; 2]) -> Option<crate::format_bar::Act> {
-        use crate::format_bar::Act;
-        use crate::note_entries::What;
         let in_cell = self.grid.cell.is_some();
         let (shown, sel) = match &self.grid.cell {
             Some(c) => (c.buf.as_str(), c.selection_bytes()),
@@ -1395,8 +1393,15 @@ impl NoteEditor {
         // a press on the bar (or on its popups) takes the keyboard from the cell's box: that does not end the editing
         let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
         // (a row of a menu closes it in the frame of its release: the pick itself holds too)
-        self.grid.hold = in_cell && (bar.inner.is_some() || pressed && (ui.rect_contains_pointer(bar.response.rect) || egui::Popup::is_any_open(ui.ctx())));
-        let cmd = match bar.inner? {
+        self.grid.hold = in_cell && (bar.inner.is_some() || self.bar.keys_open() || pressed && (ui.rect_contains_pointer(bar.response.rect) || egui::Popup::is_any_open(ui.ctx())));
+        self.bar_pick(ui, bar.inner?, in_cell)
+    }
+
+    /// Do what the toolbar or the list of its keys chose, as far as it is the editor's; the rest is the app's.
+    fn bar_pick(&mut self, ui: &mut Ui, act: crate::format_bar::Act, in_cell: bool) -> Option<crate::format_bar::Act> {
+        use crate::format_bar::Act;
+        use crate::note_entries::What;
+        let cmd = match act {
             Act::Do(What::Cmd(cmd)) => cmd,
             // in a cell the typed list of notes is the way there
             Act::Do(What::LinkNote) if in_cell => crate::format::Cmd::WikiLink,
@@ -1423,6 +1428,34 @@ impl NoteEditor {
         self.request_focus = !in_cell;
         ui.ctx().request_repaint();
         None
+    }
+
+    /// The key "Insert menu" (KEY-090): the list opens with the keyboard in it, at the cursor or at the toolbar's button.
+    pub fn key_insert_menu(&mut self) {
+        self.bar.key_insert();
+        self.request_focus = self.grid.cell.is_none();
+    }
+
+    pub fn insert_keys_open(&self) -> bool {
+        self.bar.keys_open()
+    }
+
+    pub fn close_insert_keys(&mut self) {
+        self.bar.close_keys();
+    }
+
+    /// Once a frame before the list is drawn: an entry never goes into a note that changed or was left meanwhile.
+    pub fn keep_insert_keys(&mut self, note: u64, frame: u64) {
+        self.bar.keep_keys(note, frame);
+    }
+
+    /// One frame of the list of the key while the toolbar is hidden: it stands below the cursor.
+    pub fn insert_keys_without_toolbar(&mut self, ui: &mut Ui, palettes: &crate::format_bar::Palettes) -> Option<crate::format_bar::Act> {
+        let in_cell = self.grid.cell.is_some();
+        let at = self.caret_rect.or(self.vim_cursor_rect).map_or_else(|| ui.cursor().min, |r| r.left_bottom());
+        let act = self.bar.keys_at(ui, at, in_cell, palettes);
+        self.grid.hold |= in_cell && (act.is_some() || self.bar.keys_open());
+        self.bar_pick(ui, act?, in_cell)
     }
 
     /// The keyboard goes back to a text box that has none (EDIT-042): it dropped its selection while it had
@@ -1564,7 +1597,7 @@ impl NoteEditor {
 
     /// Does an open list of suggestions take keys now (KEY-089)?
     pub fn suggestions_take_keys(&self) -> bool {
-        self.assist.takes_keys()
+        self.assist.takes_keys() || self.bar.keys_open()
     }
 
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard

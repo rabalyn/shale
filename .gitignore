@@ -12,6 +12,7 @@ notes/
 /tests/zammad-env/.work/
 /tests/netbox-env/.work/
 /tests/immich-env/.work/
+/tests/kitchenowl-env/.work/
 /tests/forge-env/.work/
 /tests/xwiki-env/.work/
 lcov.info

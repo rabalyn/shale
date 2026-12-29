@@ -90,7 +90,18 @@ pub fn actions() -> impl Iterator<Item = Action> {
     BUTTON_KEYS
         .iter()
         .map(|(a, _)| *a)
-        .chain([Action::NoteHighlightColour, Action::NoteHighlightPalette, Action::NoteFontColour, Action::NoteFontPalette, Action::NoteHeading, Action::NoteCallout, Action::NoteTurnIntoNote, Action::NoteChangeType, Action::NoteGroup])
+        .chain([
+            Action::NoteHighlightColour,
+            Action::NoteHighlightPalette,
+            Action::NoteFontColour,
+            Action::NoteFontPalette,
+            Action::NoteHeading,
+            Action::NoteCallout,
+            Action::NoteTurnIntoNote,
+            Action::NoteChangeType,
+            Action::NoteGroup,
+            Action::NoteInsertMenu,
+        ])
         .chain([Action::NoteFormula, Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteCopyCode, Action::LinkDownload])
 }
 

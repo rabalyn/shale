@@ -462,7 +462,18 @@ fn bar_ends(width: f32, scale: f32) -> (egui::Rect, egui::Rect) {
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
     let mut bar = crate::format_bar::FormatBar::default();
-    let palettes = crate::format_bar::Palettes { badges: &Default::default(), highlight: &[[255, 255, 0]], font: &[[255, 0, 0]], scale, text: egui::Id::NULL, keys: &[], chosen: None, templates: &|_| None, icon: &|_, _, _, _| {} };
+    let palettes = crate::format_bar::Palettes {
+        badges: &Default::default(),
+        highlight: &[[255, 255, 0]],
+        font: &[[255, 0, 0]],
+        scale,
+        text: egui::Id::NULL,
+        keys: &[],
+        chosen: None,
+        templates: &|_| None,
+        template_names: &Vec::new,
+        icon: &|_, _, _, _| {},
+    };
     let mut nodes = vec![];
     for _ in 0..3 {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0))), ..Default::default() };
@@ -2399,7 +2410,7 @@ impl crate::link_prefix::Source for Files {
 }
 
 /// A source `owner` that offers "Picture from Echo" as an insert.
-fn offer_echo(owner: &str, prefix: &str) {
+pub(crate) fn offer_echo(owner: &str, prefix: &str) {
     let shown = crate::link_prefix::Shown { name: "Echo", icon: "link" };
     crate::link_prefix::register(owner, shown, prefix, None, std::sync::Arc::new(Files));
     crate::link_prefix::offer_insert(owner, Some(crate::link_prefix::Shown { name: "Picture from Echo", icon: "server" }));
@@ -2560,3 +2571,32 @@ fn edit_331_in_a_table_cell_of_the_grid_the_right_click_menu_has_what_a_source_i
 }
 
 mod parity;
+
+// spec: EDIT-492
+#[test]
+fn edit_492_in_a_table_cell_the_list_passes_over_its_grey_entries_and_says_why() {
+    let mut fx = Fx::table("edit-492-cell");
+    fx.edit_cell("one two");
+    let modifiers = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
+    let key = |key, pressed, modifiers| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+    fx.hl.frame(&mut fx.app, vec![Event::ModifiersChanged(modifiers), key(egui::Key::I, true, modifiers)]);
+    fx.hl.frame(&mut fx.app, vec![Event::ModifiersChanged(egui::Modifiers::NONE)]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.editor().insert_keys_open(), "the list opens over a cell");
+    let reason = crate::i18n::tr("menu-off-table-cell");
+    let said = |fx: &Fx| fx.hl.text.iter().any(|(t, _)| *t == reason);
+    assert!(said(&fx), "the reason stands on the list: {:?}", fx.hl.text);
+    let before = fx.text();
+    // only the grey Table entry is left: Enter and a click do nothing
+    fx.hl.frame(&mut fx.app, vec![Event::Text("table".into())]);
+    fx.hl.frames(&mut fx.app, 3);
+    fx.hl.frame(&mut fx.app, vec![key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.editor().insert_keys_open() && said(&fx));
+    let name = crate::i18n::tr("menu-table");
+    // the last painted: the row of the list, not the toolbar above it
+    let at = fx.hl.text.iter().rev().find(|(t, _)| *t == name).expect("the Table row").1;
+    fx.hl.click(&mut fx.app, at + egui::Vec2::new(4.0, 6.0), PointerButton::Primary);
+    assert!(fx.editor().insert_keys_open(), "a click on a grey row does nothing");
+    assert_eq!(fx.text(), before);
+}
