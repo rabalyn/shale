@@ -52,7 +52,7 @@ const FOLDERS_MIN_W: f32 = 170.0;
 const LIST_MIN_W: f32 = 220.0;
 const DETAIL_MIN_W: f32 = 280.0;
 /// Below this width of the view the panes scroll sideways.
-const PANES_MIN_W: f32 = FOLDERS_MIN_W + LIST_MIN_W + DETAIL_MIN_W;
+pub(super) const PANES_MIN_W: f32 = FOLDERS_MIN_W + LIST_MIN_W + DETAIL_MIN_W;
 
 /// A line of the head of the open message: the label and its text; nothing for an empty text.
 fn head_line(ui: &mut Ui, label: &str, text: &str) {

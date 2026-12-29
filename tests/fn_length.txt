@@ -71,7 +71,6 @@ src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
 src/panels.rs | modals | 482
-src/panels.rs | tasks_view | 111
 src/pdf/blocks.rs | parse_anchored | 163
 src/pdf/book_export.rs | lay_out | 228
 src/pdf/export.rs | note_body | 331
