@@ -245,12 +245,28 @@ fn registry() -> &'static Mutex<HashMap<String, Arc<AddonLink>>> {
 
 /// The link of add-on `addon`.
 pub fn link_for(addon: &str) -> Arc<AddonLink> {
+    #[cfg(test)]
+    MINE.with_borrow_mut(|mine| mine.insert(addon.to_string()));
     Arc::clone(lock(registry()).entry(addon.to_string()).or_insert_with(|| Arc::new(AddonLink::new(addon))))
 }
 
 /// Every link that was made, for the window to serve.
+#[cfg(not(test))]
 pub fn links() -> Vec<Arc<AddonLink>> {
     lock(registry()).values().cloned().collect()
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The add-ons whose link this test asked for.
+    static MINE: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+}
+
+/// The program has one window, `cargo test` has one per test in the same process: each serves only the links its own test asked for,
+/// otherwise it takes the requests of another test's window and refuses them.
+#[cfg(test)]
+pub fn links() -> Vec<Arc<AddonLink>> {
+    MINE.with_borrow(|mine| lock(registry()).iter().filter(|(addon, _)| mine.contains(*addon)).map(|(_, link)| Arc::clone(link)).collect())
 }
 
 fn spools() -> &'static Mutex<HashMap<String, Arc<Spool>>> {
@@ -434,6 +450,9 @@ mod tests {
     fn ext_170_the_registry_gives_one_link_and_one_spool_per_add_on() {
         assert!(Arc::ptr_eq(&link_for("link-reg-a"), &link_for("link-reg-a")) && !Arc::ptr_eq(&link_for("link-reg-a"), &link_for("link-reg-b")));
         assert!(links().iter().any(|l| l.addon() == "link-reg-a"));
+        // (`cargo test` runs the tests in one process: the window of a test does not serve what another test asked for)
+        std::thread::spawn(|| link_for("link-reg-other")).join().unwrap();
+        assert!(!links().iter().any(|l| l.addon() == "link-reg-other"));
         let dir = test_dir::TestDir::new("link-spool");
         let first = spool_for("link-spool-a", &dir.join("a")).unwrap();
         assert!(Arc::ptr_eq(&first, &spool_for("link-spool-a", &dir.join("elsewhere")).unwrap()), "the first folder is the add-on's");
