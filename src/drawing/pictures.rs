@@ -162,10 +162,11 @@ pub fn embedded_files(text: &str) -> Vec<(String, String)> {
 /// pointing at the copy in the vault (MEDIA-031): only the target changes, so the file keeps its
 /// format, its drawing data (compressed or not) and every other part. None when no entry matches.
 pub fn relink_embedded(text: &str, done: &[(String, PathBuf)]) -> Option<String> {
-    let text = text.replace("\r\n", "\n");
-    let section = embedded_section(&text)?;
-    let r = crate::media::copy_in::relink(&text[section.clone()], done)?;
-    Some(format!("{}{}{}", &text[..section.start], r.text, &text[section.end..]))
+    let ends = crate::drawing::excalidraw_md::Ends::new(text);
+    let section = embedded_section(&ends.lf)?;
+    let r = crate::media::copy_in::relink(&ends.lf[section.clone()], done)?;
+    let changed = ends.rewritten(section.clone(), &r.text);
+    Some(format!("{}{changed}{}", ends.kept(0..section.start), ends.kept(section.end..ends.lf.len())))
 }
 
 /// The targets of the pictures of a drawing that are outside the vault (MEDIA-031): each once, in
@@ -292,7 +293,7 @@ mod tests {
         assert_eq!(relink_embedded(file, &done).as_deref(), Some(want.as_str()), "the drawing data and the other entries stay");
         assert_eq!(relink_embedded(file, &[("@Pics/b.png".into(), PathBuf::from("z_media/b.png"))]), None);
         assert_eq!(relink_embedded("no section", &done), None);
-        assert_eq!(relink_embedded(&file.replace('\n', "\r\n"), &done).as_deref(), Some(want.as_str()), "line ends of a Windows file are read like the plugin does");
+        assert_eq!(relink_embedded(&file.replace('\n', "\r\n"), &done).as_deref(), Some(want.replace('\n', "\r\n").as_str()), "a Windows file keeps its line ends");
         // a plain `.excalidraw` has no entries, so the open drawing takes nothing
         let mut doc = crate::drawing::DrawingDoc::new(PathBuf::from("S.excalidraw"), r#"{"type":"excalidraw","version":2,"elements":[]}"#);
         assert!(!doc.relink_pictures(&done) && !doc.dirty);
