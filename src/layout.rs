@@ -476,6 +476,14 @@ pub fn icon_button_sense(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip: 
     crate::clickable::pointer(resp).on_hover_text(tip)
 }
 
+/// Which note with which text is shown; the properties an autosave writes do not count.
+fn note_stamp(rel: &std::path::Path, text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    (rel, crate::note_props::unstamped(text)).hash(&mut h);
+    h.finish()
+}
+
 impl ShaleApp {
     pub fn welcome(&mut self, ui: &mut Ui) {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().bg_primary)).show(ui, |ui| {
@@ -1270,38 +1278,10 @@ impl ShaleApp {
     /// The formatting toolbar and the thesis bar above the text of the note `rel` in the tab `active`; they stay when the note scrolls (EDIT-026, EDIT-130).
     fn note_toolbars(&mut self, ui: &mut Ui, rel: &std::path::Path, active: usize) {
         // the formatting toolbar sits above the text and stays when the note scrolls (EDIT-026)
+        if !self.tabbar.tabs[active].reading {
+            self.note_format_bar(ui, rel, active);
+        }
         if self.cfg.format_toolbar && !self.tabbar.tabs[active].reading {
-            if let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) {
-                let badges = self.key_badges(ui);
-                let (keys, vault) = (self.entry_keys(), self.vault.as_ref());
-                // the templates are read only while their list is open
-                let templates = move |ui: &mut Ui| {
-                    let list = crate::templates::cached(ui.ctx(), vault?);
-                    match crate::templates::insert_menu(ui, &list) {
-                        Some(crate::templates::Pick::Insert(id)) => Some(id),
-                        _ => None,
-                    }
-                };
-                let palettes = crate::format_bar::Palettes {
-                    badges: &badges,
-                    highlight: &self.cfg.highlight_colours,
-                    font: &self.cfg.font_colours,
-                    scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0,
-                    text: self.tabbar.tabs[active].editor.id,
-                    keys: &keys,
-                    chosen: self.cfg.toolbar_buttons.as_deref(),
-                    templates: &templates,
-                    icon: &paint_named,
-                };
-                ui.add_space(4.0);
-                let mut colours = self.vdata.state.toolbar_colours();
-                let act = self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
-                self.vdata.state.set_toolbar_colours(colours);
-                if let Some(act) = act {
-                    self.toolbar_act(ui.ctx(), rel, act);
-                }
-                ui.add_space(2.0);
-            }
             // the thesis bar, a second row under it (EDIT-130)
             if self.thesis_bar_shown(rel, active) {
                 let badges = self.key_badges(ui);
@@ -1318,6 +1298,63 @@ impl ShaleApp {
                     ui.add_space(2.0);
                 }
             }
+        }
+    }
+
+    /// The formatting toolbar of the note `rel`, or, while it is hidden, only the list its key opened (EDIT-492).
+    fn note_format_bar(&mut self, ui: &mut Ui, rel: &std::path::Path, active: usize) {
+        let shown = self.cfg.format_toolbar;
+        let dialog = self.modal.is_some();
+        let editor = &mut self.tabbar.tabs[active].editor;
+        // the list is over the note: it goes with the keyboard's leaving the note, and with a change of the note
+        if editor.insert_keys_open() {
+            if dialog || !editor.owns_keyboard(ui.ctx()) {
+                editor.close_insert_keys();
+            }
+            editor.keep_insert_keys(note_stamp(rel, self.notes.get(rel).map_or("", |d| d.text.as_str())), ui.ctx().cumulative_pass_nr());
+        }
+        if !shown && !editor.insert_keys_open() {
+            return;
+        }
+        let Some(doc) = self.notes.get(rel).filter(|d| d.unreadable.is_none()) else { return };
+        let badges = self.key_badges(ui);
+        let (keys, vault) = (self.entry_keys(), self.vault.as_ref());
+        // the templates are read only while their list is open
+        let templates = move |ui: &mut Ui| {
+            let list = crate::templates::cached(ui.ctx(), vault?);
+            match crate::templates::insert_menu(ui, &list) {
+                Some(crate::templates::Pick::Insert(id)) => Some(id),
+                _ => None,
+            }
+        };
+        let ctx = ui.ctx().clone();
+        let names = move || vault.map(|v| crate::templates::cached(&ctx, v).names_for_insert()).unwrap_or_default();
+        let palettes = crate::format_bar::Palettes {
+            badges: &badges,
+            highlight: &self.cfg.highlight_colours,
+            font: &self.cfg.font_colours,
+            scale: self.cfg.toolbar_size.clamp(80, 200) as f32 / 100.0,
+            text: self.tabbar.tabs[active].editor.id,
+            keys: &keys,
+            chosen: self.cfg.toolbar_buttons.as_deref(),
+            templates: &templates,
+            template_names: &names,
+            icon: &paint_named,
+        };
+        let act = if shown {
+            ui.add_space(4.0);
+            let mut colours = self.vdata.state.toolbar_colours();
+            let act = self.tabbar.tabs[active].editor.toolbar(ui, &doc.text, &palettes, &mut colours);
+            self.vdata.state.set_toolbar_colours(colours);
+            act
+        } else {
+            self.tabbar.tabs[active].editor.insert_keys_without_toolbar(ui, &palettes)
+        };
+        if let Some(act) = act {
+            self.toolbar_act(ui.ctx(), rel, act);
+        }
+        if shown {
+            ui.add_space(2.0);
         }
     }
 

@@ -527,3 +527,25 @@ fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
         assert!(now.len() == old.len() && now.iter().zip(&old).all(|(n, o)| close(*n, *o + step)), "{id}: {old:?} -> {now:?}");
     }
 }
+
+// spec: DATA-046
+#[test]
+fn data_046_decimal_numbers_nobody_touched_are_written_as_they_were_read() {
+    // numbers with up to 17 digits, as Excalidraw writes them; about one in seven came back with another last digit before (#1789)
+    let mut seed: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut number = || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        ((seed >> 11) as f64 / (1u64 << 53) as f64 * 4000.0 - 2000.0).to_string()
+    };
+    let rows: Vec<[String; 4]> = (0..500).map(|_| [number(), number(), number(), number()]).collect();
+    // two fields that Shale knows, a point of a line, and a field it does not know
+    let elements: Vec<String> = rows.iter().enumerate().map(|(i, [x, y, p, own])| format!(r#"{{"id":"e{i}","type":"arrow","x":{x},"y":{y},"width":1,"height":1,"points":[[0,0],[{p},1]],"customData":{{"own":{own}}}}}"#)).collect();
+    let text = format!(r#"{{"type":"excalidraw","version":2,"source":"t","elements":[{}],"appState":{{}},"files":{{}}}}"#, elements.join(","));
+    let once = Scene::parse(&text).unwrap().to_json();
+    let written: std::collections::HashSet<&str> = once.split(|c: char| c.is_whitespace() || ",:[]{}".contains(c)).collect();
+    let lost: Vec<&String> = rows.iter().flatten().filter(|n| !written.contains(n.as_str())).collect();
+    assert!(lost.is_empty(), "{} of {} numbers changed, for example {:?}", lost.len(), rows.len() * 4, lost.first());
+    assert_eq!(Scene::parse(&once).unwrap().to_json(), once, "saving again changes nothing");
+}
