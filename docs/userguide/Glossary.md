@@ -35,6 +35,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
 | Diagram | A fenced code block with the language `mermaid`, drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view; one that cannot be drawn stays code with a line that says why ([[Diagrams]]) | none | none |
+| Insert menu | The list of the toolbar's **Insert** button, opened with the keyboard in it: arrows and Enter pick, typing narrows ([[Editor]]) | `Alt+Shift+I` | Note view |
 | Callout | A highlighted box made of a quote that starts with `[!type]` (**Insert** → **Callout** in the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Capture menu | The one-key menu of the drop-ins and captures ([[Templates]]) | `Ctrl+Shift+N` | Everywhere |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |

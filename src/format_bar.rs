@@ -11,6 +11,8 @@ use crate::theme;
 use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::ops::Range;
 
+mod key_list;
+
 pub use row::PaintNamed;
 
 /// The colours the palettes offer (the settings, EDIT-028), the size of the buttons and what the menus need of the app.
@@ -29,6 +31,8 @@ pub struct Palettes<'a> {
     pub chosen: Option<&'a [String]>,
     /// draws the list of templates in the Insert menu and returns the picked one
     pub templates: &'a dyn Fn(&mut Ui) -> Option<String>,
+    /// the same templates as a list of their ids and names, for the keyboard
+    pub template_names: &'a dyn Fn() -> Vec<(String, String)>,
     /// paints the icon that a link source names
     pub icon: &'a PaintNamed<'a>,
 }
@@ -244,6 +248,8 @@ pub fn enabled_in(cmd: Cmd, cell: bool) -> bool {
 pub struct FormatBar {
     /// a popup to open in the next frame (the key of its button, KEY-015)
     open_request: Option<Menu>,
+    /// the Insert or Link list opened or taken over by the keyboard (EDIT-492)
+    by_keys: Option<key_list::KeyList>,
     custom_mark: Color32,
     custom_font: Color32,
     /// the colours last used, shown on the two colour buttons
@@ -258,6 +264,7 @@ impl Default for FormatBar {
     fn default() -> Self {
         FormatBar {
             open_request: None,
+            by_keys: None,
             custom_mark: Color32::from_rgb(255, 165, 0),
             custom_font: Color32::from_rgb(220, 20, 60),
             last_mark: crate::vault_state::DEFAULT_HIGHLIGHT,
@@ -615,6 +622,43 @@ impl FormatBar {
         self.open_request = Some(menu);
     }
 
+    /// The key of the Insert list: it opens with the keyboard in it, and closes again (KEY-090).
+    pub fn key_insert(&mut self) {
+        self.by_keys = match self.by_keys {
+            Some(_) => None,
+            None => Some(key_list::KeyList::new(false)),
+        };
+    }
+
+    /// Is the list that takes the keys open?
+    pub fn keys_open(&self) -> bool {
+        self.by_keys.is_some()
+    }
+
+    pub fn close_keys(&mut self) {
+        self.by_keys = None;
+    }
+
+    /// One frame of the list at `at`, while there is no row of buttons to hang it on.
+    pub fn keys_at(&mut self, ui: &mut Ui, at: Pos2, cell: bool, palettes: &Palettes) -> Option<Act> {
+        let done = self.by_keys.as_mut()?.show(ui, at, cell, palettes);
+        if done.close {
+            self.by_keys = None;
+        }
+        done.act
+    }
+
+    /// An arrow pressed while the mouse's Insert or Link menu is open takes it over (EDIT-492).
+    fn keys_take_over(&mut self, ctx: &egui::Context, id: impl Fn(&str) -> egui::Id) {
+        for (link, name) in [(false, "insert"), (true, "link")] {
+            let open = egui::Popup::is_id_open(ctx, id(name));
+            if open && ctx.input(|i| i.key_pressed(egui::Key::ArrowDown) || i.key_pressed(egui::Key::ArrowUp)) {
+                egui::Popup::close_id(ctx, id(name));
+                self.by_keys = Some(key_list::KeyList::new(link));
+            }
+        }
+    }
+
     /// Draw the toolbar; returns what a click asked for. `text` and `sel` (bytes) are the note and
     /// its selection, which say what is "on" at the cursor. `cell`: they are the text of a table cell edited
     /// in the grid (EDIT-030), and the buttons that make no sense there are greyed out.
@@ -672,8 +716,12 @@ impl FormatBar {
                         Tool::Link => link = Some(menu_tool(ui, sc, &t.label(), true, &tr("menu-link-to"))),
                         Tool::Insert => {
                             let resp = menu_tool(ui, sc, &t.label(), true, &t.label());
+                            // the key below the name, so the button keeps its name
+                            let key = note_entries::key_of(palettes.keys, Some(Action::NoteInsertMenu));
+                            let resp = if key.is_empty() { resp } else { resp.on_hover_text(key) };
                             if !cell {
                                 bar.badges.paint(ui, resp.rect, Action::NoteCallout);
+                                bar.badges.paint(ui, resp.rect, Action::NoteInsertMenu);
                             }
                             insert = Some(resp);
                         }
@@ -703,6 +751,12 @@ impl FormatBar {
             .inner
         });
         self.popups(&drawn.inner, row, level, cell, palettes, &mut out);
+        if let Some(list) = &self.by_keys {
+            let drawn = &drawn.inner;
+            let anchor = if list.link { &drawn.link } else { &drawn.insert };
+            let at = anchor.as_ref().unwrap_or(&drawn.more).rect.left_bottom();
+            out = self.keys_at(ui, at, cell, palettes).or(out);
+        }
         out
     }
 
@@ -729,6 +783,7 @@ impl FormatBar {
             popup(insert, id("insert"), insert.clicked()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| *out = insert_list(ui, cell, palettes).or(out.take()));
         }
         popup(&drawn.more, id("more"), drawn.more.clicked()).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| *out = self.more_menu(ui, row, level, cell, palettes).or(out.take()));
+        self.keys_take_over(&drawn.more.ctx, id);
     }
 
     /// The ⋯ menu: every button that is not in the row, and the choice of the row's buttons.

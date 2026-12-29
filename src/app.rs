@@ -3559,6 +3559,7 @@ impl ShaleApp {
             KeyAction::NoteHeading if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Heading),
             KeyAction::NoteCallout if bar => self.tabbar.tabs[active].editor.key_menu(crate::format_bar::Menu::Callout),
             // the buttons of the thesis bar, and the key that shows it (EDIT-130, EDIT-150)
+            KeyAction::NoteInsertMenu if !reading => self.tabbar.tabs[active].editor.key_insert_menu(),
             KeyAction::NoteThesisBar => self.toggle_thesis_bar(),
             a if a.is_thesis_button() => self.thesis_key(a),
             _ => {
@@ -5418,6 +5419,8 @@ mod graph_left_out_tests;
 mod graph_views_tests;
 #[cfg(test)]
 mod idle_tests;
+#[cfg(test)]
+mod insert_keys_tests;
 #[cfg(test)]
 mod job_note_tests;
 #[cfg(test)]

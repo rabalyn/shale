@@ -283,6 +283,10 @@ and **⋯** (**More buttons**).
 
 ![[editor-link-menu.webp]]
 
+- **Insert** works without the mouse: **Alt+Shift+I** opens it, with the first entry marked, also while the
+  toolbar is hidden (then at the cursor). Arrows or **Ctrl+J** / **Ctrl+K** move, **Enter** inserts, **→** opens
+  the callouts and templates, **←** goes back, typing narrows the entries (`war` finds the warning callout) and
+  **Esc** clears what you typed, then closes, leaving the note as it was.
 - **Insert** has file or picture (it opens the `[!` file picker of [[Notes and links]]), image carousel (a carousel
   callout with an empty embed to fill, see [[Callouts]]), table, **callout** (the 13 types: it writes the head
   `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
