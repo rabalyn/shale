@@ -38,7 +38,7 @@ impl KeptNote {
 fn cursor_in(made: &str, cursor: usize, written: &str) -> usize {
     let bare = |l: &str| l.trim_end_matches(['\n', '\r']).to_string();
     let start = made[..cursor].rfind('\n').map_or(0, |i| i + 1);
-    if made[..start].matches('\n').count() < markdown::front_matter_lines(made) {
+    if made[..start].matches('\n').count() < crate::markdown::front_matter_lines(made) {
         let line = bare(made[start..].split_inclusive('\n').next().unwrap_or_default());
         let mut same_before = made[..start].split_inclusive('\n').filter(|l| bare(l) == line).count();
         let mut at = 0;
