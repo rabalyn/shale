@@ -838,8 +838,9 @@ impl ShaleApp {
                     ui.painter().rect_filled(r, CornerRadius::same(3), theme::palette().bg_hover);
                     ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * frac, r.height())), CornerRadius::same(3), theme::palette().accent);
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.tasks.query).hint_text("Filter tasks or #tags…").desired_width(260.0));
+                    ui.horizontal_wrapped(|ui| {
+                        let width = ui.available_width().min(260.0);
+                        ui.add(egui::TextEdit::singleline(&mut self.tasks.query).hint_text("Filter tasks or #tags…").desired_width(width));
                         crate::clickable::pointer(ui.checkbox(&mut self.tasks.show_done, "Show done"));
                         crate::clickable::pointer(ui.checkbox(&mut self.tasks.only_due, "Only with due date"));
                     });
@@ -873,7 +874,7 @@ impl ShaleApp {
                             ui.add_space(8.0);
                             let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
                             let folder = rel.parent().map(rel_to_string).filter(|s| !s.is_empty());
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(15.0).color(theme::palette().text_strong))).clicked() {
                                     actions.push(Action::Open { rel: rel.clone(), new_tab: false });
                                 }
@@ -884,7 +885,7 @@ impl ShaleApp {
                             return;
                         };
                         ui.push_id((rel, t.line), |ui| {
-                            let row = ui.horizontal(|ui| {
+                            let row = ui.horizontal_wrapped(|ui| {
                                 ui.add_space(t.indent as f32 * 8.0);
                                 // a cancelled task is listed with the done ones (TASK-007)
                                 let finished = !t.open();

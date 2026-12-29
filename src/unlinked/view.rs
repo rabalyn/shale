@@ -44,7 +44,7 @@ impl ShaleApp {
                         ui.label(muted(left_out_line(left_out)).size(12.0));
                     }
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         for m in Mode::ALL {
                             let r = crate::clickable::pointer(ui.selectable_label(st.mode == m, if m == Mode::ToApprove { format!("{} ({waiting})", m.label()) } else { m.label().to_string() }));
                             st.rects.push((format!("mode:{}", m.name()), r.rect));
@@ -64,7 +64,7 @@ impl ShaleApp {
                                 }
                             }
                         });
-                        ui.label(muted(st.sort.label()).size(12.0));
+                        ui.add(egui::Label::new(muted(st.sort.label()).size(12.0)).extend());
                     });
                     ui.add_space(10.0);
                     if approving {
