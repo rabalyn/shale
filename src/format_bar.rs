@@ -639,6 +639,13 @@ impl FormatBar {
         self.by_keys = None;
     }
 
+    /// Close the list when the note it stands over is not the one of the last frame.
+    pub fn keep_keys(&mut self, note: u64, frame: u64) {
+        if self.by_keys.as_mut().is_some_and(|l| !l.stays(note, frame)) {
+            self.close_keys();
+        }
+    }
+
     /// One frame of the list at `at`, while there is no row of buttons to hang it on.
     pub fn keys_at(&mut self, ui: &mut Ui, at: Pos2, cell: bool, palettes: &Palettes) -> Option<Act> {
         let done = self.by_keys.as_mut()?.show(ui, at, cell, palettes);

@@ -2571,3 +2571,32 @@ fn edit_331_in_a_table_cell_of_the_grid_the_right_click_menu_has_what_a_source_i
 }
 
 mod parity;
+
+// spec: EDIT-492
+#[test]
+fn edit_492_in_a_table_cell_the_list_passes_over_its_grey_entries_and_says_why() {
+    let mut fx = Fx::table("edit-492-cell");
+    fx.edit_cell("one two");
+    let modifiers = egui::Modifiers::ALT | egui::Modifiers::SHIFT;
+    let key = |key, pressed, modifiers| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+    fx.hl.frame(&mut fx.app, vec![Event::ModifiersChanged(modifiers), key(egui::Key::I, true, modifiers)]);
+    fx.hl.frame(&mut fx.app, vec![Event::ModifiersChanged(egui::Modifiers::NONE)]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.editor().insert_keys_open(), "the list opens over a cell");
+    let reason = crate::i18n::tr("menu-off-table-cell");
+    let said = |fx: &Fx| fx.hl.text.iter().any(|(t, _)| *t == reason);
+    assert!(said(&fx), "the reason stands on the list: {:?}", fx.hl.text);
+    let before = fx.text();
+    // only the grey Table entry is left: Enter and a click do nothing
+    fx.hl.frame(&mut fx.app, vec![Event::Text("table".into())]);
+    fx.hl.frames(&mut fx.app, 3);
+    fx.hl.frame(&mut fx.app, vec![key(egui::Key::Enter, true, egui::Modifiers::NONE)]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.editor().insert_keys_open() && said(&fx));
+    let name = crate::i18n::tr("menu-table");
+    // the last painted: the row of the list, not the toolbar above it
+    let at = fx.hl.text.iter().rev().find(|(t, _)| *t == name).expect("the Table row").1;
+    fx.hl.click(&mut fx.app, at + egui::Vec2::new(4.0, 6.0), PointerButton::Primary);
+    assert!(fx.editor().insert_keys_open(), "a click on a grey row does nothing");
+    assert_eq!(fx.text(), before);
+}

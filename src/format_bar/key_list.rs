@@ -40,6 +40,8 @@ pub(super) struct KeyList {
     mark: ListAssist,
     /// the frame it was opened in: the keys that opened it are not typed into it
     fresh: bool,
+    /// The note it stands over and the last frame it was drawn in.
+    over: Option<(u64, u64)>,
 }
 
 /// What the list did in this frame.
@@ -99,7 +101,14 @@ fn enabled_from(rows: &[Row], from: usize, step: usize) -> usize {
 
 impl KeyList {
     pub(super) fn new(link: bool) -> KeyList {
-        KeyList { link, sub: None, filter: String::new(), mark: ListAssist::default(), fresh: true }
+        KeyList { link, sub: None, filter: String::new(), mark: ListAssist::default(), fresh: true, over: None }
+    }
+
+    /// Is the list still over what it opened over: the same note, unchanged, drawn in every frame since?
+    pub(super) fn stays(&mut self, note: u64, frame: u64) -> bool {
+        let stays = self.over.is_none_or(|(n, f)| n == note && f + 1 >= frame);
+        self.over = Some((note, frame));
+        stays
     }
 
     /// Show the rows anew: the first one that can be chosen is marked.
@@ -131,7 +140,7 @@ impl KeyList {
     /// The letters and Backspace narrow the rows; Left, Right, Home and End are not for [`ListAssist`].
     fn own_keys(&mut self, ui: &mut Ui, rows: &[Row], cell: bool, palettes: &Palettes) {
         let (typed, back, left, right, home, end) = ui.input_mut(|i| {
-            let typed: String = i.events.iter().filter_map(|e| if let egui::Event::Text(t) = e { Some(t.as_str()) } else { None }).collect();
+            let typed: String = i.events.iter().filter_map(typed_into_filter).collect();
             let mut key = |k| i.consume_key(Modifiers::NONE, k);
             (typed, key(Key::Backspace), key(Key::ArrowLeft), key(Key::ArrowRight), key(Key::Home), key(Key::End))
         });
@@ -206,7 +215,10 @@ impl KeyList {
         }
         let shown = rows(self, cell, palettes);
         self.fit(&shown);
-        let area = egui::Area::new(layer).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| egui::Frame::popup(ui.style()).show(ui, |ui| self.draw(ui, &shown, palettes)).inner);
+        let area = egui::Area::new(layer).order(egui::Order::Foreground).fixed_pos(at).constrain(true).show(ui.ctx(), |ui| {
+            let rows = |ui: &mut Ui| ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| self.draw(ui, &shown, palettes)).inner;
+            egui::Frame::popup(ui.style()).show(ui, rows).inner
+        });
         if let Some(does) = area.inner.and_then(|i| shown.get(i)).map(|r| r.does.clone()) {
             self.choose(does, &mut done);
         }
@@ -226,6 +238,9 @@ impl KeyList {
         ui.label(egui::RichText::new(title).color(theme::palette().muted));
         let typed: Vec<&str> = shown.iter().map(|r| r.item.syntax.as_str()).collect();
         let columns = Columns::new(ui, shown.iter().any(|r| r.item.picture().is_some()), shown.iter().any(|r| matches!(r.does, Does::Open(_))), typed);
+        if shown.iter().any(|r| !r.enabled) {
+            ui.label(egui::RichText::new(tr("menu-off-table-cell")).color(theme::palette().muted));
+        }
         let height = (ui.ctx().content_rect().height() * 0.6).max(120.0);
         egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
             for (i, r) in shown.iter().enumerate() {
@@ -253,13 +268,20 @@ impl KeyList {
     }
 }
 
-/// Nothing typed or pressed reaches the text while the list is open; keys with Ctrl or Alt stay the application's.
+/// What an event writes into the filter: typed letters, those of an input method or a dead key, and pasted text as one line.
+fn typed_into_filter(e: &egui::Event) -> Option<String> {
+    match e {
+        egui::Event::Text(t) | egui::Event::Ime(egui::ImeEvent::Commit(t)) => Some(t.clone()),
+        egui::Event::Paste(t) => Some(t.lines().collect::<Vec<_>>().join(" ")),
+        _ => None,
+    }
+}
+
+/// Until an entry is chosen nothing reaches the text. The application's shortcuts are taken before the list is drawn, so
+/// every key and input still here is one the text box or the editor would act on.
 fn swallow(ui: &mut Ui) {
+    use egui::{Event, ImeEvent};
     ui.input_mut(|i| {
-        i.events.retain(|e| match e {
-            egui::Event::Text(_) | egui::Event::Paste(_) => false,
-            egui::Event::Key { pressed: true, modifiers, .. } => modifiers.ctrl || modifiers.alt || modifiers.command,
-            _ => true,
-        })
+        i.events.retain(|e| !matches!(e, Event::Text(_) | Event::Paste(_) | Event::Cut | Event::Ime(ImeEvent::Commit(_) | ImeEvent::Preedit { .. }) | Event::Key { pressed: true, .. }));
     });
 }

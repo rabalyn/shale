@@ -716,6 +716,7 @@ group-insert-people = Alle Personen der Gruppe einfügen
 group-insert-none = In den Adressbüchern gibt es noch keine Gruppe. Lege dort eine Notiz mit "type: group" an und trage ihre Personen unter "members" ein.
 group-insert-missing = Mitglieder ohne Personennotiz, ausgelassen: { $n } ({ $names })
 palette-insert-group = Gruppe einfügen…
+palette-insert-menu = Einfügen-Menü öffnen
 group-update-failed = Die Gruppenlisten in den Notizen wurden nicht aktualisiert ({ $why }). Notizen: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.
 group-update-more = und { $n } weitere
 group-update-left = Die Gruppenlisten in diesen Notizen von „{ $vault }“ wurden nicht aktualisiert: { $notes }. Ändere die Gruppe oder die Person noch einmal oder setze die Markierungen von Hand.

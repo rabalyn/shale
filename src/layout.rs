@@ -476,6 +476,14 @@ pub fn icon_button_sense(ui: &mut Ui, icon: Icon, size: f32, active: bool, tip: 
     crate::clickable::pointer(resp).on_hover_text(tip)
 }
 
+/// Which note with which text is shown; the properties an autosave writes do not count.
+fn note_stamp(rel: &std::path::Path, text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    (rel, crate::note_props::unstamped(text)).hash(&mut h);
+    h.finish()
+}
+
 impl ShaleApp {
     pub fn welcome(&mut self, ui: &mut Ui) {
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::palette().bg_primary)).show(ui, |ui| {
@@ -1298,9 +1306,12 @@ impl ShaleApp {
         let shown = self.cfg.format_toolbar;
         let dialog = self.modal.is_some();
         let editor = &mut self.tabbar.tabs[active].editor;
-        // the list is over the note: it goes with the keyboard's leaving the note
-        if editor.insert_keys_open() && (dialog || !editor.owns_keyboard(ui.ctx())) {
-            editor.close_insert_keys();
+        // the list is over the note: it goes with the keyboard's leaving the note, and with a change of the note
+        if editor.insert_keys_open() {
+            if dialog || !editor.owns_keyboard(ui.ctx()) {
+                editor.close_insert_keys();
+            }
+            editor.keep_insert_keys(note_stamp(rel, self.notes.get(rel).map_or("", |d| d.text.as_str())), ui.ctx().cumulative_pass_nr());
         }
         if !shown && !editor.insert_keys_open() {
             return;

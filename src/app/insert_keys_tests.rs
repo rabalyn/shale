@@ -288,3 +288,100 @@ fn edit_492_an_arrow_takes_over_the_open_insert_and_link_menus_of_the_toolbar() 
         assert!(opened || fx.text().contains(want), "{name}: {}", fx.outcome());
     }
 }
+
+fn select_word(fx: &mut Fx) {
+    let id = fx.editor_id();
+    let mut state = egui::text_edit::TextEditState::load(&fx.ctx, id).unwrap();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(3))));
+    state.store(&fx.ctx, id);
+    fx.settle();
+}
+
+fn commit(text: &str) -> Event {
+    Event::Ime(egui::ImeEvent::Commit(text.to_string()))
+}
+
+// spec: EDIT-492
+#[test]
+fn edit_492_nothing_the_text_box_would_act_on_reaches_the_note() {
+    let mut fx = Fx::new("edit-492-sealed", NOTE, 4);
+    // something an undo could take back
+    fx.type_in("kept ");
+    fx.settle();
+    select_word(&mut fx);
+    let before = (fx.text(), fx.selection());
+    fx.open_list();
+    let events = [Event::Cut, Event::Paste("zz".into()), commit("é"), Event::Ime(egui::ImeEvent::Preedit { text: "´".into(), active_range_chars: None })];
+    for event in events {
+        fx.frame(vec![event]);
+        fx.settle();
+        assert_eq!((fx.text(), fx.selection()), before, "{}", fx.outcome());
+    }
+    let command = Modifiers::COMMAND;
+    for (key, modifiers) in [(Key::X, command), (Key::Z, command), (Key::Backspace, command), (Key::Enter, command), (Key::ArrowRight, Modifiers::SHIFT), (Key::Delete, Modifiers::NONE)] {
+        fx.press(key, modifiers);
+        fx.settle();
+        assert_eq!((fx.text(), fx.selection()), before, "{key:?}: {}", fx.outcome());
+    }
+    assert!(fx.is_open(), "{}", fx.outcome());
+    // the letters of an input method and pasted text are written into the filter
+    fx.key(Key::Escape);
+    fx.frame(vec![commit("war")]);
+    fx.frame(vec![Event::Paste("ning".into())]);
+    fx.settle();
+    fx.key(Key::Enter);
+    fx.settle();
+    assert!(fx.text().contains("[!warning]"), "{}", fx.outcome());
+}
+
+// spec: EDIT-492
+#[test]
+fn edit_492_the_list_closes_when_the_note_changes_or_is_left() {
+    let mut fx = Fx::with("edit-492-leave", NOTE, 4, &[("M.md", b"other\n")]);
+    // a change from outside, as a reload writes it
+    fx.open_list();
+    fx.app.notes.get_mut(Path::new("N.md")).unwrap().text = "new from outside\n".into();
+    fx.settle();
+    assert!(!fx.is_open());
+    // another note in the same tab
+    fx.open_list();
+    fx.app.open(Path::new("M.md"), false);
+    fx.settle();
+    fx.key(Key::Enter);
+    fx.settle();
+    assert!(!fx.is_open(), "{}", fx.outcome());
+    assert!(!fx.app.notes[Path::new("M.md")].text.contains("[!"), "nothing is inserted into the other note");
+    // another tab, by its key
+    fx.app.open(Path::new("N.md"), true);
+    fx.settle();
+    let id = fx.editor_id();
+    fx.ctx.memory_mut(|m| m.request_focus(id));
+    fx.settle();
+    fx.open_list();
+    let tab = fx.app.tabbar.active;
+    fx.press(Key::PageDown, Modifiers::COMMAND);
+    fx.settle();
+    assert_ne!(fx.app.tabbar.active, tab, "the key switches the tab");
+    assert!(!fx.is_open());
+    fx.press(Key::PageUp, Modifiers::COMMAND);
+    fx.settle();
+    assert_eq!(fx.app.tabbar.active, tab);
+    assert!(!fx.is_open(), "it does not come back with its tab");
+}
+
+// spec: KEY-090, PAL-005
+#[test]
+fn key_090_the_palette_opens_the_list_and_its_enter_chooses_nothing_in_it() {
+    let mut fx = Fx::new("key-090-palette", NOTE, 4);
+    fx.press(Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
+    fx.settle();
+    fx.type_in("Open the Insert menu");
+    fx.settle();
+    fx.key(Key::Enter);
+    fx.settle();
+    assert!(fx.is_open() && fx.app.modal.is_none(), "{}", fx.outcome());
+    assert_eq!(fx.text(), NOTE, "no entry is chosen yet");
+    fx.key(Key::Enter);
+    fx.settle();
+    assert!(fx.text().contains("[!"), "{}", fx.outcome());
+}

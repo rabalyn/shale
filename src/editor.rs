@@ -1444,6 +1444,11 @@ impl NoteEditor {
         self.bar.close_keys();
     }
 
+    /// Once a frame before the list is drawn: an entry never goes into a note that changed or was left meanwhile.
+    pub fn keep_insert_keys(&mut self, note: u64, frame: u64) {
+        self.bar.keep_keys(note, frame);
+    }
+
     /// One frame of the list of the key while the toolbar is hidden: it stands below the cursor.
     pub fn insert_keys_without_toolbar(&mut self, ui: &mut Ui, palettes: &crate::format_bar::Palettes) -> Option<crate::format_bar::Act> {
         let in_cell = self.grid.cell.is_some();

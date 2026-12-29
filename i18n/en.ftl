@@ -717,6 +717,7 @@ group-insert-people = Insert all its people
 group-insert-none = There is no group in the address books yet. To make one, write a note there with "type: group" and its people in "members".
 group-insert-missing = Members without a person note, left out: { $n } ({ $names })
 palette-insert-group = Insert group…
+palette-insert-menu = Open the Insert menu
 group-update-failed = The group lists in the notes were not updated ({ $why }). Notes: { $notes }. Change the group or the person again, or add the markers by hand.
 group-update-more = and { $n } more
 group-update-left = The group lists in these notes of “{ $vault }” were not updated: { $notes }. Change the group or the person again, or add the markers by hand.
