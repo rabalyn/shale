@@ -11,16 +11,17 @@
 
 use super::check::StreamEvent;
 use super::services::spool::Spool;
+use crate::connect::budget::Budget;
 use crate::connect::http::{request, HttpReply, HttpRequest as ConnectRequest};
-use crate::connect::relay::{Event, Relay};
+use crate::connect::relay::{Event, Limits, Relay};
 use crate::connect::stream::{self, Kind, StreamAccount};
 use crate::connect::ConnectAccount;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 use shale_source_protocol::framing::{Message, Request, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
-use shale_source_protocol::validate::{check_id, check_len, check_text, MAX_TEXT};
-use shale_source_protocol::{methods, BlobHandle, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
-use shale_source_protocol::{MAX_LARGE_BODY, MAX_READ_CHUNK};
+use shale_source_protocol::validate::{check_id, check_len, check_text, Validate, MAX_TEXT};
+use shale_source_protocol::{methods, BlobHandle, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody, Manifest, NetAck, NetClose, NetConnect, NetConnected, NetData, StreamKind};
+use shale_source_protocol::{MAX_LARGE_BODY, MAX_READ_CHUNK, MAX_TAIL_READ};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::Sender;
@@ -29,8 +30,8 @@ use std::time::{Duration, Instant};
 
 /// The most requests answered at the same moment.
 const MAX_AT_ONCE: usize = 8;
-/// The most streams open at once (each is a relay with a thread).
-const MAX_OPEN_STREAMS: usize = 16;
+/// The most streams open at once (each is a relay with a thread): 8 (SEC-078, ADR-0065 section 5.5).
+const MAX_OPEN_STREAMS: usize = crate::netlimits::MAX_CONNECTIONS;
 /// The biggest answer body of `http/request` that travels in the answer itself: it is base64 in one line of the protocol
 /// (1 MiB at most). A bigger body is kept for `http/read` when the add-on negotiated `http-read` (EXT-110), else an error.
 const MAX_BODY: u64 = 512 * 1024;
@@ -86,17 +87,43 @@ pub struct NetService {
     accounts: Mutex<HashMap<String, NetAccount>>,
     built: Mutex<HashMap<String, Builder>>,
     relays: Mutex<HashMap<u64, Relay>>,
+    /// The streams being opened right now: they count toward the limit before they are in `relays`, so eight requests at
+    /// once cannot all pass the check.
+    opening: AtomicUsize,
+    /// The bytes this run of the extension may still move, both ways, streams and `http/request` together (SEC-078).
+    budget: Arc<Budget>,
     next: AtomicU64,
     active: AtomicUsize,
     /// The spool for `to_blob` and the most bytes of a body that goes into it (EXT-101).
     spool: Mutex<Option<(Arc<Spool>, u64)>>,
     /// Whether the add-on of the running link negotiated `http-read` (EXT-110).
     large_on: AtomicBool,
+    /// Whether the add-on of the running link negotiated `http-tail` (EXT-418).
+    tail_on: AtomicBool,
     /// The big answers this add-on may read with `http/read`, by handle: the table of one add-on, so no other add-on's
     /// handle is in it.
     large: Mutex<HashMap<u64, Large>>,
     next_large: AtomicU64,
     large_ttl: Mutex<Option<Duration>>,
+    /// The session cookies of this run, by account (EXT-135): none while the service keeps no session (every add-on but a sink run).
+    session: Mutex<Option<HashMap<String, super::jar::Jar>>>,
+    /// Where `from_input` reads from (EXT-134): none while the service serves no sink run.
+    uploads: Mutex<Option<Uploads>>,
+    /// The response headers of the target's own that an account's helper gets, by account (EXT-135): the sink's `response_headers`; none for any other account.
+    passed: Mutex<HashMap<String, Vec<String>>>,
+    /// The output folder of a sink run and the most bytes of a body taken from it (EXT-134): none while the service serves no sink run.
+    outputs: Mutex<Option<(std::path::PathBuf, u64)>>,
+    /// Set for an add-on that only reads (EXT-442): the paths it may `POST` to.
+    read_only: Mutex<Option<Vec<String>>>,
+}
+
+/// The input folder of a sink run and what a body may be taken from it.
+struct Uploads {
+    dir: std::path::PathBuf,
+    /// The most bytes of one file.
+    cap: u64,
+    /// Whether `sink/open` of this run made the copy of this name.
+    opened: Arc<dyn Fn(&str) -> bool + Send + Sync>,
 }
 
 /// A big answer kept in the spool (EXT-110).
@@ -108,6 +135,69 @@ struct Large {
 impl NetService {
     pub fn new() -> NetService {
         NetService::default()
+    }
+
+    /// Holds the add-on to its manifest's `read_only` and `read_posts` (EXT-442). It only narrows: a manifest without `read_only` changes nothing.
+    /// Without a manifest nothing is known about the add-on, so it is held to `GET` and `HEAD` and gets no streams.
+    pub fn limit_to_reads(&self, manifest: Option<&Manifest>) {
+        let posts = match manifest {
+            Some(m) if !m.read_only => return,
+            Some(m) => m.read_posts.clone(),
+            None => Vec::new(),
+        };
+        *lock(&self.read_only) = Some(posts);
+    }
+
+    /// The headers of an answer that start with `X` which the helper of `account` gets: the sink's `response_headers` (EXT-135). No other is passed on.
+    pub fn set_response_headers(&self, account: &str, names: Vec<String>) {
+        lock(&self.passed).insert(account.to_string(), names);
+    }
+
+    /// The service keeps the cookies the servers set, for this run only and per account, and sends them back to the account's own server (EXT-135).
+    pub fn keep_session(&self) {
+        *lock(&self.session) = Some(HashMap::new());
+    }
+
+    /// A body may be the file `from_input` names below `dir`, when `opened` says `sink/open` made it in this run and it is at most `cap` bytes (EXT-134).
+    pub fn set_uploads(&self, dir: std::path::PathBuf, cap: u64, opened: Arc<dyn Fn(&str) -> bool + Send + Sync>) {
+        *lock(&self.uploads) = Some(Uploads { dir, cap, opened });
+    }
+
+    /// A body may be a file the helper wrote in its output folder `dir`, a plain file of at most `cap` bytes (`from_output`, EXT-134).
+    pub fn set_outputs(&self, dir: std::path::PathBuf, cap: u64) {
+        *lock(&self.outputs) = Some((dir, cap));
+    }
+
+    /// The file a `from_output` names: a plain name, a regular file (no link) of the output folder of at most the cap.
+    pub(crate) fn output_path(&self, name: &str) -> Result<std::path::PathBuf, RpcError> {
+        let guard = lock(&self.outputs);
+        let Some((dir, cap)) = guard.as_ref() else { return Err(invalid("from_output: this add-on has no output folder")) };
+        let plain = !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        if !plain {
+            return Err(invalid("from_output: is not a plain file name"));
+        }
+        let path = dir.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && m.len() <= *cap => Ok(path),
+            Ok(m) if m.is_file() => Err(invalid(format!("from_output: the file is more than {cap} bytes"))),
+            _ => Err(invalid("from_output: is not a plain file of the output folder")),
+        }
+    }
+
+    /// The file a `from_input` names: a plain name that `sink/open` made in this run, a regular file (no link) of at most the cap.
+    pub(crate) fn upload_path(&self, name: &str) -> Result<std::path::PathBuf, RpcError> {
+        let guard = lock(&self.uploads);
+        let Some(u) = guard.as_ref() else { return Err(invalid("from_input: this add-on has no input folder")) };
+        let plain = !name.is_empty() && !name.starts_with('.') && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
+        if !plain || !(u.opened)(name) {
+            return Err(invalid("from_input: is not a copy that sink/open made in this run"));
+        }
+        let path = u.dir.join(name);
+        match std::fs::symlink_metadata(&path) {
+            Ok(m) if m.is_file() && m.len() <= u.cap => Ok(path),
+            Ok(m) if m.is_file() => Err(invalid(format!("from_input: the file is more than {} bytes", u.cap))),
+            _ => Err(invalid("from_input: is not a plain file of the input folder")),
+        }
     }
 
     /// The spool that the body of a request with `to_blob` goes into, and the cap of such a body (EXT-101); without it a
@@ -122,9 +212,16 @@ impl NetService {
         self.large_on.store(on, Ordering::SeqCst);
     }
 
-    /// The add-on stopped: its big answers are dropped from the spool and the feature is off until the next `hello` (EXT-110).
+    /// Whether the add-on of the running link negotiated `http-tail`: a request may then ask for only the end of the answer (EXT-418). Set when the `hello` agreed,
+    /// and off again with [`NetService::end_link`].
+    pub fn set_tail_answers(&self, on: bool) {
+        self.tail_on.store(on, Ordering::SeqCst);
+    }
+
+    /// The add-on stopped: its big answers are dropped from the spool and the features are off until the next `hello` (EXT-110, EXT-418).
     pub fn end_link(&self) {
         self.set_large_answers(false);
+        self.set_tail_answers(false);
         let entries: Vec<Large> = lock(&self.large).drain().map(|(_, l)| l).collect();
         if let Some((spool, _)) = lock(&self.spool).clone() {
             for l in entries {
@@ -181,6 +278,12 @@ impl NetService {
     /// Whether the host answers `method` with this service (the other services are not here yet).
     pub fn handles(method: &str) -> bool {
         matches!(method, methods::NET_CONNECT | methods::HTTP_REQUEST | methods::HTTP_READ)
+    }
+
+    /// A smaller byte budget for this run (tests: none moves 2 GiB).
+    #[cfg(test)]
+    pub fn set_byte_budget(&self, cap: u64) {
+        self.budget.set_cap(cap);
     }
 
     /// How many streams are open (a relay that ended is not counted).
@@ -261,8 +364,12 @@ impl NetService {
         }
         let me = Arc::clone(self);
         let reply = out.clone();
+        let answer_id = id.clone();
         let spawned = std::thread::Builder::new().name("extension-net".into()).spawn(move || {
-            me.handle(&request, &reply);
+            // (a panic still answers the add-on, and the request is no longer counted as running, CRASH-012)
+            if crate::jobs::catch_job(crate::job_failure::Job::AddonNetwork, || me.handle(&request, &reply)).is_err() {
+                let _ = reply.send(Message::err(answer_id, failed("the request stopped because of an error in Shale")));
+            }
             me.active.fetch_sub(1, Ordering::SeqCst);
         });
         if let Err(e) = spawned {
@@ -283,17 +390,41 @@ impl NetService {
             StreamKind::Tls => Kind::Tls,
             StreamKind::Other(name) => return Err(invalid(format!("the host opens no stream of kind {name:?}"))),
         };
+        // a stream is a way to send anything: an add-on that only reads gets none
+        if lock(&self.read_only).is_some() {
+            return Err(failed("this add-on only reads: it gets no streams"));
+        }
         let account = self.account(&p.account)?;
         let Some(streams) = account.streams else { return Err(failed("this account has no stream connections")) };
-        if self.open_streams() >= MAX_OPEN_STREAMS {
-            return Err(failed("this extension has too many streams open"));
-        }
-        let opened = stream::open(&streams, kind, &p.host, p.port).map_err(failed)?;
-        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
-        let relay = Relay::start(opened, sink(id, out.clone())).map_err(failed)?;
-        lock(&self.relays).insert(id, relay);
+        let others_opening = self.opening.fetch_add(1, Ordering::SeqCst);
+        let opened = self.open_stream(&streams, kind, &p, others_opening, out);
+        self.opening.fetch_sub(1, Ordering::SeqCst);
+        let id = opened?;
         let connected = serde_json::to_value(NetConnected { stream: id }).map_err(|e| failed(e.to_string()))?;
         Ok((connected, id))
+    }
+
+    /// Opens the stream, starts its relay and keeps it; `others_opening` streams were being opened already. A stream refused
+    /// here for a limit is a line of the connection log like any refusal at open (SEC-077).
+    fn open_stream(&self, streams: &StreamAccount, kind: Kind, p: &NetConnect, others_opening: usize, out: &Sender<Message>) -> Result<u64, RpcError> {
+        let refusal = if self.open_streams() + others_opening >= MAX_OPEN_STREAMS {
+            Some(format!("limit: this extension has too many streams open (at most {MAX_OPEN_STREAMS})"))
+        } else if self.budget.exhausted() {
+            Some(Budget::reason())
+        } else {
+            None
+        };
+        if let Some(why) = refusal {
+            let line = crate::connlog::Line { who: &streams.who, host: &p.host, port: p.port, verdict: crate::connlog::Verdict::Refused(why.clone()), sent: 0, received: 0, duration: Duration::ZERO };
+            crate::connlog::record(&line);
+            return Err(failed(why));
+        }
+        let opened = stream::open(streams, kind, &p.host, p.port).map_err(failed)?;
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let limits = Limits::new(kind == Kind::Imap, Arc::clone(&self.budget));
+        let relay = Relay::start(opened, sink(id, out.clone()), limits).map_err(failed)?;
+        lock(&self.relays).insert(id, relay);
+        Ok(id)
     }
 
     /// The request of `p` for its account, with the body read up to `max_bytes` (the answer travels as base64 in one line or
@@ -310,6 +441,9 @@ impl NetService {
             checked(check_text("body", body, MAX_BODY as usize))?;
         }
         let account = self.account(&p.account)?.connect;
+        if self.budget.exhausted() {
+            return Err(failed(Budget::reason()));
+        }
         let mut req = ConnectRequest::new(&p.method, &p.url).max_bytes(max_bytes);
         for h in &p.headers {
             req = req.header(&h.name, &h.value);
@@ -317,8 +451,42 @@ impl NetService {
         if let Some(body) = &p.body {
             req = req.body(body);
         }
+        if let Some(name) = &p.from_input {
+            if p.body.is_some() || !matches!(p.method.as_str(), "POST" | "PUT" | "PATCH") {
+                return Err(invalid("from_input: needs POST, PUT or PATCH and no body"));
+            }
+            req.upload = Some(self.upload_path(name)?);
+        }
+        if let Some(name) = &p.from_output {
+            if p.body.is_some() || p.from_input.is_some() || !matches!(p.method.as_str(), "POST" | "PUT" | "PATCH") {
+                return Err(invalid("from_output: needs POST, PUT or PATCH and no body"));
+            }
+            req.upload = Some(self.output_path(name)?);
+        }
+        req.session_cookies = lock(&self.session).as_ref().and_then(|jar| jar.get(&p.account)).and_then(|j| j.header());
         req.follow = p.follow;
-        let reply = request(&account, &req).map_err(failed)?;
+        req.read_only = lock(&self.read_only).clone();
+        req.tail = p.tail_bytes.map(|t| t as usize);
+        let sent = p.body.as_ref().map_or(0, |b| b.len() as u64) + req.upload.as_ref().and_then(|file| std::fs::metadata(file).ok()).map_or(0, |m| m.len());
+        let mut reply = request(&account, &req).map_err(failed)?;
+        // a read of the end spends the whole length of the body that was read, not only the end that is kept (EXT-418, SEC-078)
+        self.budget.spend(sent + reply.tail_of.unwrap_or(reply.body.len() as u64)).map_err(failed)?;
+        let passed = lock(&self.passed).get(&p.account).cloned().unwrap_or_default();
+        for (name, value) in std::mem::take(&mut reply.x_headers) {
+            // `Link` (paging, RFC 8288) holds no secret and is capped by the client: every add-on gets it, like `ETag` (EXT-305); so do the rate-limit
+            // counters `X-RateLimit-*`, which are numbers about the account's quota (FRG-113)
+            if name.eq_ignore_ascii_case("link") || name.get(..12).is_some_and(|p| p.eq_ignore_ascii_case("x-ratelimit-")) || passed.iter().any(|w| w.eq_ignore_ascii_case(&name)) {
+                reply.headers.push((name, value));
+            }
+        }
+        // the cookies of an answer of the account's own server are kept for this run, those of any other host are not (EXT-135)
+        if !reply.set_cookies.is_empty() {
+            if let (Some(jar), Ok(origin)) = (lock(&self.session).as_mut(), crate::http_curl::Origin::parse(&reply.url)) {
+                if account.grant.is_own(&origin.host, origin.port) {
+                    jar.entry(p.account.clone()).or_default().absorb(&reply.set_cookies, &origin.host);
+                }
+            }
+        }
         if reply.body.len() as u64 > max_bytes {
             return Err(failed(format!("the answer is more than {max_bytes} bytes")));
         }
@@ -334,12 +502,36 @@ impl NetService {
         Ok((reply.status, handle))
     }
 
+    /// `http/request` with `tail_bytes` (EXT-418): the add-on gets the end of the body and the length of the whole, inline, whatever else was agreed. Nothing of the
+    /// body goes into the spool, and no text of it is in an error.
+    fn http_tail(&self, p: &HttpRequest) -> Result<Value, RpcError> {
+        if !self.tail_on.load(Ordering::SeqCst) {
+            return Err(invalid("tail_bytes needs the feature http-tail in both hellos"));
+        }
+        checked(p.validate())?;
+        let reply = self.send(p, MAX_TAIL_READ)?;
+        let headers: Vec<Header> = reply.headers.into_iter().map(|(name, value)| Header { name, value }).collect();
+        let whole = reply.tail_of.unwrap_or(reply.body.len() as u64);
+        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None, tail_of: Some(whole) };
+        serde_json::to_value(response).map_err(|e| failed(e.to_string()))
+    }
+
     fn http(&self, params: &Value) -> Result<Value, RpcError> {
         let p: HttpRequest = parse(params)?;
+        if p.tail_bytes.is_some() {
+            return self.http_tail(&p);
+        }
         if p.to_blob {
-            let Some((_, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
+            let Some((spool, cap)) = lock(&self.spool).clone() else { return Err(failed("this add-on has no spool for files")) };
             let (status, blob) = self.http_blob(&p, cap)?;
-            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob: Some(blob), large: None };
+            // the body of an error is no file, and an add-on cannot release a blob: it is dropped here (EXT-101)
+            let blob = if (200..=299).contains(&status) {
+                Some(blob)
+            } else {
+                spool.remove(&blob);
+                None
+            };
+            let response = HttpResponse { status, headers: vec![], body_base64: String::new(), blob, large: None, tail_of: None };
             return serde_json::to_value(response).map_err(|e| failed(e.to_string()));
         }
         let large = self.large_on.load(Ordering::SeqCst);
@@ -348,7 +540,7 @@ impl NetService {
         if reply.body.len() as u64 > MAX_BODY {
             return self.keep_large(reply.status, headers, &reply.body);
         }
-        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None };
+        let response = HttpResponse { status: reply.status, headers, body_base64: crate::encoding::base64_encode(&reply.body), blob: None, large: None, tail_of: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
     }
 }
@@ -362,7 +554,7 @@ impl NetService {
         let handle = self.next_large.fetch_add(1, Ordering::SeqCst) + 1;
         let large = LargeBody { handle, size: blob.size, sha256: blob.sha256.clone() };
         lock(&self.large).insert(handle, Large { blob, at: Instant::now() });
-        let response = HttpResponse { status, headers, body_base64: String::new(), blob: None, large: Some(large) };
+        let response = HttpResponse { status, headers, body_base64: String::new(), blob: None, large: Some(large), tail_of: None };
         serde_json::to_value(response).map_err(|e| failed(e.to_string()))
     }
 
@@ -394,13 +586,14 @@ impl NetService {
 }
 
 /// Turns what happens on stream `id` into the protocol's messages to the extension: its bytes as `net/data`, what the
-/// host wrote for it as `net/ack`, and the end as `net/close`.
+/// host wrote for it as `net/ack`, and the end as `net/close`, with the reason when a limit ended it.
 fn sink(id: u64, out: Sender<Message>) -> Box<dyn Fn(Event) + Send> {
     Box::new(move |event| {
         let message = match event {
             Event::Data(bytes) => Message::notification(methods::NET_DATA, NetData { stream: id, data_base64: crate::encoding::base64_encode(&bytes) }),
             Event::Wrote(n) => Message::notification(methods::NET_ACK, NetAck { stream: id, bytes: n as u64 }),
-            Event::Closed => Message::notification(methods::NET_CLOSE, NetClose { stream: id }),
+            Event::Closed => Message::notification(methods::NET_CLOSE, NetClose { stream: id, reason: None }),
+            Event::Limited(reason) => Message::notification(methods::NET_CLOSE, NetClose { stream: id, reason: Some(reason) }),
         };
         let _ = out.send(message);
     })

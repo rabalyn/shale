@@ -87,7 +87,7 @@ describe("the page", () => {
     await page.waitForFunction(() => document.getElementById("status").className === "bad");
     const said = await status(page).textContent();
     assert.match(said, /^Not connected yet\./);
-    assert.match(said, /Settings → Import/);
+    assert.match(said, /Settings → Web clipper/);
     assert.match(await page.textContent("#target"), /Not connected yet\. No vault is chosen/);
     assert.equal(await page.isDisabled("#apply"), true);
     assert.equal(await cacheOf(ext), undefined, "nothing is cached before the first contact");

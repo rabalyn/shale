@@ -9,6 +9,11 @@ use std::time::{Duration, Instant};
 /// Most bytes one decoder may produce from one input (a decompressed drawing, a decoded picture).
 pub const MAX_DECODED_BYTES: usize = 64 << 20;
 
+/// Largest file of chat messages that could not leave (CHAT-565, SEC-102) that is read back.
+pub const MAX_CHAT_UNDELIVERED_BYTES: usize = 4 << 20;
+/// Most messages that such a file may hold when it is read back.
+pub const MAX_CHAT_UNDELIVERED_ENTRIES: usize = 500;
+
 /// Largest `.excalidraw.md` file read as a drawing.
 pub const MAX_DRAWING_FILE_BYTES: usize = 32 << 20;
 
@@ -28,6 +33,14 @@ pub const MAX_TEXTURE_SIDE: usize = 4096;
 pub const MAX_IMAGE_PIXELS: u64 = 64_000_000;
 /// Largest picture file the Typst export reads into its compile (SEC-087); a larger one is left out with a warning.
 pub const MAX_TYPST_PICTURE_BYTES: u64 = 64 << 20;
+/// Largest picture a download remakes (EXT-452): a larger one is only saved as it came.
+pub const MAX_REMADE_PICTURE_BYTES: usize = 128 << 20;
+/// Most bytes of the diagram pictures of one LaTeX export together (EXT-393): a page over it is left out and named.
+pub const MAX_EXPORT_DIAGRAM_BYTES: usize = 256 << 20;
+/// Most bytes of the colour profile, or of the XMP, that are read from one picture.
+pub const MAX_PICTURE_METADATA_BYTES: usize = 8 << 20;
+/// Most segments or chunks of one picture file that are walked.
+pub const MAX_PICTURE_BLOCKS: usize = 100_000;
 /// Largest PDF file opened for viewing or export.
 pub const MAX_PDF_FILE_BYTES: u64 = 256 << 20;
 /// Longest side of a PDF page in points that is rendered (a 200 inch page).
@@ -43,6 +56,10 @@ pub const MAX_CHAT_MEDIA_BYTES: usize = 32 << 20;
 /// owner's decision (#847).
 pub const MAX_CHAT_ATTACHMENT_BYTES: u64 = 25 << 20;
 
+/// No side of the small picture of a link source is longer than this before it is shrunk (EXT-459): the size is read from the head of the
+/// file, so a larger one is refused before anything is decoded.
+pub const MAX_LINK_PICTURE_SIDE: u32 = 2048;
+
 /// Largest mail body (HTML or text) the reader parses into text.
 pub const MAX_MAIL_PARSE_BYTES: usize = 4 << 20;
 /// Deepest quote nesting of a mail that is shown with `> ` prefixes.
@@ -53,6 +70,10 @@ pub const MAX_IMAP_RESPONSE_BYTES: usize = 64 << 20;
 pub const MAX_IMAP_RESPONSE_LINES: usize = 100_000;
 /// Time one IMAP command may take to be answered, however slowly the server sends.
 pub const IMAP_COMMAND_BUDGET: Duration = Duration::from_secs(1800);
+
+/// The most bytes of a text file that are read, edited and kept in the history (EDIT-204, EDIT-315, SYNC-034): a longer one is shown read-only
+/// from its start and gets no version.
+pub const MAX_TEXT_FILE_BYTES: usize = 2 << 20;
 
 /// A code block of more bytes than this is not highlighted on the GUI thread, whatever its number of lines.
 pub const MAX_HIGHLIGHT_SYNC_BYTES: usize = 4096;
@@ -135,11 +156,11 @@ pub fn is_allowed_image_format(format: Option<image::ImageFormat>) -> bool {
     matches!(format, Some(Png | Jpeg | WebP | Gif | Bmp))
 }
 
-fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R>) -> Option<image::DynamicImage> {
+fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::ImageReader<R>, limits: image::Limits) -> Option<image::DynamicImage> {
     if !is_allowed_image_format(reader.format()) {
         return None;
     }
-    reader.limits(image_limits());
+    reader.limits(limits);
     let img = reader.decode().ok()?;
     (u64::from(img.width()) * u64::from(img.height()) <= MAX_IMAGE_PIXELS).then_some(img)
 }
@@ -148,12 +169,21 @@ fn decode_with_limits<R: std::io::BufRead + std::io::Seek>(mut reader: image::Im
 /// [`MAX_IMAGE_PIXELS`] pixels (or one that asks for more memory than that needs) is an error, not an allocation, and so is
 /// a format other than PNG, JPEG, WebP, GIF and BMP.
 pub fn decode_image(bytes: &[u8]) -> Option<image::DynamicImage> {
-    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?)
+    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?, image_limits())
+}
+
+/// [`decode_image`] for a picture that is only ever shown small: one with a side above `max_side` is refused from its head.
+pub fn decode_small_image(bytes: &[u8], max_side: u32) -> Option<image::DynamicImage> {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(max_side);
+    limits.max_image_height = Some(max_side);
+    limits.max_alloc = Some(u64::from(max_side) * u64::from(max_side) * 8);
+    decode_with_limits(image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?, limits)
 }
 
 /// Open a picture file the way `image::open` does, with the same limits and formats as [`decode_image`].
 pub fn open_image(path: &std::path::Path) -> Option<image::DynamicImage> {
-    decode_with_limits(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?)
+    decode_with_limits(image::ImageReader::open(path).ok()?.with_guessed_format().ok()?, image_limits())
 }
 
 /// Whether a bitmap from the clipboard (`width` × `height` pixels, four bytes each, `len` bytes in all) may be taken in
@@ -180,12 +210,9 @@ pub fn load_texture(ctx: &egui::Context, name: impl Into<String>, image: egui::C
 
 /// Most bytes of one Word file that is looked at or imported.
 pub const MAX_DOCX_FILE_BYTES: u64 = 256 << 20;
-/// Most bytes of one iCalendar file or answer that is parsed.
-pub const MAX_ICS_FILE_BYTES: usize = 32 << 20;
-/// Most events one iCalendar text gives.
-pub const MAX_ICS_EVENTS: usize = 100_000;
-/// Most `RDATE` values, and most `EXDATE` values, one event keeps; the rest are dropped with a log (SEC-059).
-pub const MAX_ICS_DATES_PER_EVENT: usize = 10_000;
+/// Most bytes of one iCalendar file or answer that is parsed: the cap of the reader in the protocol crate (`ical`, EXT-190), which
+/// also caps the events of a text and the `RDATE` and `EXDATE` values of one event (the rest are dropped, SEC-059).
+pub use shale_ical::MAX_ICS_FILE_BYTES;
 /// Most bytes of one `.canvas` file that is opened.
 pub const MAX_CANVAS_FILE_BYTES: usize = 32 << 20;
 /// Most elements (a canvas's nodes and edges, a drawing's elements) one drawing file has.
@@ -216,6 +243,23 @@ pub const MAX_TB_INDEX_BYTES: u64 = 256 << 20;
 #[cfg(target_os = "linux")]
 pub const MAX_TB_INDEX_ROWS: usize = 2_000_000;
 
+/// The biggest text file the personal-data check reads (SITE-099); a bigger one is a finding of its own, because it was not looked into.
+pub const MAX_PERSONAL_FILE_BYTES: u64 = 4 << 20;
+
+/// The longest stretch of a line the personal-data check looks at in one piece (SITE-099): a longer line is cut into pieces of
+/// this size, so no single line makes the check slow.
+pub const MAX_PERSONAL_LINE_BYTES: usize = 64 << 10;
+
+/// How far neighbouring pieces of a long line overlap (SITE-099): more than the longest thing the check looks for (an
+/// e-mail address is at most 254 bytes, a postal address or a contact's name is shorter than this), so nothing is lost at a cut.
+pub const MAX_PERSONAL_PIECE_OVERLAP: usize = 2048;
+
+/// The most findings the personal-data check lists for one file (SITE-099); the file then counts as "not checked to the end".
+pub const MAX_PERSONAL_FINDINGS_PER_FILE: usize = 200;
+
+/// The most names and addresses of known contacts the personal-data check holds (SITE-100); the rest is not looked for, and the dialog says so.
+pub const MAX_PERSONAL_KNOWN_PHRASES: usize = 200_000;
+
 /// Read a file of at most `max` bytes: its size is asked first, and the read itself stops one byte past `max`, so a file that
 /// grows while it is read, or a file with no size (a pipe), is not read whole either. A longer file is an `InvalidData`
 /// error that says so, nothing is read into memory for it.
@@ -237,6 +281,37 @@ pub fn read_capped(path: &std::path::Path, max: u64) -> std::io::Result<Vec<u8>>
 /// [`read_capped`] as UTF-8 text (invalid text is an `InvalidData` error).
 pub fn read_capped_to_string(path: &std::path::Path, max: u64) -> std::io::Result<String> {
     String::from_utf8(read_capped(path, max)?).map_err(|_| std::io::Error::new(std::io::ErrorKind::InvalidData, format!("{} is not valid UTF-8 text", path.display())))
+}
+
+/// Text for the nested `$serde_json::private::RawValue` payload of RUSTSEC-2026-0650 (DEV-061): every layer wraps the
+/// previous one in 120 brackets and escapes it, so the text grows with the depth. 150 layers (about 1 MB) overflowed a
+/// 1 MiB stack with serde_json 1.0.154, in a debug and in a release build.
+#[cfg(test)]
+pub(crate) fn raw_value_nesting(layers: usize) -> String {
+    let mut nested = "1".to_string();
+    for _ in 0..layers {
+        let text = format!("{}{nested}{}", "[".repeat(120), "]".repeat(120)).replace('\\', "\\u005c").replace('"', "\\u0022");
+        nested = format!(r#"{{"$serde_json::private::RawValue":"{text}"}}"#);
+    }
+    nested
+}
+
+/// Runs `parse` on the hostile payload of [`raw_value_nesting`] in a child process that runs this one test again
+/// (`test` is its path below the crate, as `--exact` takes it), on a thread with a stack of 1 MiB. A stack overflow
+/// aborts the process: in the child it kills the child, here it is a failed assertion and not the end of the whole test
+/// run. In the child (the variable is set) it only runs `parse`.
+#[cfg(test)]
+pub(crate) fn hostile_json_in_child(test: &str, parse: impl FnOnce(String) + Send + 'static) {
+    const CHILD: &str = "SHALE_HOSTILE_JSON_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        let payload = raw_value_nesting(150);
+        std::thread::Builder::new().stack_size(1024 * 1024).spawn(move || parse(payload)).unwrap().join().expect("the parser must not panic on hostile input");
+        return;
+    }
+    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--exact", test, "--nocapture", "--test-threads=1"]).env(CHILD, "1").output().unwrap();
+    let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    assert!(out.status.success(), "the hostile JSON crashed the child ({}): {}", out.status, stderr.lines().last().unwrap_or(""));
+    assert!(stdout.contains("1 passed") || stdout.contains("1 test"), "the child did not run the test {test}: {stdout}");
 }
 
 #[cfg(test)]
@@ -287,6 +362,15 @@ mod tests {
         assert!(Deadline::after(Duration::ZERO).passed());
     }
 
+    // spec: DEV-061
+    #[test]
+    fn dev_061_hostile_json_nested_through_raw_value_is_parsed_without_overflowing_the_stack() {
+        hostile_json_in_child("limits::tests::dev_061_hostile_json_nested_through_raw_value_is_parsed_without_overflowing_the_stack", |payload| {
+            // A refusal or a value are both fine; the point is that the parser returns at all.
+            let _ = serde_json::from_str::<serde_json::Value>(&payload);
+        });
+    }
+
     fn tiny_png(width: u32, height: u32) -> Vec<u8> {
         let mut out = Vec::new();
         image::DynamicImage::new_luma8(width, height).write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Png).unwrap();
@@ -325,6 +409,16 @@ mod tests {
         let ok = dir.join("ok.png");
         std::fs::write(&ok, tiny_png(8, 8)).unwrap();
         assert!(open_image(&ok).is_some());
+    }
+
+    #[test]
+    fn ext_459_a_small_picture_has_at_most_the_allowed_sides_and_one_of_the_allowed_formats() {
+        let side = MAX_LINK_PICTURE_SIDE;
+        assert!(decode_small_image(&tiny_png(side + 1, 1), side).is_none());
+        assert!(decode_small_image(&tiny_png(1, side + 1), side).is_none());
+        assert_eq!(decode_small_image(&tiny_png(side, 2), side).map(|i| (i.width(), i.height())), Some((side, 2)));
+        assert!(decode_small_image(b"II*\0\x08\0\0\0\0\0\0\0\0\0\0\0", side).is_none());
+        assert!(decode_small_image(b"no picture at all", side).is_none());
     }
 
     // spec: SEC-059

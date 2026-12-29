@@ -321,7 +321,7 @@ pub(super) fn window(tag: &str, notes: &[(&str, &str)]) -> (ShaleApp, Headless, 
         crate::fsutil::write_atomic(&d.join(name), text.as_bytes()).unwrap();
     }
     let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(d.to_path_buf()), view: None, keys: None }, false);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     let clock = Arc::new(AtomicI64::new(time::now()));
     let c = clock.clone();
     app.notify.set_clock(move || c.load(Ordering::SeqCst));
@@ -438,7 +438,7 @@ fn notif_008_the_task_list_shown_in_the_focused_window_gets_no_ping_for_tasks() 
     app.notify_post(bundle.clone());
     assert_eq!(app.notify.entries().count(), 0, "the Tasks view is the active tab and the window is focused");
     // another tab active: delivered
-    app.show_view(crate::app::View::Graph, true);
+    app.show_view(crate::app::View::graph(), true);
     hl.frames(&mut app, 2);
     app.notify_post(Incoming { keys: vec!["b2".into()], ..bundle.clone() });
     assert_eq!(app.notify.entries().count(), 1);
@@ -470,7 +470,7 @@ fn notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_
     assert_eq!((app.notify.banners.len(), app.notify.unread()), (0, 1));
     // the rest of the cards go by themselves after 8 seconds
     app.notify_post(inc("Plan", "banner three", "b3"));
-    clock.fetch_add(BANNER_SECS - 1, Ordering::SeqCst);
+    clock.fetch_add(i64::from(crate::messages::DEFAULT_SECS) - 1, Ordering::SeqCst);
     hl.frames(&mut app, 1);
     assert_eq!(app.notify.banners.len(), 1);
     clock.fetch_add(2, Ordering::SeqCst);
@@ -478,18 +478,37 @@ fn notif_031_a_banner_shows_for_eight_seconds_opens_on_a_click_and_a_cross_only_
     assert_eq!(app.notify.banners.len(), 0);
 }
 
+// spec: NOTIF-186
+#[test]
+fn notif_186_the_open_list_of_the_bell_is_not_covered_by_a_card() {
+    let (mut app, mut hl, _d, _) = window("list", &[]);
+    app.notify_post(inc("Plan", "came before", "o1"));
+    app.notify.popup_open = true;
+    app.notify_post(inc("Plan", "came while open", "o2"));
+    hl.frames(&mut app, 2);
+    for text in ["came before", "came while open"] {
+        assert_eq!(hl.text.iter().filter(|(t, _)| t.contains(text)).count(), 1, "only the row of the list: {:?}", hl.text);
+    }
+    assert_eq!((app.notify.entries().count(), app.notify.unread()), (2, 2), "both are listed");
+    app.notify.popup_open = false;
+    hl.frames(&mut app, 2);
+    assert_eq!(app.notify.banners.len(), 1, "no card afterwards for what arrived in the list");
+    assert!(shown(&hl, "came before") && !shown(&hl, "came while open"), "{:?}", hl.text);
+}
+
 // spec: NOTIF-051, NOTIF-052, NOTIF-053, NOTIF-054
 #[test]
-fn notif_054_the_three_shortcuts_are_commands_with_free_keys_and_do_their_work() {
+fn notif_054_the_shortcuts_are_commands_with_free_keys_and_do_their_work() {
     use crate::keys::{Action as K, Binding, Keymap};
     let keys = Keymap::default();
-    for a in [K::NotifyOpenNewest, K::NotifyNext, K::NotifyDismissAll] {
+    assert!(crate::keys::defs().any(|d| d.action == K::NotifyOpenNewest && d.id == "global.notify_open_newest"), "still a command");
+    for a in [K::NotifyNext, K::NotifyDismissAll] {
         let b = keys.bindings(a);
         assert_eq!(b.len(), 1, "{a:?} has a default key");
         assert_eq!(keys.clashes_of(a, &b[0]), Vec::<K>::new(), "{a:?}");
         assert!(crate::keys::defs().any(|d| d.action == a && d.id.starts_with("global.notify_")), "listed in the keymap");
     }
-    assert_eq!(keys.bindings(K::NotifyOpenNewest), vec![Binding::parse("Ctrl+Shift+N").unwrap()]);
+    assert_eq!(keys.bindings(K::NotifyOpenNewest), Vec::<Binding>::new(), "no default key: Ctrl+Shift+N is the capture menu (#1617)");
     let (mut app, mut hl, _d, _) = window("keys", &[]);
     app.notify_post(inc("Plan", "one", "1"));
     app.notify_post(inc("Plan", "two", "2"));
@@ -515,4 +534,16 @@ fn notif_demo_views_list_every_source_and_keep_one_banner() {
         let e = app.notify.entry(app.notify.banners[0].id).expect("the banner's entry");
         assert_eq!((e.source, e.headline().as_str()), (source, headline), "{view}");
     }
+}
+
+// spec: NOTIF-032, NOTIF-177
+#[test]
+fn notif_177_a_card_stays_until_it_is_closed_when_the_setting_says_so() {
+    let (mut app, mut hl, _d, clock) = window("card-stays", &[]);
+    app.cfg.notifications.message_seconds = 0;
+    hl.frames(&mut app, 1);
+    app.notify_post(inc("Plan", "stays", "s1"));
+    clock.fetch_add(100_000, Ordering::SeqCst);
+    hl.frames(&mut app, 2);
+    assert_eq!(app.notify.banners.len(), 1);
 }

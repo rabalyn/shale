@@ -1,0 +1,119 @@
+name: shale-forge-env
+
+# Four real forges for the contract cases of the forge add-on (FRG-220, #1338): Forgejo (current), Forgejo (LTS), Gitea and GitLab CE. Every image is pinned by the digest
+# of its multi-arch index (amd64 and arm64, checked 2026-12-16: tests/forge_env_files.rs reads this file), every port is published on 127.0.0.1 only, registration and
+# mail are off, and nothing needs the network after the images are pulled. `forge-env.sh up` starts the three small forges; GitLab only when it is named (it needs about
+# 5 GB of memory and several minutes to start). The accounts and tokens are made by `forge-env.sh`, never by this file.
+services:
+  forgejo:
+    image: codeberg.org/forgejo/forgejo:17.0.3-rootless@sha256:e35dcbe7539384afe5e90c42bb2a59c03763cfd971c0e4c46691638fc9415bcd
+    container_name: shale-forge-env-forgejo
+    ports:
+      - "127.0.0.1:18110:3000"
+    environment: &forgejo-env
+      FORGEJO__security__INSTALL_LOCK: "true"
+      FORGEJO__database__DB_TYPE: sqlite3
+      FORGEJO__server__DOMAIN: 127.0.0.1
+      FORGEJO__server__HTTP_PORT: "3000"
+      FORGEJO__server__DISABLE_SSH: "true"
+      FORGEJO__server__OFFLINE_MODE: "true"
+      FORGEJO__service__DISABLE_REGISTRATION: "true"
+      FORGEJO__repository__DEFAULT_BRANCH: main
+      # the search over the issues is the database's: no index that is filled in the background, so a test that searches right after the seed finds the items
+      FORGEJO__indexer__ISSUE_INDEXER_TYPE: db
+      # no Actions: the runs view of the add-on is empty, which is what the contract case checks
+      FORGEJO__actions__ENABLED: "false"
+      FORGEJO__mailer__ENABLED: "false"
+      FORGEJO__openid__ENABLE_OPENID_SIGNIN: "false"
+      FORGEJO__log__LEVEL: Warn
+      FORGEJO__server__ROOT_URL: http://127.0.0.1:18110/
+    volumes:
+      - forgejodata:/var/lib/gitea
+      - forgejoconf:/etc/gitea
+
+  lts:
+    image: codeberg.org/forgejo/forgejo:15.0.13-rootless@sha256:cbc61d715e12a8306ec1d97f9a518ac030a620abceef8f1f41c035f7444cfa15
+    container_name: shale-forge-env-lts
+    ports:
+      - "127.0.0.1:18111:3000"
+    environment:
+      <<: *forgejo-env
+      FORGEJO__server__ROOT_URL: http://127.0.0.1:18111/
+    volumes:
+      - ltsdata:/var/lib/gitea
+      - ltsconf:/etc/gitea
+
+  gitea:
+    image: docker.io/gitea/gitea:1.27.3-rootless@sha256:1c17ecaead42eb3b5391553d8708103a4beb0e86edf5b9ebc1eb269c318845f2
+    container_name: shale-forge-env-gitea
+    ports:
+      - "127.0.0.1:18112:3000"
+    environment:
+      GITEA__security__INSTALL_LOCK: "true"
+      GITEA__database__DB_TYPE: sqlite3
+      GITEA__server__DOMAIN: 127.0.0.1
+      GITEA__server__HTTP_PORT: "3000"
+      GITEA__server__DISABLE_SSH: "true"
+      GITEA__server__OFFLINE_MODE: "true"
+      GITEA__server__ROOT_URL: http://127.0.0.1:18112/
+      GITEA__service__DISABLE_REGISTRATION: "true"
+      GITEA__repository__DEFAULT_BRANCH: main
+      GITEA__indexer__ISSUE_INDEXER_TYPE: db
+      GITEA__actions__ENABLED: "false"
+      GITEA__mailer__ENABLED: "false"
+      GITEA__openid__ENABLE_OPENID_SIGNIN: "false"
+      GITEA__log__LEVEL: Warn
+    volumes:
+      - giteadata:/var/lib/gitea
+      - giteaconf:/etc/gitea
+
+  # GitLab CE: by hand only (`forge-env.sh up gitlab`, the suite `forge_gitlab_env`). The root user's first password is a throw-away value of this server, which is on
+  # 127.0.0.1 only and is never used: the tokens are made by a rails script (gitlab-tokens.rb), not by signing in.
+  gitlab:
+    image: docker.io/gitlab/gitlab-ce:19.6.3-ce.0@sha256:e77539eb7fdda954ae9abee29c893656b3e9978e123765bab4c409e742a1bc1e
+    container_name: shale-forge-env-gitlab
+    shm_size: 256m
+    ports:
+      - "127.0.0.1:18113:18113"
+    environment:
+      GITLAB_OMNIBUS_CONFIG: |
+        external_url 'http://127.0.0.1:18113'
+        gitlab_rails['initial_root_password'] = 'shale-forge-env-not-a-secret-0'
+        gitlab_rails['gitlab_signup_enabled'] = false
+        gitlab_rails['gitlab_default_projects_features_container_registry'] = false
+        gitlab_rails['usage_ping_enabled'] = false
+        gitlab_rails['incoming_email_enabled'] = false
+        gitlab_rails['smtp_enable'] = false
+        gitlab_rails['time_zone'] = 'UTC'
+        puma['worker_processes'] = 0
+        sidekiq['concurrency'] = 5
+        prometheus_monitoring['enable'] = false
+        gitlab_kas['enable'] = false
+        registry['enable'] = false
+        gitlab_pages['enable'] = false
+        letsencrypt['enable'] = false
+        nginx['listen_port'] = 18113
+    volumes:
+      - gitlabdata:/var/opt/gitlab
+      - gitlabconf:/etc/gitlab
+      - gitlablogs:/var/log/gitlab
+
+volumes:
+  forgejodata:
+    name: shale-forge-env-forgejo-data
+  forgejoconf:
+    name: shale-forge-env-forgejo-conf
+  ltsdata:
+    name: shale-forge-env-lts-data
+  ltsconf:
+    name: shale-forge-env-lts-conf
+  giteadata:
+    name: shale-forge-env-gitea-data
+  giteaconf:
+    name: shale-forge-env-gitea-conf
+  gitlabdata:
+    name: shale-forge-env-gitlab-data
+  gitlabconf:
+    name: shale-forge-env-gitlab-conf
+  gitlablogs:
+    name: shale-forge-env-gitlab-logs

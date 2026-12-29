@@ -224,7 +224,7 @@ pub struct AreaFont {
     pub faces: Faces,
 }
 
-/// The faces a family has besides its regular one (CFG-039). Shale's own font has none.
+/// The faces a family has besides its regular one (CFG-039). Shale's own font has a bold one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct Faces {
     pub bold: bool,
@@ -273,7 +273,7 @@ impl Variant {
     }
 }
 
-/// How bold or italic text is drawn (CFG-039): in `family`, and with egui's imitation of bold
+/// How bold or italic text is drawn (CFG-039): in `family`, and with the imitation of bold
 /// (`fake_bold`: extra letter spacing) or italic (`fake_italic`: slanted) where the family has
 /// no face of its own for it.
 #[derive(Clone, Debug, PartialEq)]
@@ -286,7 +286,7 @@ pub struct Styled {
 impl AreaFont {
     /// Shale's own font at `size`.
     pub fn shale(size: f32) -> AreaFont {
-        AreaFont { family: FontFamily::Proportional, size, faces: Faces::default() }
+        AreaFont { family: FontFamily::Proportional, size, faces: Faces { bold: true, italic: false, bold_italic: false } }
     }
 
     /// The family and imitation for text that is `bold` and/or `italic` (CFG-039): the face that
@@ -305,6 +305,7 @@ impl AreaFont {
         let v = order.iter().copied().find(|v| self.faces.has(*v)).unwrap_or(Variant::Regular);
         let family = match (&self.family, v) {
             (FontFamily::Name(n), v) if v != Variant::Regular => FontFamily::Name(format!("{n}{}", v.suffix()).into()),
+            (FontFamily::Proportional, v) if v.bold() => FontFamily::Name(theme::BOLD_FONT.into()),
             (f, _) => f.clone(),
         };
         Styled { family, fake_bold: bold && !v.bold(), fake_italic: italic && !v.italic() }
@@ -349,6 +350,22 @@ pub fn set_fonts(ctx: &egui::Context, definitions: egui::FontDefinitions) {
 pub fn settled(ctx: &egui::Context) -> Option<u64> {
     let set = ctx.data(|d| d.get_temp::<u64>(egui::Id::NULL.with("fonts-set-in-pass"))).unwrap_or(0);
     (ctx.cumulative_pass_nr() > set).then_some(set)
+}
+
+/// A number that changes when egui drops its glyph atlas (other text options, as of a dark and a light theme, other fonts, a
+/// full atlas): every galley kept from before points into the atlas that is gone and paints blank or wrong glyphs (CFG-062).
+/// egui drops its own galleys then, so a galley asked of it that is another one than the last time says so; asking costs
+/// one lookup. The window asks in every frame, so that egui does not drop it as unused.
+pub fn atlas(ctx: &egui::Context) -> u64 {
+    let probe = ctx.fonts_mut(|f| f.layout_job(egui::text::LayoutJob::simple_singleline(String::new(), FontId::default(), egui::Color32::TRANSPARENT)));
+    let id = egui::Id::unique(("glyph-atlas", ctx.viewport_id()));
+    ctx.data_mut(|d| {
+        let kept = d.get_temp_mut_or_insert_with(id, || (Arc::clone(&probe), 0u64));
+        if !Arc::ptr_eq(&kept.0, &probe) {
+            *kept = (probe, kept.1 + 1);
+        }
+        kept.1
+    })
 }
 
 /// The name of the egui family (and font data) that holds the face `v` of the system font `name`.
@@ -782,6 +799,8 @@ fn families_for_egui(loaded: Vec<Loaded>) -> theme::SystemFonts {
 thread_local! {
     /// The font of the area that is being drawn (set by `with_area`).
     static ACTIVE: std::cell::RefCell<Option<AreaFont>> = const { std::cell::RefCell::new(None) };
+    /// The font of the dialogs (set by `theme::set_text_styles`).
+    static UI_FONT: std::cell::RefCell<Option<AreaFont>> = const { std::cell::RefCell::new(None) };
 }
 
 /// Draw `add` in the font of an area (CFG-033): the text styles of its `ui` are those of
@@ -812,15 +831,47 @@ pub fn px(size: f32) -> f32 {
     ACTIVE.with(|a| a.borrow().as_ref().map_or(size, |f| size * f.size / UI_SIZE))
 }
 
-/// How bold or italic text is drawn in the area that is being drawn (CFG-039).
+/// How bold or italic text is drawn in the area that is being drawn, or in the font of the dialogs
+/// outside of an area (CFG-039).
 pub fn styled(bold: bool, italic: bool) -> Styled {
-    ACTIVE.with(|a| a.borrow().as_ref().map_or_else(|| AreaFont::shale(UI_SIZE).styled(bold, italic), |f| f.styled(bold, italic)))
+    let of = |f: &AreaFont| f.styled(bold, italic);
+    ACTIVE.with(|a| a.borrow().as_ref().map(of)).or_else(|| UI_FONT.with(|a| a.borrow().as_ref().map(of))).unwrap_or_else(|| of(&AreaFont::shale(UI_SIZE)))
 }
 
-/// Whether `family` is the bold and/or italic face of a system font (CFG-039): text in such a
+/// Remember the font of the dialogs, for bold text outside of an area (CFG-039).
+pub fn set_ui_font(font: &AreaFont) {
+    UI_FONT.with(|a| *a.borrow_mut() = Some(font.clone()));
+}
+
+/// Whether `family` is the bold face of Shale's own font. Text in it needs no stronger colour.
+pub fn is_shale_bold(family: &FontFamily) -> bool {
+    matches!(family, FontFamily::Name(n) if n.as_ref() == theme::BOLD_FONT)
+}
+
+/// Bold words of a label (names, unread rows, card titles) in the bold face (CFG-039). A chosen
+/// system font keeps egui's stronger colour as well.
+pub trait BoldText {
+    fn bold(self) -> Self;
+}
+
+impl BoldText for egui::RichText {
+    fn bold(self) -> Self {
+        let family = styled(true, false).family;
+        if is_shale_bold(&family) {
+            self.family(family)
+        } else {
+            self.family(family).strong()
+        }
+    }
+}
+
+/// Whether `family` is the bold and/or italic face of a font (CFG-039): text in such a
 /// face has no imitation that says so, so the PDF export asks here.
 pub fn bold_italic_of(family: &FontFamily) -> (bool, bool) {
     let FontFamily::Name(n) = family else { return (false, false) };
+    if is_shale_bold(family) {
+        return (true, false);
+    }
     let v = [Variant::BoldItalic, Variant::Bold, Variant::Italic].into_iter().find(|v| n.starts_with("system:") && n.ends_with(v.suffix()));
     v.map_or((false, false), |v| (v.bold(), v.italic()))
 }
@@ -1152,13 +1203,16 @@ pub(crate) mod tests {
         // no bold-italic face: the bold one with a slant, else the italic one made bold
         assert_eq!(st(&font(true, true, false), true, true), (fam("system:X:bold"), false, true));
         assert_eq!(st(&font(false, true, false), true, true), (fam("system:X:italic"), true, false));
-        // no faces at all, and Shale's own font: everything imitated as before
+        // no faces at all: everything imitated
         assert_eq!(st(&font(false, false, false), true, true), (fam("system:X"), true, true));
+        // Shale's own font has a bold face; italic is slanted
         let shale = AreaFont::shale(15.0);
-        assert_eq!(st(&shale, true, true), (FontFamily::Proportional, true, true));
+        assert_eq!(st(&shale, true, false), (fam(theme::BOLD_FONT), false, false));
+        assert_eq!(st(&shale, true, true), (fam(theme::BOLD_FONT), false, true));
+        assert_eq!(st(&shale, false, true), (FontFamily::Proportional, false, true));
         assert_eq!(st(&shale, false, false), (FontFamily::Proportional, false, false));
         // the area that is drawn says which faces there are
-        assert_eq!(styled(true, false), Styled { family: FontFamily::Proportional, fake_bold: true, fake_italic: false });
+        assert_eq!(styled(true, false), Styled { family: fam(theme::BOLD_FONT), fake_bold: false, fake_italic: false });
         with_family(&all, || assert_eq!(styled(true, false), Styled { family: fam("system:X:bold"), fake_bold: false, fake_italic: false }));
         // the PDF export finds out from the family what the face is
         assert_eq!(bold_italic_of(&fam("system:X:bold")), (true, false));
@@ -1166,6 +1220,7 @@ pub(crate) mod tests {
         assert_eq!(bold_italic_of(&fam("system:X:bold-italic")), (true, true));
         assert_eq!(bold_italic_of(&fam("system:X")), (false, false));
         assert_eq!(bold_italic_of(&FontFamily::Proportional), (false, false));
+        assert_eq!(bold_italic_of(&fam(theme::BOLD_FONT)), (true, false));
         assert_eq!(bold_italic_of(&fam(theme::HAND_FONT)), (false, false));
     }
 
@@ -1201,6 +1256,37 @@ pub(crate) mod tests {
         pass(&ctx);
         st.sync(&ctx, &cfg);
         assert_eq!(st.area(Area::Ui).faces, Faces::default());
+    }
+
+    /// The width and the glyph boxes of `text` as a context with Shale's fonts lays it out in `family`.
+    fn laid_out(ctx: &egui::Context, family: &FontFamily, text: &str) -> (f32, f32, Vec<egui::Vec2>) {
+        let font = FontId::new(20.0, family.clone());
+        ctx.fonts_mut(|f| {
+            let galley = f.layout_no_wrap(text.to_string(), font.clone(), egui::Color32::WHITE);
+            let sum: f32 = text.chars().map(|c| f.glyph_width(&font, c)).sum();
+            let ink = galley.rows.iter().flat_map(|r| r.glyphs.iter()).map(|g| g.uv_rect.size).collect();
+            (galley.size().x, sum, ink)
+        })
+    }
+
+    // spec: CFG-039
+    #[test]
+    fn cfg_039_shale_s_own_bold_is_a_real_face_that_falls_back_like_normal_text() {
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        pass(&ctx);
+        let bold = AreaFont::shale(20.0).styled(true, false).family;
+        let (wide, sum, ink) = laid_out(&ctx, &bold, "Bold words");
+        let (plain, _, plain_ink) = laid_out(&ctx, &FontFamily::Proportional, "Bold words");
+        assert!(wide > plain + 1.0, "the bold face is wider than the light one: {wide} {plain}");
+        assert_ne!(ink, plain_ink, "other shapes, not the same ones drawn stronger");
+        assert!((wide - sum).abs() < 4.0, "what is measured is what is drawn: {wide} {sum}");
+        // characters that Ubuntu lacks come from the same fonts as in normal text
+        for c in ['\u{2714}', '\u{1F600}'] {
+            let (a, b) = ctx.fonts_mut(|f| (f.has_glyph(&FontId::new(20.0, bold.clone()), c), f.has_glyph(&FontId::proportional(20.0), c)));
+            assert!(a && b, "{c} has a glyph in bold text");
+            assert_eq!(laid_out(&ctx, &bold, &c.to_string()).2, laid_out(&ctx, &FontFamily::Proportional, &c.to_string()).2, "{c}");
+        }
     }
 
     // spec: EDIT-106

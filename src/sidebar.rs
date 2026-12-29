@@ -6,7 +6,7 @@ use crate::app::RightPanel;
 use crate::config::{Config, RightViewCfg, SidebarCfg};
 use crate::layout::Icon;
 use crate::panel_sources::PanelSource;
-use crate::registry::Registry;
+use crate::registry::{leak_str, Key, Registry};
 use crate::sidebar_sources::{sources, stored_id, SidebarSource, SidebarSourceDesc};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -33,8 +33,13 @@ pub enum Item {
     Import,
     Drawing,
     NewNote,
+    /// "New draw.io diagram" (EXT-513): drawn only while an add-on can make one
+    Diagram,
     /// something the right sidebar shows; in the ribbon it is a shortcut to that
     Panel(RightPanel),
+    /// the icon of an add-on, by its stored id `<addon>/view` (EXT-417), and any stored key that nothing here registers. It is
+    /// drawn while the add-on is in use in the vault (`SideState::shows`) and keeps its place while it is not.
+    Addon(&'static str),
 }
 
 impl Item {
@@ -47,6 +52,8 @@ impl Item {
     pub const SOCIAL: Item = Item::Source(SidebarSource::SOCIAL);
     /// the Matrix chat, read-only (CHAT-109); hidden until an account is added
     pub const CHAT: Item = Item::Source(SidebarSource::CHAT);
+    /// the forge accounts' views (FRG-132); hidden until an account is added
+    pub const FORGE: Item = Item::Source(SidebarSource::FORGE);
 
     /// All items in their default order: the ribbon's, then the panels'.
     pub fn all() -> Vec<Item> {
@@ -88,6 +95,7 @@ impl Item {
             Item::Import => "import",
             Item::Drawing => "drawing",
             Item::NewNote => "new-note",
+            Item::Diagram => "diagram",
             Item::Keymap => "keymap",
             Item::Unlinked => "unlinked",
             Item::Trash => "trash",
@@ -100,12 +108,18 @@ impl Item {
             Item::Panel(RightPanel::History) => "panel:history",
             Item::Panel(RightPanel::Thread) => "panel:thread",
             Item::Panel(RightPanel::FocusTimer) => "panel:focus-timer",
+            Item::Addon(id) => id,
         }
     }
 
-    /// The item a stored id names: a core item, or a registered source (EXT-047).
+    /// The item a stored id names: a core item, a registered source (EXT-047), or else the key of an add-on (`<addon>/<name>`,
+    /// never `shale/…`), which is kept as it is (EXT-417).
     pub fn from_id(id: &str) -> Option<Item> {
-        CORE.into_iter().find(|i| i.id() == id).or_else(|| SidebarSource::from_id(id).map(Item::Source)).or_else(|| PanelSource::from_stored(id).map(|p| Item::Panel(RightPanel::Source(p))))
+        CORE.into_iter()
+            .find(|i| i.id() == id)
+            .or_else(|| SidebarSource::from_id(id).map(Item::Source))
+            .or_else(|| PanelSource::from_stored(id).map(|p| Item::Panel(RightPanel::Source(p))))
+            .or_else(|| Key::parse(id).ok().filter(|k| !k.is_core()).map(|_| Item::Addon(leak_str(id))))
     }
 
     /// Does the icon start hidden, until its source asks for it (CHAT-109).
@@ -125,6 +139,7 @@ impl Item {
             Item::Import => Icon::Import,
             Item::Drawing => Icon::Drawing,
             Item::NewNote => Icon::NewNote,
+            Item::Diagram => Icon::Diagram,
             Item::Keymap => Icon::Keymap,
             Item::Unlinked => Icon::Unlinked,
             Item::Trash => Icon::Trash,
@@ -137,6 +152,7 @@ impl Item {
             Item::Panel(RightPanel::History) => Icon::History,
             Item::Panel(RightPanel::Thread) => Icon::Thread,
             Item::Panel(RightPanel::FocusTimer) => Icon::FocusTimer,
+            Item::Addon(_) => Icon::Addon,
         }
     }
 
@@ -153,6 +169,7 @@ impl Item {
             Item::Import => "Import",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note",
+            Item::Diagram => "New draw.io diagram",
             Item::Keymap => "Keymap",
             Item::Unlinked => "Unlinked notes",
             Item::Trash => "Trash",
@@ -165,6 +182,8 @@ impl Item {
             Item::Panel(RightPanel::History) => "History panel",
             Item::Panel(RightPanel::Thread) => "Thread panel",
             Item::Panel(RightPanel::FocusTimer) => "Focus timer panel",
+            // (the window shows the name of the manifest, `SideState::name_of`)
+            Item::Addon(id) => id,
         }
     }
 
@@ -173,13 +192,14 @@ impl Item {
             Item::Files => "Files",
             Item::Search => "Search notes, mail and posts (Ctrl+Shift+F)",
             Item::Tags => "Tags",
-            Item::Switcher => "Quick switcher (Ctrl+O)",
+            Item::Switcher => "Quick switcher (Ctrl+P)",
             Item::Graph => "Graph of all notes",
             Item::Tasks => "To-do list across all notes",
             Item::Boards => "Kanban boards (Space b)",
             Item::Import => "Import e-mails, events and files (or drop them on the window)",
             Item::Drawing => "New drawing",
             Item::NewNote => "New note (Ctrl+N)",
+            Item::Diagram => "New draw.io diagram",
             Item::Keymap => "Keymap: the keyboard with every shortcut (Ctrl+Shift+Y)",
             Item::Unlinked => "Unlinked notes: notes and drawings without links",
             Item::Trash => "Trash: what you deleted, to put back or remove for good",
@@ -190,14 +210,15 @@ impl Item {
             Item::Panel(RightPanel::LocalGraph) => "Graph around the note",
             Item::Panel(RightPanel::Source(p)) => p.descriptor().tip,
             Item::Panel(RightPanel::History) => "File history of the note",
-            Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first (Ctrl+Shift+T)",
-            Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Shift+P starts or pauses it)",
+            Item::Panel(RightPanel::Thread) => "The thread of the note: its mails, oldest first",
+            Item::Addon(id) => id,
+            Item::Panel(RightPanel::FocusTimer) => "Focus timer: phases of work and breaks (Ctrl+Alt+P starts or pauses it; no default key on Windows)",
         }
     }
 }
 
 /// The items that are not sources, in their default order: the ribbon's, then the panels'.
-const CORE: [Item; 21] = [
+const CORE: [Item; 22] = [
     Item::Files,
     Item::Search,
     Item::Tags,
@@ -211,6 +232,7 @@ const CORE: [Item; 21] = [
     Item::Import,
     Item::Drawing,
     Item::NewNote,
+    Item::Diagram,
     Item::Panel(RightPanel::Backlinks),
     Item::Panel(RightPanel::Outgoing),
     Item::Panel(RightPanel::Outline),
@@ -502,6 +524,20 @@ impl Layout {
         true
     }
 
+    /// The icons of the add-ons that are in use (EXT-417): one that is in no menubar and is not hidden joins the end of the
+    /// ribbon. Whether the layout changed. One whose add-on is not in use stays where it is.
+    pub fn place_addon_icons(&mut self, in_use: &[&'static str]) -> bool {
+        let mut changed = false;
+        for id in in_use {
+            let item = Item::Addon(id);
+            if !self.on_left(item) && !self.hidden.contains(&item) {
+                self.ribbon.push(item);
+                changed = true;
+            }
+        }
+        changed
+    }
+
     /// The panels of add-ons, which come and go while the app runs (EXT-090): a panel in `live` that is in no menubar and is not
     /// hidden joins the last view; a panel that is not registered any more leaves the views (a hidden icon stays hidden, so it is
     /// there again when the add-on is). Whether the layout changed.
@@ -568,9 +604,9 @@ mod tests {
         Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], hidden: Layout::default().hidden }
     }
 
-    /// What is hidden besides the Chat icon, which is hidden until an account is added (CHAT-109).
+    /// What is hidden besides the Chat and Forges icons, which are hidden until an account is added (CHAT-109, FRG-132).
     fn hidden_of(l: &Layout) -> Vec<Item> {
-        l.hidden.iter().copied().filter(|i| *i != Item::CHAT).collect()
+        l.hidden.iter().copied().filter(|i| *i != Item::CHAT && *i != Item::FORGE).collect()
     }
 
     fn cfg_with(ribbon: &[&str], views: &[(&[&str], &str)]) -> Config {
@@ -590,10 +626,10 @@ mod tests {
     fn lay_002_a_stored_order_with_unknown_missing_and_double_ids_is_repaired() {
         assert_eq!(Layout::from_config(&Config::default()), Layout::default(), "nothing stored: the default");
         let d = Layout::default();
-        assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (16, 1, 8, p(Backlinks)), "default: all eight panels in one view");
+        assert_eq!((d.ribbon.len(), d.views.len(), d.views[0].icons.len(), d.views[0].active), (17, 1, 8, p(Backlinks)), "default: all eight panels in one view");
         let l = Layout::from_config(&cfg_with(&["mail", "bogus", "files", "mail", "", "new-note", "panel:outline"], &[]));
         assert_eq!(&l.ribbon[..4], [Item::MAIL, Item::Files, Item::NewNote, p(Outline)], "the stored order is kept");
-        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
+        let rest: Vec<Item> = Item::all().into_iter().filter(|i| !i.is_panel() && *i != Item::CHAT && *i != Item::FORGE && ![Item::MAIL, Item::Files, Item::NewNote].contains(i)).collect();
         assert_eq!(&l.ribbon[4..], rest.as_slice(), "icons the list lacks come at the end in default order");
         assert_eq!(l.views, vec![view(&[Backlinks, Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], "missing panels make a view, in default order");
         let mut c = Config::default();
@@ -628,7 +664,7 @@ mod tests {
         let before = l.clone();
         mv(&mut l, Item::NewNote, Dest::Ribbon(1)).unwrap();
         assert_eq!(l, before, "dropping an icon right after itself changes nothing");
-        assert_eq!(l.ribbon.len(), 16);
+        assert_eq!(l.ribbon.len(), 17);
     }
 
     // spec: LAY-005
@@ -798,7 +834,7 @@ mod tests {
         for item in [Item::Files, Item::Search, Item::Tags, Item::MAIL, Item::CALENDAR, Item::SOCIAL] {
             assert!(item.is_movable() && item.fits_right() && !item.is_panel(), "{item:?}");
         }
-        for item in [Item::Graph, Item::Tasks, Item::Switcher, Item::Import, Item::Drawing, Item::NewNote] {
+        for item in [Item::Graph, Item::Tasks, Item::Switcher, Item::Import, Item::Drawing, Item::NewNote, Item::Diagram] {
             assert!(!item.fits_right(), "{item:?} is a main view or a command");
             let mut l = two_views();
             let before = l.clone();
@@ -1099,10 +1135,10 @@ mod tests {
     #[test]
     fn chat_109_the_chat_icon_waits_hidden_until_an_account_is_added() {
         let d = Layout::default();
-        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT], "the default layout does not show it");
+        assert!(!d.on_left(Item::CHAT) && d.hidden == [Item::CHAT, Item::FORGE], "the default layout does not show it");
         // a layout saved before the icon existed does not get it in the ribbon either
         let old = Layout::from_config(&cfg_with(&["files", "mail"], &[]));
-        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT]);
+        assert!(!old.on_left(Item::CHAT) && old.hidden == [Item::CHAT, Item::FORGE]);
         every_icon_once(&old);
         // restoring it (the first account) puts it at the end of the ribbon, and it is stored so
         let mut l = old;
@@ -1112,5 +1148,40 @@ mod tests {
         l.store(&mut c);
         assert_eq!(Layout::from_config(&c), l);
         assert!(Item::CHAT.is_movable() && Item::CHAT.fits_right(), "it can be in the right sidebar like Mail and Feeds");
+    }
+
+    // spec: FRG-302, LAY-002
+    #[test]
+    fn frg_302_a_layout_that_names_the_old_forge_section_loads_and_keeps_every_panel() {
+        let mut saved = cfg_with(&["tags", "forge", "files"], &[(&["panel:outline", "forge", "panel:backlinks"], "forge"), (&["forge"], "forge"), (&["panel:outgoing", "mail"], "mail")]);
+        saved.sidebars.hidden = vec!["graph".into()];
+        let l = Layout::from_config(&saved);
+        assert_eq!(l.views[0].icons[..2], [Item::Panel(Outline), Item::Panel(Backlinks)], "the section is gone from its view and the panels stay");
+        assert_eq!(l.views[0].active, Item::Panel(Outline), "the first panel is shown instead");
+        assert_eq!(l.views[1].icons[..2], [Item::Panel(Outgoing), Item::MAIL], "a view of the section alone is gone, the next keeps its order");
+        assert_eq!(l.views[1].active, Item::MAIL);
+        assert!(!l.on_right(Item::FORGE) && l.on_left(Item::FORGE), "the icon of the ribbon stays where the person put it");
+        every_icon_once(&l);
+        let mut kept = saved.clone();
+        l.store(&mut kept);
+        assert_eq!(Layout::from_config(&kept), l);
+    }
+
+    // spec: FRG-301, LAY-002
+    #[test]
+    fn frg_301_a_sidebar_arranged_before_the_forges_icon_existed_does_not_change_because_of_it() {
+        let mut saved = cfg_with(&["tags", "files", "search", "mail"], &[(&["panel:outline", "panel:backlinks"], "panel:backlinks")]);
+        saved.sidebars.hidden = vec!["graph".into()];
+        let l = Layout::from_config(&saved);
+        assert_eq!(l.ribbon[..4], [Item::Tags, Item::Files, Item::Search, Item::MAIL], "the person's order of the ribbon is kept");
+        assert_eq!(l.views[0].icons[..2], [Item::Panel(Outline), Item::Panel(Backlinks)], "and the order of the view");
+        assert_eq!(l.views[0].active, Item::Panel(Backlinks));
+        assert!(l.hidden.contains(&Item::Graph), "what the person hid stays hidden");
+        assert!(!l.on_left(Item::FORGE) && !l.on_right(Item::FORGE) && l.hidden.contains(&Item::FORGE), "the Forges icon waits hidden until the add-on is in use");
+        every_icon_once(&l);
+        // what is kept and loaded again is the same layout: nothing is reset, nothing appears
+        let mut kept = saved.clone();
+        l.store(&mut kept);
+        assert_eq!(Layout::from_config(&kept), l);
     }
 }

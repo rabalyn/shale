@@ -1,0 +1,3 @@
+### Added
+
+- **Add-ons can declare an engine** (#1026): a manifest may have `[[engines]]`, a compile service that Shale will hand a prepared folder and that answers with one PDF. An entry names its `id`, `name`, `output = "pdf"`, `accepts = "typst"` and its limits (seconds, pages, bytes), each with a ceiling Shale sets. A package with an unknown output or input, a limit above its ceiling, a missing field or the same id twice is not installed, and the message names the field. Shale now lists the engines of the installed add-ons and whether their add-on is switched on; nothing runs through them yet.

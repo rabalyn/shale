@@ -375,6 +375,29 @@ fn a_part_nested_too_deeply_is_refused_with_a_message_and_no_function_that_reads
     }
 }
 
+// spec: IMP-047, DEV-038
+#[test]
+fn a_part_with_too_many_attributes_or_namespaces_is_refused_with_the_name_of_the_part() {
+    let attributes: String = (0..257).map(|i| format!(" a{i}=\"1\"")).collect();
+    let namespaces: String = (0..257).map(|i| format!(" xmlns:p{i}=\"u{i}\"")).collect();
+    let work = scratch("limits");
+    for (tag, body, words) in
+        [("attributes", format!("<w:p{attributes}/>"), "the XML has an element with too many attributes (more than 256)"), ("namespaces", format!("<w:p{namespaces}/>"), "the XML declares too many namespaces (more than 256)")]
+    {
+        let parts = scratch(&format!("limits-parts-{tag}"));
+        for (n, t) in [("[Content_Types].xml", "<Types/>".to_string()), ("word/document.xml", doc(&body))] {
+            let p = parts.join(n);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        }
+        let docx = work.join(format!("{tag}.docx"));
+        write_zip(&parts, &docx).unwrap();
+        let a = analyse(&docx, &work.join(format!("w-{tag}")));
+        assert_eq!(a.error.as_deref(), Some(format!("word/document.xml: {words}").as_str()));
+        assert!(a.tagged.is_none() && a.look.props().is_empty());
+    }
+}
+
 // spec: IMP-040, IMP-041
 #[test]
 fn a_file_that_is_no_zip_gives_no_look_and_no_copy_and_a_real_one_gives_both() {

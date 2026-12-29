@@ -7,16 +7,41 @@ use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
+use crate::diagram_canvas::layout::{anchor_point, anchor_ratios};
+use crate::diagram_canvas::rect_within_reach;
+use crate::diagram_canvas::{
+    add_to_selection, blocker, bounded, box_scale, canvas_background, far_corner, fit_rect, hit_outline, hit_path, keep_move, keep_point, link_mark_rect, lock_45, marquee_rect, min_scale, paint_anchor_markers, paint_corner_handles,
+    paint_grid, paint_head, paint_line_end_handle, paint_link_mark, paint_marquee, paint_selection_box, paint_snap_marker, panel_frame, path_midpoint, resize_corners, rotate_about, selection_box, stroke_shapes, takes_dashes, with_opacity,
+    within_reach, zoom_controls, Camera, History, UiRects, ACCENT, CORNER_HIT_PX, HAND_REACH, HEADS, REACH, STROKE_STYLES,
+};
+pub use crate::diagram_canvas::{dark_variant, parse_color, View};
+
 pub(crate) mod canvas;
 pub(crate) mod canvas_rewrite;
 mod connect;
+mod elbow;
+#[cfg(test)]
+mod elbow_repro_tests;
+#[cfg(test)]
+mod elbow_tests;
+mod follow;
+#[cfg(test)]
+mod group_tests;
+mod groups;
+#[cfg(test)]
+pub(crate) mod keep_tests;
+mod keys;
+mod numbers;
+#[cfg(test)]
+mod reach_tests;
 use connect::*;
+use text_box::{close_box, measure_box, BoxEdit};
 #[cfg(test)]
 mod canvas_rewrite_tests;
 pub(crate) mod excalidraw_md;
-mod layout;
 mod links;
 pub(crate) mod pictures;
+mod text_box;
 #[cfg(test)]
 mod ui_tests;
 pub use links::{element_link, link_lines, rewrite_link_texts, DrawingAction, ElementLink};
@@ -105,7 +130,7 @@ pub struct Scene {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", remote = "Self")]
 pub struct Element {
     pub id: String,
     #[serde(rename = "type")]
@@ -149,6 +174,9 @@ pub struct Element {
     /// Every other field (bindings, groups, arrowheads, ...) is kept as-is.
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+    /// What stood where a number belongs and is none (a text, `null`): it is written back as it was (`numbers`).
+    #[serde(skip)]
+    pub unread: Map<String, Value>,
 }
 
 impl Default for Scene {
@@ -189,10 +217,15 @@ impl Scene {
     pub fn live(&self) -> impl Iterator<Item = &Element> {
         self.elements.iter().filter(|e| !e.is_deleted)
     }
+    /// The visible elements that the canvas can show: those within its reach (DRAW-047). Only these are painted, hit, selected and
+    /// arranged; the others stay in the file as they are.
+    pub fn shown(&self) -> impl Iterator<Item = &Element> {
+        self.live().filter(|e| e.in_reach())
+    }
     /// World bounds of all visible elements.
     pub fn bounds(&self) -> Option<Rect> {
         let mut r: Option<Rect> = None;
-        for e in self.live() {
+        for e in self.shown() {
             let b = e.bounds();
             r = Some(match r {
                 Some(x) => x.union(b),
@@ -204,6 +237,23 @@ impl Scene {
 }
 
 impl Element {
+    /// Whether every place of this element lies where the canvas can draw it (DRAW-047).
+    pub fn in_reach(&self) -> bool {
+        let (x, y) = (self.x, self.y);
+        if !self.is_linear() {
+            return [x, y, x + self.width, y + self.height, self.angle].into_iter().all(within_reach);
+        }
+        // a line is where its points are: they may lie to either side of its start, and farther from it than the reach
+        [x, y, self.angle].into_iter().all(within_reach) && self.points.iter().all(|p| within_reach(x + p[0]) && within_reach(y + p[1]))
+    }
+    /// The line width as it is drawn and hit.
+    pub fn line_width(&self) -> f32 {
+        bounded(self.stroke_width, 1000.0)
+    }
+    /// The letter size of a text as it is drawn.
+    pub fn letter_size(&self) -> f32 {
+        bounded(self.font_size.unwrap_or(20.0), 1000.0)
+    }
     pub fn is_linear(&self) -> bool {
         matches!(self.kind.as_str(), "line" | "arrow" | "freedraw")
     }
@@ -228,25 +278,6 @@ impl Element {
         self.version_nonce = rng.next() % 2_000_000_000;
         self.extra.insert("updated".into(), json!(now_ms()));
     }
-}
-
-/// The factor a dragged corner gives one axis of the resize box: how far the pointer is from the
-/// fixed corner, relative to how far the grabbed corner was. Negative past the fixed corner.
-fn box_scale(now: f32, was: f32) -> f32 {
-    if was.abs() <= 0.5 {
-        1.0
-    } else {
-        now / was
-    }
-}
-
-/// `k` such that the box (`size` wide before) is at least `MIN_BOX` wide, keeping its direction.
-fn min_scale(k: f32, size: f32) -> f32 {
-    const MIN_BOX: f32 = 4.0;
-    if size <= 0.5 || k.abs() * size >= MIN_BOX {
-        return k;
-    }
-    MIN_BOX / size * if k < 0.0 { -1.0 } else { 1.0 }
 }
 
 fn now_ms() -> u64 {
@@ -282,75 +313,11 @@ pub fn new_id(rng: &mut Rng) -> String {
 // ---------------------------------------------------------------------------------------------
 // Colours
 
-pub fn parse_color(s: &str) -> Option<Color32> {
-    let s = s.trim();
-    if s.eq_ignore_ascii_case("transparent") || s.is_empty() {
-        return None;
-    }
-    if let Some(h) = s.strip_prefix('#') {
-        let v = |i: usize, n: usize| h.get(i..i + n).and_then(|x| u8::from_str_radix(x, 16).ok());
-        return match h.len() {
-            3 => Some(Color32::from_rgb(v(0, 1)? * 17, v(1, 1)? * 17, v(2, 1)? * 17)),
-            6 => Some(Color32::from_rgb(v(0, 2)?, v(2, 2)?, v(4, 2)?)),
-            8 => Some(Color32::from_rgba_unmultiplied(v(0, 2)?, v(2, 2)?, v(4, 2)?, v(6, 2)?)),
-            _ => None,
-        };
-    }
-    Some(match s.to_ascii_lowercase().as_str() {
-        "black" => Color32::BLACK,
-        "white" => Color32::WHITE,
-        "red" => Color32::RED,
-        "green" => Color32::GREEN,
-        "blue" => Color32::BLUE,
-        "yellow" => Color32::YELLOW,
-        _ => Color32::GRAY,
-    })
-}
-
-/// Dark canvas: invert lightness but keep the hue (like a dark mode filter).
-pub fn dark_variant(c: Color32) -> Color32 {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    let (r, g, b) = (r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0);
-    let max = r.max(g).max(b);
-    let min = r.min(g).min(b);
-    let l = (max + min) / 2.0;
-    let target_l = 1.0 - l * 0.93;
-    let shift = target_l - l;
-    let f = |x: f32| ((x + shift).clamp(0.0, 1.0) * 255.0) as u8;
-    Color32::from_rgba_unmultiplied(f(r), f(g), f(b), a)
-}
-
 pub const STROKE_COLORS: [&str; 6] = ["#1e1e1e", "#e03131", "#2f9e44", "#1971c2", "#f08c00", "#9c36b5"];
 pub const BG_COLORS: [&str; 6] = ["transparent", "#ffc9c9", "#b2f2bb", "#a5d8ff", "#ffec99", "#eebefa"];
-const ACCENT: Color32 = Color32::from_rgb(105, 101, 219);
 
 // ---------------------------------------------------------------------------------------------
 // Rendering
-
-/// World → screen transform.
-#[derive(Clone, Copy)]
-pub struct View {
-    pub origin: Pos2,
-    pub offset: Vec2,
-    pub zoom: f32,
-}
-impl View {
-    pub fn to_screen(self, p: Pos2) -> Pos2 {
-        self.origin + (p.to_vec2() + self.offset) * self.zoom
-    }
-    pub fn to_world(self, p: Pos2) -> Pos2 {
-        ((p - self.origin) / self.zoom - self.offset).to_pos2()
-    }
-}
-
-fn rotate_about(p: Pos2, c: Pos2, angle: f32) -> Pos2 {
-    if angle == 0.0 {
-        return p;
-    }
-    let (s, co) = angle.sin_cos();
-    let d = p - c;
-    c + Vec2::new(d.x * co - d.y * s, d.x * s + d.y * co)
-}
 
 /// Outline of a closed shape in world coordinates.
 fn outline(e: &Element) -> Vec<Pos2> {
@@ -458,45 +425,10 @@ fn hatch_lines(poly: &[Pos2], gap: f32, angle: f32) -> Vec<[Pos2; 2]> {
     out
 }
 
-fn with_opacity(c: Color32, opacity: f64) -> Color32 {
-    c.gamma_multiply((opacity / 100.0).clamp(0.0, 1.0) as f32)
-}
-
-fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut Vec<Shape>) {
-    match style {
-        "dashed" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 4.0 + 4.0, stroke.width * 3.0 + 3.0)),
-        "dotted" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 2.5 + 3.0, stroke.width * 0.6 + 0.5)),
-        "sparsedots" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 5.0 + 8.0, stroke.width * 0.7 + 0.6)),
-        "longdash" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 8.0 + 14.0, stroke.width * 3.0 + 6.0)),
-        "dashdot" => out.extend(Shape::dashed_line_with_offset(&points, stroke, &[stroke.width * 5.0 + 10.0, stroke.width * 0.6 + 0.8], &[stroke.width * 2.0 + 4.0, stroke.width * 2.0 + 4.0], 0.0)),
-        _ => out.push(Shape::line(points, stroke)),
-    }
-}
-
-/// The dotted grid behind a drawing.
-fn paint_grid(painter: &egui::Painter, rect: Rect, view: &View, dark: bool) {
-    let grid = 20.0 * view.zoom;
-    if grid > 7.0 {
-        let dot = if dark { Color32::from_gray(42) } else { Color32::from_gray(222) };
-        let start = view.to_screen(Pos2::ZERO);
-        let ox = (start.x - rect.min.x).rem_euclid(grid);
-        let oy = (start.y - rect.min.y).rem_euclid(grid);
-        let mut y = rect.min.y + oy;
-        while y < rect.max.y {
-            let mut x = rect.min.x + ox;
-            while x < rect.max.x {
-                painter.circle_filled(Pos2::new(x, y), 0.9, dot);
-                x += grid;
-            }
-            y += grid;
-        }
-    }
-}
-
 /// Paint all elements. `dark` turns colours into their dark-canvas variants.
 pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bool, skip_id: Option<&str>, pics: &crate::drawing::pictures::Pictures) {
     let mut shapes = Vec::new();
-    for e in scene.live() {
+    for e in scene.shown() {
         if Some(e.id.as_str()) == skip_id {
             continue;
         }
@@ -505,13 +437,23 @@ pub fn paint_scene(painter: &egui::Painter, scene: &Scene, view: &View, dark: bo
     painter.extend(shapes);
 }
 
+/// The grey dashed outline of what is not painted; a solid one when it is too long for dashes (DRAW-047).
+fn dashed_outline(pts: Vec<Pos2>, out: &mut Vec<Shape>) {
+    let line = Stroke::new(1.0, Color32::GRAY);
+    if takes_dashes(&pts) {
+        out.extend(Shape::dashed_line(&pts, line, 6.0, 4.0));
+    } else {
+        out.push(Shape::line(pts, line));
+    }
+}
+
 pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, dark: bool, pics: &crate::drawing::pictures::Pictures, out: &mut Vec<Shape>) {
     let col = |s: &str| parse_color(s).map(|c| if dark { dark_variant(c) } else { c }).map(|c| with_opacity(c, e.opacity));
     let stroke_col = col(&e.stroke_color).unwrap_or(Color32::TRANSPARENT);
-    let width = (e.stroke_width as f32 * view.zoom).max(0.6);
+    let width = (e.line_width() * view.zoom).max(0.6);
     let stroke = Stroke::new(width, stroke_col);
     let mut rng = Rng::new(e.seed.wrapping_add(7));
-    let rough = e.roughness as f32 * 1.4;
+    let rough = bounded(e.roughness, 100.0) * 1.4;
     let to_s = |pts: Vec<Pos2>| pts.into_iter().map(|p| view.to_screen(p)).collect::<Vec<_>>();
     match e.kind.as_str() {
         "rectangle" | "diamond" | "ellipse" => {
@@ -520,8 +462,8 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
                 match e.fill_style.as_str() {
                     "solid" => out.push(Shape::convex_polygon(to_s(poly.clone()), bg, Stroke::NONE)),
                     style => {
-                        let gap = (e.stroke_width as f32 * 4.0).max(6.0) + 2.0;
-                        let hs = Stroke::new((e.stroke_width as f32 * 0.6 * view.zoom).max(0.6), bg);
+                        let gap = (e.line_width() * 4.0).max(6.0) + 2.0;
+                        let hs = Stroke::new((e.line_width() * 0.6 * view.zoom).max(0.6), bg);
                         let mut lines = hatch_lines(&poly, gap, -0.715);
                         if style == "cross-hatch" {
                             lines.extend(hatch_lines(&poly, gap, 0.855));
@@ -546,7 +488,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             if is_closed_line(e) {
                 if let Some(bg) = col(&e.background_color) {
-                    out.push(Shape::convex_polygon(to_s(pts.clone()), bg, Stroke::NONE));
+                    crate::diagram::solid_polygon(to_s(pts.clone()), bg, out);
                 }
             }
             let passes = if rough > 0.0 { 2 } else { 1 };
@@ -554,27 +496,12 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
                 let r = roughen(&pts, false, rough * 0.8, &mut rng);
                 stroke_shapes(to_s(r), stroke, &e.stroke_style, out);
             }
-            let head = |tip: Pos2, from: Pos2, out: &mut Vec<Shape>| {
-                let d = tip - from;
-                let len = d.length();
-                if len < 0.1 {
-                    return;
-                }
-                let size = (len * 0.4).min(24.0 + e.stroke_width as f32 * 2.0);
-                let dir = d / len;
-                for a in [0.45f32, -0.45] {
-                    let (s, c) = a.sin_cos();
-                    let back = Vec2::new(-dir.x * c + dir.y * s, -dir.x * s - dir.y * c) * size;
-                    out.push(Shape::line_segment([view.to_screen(tip), view.to_screen(tip + back)], stroke));
-                }
-            };
-            let _ = &head;
             let solid = Stroke::new(width, stroke_col);
             if let Some(k) = e.arrowhead("endArrowhead") {
-                paint_head(&k, pts[pts.len() - 1], pts[pts.len() - 2], e.stroke_width as f32, solid, view, out);
+                paint_head(&k, pts[pts.len() - 1], pts[pts.len() - 2], e.line_width(), solid, view, out);
             }
             if let Some(k) = e.arrowhead("startArrowhead") {
-                paint_head(&k, pts[0], pts[1], e.stroke_width as f32, solid, view, out);
+                paint_head(&k, pts[0], pts[1], e.line_width(), solid, view, out);
             }
         }
         "freedraw" => {
@@ -614,7 +541,7 @@ pub(crate) fn paint_element(painter: &egui::Painter, e: &Element, view: &View, d
             }
             // Unknown element types (frames, pictures that can't be shown, ...): a dashed box.
             let pts = vec![r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom(), r.left_top()];
-            out.extend(Shape::dashed_line(&pts, Stroke::new(1.0, Color32::GRAY), 6.0, 4.0));
+            dashed_outline(pts, out);
         }
     }
 }
@@ -625,53 +552,20 @@ pub fn paint_thumbnail(painter: &egui::Painter, scene: &Scene, rect: Rect, dark:
         painter.text(rect.center(), Align2::CENTER_CENTER, "Empty drawing", FontId::proportional(13.0), Color32::GRAY);
         return;
     };
-    let b = b.expand(20.0);
-    let zoom = (rect.width() / b.width()).min(rect.height() / b.height()).min(1.5);
-    let content = b.size() * zoom;
-    let origin = rect.center() - content / 2.0;
-    let view = View { origin, offset: -b.min.to_vec2(), zoom };
+    let view = fit_rect(b, rect, 20.0, 1.5);
     paint_scene(&painter.with_clip_rect(rect), scene, &view, dark, None, pics);
 }
 
 // ---------------------------------------------------------------------------------------------
 // Hit testing
 
-fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let ab = b - a;
-    let t = if ab.length_sq() > 0.0 { ((p - a).dot(ab) / ab.length_sq()).clamp(0.0, 1.0) } else { 0.0 };
-    (a + ab * t - p).length()
-}
-
-fn point_in_poly(p: Pos2, poly: &[Pos2]) -> bool {
-    let n = poly.len();
-    if n < 3 {
-        return false;
-    }
-    let mut inside = false;
-    let mut j = n - 1;
-    for i in 0..n {
-        let (a, b) = (poly[i], poly[j]);
-        if (a.y > p.y) != (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x {
-            inside = !inside;
-        }
-        j = i;
-    }
-    inside
-}
-
 pub fn hit(e: &Element, p: Pos2, tol: f32) -> bool {
     match e.kind.as_str() {
         "rectangle" | "diamond" | "ellipse" => {
             let poly = outline(e);
-            point_in_poly(p, &poly) || (0..poly.len()).any(|i| dist_to_segment(p, poly[i], poly[(i + 1) % poly.len()]) < tol)
+            hit_outline(p, &poly, tol)
         }
-        "line" | "arrow" | "freedraw" => {
-            let pts = linear_points(e);
-            if pts.len() == 1 {
-                return (pts[0] - p).length() < tol;
-            }
-            pts.windows(2).any(|w| dist_to_segment(p, w[0], w[1]) < tol + e.stroke_width as f32)
-        }
+        "line" | "arrow" | "freedraw" => hit_path(p, &linear_points(e), tol, e.line_width()),
         _ => e.bounds().expand(tol * 0.5).contains(p),
     }
 }
@@ -823,22 +717,29 @@ pub struct DrawingDoc {
     pub seen: Option<(Option<std::time::SystemTime>, u64)>,
     /// Why the last save failed; the drawing stays dirty (DATA-009).
     pub save_error: Option<String>,
-    undo: Vec<Vec<Element>>,
-    redo: Vec<Vec<Element>>,
-    pub offset: Vec2,
-    pub zoom: f32,
+    /// How long the next try of the autosave waits after a failed save (PERF-025).
+    pub retry: crate::scheduler::Retry,
+    history: History<Vec<Element>>,
+    /// where the bound ends of lines and arrows stood on their shapes (DRAW-003)
+    follow: follow::Followed,
+    pub camera: Camera,
     pub tool: Tool,
     pub tool_locked: bool,
+    /// a drawing just made takes the tool keys without the pointer over its canvas, until the next mouse press (DRAW-036)
+    pub take_keys: bool,
     pub selection: Vec<String>,
+    /// the group a double-click has gone into (DRAW-024); never saved
+    entered: Option<String>,
     pub style: Style,
     drag: Drag,
     editing_text: Option<String>,
     text_buf: String,
+    /// what the open text box started with and what the last frame saw of it (DATA-031)
+    box_edit: BoxEdit,
     /// the char the text box's cursor goes to at the next frame (a link rewritten under it, EDIT-001)
     text_cursor: Option<usize>,
     marquee: Option<Rect>,
     rng: Rng,
-    centered: bool,
     /// result of the last arrange / spread
     layout_msg: Option<String>,
     remeasure_free_text: bool,
@@ -847,7 +748,7 @@ pub struct DrawingDoc {
     /// where the style panel was drawn last frame (clicks there don't reach the canvas)
     props_rect: Option<Rect>,
     /// screen rect of every button / control drawn this frame, by name (used by the UI tests)
-    pub ui_rects: Vec<(String, Rect)>,
+    pub ui_rects: UiRects,
     /// for an Obsidian `.excalidraw.md` drawing: the file as read (its layout is kept on save)
     plugin_file: Option<String>,
     /// the first frame (which tidies bindings without counting as an edit) is done
@@ -879,39 +780,38 @@ impl DrawingDoc {
             scene,
             error,
             dirty: false,
-            last_edit: Instant::now(),
+            last_edit: crate::scheduler::now(),
             base: crate::vault::Stamp::of(text),
             seen: None,
             save_error: None,
-            undo: vec![],
-            redo: vec![],
-            offset: Vec2::ZERO,
-            zoom: 1.0,
+            retry: Default::default(),
+            history: History::default(),
+            follow: Default::default(),
+            camera: Camera::default(),
             tool: Tool::Select,
             tool_locked: false,
+            take_keys: false,
             selection: vec![],
+            entered: None,
             style: Style::default(),
             drag: Drag::None,
             editing_text: None,
             text_buf: String::new(),
+            box_edit: BoxEdit::default(),
             text_cursor: None,
             marquee: None,
             rng: Rng::new(now_ms()),
-            centered: false,
             layout_msg: None,
             remeasure_free_text: false,
             snap_hint: None,
             props_rect: None,
-            ui_rects: Vec::new(),
+            ui_rects: UiRects::default(),
         }
     }
 
     fn snapshot(&mut self) {
-        self.undo.push(self.scene.elements.clone());
-        if self.undo.len() > 200 {
-            self.undo.remove(0);
-        }
-        self.redo.clear();
+        self.history.snapshot(self.scene.elements.clone());
+        self.follow.capture(&self.scene);
     }
 
     /// A file that could not be read: shown with the reason, never written.
@@ -921,7 +821,7 @@ impl DrawingDoc {
         d
     }
 
-    /// What to write to the file: JSON, or the Obsidian plugin's markdown layout.
+    /// What to write to the file: JSON, or the Obsidian plugin's markdown layout. The text of an open text box is in it (DATA-031).
     pub fn file_text(&self) -> Result<String, String> {
         if self.error.is_some() {
             return Err("the drawing could not be read, so it is not written".into());
@@ -929,9 +829,10 @@ impl DrawingDoc {
         if self.read_only.is_some() {
             return Err("an Obsidian canvas is shown read-only and never written".into());
         }
+        let scene = self.scene_as_closed();
         match &self.plugin_file {
-            Some(original) => crate::drawing::excalidraw_md::write(original, &self.scene),
-            None => Ok(self.scene.to_json()),
+            Some(original) => crate::drawing::excalidraw_md::write(original, &scene),
+            None => Ok(scene.to_json()),
         }
     }
 
@@ -946,22 +847,43 @@ impl DrawingDoc {
         true
     }
 
+    /// A gesture that changes the scene is going on (a shape being made, moved, resized, an end of a line dragged, the eraser): the limit of the
+    /// autosave waits for its end (DATA-001). Panning and a marquee change nothing and do not count.
+    pub fn gesture_running(&self) -> bool {
+        matches!(self.drag, Drag::Create { .. } | Drag::Move { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } | Drag::Endpoint { .. } | Drag::Erase)
+    }
+
+    /// A test sets the gesture that goes on: a move of the selection, or a pan (`None`: it ends).
+    #[cfg(test)]
+    pub(crate) fn set_test_gesture(&mut self, gesture: Option<bool>) {
+        self.drag = match gesture {
+            Some(true) => Drag::Pan,
+            Some(false) => Drag::Move { last: Pos2::ZERO },
+            None => Drag::None,
+        };
+    }
+
     fn changed(&mut self) {
         self.dirty = true;
-        self.last_edit = Instant::now();
+        self.last_edit = crate::scheduler::now();
     }
 
     pub fn undo(&mut self) {
-        if let Some(prev) = self.undo.pop() {
-            self.redo.push(std::mem::replace(&mut self.scene.elements, prev));
+        self.put_typed_text_in_scene(); // so that a redo brings it back
+        if self.history.undo(&mut self.scene.elements) {
+            // the elements are others now: nothing is moved until it is seen again
+            self.follow.clear();
+            self.drop_box();
             self.selection.clear();
             self.changed();
         }
     }
 
     pub fn redo(&mut self) {
-        if let Some(next) = self.redo.pop() {
-            self.undo.push(std::mem::replace(&mut self.scene.elements, next));
+        if self.history.redo(&mut self.scene.elements) {
+            // the elements are others now: nothing is moved until it is seen again
+            self.follow.clear();
+            self.drop_box();
             self.selection.clear();
             self.changed();
         }
@@ -976,6 +898,7 @@ impl DrawingDoc {
     }
 
     pub fn new_element(&mut self, kind: &str, p: Pos2) -> Element {
+        let p = keep_point(p);
         let mut extra = Map::new();
         extra.insert("groupIds".into(), json!([]));
         extra.insert("frameId".into(), Value::Null);
@@ -1016,6 +939,7 @@ impl DrawingDoc {
             text: None,
             font_size: None,
             extra,
+            unread: Map::new(),
         };
         match kind {
             "line" | "arrow" => {
@@ -1050,13 +974,13 @@ impl DrawingDoc {
     }
 
     fn topmost_hit(&self, p: Pos2, tol: f32) -> Option<String> {
-        let live: Vec<&Element> = self.scene.live().collect();
+        let live: Vec<&Element> = self.scene.shown().collect();
         live.into_iter().rev().filter(|e| !(e.kind == "text" && container_of(e).is_some())).find(|e| hit(e, p, tol)).map(|e| e.id.clone())
     }
 
     fn selection_bounds(&self) -> Option<Rect> {
         let mut r: Option<Rect> = None;
-        for e in self.scene.live().filter(|e| self.selection.contains(&e.id)) {
+        for e in self.scene.shown().filter(|e| self.selection.contains(&e.id)) {
             let b = e.bounds();
             r = Some(r.map(|x| x.union(b)).unwrap_or(b));
         }
@@ -1092,8 +1016,9 @@ impl DrawingDoc {
         for mut c in copies {
             let old_id = c.id.clone();
             c.id = new_id(&mut self.rng);
-            c.x += 20.0;
-            c.y += 20.0;
+            let by = keep_move(c.bounds(), Vec2::splat(20.0));
+            c.x += by.x as f64;
+            c.y += by.y as f64;
             c.seed = self.rng.next() % 2_000_000_000;
             if c.is_linear() {
                 c.extra.insert("startBinding".into(), Value::Null);
@@ -1114,6 +1039,7 @@ impl DrawingDoc {
                 }
             }
         }
+        self.regroup_copies(&new_sel);
         self.selection = new_sel;
         self.changed();
     }
@@ -1134,71 +1060,16 @@ impl DrawingDoc {
     fn commit_text(&mut self, ui: &Ui) {
         let Some(id) = self.editing_text.take() else { return };
         let text = std::mem::take(&mut self.text_buf);
-        let mut measured = self.scene.elements.iter().find(|e| e.id == id).cloned();
-        if let Some(m) = measured.as_mut() {
-            m.text = Some(text.clone());
+        let edit = std::mem::take(&mut self.box_edit);
+        // a box that was opened and not changed changes nothing (DATA-031)
+        if text == edit.base && !text.trim().is_empty() {
+            return;
         }
-        let galley = match &measured {
-            Some(m) => ui.ctx().fonts_mut(|f| f.layout_job(text_job(m, 1.0, Color32::WHITE, None))),
-            None => ui.painter().layout_no_wrap(text.clone(), FontId::proportional(20.0), Color32::WHITE),
-        };
-        let container = measured.as_ref().and_then(container_of);
-        if text.trim().is_empty() {
-            if let Some(c) = &container {
-                if let Some(sh) = self.scene.elements.iter_mut().find(|e| e.id == *c) {
-                    let list: Vec<Value> = sh.extra.get("boundElements").and_then(|v| v.as_array()).cloned().unwrap_or_default().into_iter().filter(|b| b.get("id").and_then(|v| v.as_str()) != Some(id.as_str())).collect();
-                    sh.extra.insert("boundElements".into(), if list.is_empty() { Value::Null } else { Value::Array(list) });
-                }
-            }
-        }
-        if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
-            if text.trim().is_empty() {
-                e.is_deleted = true;
-            } else {
-                e.width = galley.size().x as f64;
-                e.height = galley.size().y as f64;
-                e.extra.insert("originalText".into(), json!(text.clone()));
-                // the Obsidian plugin keeps the text with link markup here; keep it in step
-                if e.extra.contains_key("rawText") {
-                    e.extra.insert("rawText".into(), json!(text.clone()));
-                }
-                e.text = Some(text);
-            }
+        if let Some(size) = measure_box(ui.ctx(), &self.scene.elements, &id, &text) {
+            close_box(&mut self.scene.elements, &id, &text, size);
         }
         self.touch_ids(&[id]);
         self.changed();
-    }
-
-    /// The first frame: show the whole drawing.
-    fn fit_once(&mut self, rect: Rect) {
-        if !self.centered {
-            self.centered = true;
-            if let Some(b) = self.scene.bounds() {
-                let z = (rect.width() / (b.width() + 120.0)).min(rect.height() / (b.height() + 200.0)).clamp(0.1, 1.0);
-                self.zoom = z;
-                self.offset = rect.size() / 2.0 / z - b.center().to_vec2();
-            } else {
-                self.offset = Vec2::new(260.0, 120.0);
-            }
-        }
-    }
-
-    /// Wheel: scroll pans, ctrl+wheel / pinch zooms.
-    fn wheel(&mut self, ui: &Ui, rect: Rect, resp: &egui::Response) {
-        if resp.contains_pointer() {
-            let (zoom_delta, scroll, hover) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos()));
-            if zoom_delta != 1.0 {
-                if let Some(hp) = hover {
-                    let v = View { origin: rect.min, offset: self.offset, zoom: self.zoom };
-                    let before = v.to_world(hp);
-                    self.zoom = (self.zoom * zoom_delta).clamp(0.1, 10.0);
-                    let after = View { zoom: self.zoom, ..v }.to_world(hp);
-                    self.offset += after - before;
-                }
-            } else if scroll != Vec2::ZERO {
-                self.offset += scroll / self.zoom;
-            }
-        }
     }
 
     /// Draw the view into `ui`: the editor, or the read-only view. `dark` = dark canvas; `vault`
@@ -1220,91 +1091,17 @@ impl DrawingDoc {
         let mut action = None;
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        self.ui_rects.push(("canvas".into(), rect));
-        let bg = if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
+        self.ui_rects.push("canvas", rect);
+        let bg = canvas_background(dark);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, bg);
-        self.fit_once(rect);
+        self.camera.fit_once(rect, || self.scene.bounds());
 
-        // ---- keyboard
         let typing = ui.ctx().egui_wants_keyboard_input();
-        if !typing && (resp.contains_pointer() || resp.has_focus()) {
-            let mut undo = false;
-            let mut redo = false;
-            let mut dup = false;
-            let mut all = false;
-            let mut tool = None;
-            ui.input_mut(|i| {
-                if i.consume_key(egui::Modifiers::COMMAND | egui::Modifiers::SHIFT, Key::Z) || i.consume_key(egui::Modifiers::COMMAND, Key::Y) {
-                    redo = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::Z) {
-                    undo = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::D) {
-                    dup = true;
-                } else if i.consume_key(egui::Modifiers::COMMAND, Key::A) {
-                    all = true;
-                } else if !i.modifiers.command && !i.modifiers.alt {
-                    let keys = [
-                        (Key::Num1, Tool::Hand),
-                        (Key::H, Tool::Hand),
-                        (Key::Num2, Tool::Select),
-                        (Key::V, Tool::Select),
-                        (Key::Num3, Tool::Rectangle),
-                        (Key::R, Tool::Rectangle),
-                        (Key::Num4, Tool::Diamond),
-                        (Key::D, Tool::Diamond),
-                        (Key::Num5, Tool::Ellipse),
-                        (Key::O, Tool::Ellipse),
-                        (Key::Num6, Tool::Arrow),
-                        (Key::A, Tool::Arrow),
-                        (Key::Num7, Tool::Line),
-                        (Key::L, Tool::Line),
-                        (Key::Num8, Tool::Draw),
-                        (Key::P, Tool::Draw),
-                        (Key::Num9, Tool::Text),
-                        (Key::T, Tool::Text),
-                        (Key::Num0, Tool::Eraser),
-                        (Key::E, Tool::Eraser),
-                    ];
-                    for (k, t) in keys {
-                        if i.key_pressed(k) {
-                            tool = Some(t);
-                        }
-                    }
-                }
-            });
-            if undo {
-                self.undo();
-            }
-            if redo {
-                self.redo();
-            }
-            if dup {
-                self.duplicate_selection();
-            }
-            if all {
-                self.selection = self.scene.live().map(|e| e.id.clone()).collect();
-            }
-            if let Some(t) = tool {
-                self.tool = t;
-            }
-            if ui.input(|i| i.key_pressed(Key::Delete) || i.key_pressed(Key::Backspace)) {
-                self.delete_selection();
-            }
-            if self.selection.len() == 1 && ui.input(|i| i.key_pressed(Key::Enter)) {
-                let id = self.selection[0].clone();
-                if self.scene.live().any(|e| e.id == id && is_labelable(e)) {
-                    self.edit_label(&id);
-                }
-            }
-            if ui.input(|i| i.key_pressed(Key::Escape)) {
-                self.selection.clear();
-                self.tool = Tool::Select;
-            }
-        }
+        self.keyboard_of_canvas(ui, &resp, typing);
 
-        self.wheel(ui, rect, &resp);
-        let view = View { origin: rect.min, offset: self.offset, zoom: self.zoom };
+        self.camera.wheel(ui, rect, &resp);
+        let view = self.camera.view(rect);
         paint_grid(&painter, rect, &view, dark);
 
         // keep labels centred and connections attached; the first pass after opening only tidies
@@ -1317,7 +1114,7 @@ impl DrawingDoc {
         if self.remeasure_free_text {
             self.remeasure_free_text = false;
             let ctx = ui.ctx().clone();
-            for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.kind == "text" && container_of(e).is_none()) {
+            for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.in_reach() && e.kind == "text" && container_of(e).is_none()) {
                 let sz = ctx.fonts_mut(|f| f.layout_job(text_job(e, 1.0, Color32::WHITE, None))).size();
                 e.width = sz.x as f64;
                 e.height = sz.y as f64;
@@ -1330,7 +1127,7 @@ impl DrawingDoc {
         // ---- pointer
         let space_down = !typing && ui.input(|i| i.key_down(Key::Space));
         let middle = ui.input(|i| i.pointer.middle_down());
-        let tol = 6.0 / self.zoom;
+        let tol = 6.0 / self.camera.zoom;
         let shift = ui.input(|i| i.modifiers.shift);
 
         if resp.drag_started() {
@@ -1370,9 +1167,9 @@ impl DrawingDoc {
         }
 
         // inline text editor
-        if let Some(id) = self.editing_text.clone() {
+        if let Some(id) = self.box_of_a_live_element() {
             if let Some(e) = self.scene.elements.iter().find(|e| e.id == id).cloned() {
-                let size = e.font_size.unwrap_or(20.0) as f32 * self.zoom;
+                let size = e.letter_size() * self.camera.zoom;
                 let fid = font_id_for(font_family_of(&e), size);
                 let color = parse_color(&e.stroke_color).map(|c| if dark { dark_variant(c) } else { c }).unwrap_or(Color32::GRAY);
                 let galley = ui.painter().layout_no_wrap(format!("{}WW", self.text_buf), fid.clone(), color);
@@ -1416,10 +1213,11 @@ impl DrawingDoc {
                     .event_filter(egui::EventFilter { tab: true, horizontal_arrows: true, vertical_arrows: true, escape: true })
                     .id(te_id)
                     .show(&mut child);
-                let (_, a) = self.assist.after(&mut child, &mut self.text_buf, vault, &out, true, keys.handled);
-                if let Some(a) = a {
+                if let (_, Some(a)) = self.assist.after(&mut child, &mut self.text_buf, vault, &out, true, keys.handled) {
                     action = Some(DrawingAction::Editor(a));
                 }
+                // from the first key on the typed text is an unsaved edit (DATA-031)
+                self.sync_box(ui.ctx());
                 let out = out.response.response;
                 painter.rect_stroke(r, CornerRadius::same(2), Stroke::new(1.0, ACCENT), StrokeKind::Outside);
                 let popup = self.assist.is_open();
@@ -1436,29 +1234,23 @@ impl DrawingDoc {
         // selection outline + handles
         if !self.selection.is_empty() && self.editing_text.is_none() {
             for e in self.scene.live().filter(|e| self.selection.contains(&e.id)) {
-                let b = e.bounds().expand(4.0 / self.zoom);
-                let r = Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max));
-                painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                let b = selection_box(e.bounds(), self.camera.zoom);
+                paint_selection_box(&painter, Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)));
             }
             let single_line = if self.selection.len() == 1 { self.scene.live().find(|e| e.id == self.selection[0] && e.is_linear() && e.kind != "freedraw" && e.points.len() >= 2).cloned() } else { None };
             if let Some(l) = &single_line {
                 for (i, p) in [l.points[0], *l.points.last().unwrap()].iter().enumerate() {
                     let sp = view.to_screen(Pos2::new((l.x + p[0]) as f32, (l.y + p[1]) as f32));
                     let bound = binding_of(l, if i == 0 { "startBinding" } else { "endBinding" }).is_some();
-                    painter.circle_filled(sp, 5.5, if bound { ACCENT } else { bg });
-                    painter.circle_stroke(sp, 5.5, Stroke::new(1.5, ACCENT));
+                    paint_line_end_handle(&painter, sp, bound, bg);
                 }
             } else if !self.selection.is_empty() {
                 if let Some(b) = self.selection_bounds() {
-                    let b = b.expand(4.0 / self.zoom);
+                    let b = selection_box(b, self.camera.zoom);
                     if self.selection.len() >= 2 {
-                        painter.rect_stroke(Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)), CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+                        paint_selection_box(&painter, Rect::from_min_max(view.to_screen(b.min), view.to_screen(b.max)));
                     }
-                    for c in [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()] {
-                        let hr = Rect::from_center_size(view.to_screen(c), Vec2::splat(8.0));
-                        painter.rect_filled(hr, CornerRadius::same(2), bg);
-                        painter.rect_stroke(hr, CornerRadius::same(2), Stroke::new(1.0, ACCENT), StrokeKind::Middle);
-                    }
+                    paint_corner_handles(&painter, [b.left_top(), b.right_top(), b.left_bottom(), b.right_bottom()].map(|c| view.to_screen(c)), bg);
                 }
             }
         }
@@ -1469,20 +1261,15 @@ impl DrawingDoc {
             let target = self.snap_hint.clone().map(|sn| sn.0).or_else(|| hp.and_then(|p| self.find_snap(p, None)).map(|sn| sn.0));
             if let Some(tid) = target {
                 if let Some(t) = self.scene.live().find(|e| e.id == tid) {
-                    for ratio in layout::anchor_ratios(&t.kind) {
-                        let ap = view.to_screen(layout::anchor_point(t.bounds(), ratio));
-                        painter.circle_stroke(ap, 4.0, Stroke::new(1.2, ACCENT));
-                    }
+                    paint_anchor_markers(&painter, anchor_ratios(&t.kind).into_iter().map(|ratio| view.to_screen(anchor_point(t.bounds(), ratio))));
                 }
             }
             if let Some((_, p)) = &self.snap_hint {
-                painter.circle_filled(view.to_screen(*p), 6.0, ACCENT);
+                paint_snap_marker(&painter, view.to_screen(*p));
             }
         }
         if let Some(m) = self.marquee {
-            let r = Rect::from_min_max(view.to_screen(m.min), view.to_screen(m.max));
-            painter.rect_filled(r, CornerRadius::ZERO, ACCENT.gamma_multiply(0.1));
-            painter.rect_stroke(r, CornerRadius::ZERO, Stroke::new(1.0, ACCENT), StrokeKind::Middle);
+            paint_marquee(&painter, Rect::from_min_max(view.to_screen(m.min), view.to_screen(m.max)));
         }
 
         if resp.hovered() {
@@ -1536,12 +1323,10 @@ impl DrawingDoc {
                 let single_linear = self.selection.len() == 1 && self.scene.live().any(|e| e.id == self.selection[0] && e.is_linear() && e.kind != "freedraw");
                 if (self.selection.len() == 1 && !single_linear) || self.selection.len() >= 2 {
                     if let Some(b) = self.selection_bounds() {
-                        let be = b.expand(4.0 / self.zoom);
-                        let corners = [(be.left_top(), b.right_bottom()), (be.right_top(), b.left_bottom()), (be.left_bottom(), b.right_top()), (be.right_bottom(), b.left_top())];
-                        for (corner, anchor) in corners {
-                            if (view.to_screen(corner) - sp).length() < 9.0 {
+                        for (corner, anchor) in resize_corners(b, self.camera.zoom) {
+                            if (view.to_screen(corner) - sp).length() < CORNER_HIT_PX {
                                 if self.selection.len() >= 2 {
-                                    let far = Pos2::new(b.min.x + b.max.x - anchor.x, b.min.y + b.max.y - anchor.y);
+                                    let far = far_corner(b, anchor);
                                     let orig: Vec<Element> = self.scene.live().filter(|e| self.selection.contains(&e.id)).cloned().collect();
                                     self.snapshot();
                                     self.detach_unselected();
@@ -1560,10 +1345,8 @@ impl DrawingDoc {
                 }
                 match self.topmost_hit(wp, tol) {
                     Some(id) => {
-                        if shift && !self.selection.contains(&id) {
-                            self.selection.push(id);
-                        } else if !self.selection.contains(&id) {
-                            self.selection = vec![id];
+                        if !self.selection.contains(&id) {
+                            self.pick(&id, shift);
                         }
                         self.snapshot();
                         self.detach_unselected();
@@ -1572,6 +1355,7 @@ impl DrawingDoc {
                     None => {
                         if !shift {
                             self.selection.clear();
+                            self.entered = None;
                         }
                         self.drag = Drag::Marquee { start: wp };
                     }
@@ -1599,17 +1383,20 @@ impl DrawingDoc {
 
     fn erase_at(&mut self, wp: Pos2, tol: f32) {
         if let Some(id) = self.topmost_hit(wp, tol * 1.5) {
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
+            let gone = self.unit_of(&id);
+            for e in self.scene.elements.iter_mut().filter(|e| gone.contains(&e.id)) {
                 e.is_deleted = true;
             }
-            self.touch_ids(std::slice::from_ref(&id));
-            self.selection.retain(|s| *s != id);
+            self.touch_ids(&gone);
+            self.selection.retain(|s| !gone.contains(s));
             self.changed();
         }
     }
 
     fn continue_drag(&mut self, ui: &Ui, wp: Pos2, tol: f32, shift: bool) {
-        let zoom = self.zoom;
+        let zoom = self.camera.zoom;
+        // nothing is put out of reach by hand (DRAW-047)
+        let wp = if matches!(self.drag, Drag::Create { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } | Drag::Endpoint { .. }) { keep_point(wp) } else { wp };
         // where a connection end would snap to (not onto the shape the other end is on)
         let snap = match &self.drag {
             Drag::Create { id, bind_start, .. } if self.scene.elements.iter().any(|e| e.id == *id && matches!(e.kind.as_str(), "line" | "arrow")) => self.find_snap(wp, bind_start.as_ref().map(|b| b.0.as_str())),
@@ -1620,30 +1407,16 @@ impl DrawingDoc {
             _ => None,
         };
         self.snap_hint = snap.as_ref().map(|sn| (sn.0.clone(), sn.2));
-        let lock45 = |from: Pos2, to: Pos2| -> Pos2 {
-            let d = to - from;
-            let step = std::f32::consts::FRAC_PI_4;
-            let a = (d.angle() / step).round() * step;
-            from + Vec2::angled(a) * d.length()
-        };
         if let Drag::Endpoint { id, start, target } = &mut self.drag {
             let (id, start) = (id.clone(), *start);
             *target = snap.as_ref().map(|sn| (sn.0.clone(), sn.1));
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
-                let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
-                let n = abs.len();
-                let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
-                abs[idx] = match &snap {
+            self.move_end(&id, start, |other| {
+                keep_point(match &snap {
                     Some(sn) => sn.2,
-                    None if shift => lock45(other, wp),
+                    None if shift => lock_45(other, wp),
                     None => wp,
-                };
-                set_abs_points(e, &abs);
-            }
-            // the dragged end is free until the button goes up; a binding that stayed would pull
-            // it back to its shape on the next frame
-            self.set_binding(&id, start, None);
-            self.changed();
+                })
+            });
             return;
         }
         if let Drag::Create { bind_end, .. } = &mut self.drag {
@@ -1651,7 +1424,7 @@ impl DrawingDoc {
         }
         match &mut self.drag {
             Drag::Pan => {
-                self.offset += ui.input(|i| i.pointer.delta()) / zoom;
+                self.camera.pan(ui.input(|i| i.pointer.delta()));
             }
             Drag::Create { id, start, .. } => {
                 let (id, start) = (id.clone(), *start);
@@ -1661,10 +1434,10 @@ impl DrawingDoc {
                             // snapped to a shape anchor, or locked to 45 degree steps with Shift
                             let end = match &snap {
                                 Some(sn) => sn.2,
-                                None if shift => lock45(start, wp),
+                                None if shift => lock_45(start, wp),
                                 None => wp,
                             };
-                            let d = end - start;
+                            let d = keep_point(end) - start;
                             e.points = vec![[0.0, 0.0], [d.x as f64, d.y as f64]];
                             e.width = d.x.abs() as f64;
                             e.height = d.y.abs() as f64;
@@ -1685,7 +1458,7 @@ impl DrawingDoc {
                                 let m = d.x.abs().max(d.y.abs());
                                 d = Vec2::new(m * d.x.signum(), m * d.y.signum());
                             }
-                            let r = Rect::from_two_pos(start, start + d);
+                            let r = Rect::from_two_pos(start, keep_point(start + d));
                             e.x = r.min.x as f64;
                             e.y = r.min.y as f64;
                             e.width = r.width() as f64;
@@ -1699,12 +1472,7 @@ impl DrawingDoc {
                 let d = wp - *last;
                 *last = wp;
                 if d != Vec2::ZERO {
-                    let sel = self.selection.clone();
-                    for e in self.scene.elements.iter_mut().filter(|e| sel.contains(&e.id)) {
-                        e.x += d.x as f64;
-                        e.y += d.y as f64;
-                    }
-                    self.changed();
+                    self.move_selection(d);
                 }
             }
             Drag::Resize { id, anchor, orig } => {
@@ -1741,7 +1509,8 @@ impl DrawingDoc {
                         e.width = nr.width() as f64;
                         e.height = nr.height() as f64;
                     } else if e.kind == "text" {
-                        let s = sy.max(0.1) as f64;
+                        // the box stays within reach, whatever the factor (the font has its own limit)
+                        let s = (sy.max(0.1) as f64).min(f64::from(REACH - HAND_REACH) / orig.width.max(orig.height).max(1.0));
                         e.font_size = Some((orig.font_size.unwrap_or(20.0) * s).clamp(4.0, 400.0));
                         e.x = nr.min.x as f64;
                         e.y = nr.min.y as f64;
@@ -1768,6 +1537,10 @@ impl DrawingDoc {
                     if o.is_linear() && !o.points.is_empty() {
                         let abs: Vec<Pos2> = o.points.iter().map(|p| Pos2::new(fx(o.x + p[0]) as f32, fy(o.y + p[1]) as f32)).collect();
                         set_abs_points(e, &abs);
+                        if elbow::is_elbow(o) {
+                            // the whole arrow is scaled, so it stays at right angles; from the held one, so frames do not add up
+                            elbow::place_segments(e, o.extra.get("fixedSegments"));
+                        }
                     } else if o.kind == "text" {
                         // the font follows the height, as when one text is resized
                         let size = (o.font_size.unwrap_or(20.0) * ky.abs().max(0.1) as f64).clamp(4.0, 400.0);
@@ -1789,7 +1562,7 @@ impl DrawingDoc {
                 self.changed();
             }
             Drag::Marquee { start } => {
-                self.marquee = Some(Rect::from_two_pos(*start, wp));
+                self.marquee = Some(marquee_rect(*start, wp));
             }
             Drag::Erase => {
                 self.erase_at(wp, tol);
@@ -1798,19 +1571,60 @@ impl DrawingDoc {
         }
     }
 
+    /// Moves one end of a line to where `to` says, given the point beside it, and lets go of its shape.
+    fn move_end(&mut self, id: &str, start: bool, to: impl FnOnce(Pos2) -> Pos2) {
+        if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
+            let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
+            let n = abs.len();
+            let (idx, other) = if start { (0, abs[1.min(n - 1)]) } else { (n - 1, abs[n.saturating_sub(2)]) };
+            abs[idx] = to(other);
+            // an elbow arrow that cannot go there stays, and stays bound
+            if !elbow::set_path(e, &abs) {
+                return;
+            }
+        }
+        // the dragged end is free until the button goes up; a binding that stayed would pull
+        // it back to its shape on the next frame
+        self.set_binding(id, start, None);
+        self.changed();
+    }
+
+    /// The dragged end of a line is let go of, over the anchor `target` or over nothing.
+    fn attach_end(&mut self, id: &str, start: bool, target: Option<(String, [f32; 2])>) {
+        // an arrow that cannot be moved was not: it stays as the file has it, down to its `updated`
+        if self.scene.elements.iter().find(|e| e.id == id).is_some_and(elbow::stuck) {
+            return;
+        }
+        let to = target.as_ref().and_then(|t| Some(anchor_point(self.scene.shown().find(|e| e.id == t.0)?.bounds(), t.1)));
+        // an elbow arrow is not tied to a place it cannot reach; a free end was let go of while it was dragged
+        if self.scene.elements.iter().find(|e| e.id == id).is_some_and(|e| elbow::reaches(e, start, to)) {
+            self.set_binding(id, start, target);
+        }
+        self.update_bindings();
+        self.touch_ids(&[id.to_string()]);
+        self.changed();
+    }
+
+    /// Moves what is selected by `by`, stopping at the edge of the drawing area.
+    fn move_selection(&mut self, by: Vec2) {
+        let sel = self.selection.clone();
+        let held = self.scene.shown().filter(|e| sel.contains(&e.id)).fold(Rect::NOTHING, |r, e| r.union(e.bounds()));
+        let by = keep_move(held, by);
+        for e in self.scene.elements.iter_mut().filter(|e| sel.contains(&e.id)) {
+            e.x += by.x as f64;
+            e.y += by.y as f64;
+        }
+        self.changed();
+    }
+
     fn end_drag(&mut self) {
         self.snap_hint = None;
         match std::mem::replace(&mut self.drag, Drag::None) {
-            Drag::Endpoint { id, start, target } => {
-                self.set_binding(&id, start, target);
-                self.update_bindings();
-                self.touch_ids(std::slice::from_ref(&id));
-                self.changed();
-            }
+            Drag::Endpoint { id, start, target } => self.attach_end(&id, start, target),
             Drag::Create { id, bind_start, bind_end, .. } => {
                 let is_line = self.scene.elements.iter().any(|e| e.id == id && matches!(e.kind.as_str(), "line" | "arrow"));
                 if is_line {
-                    let long_enough = self.scene.elements.iter().find(|e| e.id == id).map(|e| e.bounds().size().length() > 3.0 / self.zoom).unwrap_or(false);
+                    let long_enough = self.scene.elements.iter().find(|e| e.id == id).map(|e| e.bounds().size().length() > 3.0 / self.camera.zoom).unwrap_or(false);
                     if long_enough || bind_end.is_some() {
                         if bind_start.is_some() {
                             self.set_binding(&id, true, bind_start);
@@ -1821,7 +1635,7 @@ impl DrawingDoc {
                         self.update_bindings();
                     }
                 }
-                let zoom = self.zoom;
+                let zoom = self.camera.zoom;
                 if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == id) {
                     let b = e.bounds();
                     if b.width() < 3.0 / zoom && b.height() < 3.0 / zoom && e.kind != "freedraw" {
@@ -1842,12 +1656,9 @@ impl DrawingDoc {
             }
             Drag::Marquee { .. } => {
                 if let Some(m) = self.marquee.take() {
-                    let ids: Vec<String> = self.scene.live().filter(|e| m.contains_rect(e.bounds())).map(|e| e.id.clone()).collect();
-                    for id in ids {
-                        if !self.selection.contains(&id) {
-                            self.selection.push(id);
-                        }
-                    }
+                    let ids: Vec<String> = self.scene.shown().filter(|e| m.contains_rect(e.bounds())).map(|e| e.id.clone()).collect();
+                    let ids = self.whole_groups(&ids);
+                    add_to_selection(&mut self.selection, ids);
                 }
             }
             Drag::Move { .. } | Drag::Resize { .. } | Drag::ResizeMany { .. } => {
@@ -1868,12 +1679,16 @@ impl DrawingDoc {
             return;
         }
         let hit_text = {
-            let live: Vec<&Element> = self.scene.live().collect();
+            let live: Vec<&Element> = self.scene.shown().collect();
             live.iter().rev().find(|e| e.kind == "text" && hit(e, wp, tol)).map(|e| e.id.clone())
         };
         match self.tool {
             Tool::Text => self.start_text(wp, hit_text),
             Tool::Select if double => {
+                // a grouped element is gone into first; its text is edited by the next one
+                if self.topmost_hit(wp, tol).is_some_and(|id| self.enter_group(&id)) {
+                    return;
+                }
                 let free_text = hit_text.clone().filter(|id| self.scene.live().any(|e| e.id == *id && container_of(e).is_none()));
                 // a label (inside a shape or on a line or arrow) edits the label of its container
                 let labelled = hit_text.and_then(|id| self.scene.live().find(|e| e.id == id).and_then(container_of)).filter(|c| self.scene.live().any(|e| e.id == *c && is_labelable(e)));
@@ -1885,20 +1700,11 @@ impl DrawingDoc {
                 }
             }
             Tool::Select => match self.topmost_hit(wp, tol) {
-                Some(id) => {
-                    if shift {
-                        if let Some(i) = self.selection.iter().position(|s| *s == id) {
-                            self.selection.remove(i);
-                        } else {
-                            self.selection.push(id);
-                        }
-                    } else {
-                        self.selection = vec![id];
-                    }
-                }
+                Some(id) => self.pick(&id, shift),
                 None => {
                     if !shift {
                         self.selection.clear();
+                        self.entered = None;
                     }
                 }
             },
@@ -1936,7 +1742,7 @@ impl DrawingDoc {
         self.snapshot();
         if let Some(id) = existing {
             self.text_buf = self.scene.elements.iter().find(|e| e.id == id).and_then(|e| e.text.clone()).unwrap_or_default();
-            self.editing_text = Some(id.clone());
+            self.open_box(id.clone());
             self.selection = vec![id];
         } else {
             let fs = self.style.font_size;
@@ -1945,8 +1751,8 @@ impl DrawingDoc {
             e.height = fs * 1.25;
             let id = e.id.clone();
             self.scene.elements.push(e);
-            self.editing_text = Some(id.clone());
             self.text_buf.clear();
+            self.open_box(id.clone());
             self.selection = vec![id];
         }
         if !self.tool_locked {
@@ -1954,29 +1760,14 @@ impl DrawingDoc {
         }
     }
 
-    fn panel_frame(dark: bool) -> egui::Frame {
-        let (fill, stroke) = if dark { (Color32::from_rgb(35, 35, 41), Color32::from_rgb(60, 60, 70)) } else { (Color32::WHITE, Color32::from_rgb(220, 220, 228)) };
-        egui::Frame::new().fill(fill).stroke(Stroke::new(1.0, stroke)).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::same(6)).shadow(egui::epaint::Shadow {
-            offset: [0, 2],
-            blur: 8,
-            spread: 0,
-            color: Color32::from_black_alpha(if dark { 80 } else { 30 }),
-        })
-    }
-
-    /// Block canvas input behind a floating panel.
-    fn blocker(ui: &mut Ui, r: Rect, salt: &str) {
-        ui.interact(r, ui.scope_id().with(salt), Sense::click_and_drag());
-    }
-
     fn toolbar(&mut self, ui: &mut Ui, canvas: Rect, dark: bool) {
         let w = 10.0 * 38.0 + 64.0;
         let r = Rect::from_min_size(Pos2::new(canvas.center().x - w / 2.0, canvas.min.y + 10.0), Vec2::new(w, 50.0));
-        Self::blocker(ui, r, "toolbar-block");
+        blocker(ui, r, "toolbar-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         let fg = if dark { Color32::from_gray(225) } else { Color32::from_gray(40) };
         let mut commit = false;
-        Self::panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(dark).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let (lr, lresp) = ui.allocate_exact_size(Vec2::splat(34.0), Sense::click());
@@ -1985,7 +1776,7 @@ impl DrawingDoc {
                     ui.painter().rect_filled(lr, CornerRadius::same(6), ACCENT.gamma_multiply(0.3));
                 }
                 paint_lock_icon(ui.painter(), lr.shrink(10.0), if self.tool_locked { ACCENT } else { fg }, self.tool_locked);
-                self.ui_rects.push(("lock".into(), lr));
+                self.ui_rects.push("lock", lr);
                 if lresp.on_hover_text("Keep the selected tool active after drawing").clicked() {
                     self.tool_locked = !self.tool_locked;
                 }
@@ -1993,7 +1784,7 @@ impl DrawingDoc {
                 for t in Tool::ALL {
                     let (tr, tresp) = ui.allocate_exact_size(Vec2::new(36.0, 34.0), Sense::click());
                     let tresp = crate::clickable::pointer(tresp);
-                    self.ui_rects.push((format!("tool:{t:?}"), tr));
+                    self.ui_rects.push(format!("tool:{t:?}"), tr);
                     let active = self.tool == t;
                     if active {
                         ui.painter().rect_filled(tr, CornerRadius::same(6), if dark { Color32::from_rgb(64, 61, 120) } else { Color32::from_rgb(224, 223, 255) });
@@ -2028,60 +1819,28 @@ impl DrawingDoc {
 
     fn zoom_bar(&mut self, ui: &mut Ui, canvas: Rect, dark: bool) {
         let r = Rect::from_min_size(Pos2::new(canvas.min.x + 10.0, canvas.max.y - 54.0), Vec2::new(360.0, 46.0));
-        Self::blocker(ui, Rect::from_min_size(r.min, Vec2::new(330.0, 40.0)), "zoom-block");
+        blocker(ui, Rect::from_min_size(r.min, Vec2::new(330.0, 40.0)), "zoom-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
         child.horizontal(|ui| {
-            Self::panel_frame(dark).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let b = ui.button(" − ");
-                    self.ui_rects.push(("zoom-out".into(), b.rect));
-                    if b.on_hover_text("Zoom out").clicked() {
-                        self.zoom_about(canvas, 1.0 / 1.2);
-                    }
-                    let b = ui.button(format!("{:.0}%", self.zoom * 100.0));
-                    self.ui_rects.push(("zoom-reset".into(), b.rect));
-                    if b.on_hover_text("Reset zoom to 100%").clicked() {
-                        self.zoom_about(canvas, 1.0 / self.zoom);
-                    }
-                    let b = ui.button(" + ");
-                    self.ui_rects.push(("zoom-in".into(), b.rect));
-                    if b.on_hover_text("Zoom in").clicked() {
-                        self.zoom_about(canvas, 1.2);
-                    }
-                    let b = ui.button("Fit");
-                    self.ui_rects.push(("fit".into(), b.rect));
-                    if b.on_hover_text("Show the whole drawing").clicked() {
-                        self.centered = false;
-                    }
-                });
-            });
+            zoom_controls(ui, canvas, dark, &mut self.camera, &mut self.ui_rects);
             if self.read_only.is_some() {
                 return;
             }
-            Self::panel_frame(dark).show(ui, |ui| {
+            panel_frame(dark).show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    let b = ui.add_enabled(!self.undo.is_empty(), egui::Button::new("Undo"));
-                    self.ui_rects.push(("undo".into(), b.rect));
+                    let b = ui.add_enabled(self.history.can_undo(), egui::Button::new("Undo"));
+                    self.ui_rects.push("undo", b.rect);
                     if b.on_hover_text("Ctrl+Z").clicked() {
                         self.undo();
                     }
-                    let b = ui.add_enabled(!self.redo.is_empty(), egui::Button::new("Redo"));
-                    self.ui_rects.push(("redo".into(), b.rect));
+                    let b = ui.add_enabled(self.history.can_redo(), egui::Button::new("Redo"));
+                    self.ui_rects.push("redo", b.rect);
                     if b.on_hover_text("Ctrl+Shift+Z").clicked() {
                         self.redo();
                     }
                 });
             });
         });
-    }
-
-    fn zoom_about(&mut self, canvas: Rect, factor: f32) {
-        let view = View { origin: canvas.min, offset: self.offset, zoom: self.zoom };
-        let c = canvas.center();
-        let before = view.to_world(c);
-        self.zoom = (self.zoom * factor).clamp(0.1, 10.0);
-        let after = View { zoom: self.zoom, ..view }.to_world(c);
-        self.offset += after - before;
     }
 }
 
@@ -2240,9 +1999,9 @@ mod tests {
             d.snapshot();
             d.scene.elements[0].x = i as f64;
         }
-        assert_eq!(d.undo.len(), 200, "the oldest steps are dropped");
+        assert_eq!(d.history.undo_len(), 200, "the oldest steps are dropped");
         let mut undone = 0;
-        while !d.undo.is_empty() {
+        while d.history.can_undo() {
             d.undo();
             undone += 1;
         }
@@ -2277,14 +2036,6 @@ mod tests {
             other.seed += 1;
             assert_ne!(first, shapes_of(&other), "another seed wobbles another way ({})", e.id);
         }
-    }
-
-    #[test]
-    fn colors() {
-        assert_eq!(parse_color("#ff0000"), Some(Color32::from_rgb(255, 0, 0)));
-        assert_eq!(parse_color("#f00"), Some(Color32::from_rgb(255, 0, 0)));
-        assert_eq!(parse_color("transparent"), None);
-        assert!(dark_variant(Color32::from_rgb(30, 30, 30)).r() > 200);
     }
 
     #[test]

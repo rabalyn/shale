@@ -2,8 +2,9 @@
 //! (`callout`, `data-callout`, `callout-title`, `callout-content`) around its body, which stays Markdown
 //! for Hugo (blank lines around it); a callout with a fold mark is a `<details>`.
 
-use crate::callout::model::{body, find, Callout};
-use crate::callout::{icons, Fold};
+use crate::callout::export::body_to_show;
+use crate::callout::model::{find, Callout};
+use crate::callout::{icons, Fold, Kind};
 use crate::markdown;
 use crate::thesis::Lang;
 
@@ -23,7 +24,7 @@ pub fn expand(text: &str, lang: Lang) -> String {
             n += 1;
             continue;
         };
-        out.push_str(&html(c, &expand(&body(text, c).text, lang), lang));
+        out.push_str(&html(text, c, &expand(&body_to_show(text, c), lang), lang));
         n = c.lines.end;
     }
     // the last line of `lines_with_offsets` is the empty one after the final newline, or the last line: either way one newline too many
@@ -34,16 +35,18 @@ pub fn expand(text: &str, lang: Lang) -> String {
 }
 
 /// The HTML of one callout with its body (already expanded).
-fn html(c: &Callout, inner: &str, lang: Lang) -> String {
+fn html(text: &str, c: &Callout, inner: &str, lang: Lang) -> String {
     let kind = c.drawn_kind();
     let shape = kind.shape();
-    let word = esc(&c.word);
+    // the vault's own words for an attendee list are styled as the built-in one (EDIT-472)
+    let word = esc(if kind == Kind::Attendees { crate::callout::attendees::WORD } else { &c.word });
     let title = format!(
         "<div class=\"callout-icon\"><svg viewBox=\"0 0 {g} {g}\" width=\"18\" height=\"18\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"{w}\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"{d}\"/></svg></div><div class=\"callout-title-inner\">{t}</div>",
         g = icons::GRID,
         w = icons::STROKE,
         d = icons::path(shape),
-        t = esc(&c.shown_title(lang)),
+        // (a tag with an address in the title would be shown as characters, with the address in them: SITE-107)
+        t = esc(&super::html_addr::without_address_tags(&crate::callout::attendees::export_title(text, c, lang))),
     );
     let mut out = match c.fold {
         None => format!("<div class=\"callout\" data-callout=\"{word}\">\n<div class=\"callout-title\">{title}</div>\n<div class=\"callout-content\">\n"),

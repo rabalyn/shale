@@ -668,7 +668,7 @@ fn settings_has_a_button_that_opens_the_setup_and_cancel_goes_back_to_settings()
     t.click("Set up LaTeX export…");
     assert!(is_open(&t) && t.app.tex.setup.ret == Return::Settings);
     t.click("Cancel");
-    assert!(matches!(&t.app.modal, Some(Modal::Settings { tab: SettingsTab::Latex, .. })), "back on the LaTeX tab");
+    assert!(matches!(&t.app.modal, Some(Modal::Settings { tab, .. }) if *tab == SettingsTab::Addon(crate::settings::addon_tabs::LATEX)), "back on the LaTeX tab");
 }
 
 // spec: TEX-018, TEX-017
@@ -801,8 +801,8 @@ fn a_drag_over_the_window_says_what_the_open_dialog_takes_and_other_dialogs_keep
     assert!(hover(&mut t).iter().any(|s| s.contains("Drop the templates here (a .zip or .tar.gz file, or a folder)")), "{:?}", t.painted());
     t.app.tex.setup.step = Step::Tex;
     assert!(hover(&mut t).iter().any(|s| s.contains("Nothing to drop on this step")), "{:?}", t.painted());
-    // Settings → LaTeX takes archives, folders and logos
-    t.app.open_settings(SettingsTab::Latex);
+    // Settings → Add-ons → LaTeX takes archives, folders and logos
+    t.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
     t.hl.frames(&mut t.app, 3);
     assert!(hover(&mut t).iter().any(|s| s.contains("Drop templates (a .zip, a .tar.gz or a folder) or a logo (a PDF or PNG) here")), "{:?}", t.painted());
     // another tab of Settings: the drag says what it always said
@@ -916,4 +916,22 @@ fn tex_109_the_details_step_offers_the_six_languages_and_the_thesis_set_asks_for
     t.click("French (fr)");
     t.click("Next");
     assert_eq!(load_settings(&dir).unwrap().language, Language::Fr);
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_the_setup_shows_the_note_of_the_missing_add_on_and_the_default_choice_falls_back_to_the_thesis_set() {
+    let mut t = T::new("su-no-addon", usable());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    // the add-on is the one that brings the catalogue: without it the window gives the catalogue no package
+    crate::app::templates::test_packages::set(Some(Vec::new()));
+    t.app.cfg.enabled_addons = vec!["somethingelse".to_string()];
+    t.app.publish_addon_templates();
+    t.app.open_tex_setup(None, super::setup::Return::Nothing);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    assert_eq!(super::setup::Choice::default(), super::setup::Choice::Thesis, "no catalogue without the add-on");
+    crate::app::templates::test_packages::set(None);
+    t.app.cfg.enabled_addons = Vec::new();
+    t.app.publish_addon_templates();
+    assert!(matches!(super::setup::Choice::default(), super::setup::Choice::Catalogue(_)), "the first entry of the catalogue while the add-on offers one");
 }

@@ -42,12 +42,20 @@ pub struct Output {
 }
 
 /// Write `text` (a note with its front matter) for `opts.template`.
+#[cfg(test)]
 pub fn write(text: &str, opts: &Options) -> Output {
+    write_with(text, opts, None)
+}
+
+/// [`write`] where a link to a person note has the colour `people` gives (PPL-019, PPL-020).
+pub fn write_with(text: &str, opts: &Options, people: Option<People>) -> Output {
     let lang = Lang::property(text).unwrap_or_default();
     let fm = markdown::front_matter_values(text);
     let mut blocks = blocks::parse_anchored(text, &Default::default());
     let mut w = Writer::new(opts, lang);
-    w.notes = blocks::footnote_texts(text);
+    w.people = people;
+    // a footnote in a footnote is written into the outer one (EDIT-318)
+    w.notes = markdown::footnote_nest::nested_texts(text).texts;
     w.glossary = Glossary::of_texts(&[text]);
     for m in citations::malformed_labels(text) {
         w.warn(m.warning(text, None));
@@ -76,9 +84,14 @@ pub fn write(text: &str, opts: &Options) -> Output {
 pub(super) fn callout_helper(kinds: &[crate::callout::Kind]) -> String {
     let colour = |c| format!("rgb(\"{}\")", palette::hex(c));
     let mut out = String::from("#let shale-callout-colours = (\n");
+    // two types may be drawn alike (a group block and an attendee list): Typst refuses a key twice
+    let mut given = HashSet::new();
     for kind in kinds {
-        let t = palette::print(*kind);
-        out.push_str(&format!("  {}: (bar: {}, tint: {}, title: {}),\n", kind_word(*kind), colour(t.bar), colour(t.tint), colour(t.title)));
+        let word = kind_word(*kind);
+        if given.insert(word.clone()) {
+            let t = palette::print(*kind);
+            out.push_str(&format!("  {word}: (bar: {}, tint: {}, title: {}),\n", colour(t.bar), colour(t.tint), colour(t.title)));
+        }
     }
     out.push_str(")\n");
     out.push_str("#let shale-callout(kind, title, body) = {\n  let c = shale-callout-colours.at(kind)\n  block(width: 100%, inset: 8pt, radius: 2pt, fill: c.tint, stroke: (left: 3pt + c.bar), breakable: true)[#text(weight: \"bold\", fill: c.title)[#title] #parbreak() #body]\n}\n");
@@ -107,7 +120,13 @@ pub(super) struct Writer<'a> {
     /// in a book: the vault, the note that is written now and the label of the heading of each note of the book, so that a `[[Note]]`
     /// link to a note of the book is a link to its chapter (TYP-013)
     pub(super) book_links: Option<BookLinks<'a>>,
+    /// The paper colour of the person a link target points to (PPL-019, PPL-020): the writer has no vault, the export gives it this.
+    /// In a book `book_links` answers instead.
+    pub(super) people: Option<People<'a>>,
 }
+
+/// Asks for the paper colour of the person note a wiki link target resolves to; none for a link to anything else.
+pub type People<'a> = &'a dyn Fn(&str) -> Option<[u8; 3]>;
 
 /// Where the wiki links of a book go (TYP-013): the label of the heading of every note of the book.
 pub(super) struct BookLinks<'a> {
@@ -128,7 +147,34 @@ impl BookLinks<'_> {
 
 impl<'a> Writer<'a> {
     pub(super) fn new(opts: &'a Options<'a>, lang: Lang) -> Self {
-        Writer { opts, lang, notes: Default::default(), out: Output::default(), callouts: Vec::new(), glossary: Glossary::default(), seen: HashSet::new(), ns: String::new(), base: 0, image_prefix: String::new(), book_links: None }
+        Writer {
+            opts,
+            lang,
+            notes: Default::default(),
+            out: Output::default(),
+            callouts: Vec::new(),
+            glossary: Glossary::default(),
+            seen: HashSet::new(),
+            ns: String::new(),
+            base: 0,
+            image_prefix: String::new(),
+            book_links: None,
+            people: None,
+        }
+    }
+
+    /// The Typst that colours `shown` as a link to a person: `#text(fill: rgb("#rrggbb"))[…]` with the paper form Shale computed
+    /// (PPL-019, PPL-020); `shown` unchanged for a link to anything else.
+    fn person_text(&self, target: &str, shown: String) -> String {
+        let paper = match (&self.people, &self.book_links) {
+            (Some(ask), _) => ask(target),
+            (None, Some(b)) => crate::people::colour::export::paper_of_resolved(b.vault, target, b.from.as_deref()),
+            (None, None) => None,
+        };
+        match paper {
+            Some(c) => format!("#text(fill: rgb(\"{}\"))[{shown}]", crate::people::colour::palette::hex_of(c)),
+            None => shown,
+        }
     }
 
     /// The label `<kind:id>` with the namespace of the book of its own.
@@ -225,7 +271,7 @@ impl<'a> Writer<'a> {
     pub(super) fn block(&mut self, b: &Block) -> String {
         match b {
             Block::Heading { .. } => String::new(),
-            Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(l)).collect::<Vec<_>>().join(" \\\n")),
+            Block::Para(lines) => format!("{}\n\n", lines.iter().map(|l| self.inline(&l.text)).collect::<Vec<_>>().join(" \\\n")),
             Block::Quote(lines) => self.quote(lines),
             Block::List(lines) => self.list(lines),
             Block::Code { lang, lines } if lang.trim() == "mermaid" => self.diagram(lines),
@@ -335,6 +381,8 @@ impl<'a> Writer<'a> {
                 Item::Bullet => format!("{pad}- {text}"),
                 Item::Number(n) => format!("{pad}{n}. {text}"),
                 Item::Task(done) => format!("{pad}- {} {text}", if done { "☒" } else { "☐" }),
+                Item::Present(true) => format!("{pad}- #text(fill: rgb(\"{}\"))[☒] {text}", crate::callout::palette::hex(crate::callout::palette::print(crate::callout::Kind::Success).bar)),
+                Item::Present(false) => format!("{pad}- ☐ #text(fill: luma(110))[{text}]"),
             };
             out.push_str(&line);
             out.push('\n');
@@ -517,15 +565,20 @@ impl<'a> Writer<'a> {
             }
             // a link to a note of the book is a link to its chapter (TYP-013); another one prints its text
             if let Some(label) = self.book_links.as_ref().filter(|_| !l.embed).and_then(|b| b.label(&l.target)) {
-                return Some((format!("#link({label})[{}]", escape(&l.display())), used));
+                let link = format!("#link({label})[{}]", escape(&l.display()));
+                return Some((self.person_text(&l.target, link), used));
             }
-            return Some((escape(&l.display()), used));
+            return Some((self.person_text(&l.target, escape(&l.display())), used));
         }
         // a footnote `[^label]`: its text is where its mark is
         if let Some(r) = rest.strip_prefix("[^") {
             let end = r.find(']')?;
             let note = self.notes.get(&r[..end]).cloned()?;
+            // the text of a footnote is written with no footnote in reach (#1492): a mark inside it, one that names its own footnote or one
+            // of a pair that name each other, is no call and stays as characters, so that no text can recurse; the notes are back after it
+            let kept = std::mem::take(&mut self.notes);
             let inner = self.inline(&note);
+            self.notes = kept;
             return Some((format!("#footnote[{inner}]"), end + 3));
         }
         // a picture from the web that the export fetched: `![alt](<file:///…>)`
@@ -618,7 +671,11 @@ pub(super) fn split_label(text: &str, kind: RefKind) -> (String, Option<String>)
 
 /// The type of a callout as the word the helper gets: the English name of the built-in type it is drawn as.
 fn kind_word(kind: crate::callout::Kind) -> String {
-    kind.shape().label(Lang::En).to_lowercase()
+    // a custom type has colours of its own, so a key of its own: not the one of the built-in type of its icon
+    match kind {
+        crate::callout::Kind::Custom(i) => format!("custom-{i}"),
+        k => k.shape().label(Lang::En).to_lowercase(),
+    }
 }
 
 /// A fenced block as a raw block: a fence longer than any run of backticks inside.

@@ -30,8 +30,23 @@ impl MediaIndex {
     pub(crate) fn stop(&mut self) {
         if let Some(job) = self.job.take() {
             job.cancel();
+            // A cancelled index still flushes its cache. A test must keep the vault until that write is over.
+            #[cfg(test)]
+            {
+                use std::sync::mpsc::RecvTimeoutError;
+                use std::time::Duration;
+                let result = job.recv_timeout(Duration::from_secs(60));
+                assert!(!matches!(result, Err(RecvTimeoutError::Timeout)) || std::thread::panicking(), "the cancelled media index worker did not finish");
+            }
         }
         self.declined = None;
+    }
+}
+
+#[cfg(test)]
+impl Drop for MediaIndex {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -74,5 +89,39 @@ impl ShaleApp {
         let labels = task.labeller();
         let ctx = ctx.clone();
         self.media_index.job = Some(task.run(move || dedup::build(&root, &cancel, &|n| labels.step(&format!("{n} files"))), move || ctx.request_repaint()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::busy::Busy;
+    use crate::ui_test_support::poll_until;
+    use test_dir::TestDir;
+
+    // spec: DEV-055
+    #[test]
+    fn dev_055_dropping_the_media_index_waits_for_the_cancelled_worker_to_finish() {
+        let root = {
+            let dir = TestDir::new("media-index-shutdown");
+            let file = dir.join("worker-finished");
+            let written = file.clone();
+            let job = Busy::default()
+                .spawn_cancellable(
+                    MEDIA_HASH_INDEX,
+                    "Reading the media of the vault…",
+                    move |cancel| {
+                        poll_until("the media index is cancelled", || cancel.is_cancelled());
+                        std::fs::write(written, b"finished").unwrap();
+                        dedup::Built::default()
+                    },
+                    || {},
+                )
+                .unwrap();
+            drop(MediaIndex { job: Some(job), declined: None });
+            assert!(file.is_file(), "the worker's last write finished before teardown returned");
+            dir.to_path_buf()
+        };
+        assert!(!root.try_exists().unwrap(), "the fixture was removed after the write");
     }
 }

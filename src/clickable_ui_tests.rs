@@ -22,7 +22,7 @@ const NOT_A_BUTTON: &[(&str, &str)] = &[
 ];
 
 /// Label sites that stay a raw `Label::new(…).sense(Sense::click())`, with the reason.
-const RAW_CLICKABLE_LABELS: &[(&str, &str)] = &[("src/ui_text.rs", "a rich text (a chat message, a post): only its links, hashtags and mentions are clickable, and the pointing hand shows over those; the rest is text to select")];
+const RAW_CLICKABLE_LABELS: &[(&str, &str)] = &[];
 
 struct W {
     app: ShaleApp,
@@ -189,7 +189,7 @@ fn lay_038_the_panels_of_a_note_have_button_cursors_and_hover_looks() {
 
 #[test]
 fn lay_038_the_main_views_have_button_cursors_and_hover_looks() {
-    for (name, view) in [("graph", View::Graph), ("boards", View::Boards), ("mail", View::mail()), ("feeds", View::social(None))] {
+    for (name, view) in [("graph", View::graph()), ("boards", View::Boards), ("mail", View::mail()), ("feeds", View::social(None))] {
         check(name, |w| {
             if name == "boards" {
                 // the cards of a board have no hover look yet; the scene is the view with no board, as it was before the guide was the demo vault
@@ -219,10 +219,10 @@ fn lay_038_the_dialogs_have_button_cursors_and_hover_looks() {
         SettingsTab::Vim,
         SettingsTab::Appearance,
         SettingsTab::Fonts,
-        SettingsTab::Publishing,
+        SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING),
         SettingsTab::Calendar,
-        SettingsTab::Mail,
-        SettingsTab::Social,
+        SettingsTab::Addon(crate::settings::addon_tabs::MAIL),
+        SettingsTab::Addon(crate::settings::addon_tabs::FEEDS),
         SettingsTab::Search,
         SettingsTab::Import,
         SettingsTab::Data,
@@ -345,7 +345,7 @@ fn check_sync_page(scene: &str, git_missing: bool, detection: crate::git::manage
         w.app.sync.managed = managed;
         w.app.sync.remote = remote.map(String::from);
         w.app.sync.setup.advanced = advanced;
-        w.app.open_settings(SettingsTab::Sync);
+        w.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     });
 }
 

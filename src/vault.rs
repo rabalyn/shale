@@ -1,6 +1,8 @@
 //! The vault: a folder of markdown notes and drawings, plus an index of links, tasks and tags.
 
+use crate::encoding::Charset;
 use crate::fsutil;
+use crate::git::TreeGuard;
 use crate::markdown::{self, LinkSpan, Task};
 use crate::media::outside::{self, Library, Outside};
 use crate::vault_path::VaultPath;
@@ -11,7 +13,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+mod diagrams;
+mod mentions;
+mod near;
+pub use diagrams::Found;
+pub use mentions::MentionSearch;
+#[cfg(test)]
+pub(crate) use near::GRAPH_TEXT_READS;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum FileKind {
     Note,
     Drawing,
@@ -30,7 +40,7 @@ impl FileKind {
 }
 
 /// A symbolic link inside the vault (on Windows also a junction): listed by the file tree, never followed (VAULT-008).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct LinkEntry {
     /// Path of the link itself, relative to the vault root.
     pub rel: PathBuf,
@@ -150,6 +160,8 @@ pub struct Embed {
     pub range: std::ops::Range<usize>,
     /// the line, trimmed
     pub text: String,
+    /// the lines of the note's front matter (EDIT-334)
+    pub front: usize,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -157,17 +169,31 @@ pub struct NoteIndex {
     /// The file as it was when `text` was read; None = read it again at the next scan.
     pub mtime: Option<FileStamp>,
     pub text: String,
+    /// The revision of the open note's text ([`crate::doc_text::DocText::rev`]) that `text` is a copy of, or 0 (a text that came from the disk or
+    /// from any other writer): an edit that says it goes on from that revision is not compared with the copy again (EDIT-291).
+    pub synced: u64,
     pub links: Vec<LinkSpan>,
     /// Resolution of each link in `links` (same order).
     pub resolved: Vec<Option<PathBuf>>,
     pub tasks: Vec<Task>,
     pub tags: Vec<String>,
+    /// how often each of `tags` is written in the note (front matter included), so that a change of some bytes can add and take away tags
+    /// without reading the note again (EDIT-283)
+    pub tag_counts: HashMap<String, usize>,
     /// What the front matter says of the note's thread (ADR-0032); read with the links, so the thread
     /// overview and the import never read the texts.
     pub thread: Option<Box<crate::thread::Meta>>,
     /// Why the file could not be read (invalid UTF-8, no permission). `text` is empty then, and
     /// the file is never written (DATA-008).
     pub unreadable: Option<String>,
+    /// The stamp of the text that made Shale's own reading of a note's text (its links, tasks, tags, front matter) fail with an error in Shale, when it did
+    /// (DATA-034, #1506). `text` is empty and `unreadable` says so then, as for a file that cannot be decoded; the file itself is never touched. The scan does not read
+    /// such a file again until its stamp changes, and a write over it is refused ([`Vault::refuse_failed_read`]) unless it is the open note's own save
+    /// (which is checked against the file as for any note).
+    pub parse_failed: Option<Stamp>,
+    /// How the note's file differs from plain UTF-8 (`None`: plain UTF-8): the single-byte set it is in, or the byte order mark it starts with.
+    /// `text` is decoded from it (the mark is not in `text`), and every write of the note goes back through it (DATA-008, EDIT-315, ADR-0079).
+    pub form: Option<NoteForm>,
 }
 
 /// What the scan found in an SVG file: the formula it holds (NAV-075), `None` when it is no formula
@@ -191,7 +217,7 @@ pub struct BaseIndex {
 /// what it loaded or saved last; a different stamp on disk at save time means another program
 /// changed the file (DATA-003). Content, not the modification time, so a sync tool that only
 /// touches a file causes no conflict, and a change within the same clock tick is still seen.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Stamp {
     len: u64,
     hash: u64,
@@ -211,6 +237,130 @@ impl Stamp {
     pub fn of(text: &str) -> Stamp {
         Stamp::of_bytes(text.as_bytes())
     }
+
+    /// The fingerprint as a short text, to keep it in a file; no character a file name forbids.
+    pub(crate) fn token(&self) -> String {
+        format!("{}-{:016x}", self.len, self.hash)
+    }
+
+    /// What [`Stamp::token`] made.
+    pub(crate) fn from_token(token: &str) -> Option<Stamp> {
+        let (len, hash) = token.trim().split_once('-')?;
+        Some(Stamp { len: len.parse().ok()?, hash: u64::from_str_radix(hash, 16).ok()? })
+    }
+}
+
+/// What [`settle_hidden`] did.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Settled {
+    /// notes and folders that got their old name back after an interrupted case-only rename
+    pub renames: usize,
+    /// what the person has to be told (a conflict copy that was made)
+    pub told: Vec<String>,
+    /// case-rename names too young to touch (a rename of another Shale may be running now): a sync waits for them
+    pub young: bool,
+    /// swap files too young to touch (a save of another Shale may be running now): look again when they are old enough, a sync need not wait
+    pub young_swaps: bool,
+    /// old hidden names that could not be settled: a sync must not go on while this is not empty, because a note under a hidden name is
+    /// left out of a commit and looks deleted
+    pub stuck: Vec<PathBuf>,
+    /// folders that could not be read (a `lost+found`): a sync stops only if git tracks something below one
+    pub unreadable: Vec<PathBuf>,
+}
+
+/// Settle what interrupted renames and saves left under hidden names (DATA-013, DATA-022): a note under a `.shale-case-*` name gets its name
+/// back; when the name is taken meanwhile, same bytes means the hidden file is removed, other bytes become a conflict copy (a folder gets a
+/// free visible name) and the person is told; a hidden swap file that equals the file it belongs to is removed, any other is kept as a
+/// conflict copy next to that file and removed, and the person is told. Only names that are old enough are touched (`now` is the time of
+/// the check). What cannot be settled stays where it is and is in `stuck`. `tree` is the held lock of this vault.
+pub fn settle_hidden(tree: &TreeGuard, root: &Path, now: SystemTime) -> Settled {
+    let mut out = Settled::default();
+    if let Err(e) = tree.covers(root) {
+        out.told.push(e.to_string());
+        return out;
+    }
+    let rec = shale_fsio::recover_interrupted_renames(root, now, shale_fsio::STRANDED_MIN_AGE);
+    out.renames = rec.given_back;
+    out.young = rec.running > 0;
+    out.stuck.extend(rec.stuck);
+    out.unreadable.extend(rec.unreadable);
+    for t in &rec.taken {
+        settle_taken(root, t, &mut out);
+    }
+    let swaps = shale_fsio::stranded_swaps(root, now, shale_fsio::STRANDED_MIN_AGE);
+    out.young_swaps = swaps.young > 0;
+    // the conflict copies made for each note, to tell the person once per note (a share that left 39 swap files tells it once, not 39 times, #1421)
+    let mut kept: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
+    for s in swaps.ready {
+        let bytes = fsutil::read(&s.swap).ok();
+        // nothing in it: no text can be lost by removing it (the placeholder a file system without a rename that never replaces makes, #1421)
+        if bytes.as_ref().is_some_and(|b| b.is_empty()) && fs::remove_file(&s.swap).is_ok() {
+            continue;
+        }
+        // the same bytes as the file it belongs to: nothing to keep (a swap file that cannot be read is not compared, only kept)
+        let same = bytes.as_ref().is_some_and(|bytes| s.target.as_ref().and_then(|t| fsutil::read(t).ok()).is_some_and(|t| &t == bytes));
+        if same && fs::remove_file(&s.swap).is_ok() {
+            continue;
+        }
+        let place = s.target.clone().unwrap_or_else(|| s.swap.with_file_name(&s.name));
+        let Ok(rel) = place.strip_prefix(root) else { continue };
+        match keep_as_conflict(root, rel, &s.swap) {
+            Ok(copy) => match kept.iter_mut().find(|(r, _)| r == rel) {
+                Some((_, copies)) => copies.push(copy),
+                None => kept.push((rel.to_path_buf(), vec![copy])),
+            },
+            Err(e) => out.told.push(format!("A save of “{}” was interrupted and its text could not be moved: it is kept as “{}” ({e}).", rel.display(), s.swap.display())),
+        }
+    }
+    for (rel, copies) in kept {
+        out.told.push(match copies.as_slice() {
+            [copy] => format!("A save of “{}” was interrupted. The text that was left is kept as “{}”.", rel.display(), copy.display()),
+            [first, more @ ..] => format!("{} saves of “{}” were interrupted. The texts that were left are kept as “{}” and {} more conflict copies next to it.", copies.len(), rel.display(), first.display(), more.len()),
+            [] => continue,
+        });
+    }
+    out
+}
+
+/// Move the hidden file `hidden` to the conflict copy name of `rel` (a free name, as [`write_conflict_copy`] finds one) in one rename that never
+/// replaces: no second copy when something fails, it works for a file that cannot be read, and the file keeps its permissions. A name that
+/// is taken meanwhile is tried again with the next one.
+fn keep_as_conflict(root: &Path, rel: &Path, hidden: &Path) -> io::Result<PathBuf> {
+    let stamp = crate::git::stamp_now();
+    let mut tried: Vec<PathBuf> = Vec::new();
+    loop {
+        let copy = crate::git::conflict_name(rel, &stamp, |p| fs::symlink_metadata(root.join(p)).is_ok() || tried.contains(&p.to_path_buf()));
+        match fsutil::rename_noreplace(hidden, &root.join(&copy)) {
+            Ok(()) => return Ok(copy),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(copy),
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+/// A note or folder under a hidden `.shale-case-*` name whose old name is taken: see [`settle_hidden`].
+fn settle_taken(root: &Path, t: &shale_fsio::Taken, out: &mut Settled) {
+    let (Ok(rel), Ok(meta)) = (t.wanted.strip_prefix(root), fs::symlink_metadata(&t.hidden)) else {
+        out.stuck.push(t.hidden.clone());
+        return;
+    };
+    let kept = if meta.is_file() {
+        // the same bytes: nothing to keep (a file that cannot be read is not compared, only kept)
+        let same = fsutil::read(&t.hidden).ok().is_some_and(|mine| fsutil::read(&t.wanted).is_ok_and(|theirs| theirs == mine));
+        if same && fs::remove_file(&t.hidden).is_ok() {
+            return;
+        }
+        keep_as_conflict(root, rel, &t.hidden).ok()
+    } else if meta.is_dir() {
+        let copy = crate::git::conflict_name(rel, &crate::git::stamp_now(), |p| fs::symlink_metadata(root.join(p)).is_ok());
+        fsutil::rename_noreplace(&t.hidden, &root.join(&copy)).ok().map(|_| copy)
+    } else {
+        None
+    };
+    match kept {
+        Some(copy) => out.told.push(format!("“{}” was left half renamed and its name is taken. It is kept as “{}”.", rel.display(), copy.display())),
+        None => out.stuck.push(t.hidden.clone()),
+    }
 }
 
 /// The result of [`Vault::save_checked`].
@@ -224,9 +374,398 @@ pub enum Saved {
     Conflict { copy: PathBuf, theirs: Result<String, String> },
 }
 
+/// The bytes of the byte order mark (U+FEFF) that some programs put in front of a UTF-8 text.
+const UTF8_MARK: [u8; 3] = [0xEF, 0xBB, 0xBF];
+
+/// Take one leading byte order mark off `text`; whether there was one. The only place that moves the bytes of a text for it (the text shifts by three bytes, once).
+pub fn strip_mark(text: &mut String) -> bool {
+    let marked = text.starts_with('\u{feff}');
+    if marked {
+        text.drain(..UTF8_MARK.len());
+    }
+    marked
+}
+
+/// `text` without one leading byte order mark: for the first bytes of a note that were read as a prefix (a head read for its front matter), which no
+/// [`decode_note`] reads.
+pub fn without_mark(text: &str) -> &str {
+    text.strip_prefix('\u{feff}').unwrap_or(text)
+}
+
+/// The UTF-8 text of `bytes` without one leading byte order mark, and whether there was one; `None` when the bytes are not UTF-8.
+pub fn split_mark(bytes: &[u8]) -> Option<(bool, &str)> {
+    let text = std::str::from_utf8(bytes).ok()?;
+    let rest = without_mark(text);
+    Some((rest.len() != text.len(), rest))
+}
+
+/// How the file of a note differs from plain UTF-8 text (DATA-008, EDIT-315, ADR-0079); a note in plain UTF-8 has no form (`None`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NoteForm {
+    /// UTF-8 that starts with one byte order mark. The note's text does not hold the mark (so the first line of a note with properties is `---`
+    /// for every reader), and every write of the note puts it back (#1479).
+    Utf8Mark,
+    /// Bytes in the single-byte set that fits them (`Charset::detect_single`).
+    Single(Charset),
+}
+
+impl NoteForm {
+    /// The single-byte set of the form, `None` for the mark.
+    pub fn single(self) -> Option<Charset> {
+        match self {
+            NoteForm::Single(set) => Some(set),
+            NoteForm::Utf8Mark => None,
+        }
+    }
+}
+
+/// The reason a note is refused when its bytes are UTF-16 (with NUL bytes, with or without a mark), `None` otherwise: the one place that asks this
+/// question for a note (the scan, the imports, #1487).
+pub(crate) fn utf16_reason(bytes: &[u8]) -> Option<&'static str> {
+    if !bytes.contains(&0) {
+        return None;
+    }
+    matches!(Charset::detect(bytes), Some(Charset::Utf16Le | Charset::Utf16Be)).then_some("it is UTF-16, which Shale does not read as a note")
+}
+
+/// The words for a person why `bytes` hold a NUL byte, and where; `None` when they hold none. One search over the bytes with no copy (`contains(&0)`
+/// on bytes is `memchr` in the standard library), so a note without a NUL pays nothing noticeable; the line is counted, and the set looked at, only
+/// for a note that is refused (#1487).
+fn nul_reason(bytes: &[u8]) -> Option<String> {
+    // one search with no copy; only a note that is refused is looked at further
+    if !bytes.contains(&0) {
+        return None;
+    }
+    let at = bytes.iter().position(|b| *b == 0)?;
+    // UTF-16 with ASCII text is valid UTF-8 with a NUL after every letter: the person is told what the file is, not a place in it
+    if let Some(why) = utf16_reason(bytes) {
+        return Some(why.to_string());
+    }
+    let line = bytes[..at].iter().filter(|b| **b == b'\n').count() + 1;
+    Some(format!("it has a NUL character in line {line}"))
+}
+
+/// The text of the bytes of a note (DATA-008, EDIT-315, ADR-0079, #1487): UTF-8 as it is, with one leading byte order mark taken off (the form says it was
+/// there, [`NoteForm::Utf8Mark`]); bytes that are not UTF-8 as the single-byte set that fits them (`Charset::detect_single`), which is then the
+/// note's encoding. Not read: a NUL byte anywhere (UTF-16 without a mark is valid UTF-8 with NUL bytes, so this is checked before the UTF-8 early
+/// return and the reason says where the NUL is, or that the file is UTF-16), UTF-16 and UTF-32 with a mark, a file over 2 MiB that is not UTF-8, and
+/// control or invisible characters in what the set makes of the bytes. The check for a NUL is one pass over the bytes without a copy.
+pub fn decode_note(bytes: Vec<u8>) -> Result<(String, Option<NoteForm>), String> {
+    use crate::text_view::file::{is_inert_char, MAX_BYTES};
+    if let Some(why) = nul_reason(&bytes) {
+        return Err(why);
+    }
+    // UTF-8 costs nothing more than the check: the bytes become the text, with no copy and no detection (a mark moves the text by three bytes, once)
+    let bytes = match String::from_utf8(bytes) {
+        Ok(mut text) => {
+            let marked = strip_mark(&mut text);
+            return Ok((text, marked.then_some(NoteForm::Utf8Mark)));
+        }
+        Err(e) => e.into_bytes(),
+    };
+    let bytes = &bytes[..];
+    let binary = bytes.len() > MAX_BYTES || bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]);
+    if binary {
+        return Err("not valid UTF-8 text".to_string());
+    }
+    // a few bad bytes in a UTF-8 text: damaged, never read as another encoding (the umlauts would turn into “Ã¤”)
+    if let Some(at) = Charset::damaged_utf8(bytes) {
+        return Err(format!("damaged UTF-8 (byte {at})"));
+    }
+    let set = Charset::detect_single(bytes);
+    let text = set.decode_single(bytes);
+    if text.chars().any(|c| c != '\r' && is_inert_char(c)) {
+        return Err("not valid UTF-8 text".to_string());
+    }
+    Ok((text, Some(NoteForm::Single(set))))
+}
+
+/// The line (from 1) of the first NUL character in `text`, `None` when it has none; for text that is about to be written as a note.
+fn nul_line(text: &str) -> Option<usize> {
+    if !text.as_bytes().contains(&0) {
+        return None;
+    }
+    let at = text.as_bytes().iter().position(|b| *b == 0)?;
+    Some(text.as_bytes()[..at].iter().filter(|b| **b == b'\n').count() + 1)
+}
+
+/// The refusal to write `text` as the text of a note when it holds a NUL character (#1487): the error names the line. Shale never writes a file
+/// that its own reader ([`decode_note`]) would not read as a note; entry points replace a NUL by U+FFFD ([`crate::remote_text::replace_nul`]) so that this stays a
+/// backstop. Recovery copies, the trash and the sides of a merge are bytes that are copied, not texts, and never pass here.
+pub fn check_note_text(text: &str) -> io::Result<()> {
+    match nul_line(text) {
+        Some(line) => Err(io::Error::new(io::ErrorKind::InvalidData, format!("it has a NUL character in line {line}, which Shale does not write into a note"))),
+        None => Ok(()),
+    }
+}
+
+/// The text of a version or file of the vault in the way its kind is read (the history, EDIT-315): a note as [`decode_note`], a text file as the
+/// text tab reads it (its encoding, line ends and mark taken off), anything else as UTF-8. The reason when it cannot be read.
+pub fn decode_file_text(path: &Path, bytes: Vec<u8>) -> Result<String, String> {
+    match kind_of(path) {
+        FileKind::Note => decode_note(bytes).map(|(text, _)| text),
+        FileKind::Text => crate::text_view::edit::TextDoc::parse(&bytes, None).map(|doc| doc.text),
+        _ => String::from_utf8(bytes).map_err(|_| "it is not text".to_string()),
+    }
+}
+
+/// The reason a note file of the scan cannot be read, without the place of the file (the screen names the note); the text and form when it can.
+pub(crate) fn scan_note_file(abs: &Path) -> Result<(String, Option<NoteForm>), String> {
+    let bytes = fsutil::read(abs).map_err(|e| {
+        let said = e.to_string();
+        said.strip_prefix(&format!("{}: ", abs.display())).map(str::to_string).unwrap_or(said)
+    })?;
+    decode_note(bytes)
+}
+
+/// A note file as text, and its form when it is not plain UTF-8 (see [`decode_note`]); the error says which file.
+pub fn read_note_file(abs: &Path) -> io::Result<(String, Option<NoteForm>)> {
+    let bytes = fsutil::read(abs)?;
+    decode_note(bytes).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", abs.display())))
+}
+
+/// A note file as it was read: its bytes, exactly as they were on disk, and the text and form they decode to ([`read_note_bytes`]).
+pub struct NoteRead {
+    /// the file's bytes, never re-encoded text: what a checked replace compares with the file (EDIT-315, #1430)
+    pub bytes: Vec<u8>,
+    pub text: String,
+    pub form: Option<NoteForm>,
+}
+
+/// [`read_note_file`] that keeps the bytes that were read: for a write that replaces the note only if it still holds these bytes
+/// ([`replace_note_file`]). The error says which file.
+pub fn read_note_bytes(abs: &Path) -> io::Result<NoteRead> {
+    let bytes = fsutil::read(abs)?;
+    let (text, form) = decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {why}", abs.display())))?;
+    Ok(NoteRead { bytes, text, form })
+}
+
+/// Could the file with these `bytes` hold the text `needle`? True when the bytes hold it as UTF-8 (which also covers a single-byte file, for an ASCII needle), or as UTF-16 in either byte
+/// order, **whatever the start of the file says** (a mark or none). For a file that [`decode_note`] cannot read (it refuses UTF-16 with and without a mark): whether it may hold a block id or a
+/// name, so that it is said and not passed over (CHAT-577). A false hit is practically impossible and only stops a purge.
+pub fn bytes_may_hold(bytes: &[u8], needle: &str) -> bool {
+    let has = |hay: &[u8], n: &[u8]| !n.is_empty() && hay.windows(n.len()).any(|w| w == n);
+    let wide = |f: fn(u16) -> [u8; 2]| needle.encode_utf16().flat_map(f).collect::<Vec<u8>>();
+    has(bytes, needle.as_bytes()) || has(bytes, &wide(u16::to_le_bytes)) || has(bytes, &wide(u16::to_be_bytes))
+}
+
+/// The text of the bytes `b` of a file on disk that a save looks at, `None` when they are no text: a single-byte set decoded (`single`); UTF-8 as it
+/// is, and for a note (`is_note`) without the byte order mark, which is no part of its text (#1479).
+fn disk_note_text(b: &[u8], single: Option<Charset>, is_note: bool) -> Option<std::borrow::Cow<'_, str>> {
+    // the same answer as [`decode_note`]: a note with a NUL is no text (UTF-16 without a mark is valid UTF-8 with NULs), so a save over it is a conflict
+    // and the file is never touched (#1487)
+    if is_note && b.contains(&0) {
+        return None;
+    }
+    if let Some(set) = single {
+        return Some(std::borrow::Cow::Owned(set.decode_single(b)));
+    }
+    let (_, text) = if is_note { split_mark(b)? } else { (false, std::str::from_utf8(b).ok()?) };
+    Some(std::borrow::Cow::Borrowed(text))
+}
+
+/// Why the other program's version `bytes` of `rel` is not text, for a conflict: the reason of the reader, without a path ([`decode_note`] for a note).
+fn unreadable_reason(rel: &Path, bytes: &[u8]) -> String {
+    match kind_of(rel) {
+        FileKind::Note => decode_note(bytes.to_vec()).err().unwrap_or_else(|| "it is not readable text".to_string()),
+        _ => "it is not readable text".to_string(),
+    }
+}
+
+/// The bytes of what [`Vault::save_checked`] writes: a note as [`encode_note`] (checked for a NUL, #1487), any other file (a drawing) as its text is.
+fn encode_saved(is_note: bool, text: &str, form: Option<NoteForm>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
+    if is_note {
+        encode_note(text, form)
+    } else {
+        Ok(std::borrow::Cow::Borrowed(text.as_bytes()))
+    }
+}
+
+/// The form a save gives the file of a note (#1479): a single-byte set stays what the index says; otherwise **the mark on the disk at this moment
+/// decides**, so a program that only added or took off the mark is neither a conflict nor undone; a file that is not there takes the form of the index.
+fn write_form(indexed: Option<NoteForm>, disk: Option<&[u8]>) -> Option<NoteForm> {
+    match (indexed, disk) {
+        (Some(set @ NoteForm::Single(_)), _) => Some(set),
+        (_, Some(bytes)) => bytes.starts_with(&UTF8_MARK).then_some(NoteForm::Utf8Mark),
+        (form, None) => form,
+    }
+}
+
+/// The bytes of the note text `text` in the note's form: a character that the encoding cannot hold fails the write, naming it and its line,
+/// so a file is never written with two encodings (EDIT-315); the mark of [`NoteForm::Utf8Mark`] is written in front of the text.
+pub fn encode_note(text: &str, form: Option<NoteForm>) -> io::Result<std::borrow::Cow<'_, [u8]>> {
+    // never a note that Shale itself would not read again (#1487)
+    check_note_text(text)?;
+    let set = match form {
+        // UTF-8: the text's own bytes, no encode pass and no buffer
+        None => return Ok(std::borrow::Cow::Borrowed(text.as_bytes())),
+        Some(NoteForm::Utf8Mark) => return Ok(std::borrow::Cow::Owned([&UTF8_MARK[..], text.as_bytes()].concat())),
+        Some(NoteForm::Single(set)) => set,
+    };
+    set.encode_single(text).map(std::borrow::Cow::Owned).map_err(|c| {
+        let line = text[..text.find(c).unwrap_or(0)].matches('\n').count() + 1;
+        io::Error::new(io::ErrorKind::InvalidData, format!("“{c}” (line {line}) is not in {}", set.name()))
+    })
+}
+
+// Every writer of an existing note goes through here (`Vault::save_checked`, `edit_note`, `write_rewrite`, `convert_note_to_utf8`, `replace_note_file`) or fails on a note that
+// is not UTF-8; audited in #1320 (every non-test call of `write_atomic*`, `fs::write`, `File::create`, `OpenOptions` and `create_new*` in `src/` and `crates/`):
+// - through the chokepoint: editor save, autosave, stamps, task and property edits, link rewrites on rename and move, refactors (`vault.rs`), and the update
+//   of the groups of an address book (`app/group_update.rs`, rerouted in #1320); since #1430 `edit_note`, `write_rewrite`, `convert_note_to_utf8` and that
+//   update replace the note only if it still holds the bytes that were read (`replace_note_file`, `fsutil::replace_existing_if_unchanged_in`): an edit that
+//   another program saved meanwhile is kept, and a note deleted meanwhile is not made again; since #1432 the same holds for every other place that reads
+//   a file and writes it back changed, through the byte core `replace_file_bytes`: the files of a merge conflict (`gitsync/cycle.rs`), the files with
+//   conflict markers that a pull shelved (`git/incoming.rs`), the contacts run (`contacts/engine.rs`), the layout note (`addons/layout_note/write.rs`),
+//   canvases and drawings (`rewrite_canvas`, `rewrite_drawing`), the scrub of purged text (`git/purge.rs`) and the after-create properties
+//   (`sinks/new_note.rs`) and the scrub of the copies in the trash (`chat/archive/purge.rs`, #1479); a writer of a note compares with the bytes it read and writes
+//   `encode_note(text, form)` with the form of that read, so a byte order mark or an encoding stays (#1479); since #1433 the same holds for the other files that are read
+//   and written back (`write_file_bytes` for a file that was not there): local calendar files (`calendar/store.rs`), the vault settings (`vault_state.rs`), the formula SVG
+//   after a rename (`follow_formulas`) and in the formula dialog (`formula_builder/open.rs`, no retry), the repeated import (`import/save_again.rs`), `.gitignore` and its
+//   raw editor (`git/ignore.rs`), `.gitattributes` (`git/lfs.rs`), the template sets (`pdf/tex/sets.rs`), the origin record (`dms/origin.rs`), the trash manifest
+//   (`trash.rs`), the board notice (`board/file_notice.rs`) and `known_hosts` (`git/host/hostkey.rs`); the state of a sink (`sinks/writeback.rs`, a conflict copy first), its status (read, merged and replaced as one checked step), the details of the setup (only the fields
+//   that were touched) and the graph views (`graph/views.rs`, a conflict copy first, a newer Shale's file never written); left on purpose: `import/tagwords.rs` (learned anew, derives nothing from the file), `autostart.rs` (Shale's own entry, written on the
+//   person's click), the site export, caches and other data of Shale's own;
+// - read with `read_to_string`, so a non-UTF-8 note fails before anything is written (safe): the add-on migrations that read notes as text;
+// - bytes copied as they are, never re-encoded: git merge and conflict copies (`gitsync/cycle.rs`), `addons/migrate_*` (files moved), history restore of a
+//   deleted note (the blob's own bytes, a new file at a free name), the trash;
+// - history (SYNC-038 to SYNC-043): a version is read as bytes and decoded by `decode_note`, damaged UTF-8 included, in the panel, the comparison, the
+//   copy and the restore of an older version (which goes through `save_note` or `save_checked`, so the note keeps its encoding); a version that cannot be
+//   decoded is not shown or restored as text;
+// - new files only (`create_new*`): note creation, templates, imports, the clipper, recovery, add-on and chat archives; and files that are no notes (state,
+//   settings, manifests, pictures, exports).
+/// How many times a change of a note that is not open reads it and applies the change again when another program saved it between the read and
+/// the replace (`Vault::edit_note`, the update of the groups of an address book, #1430; and every place of #1432 that uses [`replace_file_bytes`]); then it
+/// is reported.
+pub const NOTE_TRIES: usize = 3;
+
+/// The result of [`replace_note_file`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum NoteWrite {
+    /// The note held the bytes that were read; it holds the new text now.
+    Written,
+    /// Another program changed the note after it was read: its version is at the path (or, when a third version came out of the exchange,
+    /// kept as a conflict copy next to it), nothing of ours was written. The caller reads again.
+    Changed,
+}
+
+/// Replace the existing note `rel` (under `root`) with the note text `text` in the form `form`, only if the file still holds `read`, **the bytes that
+/// were read** (never the text encoded again: a note in a single-byte set that holds a byte the table does not round-trip would never match,
+/// EDIT-315). The one write of an existing note's text for everything that changes a note it has read: `Vault::edit_note`, `write_rewrite`,
+/// `convert_note_to_utf8` and the update of the groups of an address book. It goes through `fsutil::replace_existing_if_unchanged_in`, which
+/// exchanges the two files and looks at what came out, so a program that saved between the read and the replace loses nothing (DATA-003, #1430);
+/// every answer of that call is settled with the care of a checked save ([`settle_replaced`]). Our own text needs no conflict copy: it is derived
+/// from what was read and is applied again to the new version. A note that was deleted meanwhile is an error of kind `NotFound`: it is not made again.
+pub fn replace_note_file(tree: &TreeGuard, root: &Path, rel: &Path, read: &[u8], text: &str, form: Option<NoteForm>) -> io::Result<NoteWrite> {
+    tree.covers(root)?;
+    let bytes = encode_note(text, form)?;
+    Ok(match replace_file_bytes(tree, root, rel, read, &bytes)? {
+        BytesWrite::Written => NoteWrite::Written,
+        BytesWrite::Changed { .. } => NoteWrite::Changed,
+    })
+}
+
+/// The result of [`replace_file_bytes`].
+#[derive(Debug, PartialEq, Eq)]
+pub enum BytesWrite {
+    /// The file held the bytes that were read; it holds the new bytes now.
+    Written,
+    /// Another program changed the file after it was read: its version is at the path, nothing of ours was written. `copy` is the conflict copy (vault
+    /// relative) that a third version, which came out of the exchange, was kept as: a version the caller has not seen and must keep or handle.
+    Changed { copy: Option<PathBuf> },
+}
+
+/// [`replace_note_file`] on bytes: replace the existing file `rel` (under `root`) with `bytes` only if it still holds `read`. The shared core of every
+/// writer that derives new bytes from a file it read (#1432): it answers [`BytesWrite::Changed`], with the conflict copy that [`settle_replaced`]
+/// made when a third version came out of the exchange. A file that was deleted meanwhile is an error of kind `NotFound`: it is not made again.
+pub fn replace_file_bytes(tree: &TreeGuard, root: &Path, rel: &Path, read: &[u8], bytes: &[u8]) -> io::Result<BytesWrite> {
+    tree.covers(root)?;
+    let abs = abs_checked_in(root, rel)?;
+    match fsutil::replace_existing_if_unchanged_in(root, &abs, read, bytes)? {
+        fsutil::Replaced::Done => Ok(BytesWrite::Written),
+        replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
+    }
+}
+
+/// [`replace_file_bytes`] for a caller that also looked at a file that **was not there** (#1433): `read` is `Some(bytes)` for a file that held them (the
+/// same as [`replace_file_bytes`]: a file deleted meanwhile is an error of kind `NotFound`, not made again) and `None` for a file that was not there
+/// when it was looked at: it is made only if it is still not there (`fsutil::replace_if_unchanged_in` with no expected bytes, a rename that never
+/// replaces), else the answer is [`BytesWrite::Changed`], with the conflict copy that [`settle_replaced`] made of a version that came out of it. It makes no
+/// folder; a path that is no vault path (`..`, a root) is an error.
+pub fn write_file_bytes(tree: &TreeGuard, root: &Path, rel: &Path, read: Option<&[u8]>, bytes: &[u8]) -> io::Result<BytesWrite> {
+    tree.covers(root)?;
+    let Some(read) = read else {
+        let abs = abs_checked_in(root, rel)?;
+        return match fsutil::replace_if_unchanged_in(root, &abs, None, bytes)? {
+            fsutil::Replaced::Done => Ok(BytesWrite::Written),
+            replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &abs, replaced, bytes)? }),
+        };
+    };
+    replace_file_bytes(tree, root, rel, read, bytes)
+}
+
+/// [`write_file_bytes`] for a file that needs **no lock**, so that it takes none: one that is not in the vault `vault` at all (a `known_hosts`, a calendar file
+/// elsewhere), or one below the vault's folder of files of this device only ([`crate::device_local::local_dir`]), which no sync, merge or checkout touches. A file
+/// anywhere else in the vault is refused and nothing is written: it has [`write_file_bytes`], with the held lock (SYNC-160).
+pub fn write_unlocked_bytes(vault: Option<&Path>, root: &Path, rel: &Path, read: Option<&[u8]>, bytes: &[u8]) -> io::Result<BytesWrite> {
+    let file = abs_checked_in(root, rel)?;
+    if let Some(v) = vault {
+        if ExportPlace::lies_in(v, &file) && !file.starts_with(crate::device_local::local_dir(v)) {
+            return Err(io::Error::other("The file is in the vault, whose files are not held for this write, so nothing was written."));
+        }
+    }
+    let replaced = match read {
+        Some(read) => fsutil::replace_existing_if_unchanged_in(root, &file, read, bytes)?,
+        None => fsutil::replace_if_unchanged_in(root, &file, None, bytes)?,
+    };
+    match replaced {
+        fsutil::Replaced::Done => Ok(BytesWrite::Written),
+        replaced => Ok(BytesWrite::Changed { copy: settle_replaced(root, rel, &file, replaced, bytes)? }),
+    }
+}
+
+/// Where the version of another program is kept hidden after a checked replace that did not end `Done` (nothing otherwise).
+fn hidden_version(replaced: &fsutil::Replaced) -> Option<PathBuf> {
+    match replaced {
+        fsutil::Replaced::Changed { kept } => kept.clone(),
+        fsutil::Replaced::Swapped { theirs } => Some(theirs.clone()),
+        fsutil::Replaced::Done => None,
+    }
+}
+
+/// The error `e` of a step after which a version of another program may sit in the hidden file `hidden`: it says where that is.
+fn said_hidden(hidden: &Option<PathBuf>, e: io::Error) -> io::Error {
+    match hidden {
+        Some(h) => io::Error::new(e.kind(), format!("{e}; the version of the other program is kept as {}", h.display())),
+        None => e,
+    }
+}
+
+/// Settle what a checked replace of the note `rel` (at `abs`, where `mine` was to go) that did not end `Done` left: a third version that came out
+/// of the exchange, kept hidden, becomes a conflict copy; when the exchange could not be undone (`Swapped`) their version goes back to the path
+/// if the path still holds exactly our bytes, else it becomes a conflict copy as well (the microseconds between that look and the rename are a window
+/// left). No step may fail without the error saying where the hidden version is. Shared by the checked save ([`Vault::write_checked`]) and
+/// [`replace_file_bytes`]. Returns the conflict copy that was made of a version of another program, if any (vault relative).
+fn settle_replaced(root: &Path, rel: &Path, abs: &Path, replaced: fsutil::Replaced, mine: &[u8]) -> io::Result<Option<PathBuf>> {
+    let hidden = hidden_version(&replaced);
+    match replaced {
+        // a third version came out of the exchange, kept in a hidden file: it is a conflict copy too
+        fsutil::Replaced::Changed { kept: Some(third) } => keep_as_conflict(root, rel, &third).map(Some).map_err(|e| said_hidden(&hidden, e)),
+        // the exchange could not be undone: our text is at the path and theirs is kept hidden
+        fsutil::Replaced::Swapped { theirs } => {
+            if fsutil::read(abs).is_ok_and(|now| now == mine) {
+                fsutil::rename_replace(&theirs, abs).map(|()| None).map_err(|e| said_hidden(&hidden, e))
+            } else {
+                keep_as_conflict(root, rel, &theirs).map(Some).map_err(|e| said_hidden(&hidden, e))
+            }
+        }
+        _ => Ok(None),
+    }
+}
+
 /// Write `bytes` as `Name (conflict YYYY-MM-DD HHMM).ext` next to `rel` (under `root`), with a
 /// number added when the name is taken. Never replaces a file. Returns the path (relative).
-pub fn write_conflict_copy(root: &Path, rel: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+pub fn write_conflict_copy(tree: &TreeGuard, root: &Path, rel: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
+    tree.covers(root)?;
     let stamp = crate::git::stamp_now();
     let mut tried: Vec<PathBuf> = Vec::new();
     loop {
@@ -263,6 +802,13 @@ pub struct Vault {
     alias_index: HashMap<String, Vec<PathBuf>>,
     /// The `title:` property of the notes that have one (VAULT-052).
     titles: HashMap<PathBuf, String>,
+    /// The `type:` value of each note that has a usable one (`note_types::type_value`, at most `MAX_VALUE_CHARS` characters), kept per file
+    /// ([`Vault::refresh_type`]): a save of one note reads that note only (LINK-067).
+    type_of: HashMap<PathBuf, String>,
+    /// How many notes have each value of `type_of` (a value with no note is gone).
+    type_counts: HashMap<String, usize>,
+    /// Moves only when a note's value came, went or changed, so the set or the counts of the values are not what they were ([`Vault::types_epoch`]).
+    types_epoch: u64,
     /// Key ([`name_key`]) of a vault path (`projects/plan.md` and `projects/plan`) -> file.
     path_index: HashMap<String, PathBuf>,
     /// The notes that are a cloud client's or Shale's own conflict copy (NET-015), built with the name index.
@@ -279,16 +825,33 @@ pub struct Vault {
     /// the index holds of the note and change no link, name or alias, so what is made from those
     /// ([`Vault::index_epoch`]) stays.
     plain_edits: u64,
+    /// How many of the bumps of `generation` were a save that only gave `modified:` another value (the one kind of front matter change that is
+    /// plain, VAULT-046): they change no name and no link, but the year rings that go by the modified date (LINK-056) read it ([`Vault::modified_edits`]).
+    modified_edits: u64,
+    /// how many edits were read again by the bytes they changed ([`Vault::set_note_text_in`], EDIT-283), for the tests
+    region_edits: u64,
+    /// How many times a save changed the time of a file or folder ([`Vault::refresh_times`]): the one change of what the file
+    /// list shows that moves neither [`Vault::index_epoch`] nor a scan (PERF-031).
+    time_changes: u64,
     /// The current run of changes that concerned one note only (PERF-012): (note, `generation` before the run, `generation` after its
     /// last change). See [`Vault::generation_without`].
     own_run: Option<(PathBuf, u64, u64)>,
     /// A number of its own for every vault that was opened in this run.
     pub uid: u64,
+    /// The notes whose text or whose presence changed other than by typing, since [`Vault::take_touched`] was last asked (PPL-047).
+    touched: std::collections::BTreeSet<PathBuf>,
     /// Bumped whenever a scan is merged into the index; a scan that started before is stale (NET-013).
     rescan_epoch: u64,
+    /// The scan that was applied last: the epoch it left and the print of what it saw ([`Scan::print`]). The next scan finds nothing
+    /// new when the index is still at that epoch and the folder has the same print (PERF-024, #1364).
+    applied_print: Option<(u64, u64)>,
     /// Notes the last rename or move could not update: (path after the change, reason). Reset by
     /// every rename and move; the notes that were updated are the call's result (VAULT-016).
     pub failed_rewrites: Vec<(PathBuf, String)>,
+    /// The notes a move job leaves to the window (VAULT-072), set on the job's copy of the index only.
+    pub(crate) claims: Option<move_claims::Claims>,
+    /// Paths of open buffers of which a failed move could not tell where the file is now (VAULT-072): nothing creates a file there.
+    pub(crate) unplaced: std::collections::HashSet<PathBuf>,
     /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
     pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
@@ -299,10 +862,89 @@ pub struct Vault {
     source_folders: Vec<PathBuf>,
     /// What a search reads of the notes, kept while nothing changed (QUERY-015, [`Vault::search_snapshot`]).
     snapshot: crate::search_all::SnapCache,
+    /// The notes whose reading failed with an error in Shale and that the window has not been told of yet ([`Vault::take_read_failures`], DATA-034).
+    read_failures: Vec<PathBuf>,
+    /// Every note the window was told of in this run: a note is told once.
+    read_told: HashSet<PathBuf>,
+    /// The texts that failed, for the writers that have no `Vault` ([`Vault::failed_texts`]).
+    failed_texts: FailedTexts,
+    /// How many times a note's text was read for the index, for the tests that count the work (PERF-008, DATA-034).
+    #[cfg(test)]
+    pub(crate) parses: std::sync::atomic::AtomicUsize,
+    /// The diagrams of the add-ons' file formats in the link index, by path (EXT-363, #1439); see `vault/diagrams.rs`. Never part of what a rename rewrites.
+    diagrams: HashMap<PathBuf, diagrams::DiagramEntry>,
+    /// The suffixes the file formats of the installed add-ons claim, lower case and sorted: what makes a file a diagram candidate.
+    diagram_suffixes: Vec<String>,
+    /// The candidates and their times as the last scan saw them, as one number.
+    diagram_print: u64,
+    /// Moves when a candidate came, went or changed its time, or when the suffixes changed: the window looks at its diagrams again then.
+    diagram_epoch: u64,
 }
+
+/// What the index is made from, as one number (SYNC-244).
+mod print;
+pub(crate) use print::print_of_disk;
+
+/// The copy of the index for a job (VAULT-072).
+mod detached;
+
+/// The window's index with a count of its changes (VAULT-072).
+pub mod watched;
+
+/// The journal of a rename or move of the window and its repair at the next start (VAULT-075).
+pub(crate) mod move_journal;
+
+pub(crate) mod move_claims;
 
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
+
+/// Why a note is shown as unreadable when Shale's own reading of its text failed (DATA-034): plain words, never the message of the panic, which can hold text of the note.
+pub const READ_FAILED_WHY: &str = "Shale had an error while reading it";
+
+/// Under test, the reading of a text that holds this fails, as an error in the parser would (no global state, so it works in every thread). It holds a bracket, so that a key typed
+/// next to it is no "plain" edit that reads nothing (EDIT-194).
+#[cfg(test)]
+pub(crate) const PANIC_MARKER: &str = "[shale-test-reader-panic]";
+
+/// The stamps of the texts that Shale's reading failed on in this vault (DATA-034): a text is known by its stamp whatever its path, so a writer that has no `Vault` (the layout
+/// writer of an add-on, the update of group lists, both on threads of their own) can refuse to write over a note that holds one. Cloneable, shared; a stamp is never taken out
+/// while the vault is open (a stamp that is left over only matches that very text).
+#[derive(Clone, Default, Debug)]
+pub struct FailedTexts(Arc<std::sync::Mutex<HashSet<Stamp>>>);
+
+impl FailedTexts {
+    fn add(&self, text: Stamp) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).insert(text);
+    }
+
+    /// Did Shale's reading fail on exactly this text?
+    pub fn holds(&self, text: &str) -> bool {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).contains(&Stamp::of(text))
+    }
+
+    /// The refusal of a write over the note `name` (the same words for every writer) when `text` is the text it holds, else `Ok`.
+    pub fn refuse(&self, name: &str, text: &str) -> Result<(), String> {
+        if self.holds(text) {
+            return Err(format!("“{name}” could not be read because of an error in Shale, so it is not changed"));
+        }
+        Ok(())
+    }
+}
+
+/// Run `read`, one reading of the text `text` of one note for the index, where a panic is caught (DATA-034, CRASH-012, #1506): `Err` says that Shale's reading failed.
+/// It is the reading of one note, so the other notes of the vault are read as before and a vault opens whatever one note's text does to the parser.
+pub(crate) fn guarded<T>(text: &str, read: impl FnOnce() -> T) -> Result<T, String> {
+    crate::jobs::catch_job(crate::job_failure::Job::ReadNote, || {
+        #[cfg(test)]
+        if text.contains(PANIC_MARKER) {
+            panic!("the reader of a test note fails");
+        }
+        #[cfg(not(test))]
+        let _ = text;
+        read()
+    })
+}
 
 /// The index of one note's text, made apart from the vault so that notes can be parsed together.
 #[derive(Default)]
@@ -310,6 +952,7 @@ struct Parsed {
     links: Vec<LinkSpan>,
     tasks: Vec<Task>,
     tags: Vec<String>,
+    tag_counts: HashMap<String, usize>,
     resolved: Vec<Option<PathBuf>>,
     thread: Option<Box<crate::thread::Meta>>,
 }
@@ -319,12 +962,44 @@ impl Parsed {
         n.links = self.links;
         n.tasks = self.tasks;
         n.tags = self.tags;
+        n.tag_counts = self.tag_counts;
         n.resolved = self.resolved;
         n.thread = self.thread;
     }
 }
 
 impl NoteIndex {
+    /// A text that came from the disk: it is a copy of no revision of the open note (EDIT-291).
+    fn set_text(&mut self, text: String) {
+        self.text = text;
+        self.synced = 0;
+    }
+
+    /// Did the reading of a text with this stamp fail here (an open note's buffer whose `base` it is holds the very text that failed: it is no stale copy to be replaced
+    /// by this empty entry, DATA-034)?
+    pub fn failed_on(&self, text: Stamp) -> bool {
+        self.parse_failed == Some(text)
+    }
+
+    /// Make this entry the one of a note that Shale's reading of its text failed on: no text, no links, tasks, tags or thread, the reason in words, and what it failed on
+    /// remembered by stamp (DATA-034).
+    fn fail_read(&mut self) {
+        // (one that failed already has lost its text: what it failed on stays remembered)
+        if self.parse_failed.is_some() {
+            return;
+        }
+        self.parse_failed = Some(Stamp::of(&self.text));
+        self.unreadable = Some(READ_FAILED_WHY.to_string());
+        self.synced = 0;
+        self.text = String::new();
+        self.links.clear();
+        self.resolved.clear();
+        self.tasks.clear();
+        self.tags.clear();
+        self.tag_counts.clear();
+        self.thread = None;
+    }
+
     /// The index after the lines `span` changed in `old` to make `new`, when nothing in them is read by the
     /// index (`Span::plain_for_index`): what lies after them moves, the rest stays (EDIT-194).
     fn shift(&mut self, span: &markdown::line_edit::Span, old: &str, new: &str) {
@@ -353,6 +1028,24 @@ fn replace_link_targets(text: &str, pairs: &[(String, String)]) -> String {
     out
 }
 
+/// What [`Vault::repair_moved`] did.
+#[derive(Debug, Default)]
+pub struct Repair {
+    /// The notes whose links were rewritten.
+    pub rewritten: Vec<PathBuf>,
+    /// The notes that needed it and could not be rewritten.
+    pub failed: Vec<RepairFailure>,
+}
+
+/// A note that [`Vault::repair_moved`] could not rewrite (ADDON-042).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RepairFailure {
+    pub note: PathBuf,
+    /// The moved paths its links named: (old, new).
+    pub pairs: Vec<(PathBuf, PathBuf)>,
+    pub why: String,
+}
+
 /// What a rename or move did to links elsewhere.
 #[derive(Debug, Default)]
 pub struct LinkUpdate {
@@ -363,10 +1056,23 @@ pub struct LinkUpdate {
     pub formulas: Vec<PathBuf>,
     /// the formula SVGs that could not follow, with the reason (VAULT-049); the note's rename was done
     pub formula_failures: Vec<(PathBuf, String)>,
+    /// the diagrams that point at the old name or place after a rename or move with "update links" on: their links are never rewritten (EXT-363, #1439), so the
+    /// message names them; from the link index of the diagrams, also of an add-on that is off when its last index is known
+    pub diagrams: Vec<PathBuf>,
+}
+
+/// A formula SVG that follows its note (VAULT-049): where it is once the note moved, the name it gets (the same when it keeps its
+/// own), and the note's old and new path.
+#[derive(Debug, Clone)]
+struct FormulaStep {
+    svg: PathBuf,
+    to: PathBuf,
+    old_note: PathBuf,
+    new_note: PathBuf,
 }
 
 /// Where the path `p` is after `from` became `to` (`from` a folder when `is_dir`); `None` when it did not move.
-fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
+pub(crate) fn moved_path(p: &Path, from: &Path, to: &Path, is_dir: bool) -> Option<PathBuf> {
     if p == from {
         Some(to.to_path_buf())
     } else if is_dir {
@@ -387,6 +1093,34 @@ pub fn name_key(s: &str) -> String {
         return s.to_ascii_lowercase();
     }
     s.nfc().collect::<String>().to_lowercase()
+}
+
+/// The text a new file is made with (VAULT-045, VAULT-067, VAULT-070): a note made from the text of another (a template, a copy) is a new
+/// note and does not take over its `created:` and `modified:`; it gets its own when it is made, from the source where the text knows
+/// them (the `date:` of a mail, the `updated:` of a ticket, the name prefix), else the time it is made. A blank text, a drawing and any
+/// file that is not a Markdown note are made as they are.
+pub(crate) fn new_note_text(rel: &Path, content: &str) -> io::Result<String> {
+    if kind_of(rel) != FileKind::Note {
+        return Ok(content.to_string());
+    }
+    // a new note that holds a NUL is never written, whoever makes it (#1487)
+    check_note_text(content)?;
+    // a new note never starts with a byte order mark: the front matter of its dates would go above it (#1479)
+    let content = crate::note_props::unstamped(without_mark(content));
+    Ok(crate::note_props::stamp(rel, &content, None, crate::time::now()).unwrap_or(content))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// how many notes had their tasks read to count the open ones (tests, PERF-032)
+    pub(crate) static TASK_NOTES_COUNTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// The open tasks of a note (TASK-007).
+fn count_open_tasks(n: &NoteIndex) -> usize {
+    #[cfg(test)]
+    TASK_NOTES_COUNTED.with(|c| c.set(c.get() + 1));
+    n.tasks.iter().filter(|t| t.open()).count()
 }
 
 /// The key the file tree and the lists sort paths by: the path in lower case. Sort with
@@ -414,19 +1148,33 @@ pub fn rel_to_string(p: &Path) -> String {
 
 /// The vault's trash folder. Shale empties the date folders in it that are older than the vault setting `trash_empty_days` (VAULT-058), and nothing else in it.
 pub const TRASH_DIR: &str = ".trash";
+/// The folders of a vault that hold templates (TPL-001, TEX-071), vault-relative with `/`. The one definition: what is below them
+/// holds placeholders and is no content of the vault's own (TASK-008).
+pub const TEMPLATE_FOLDERS: [&str; 2] = ["templates/notes", "templates/tex"];
 
-/// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`.
+/// Whether the vault-relative `rel` is below one of the template folders ([`TEMPLATE_FOLDERS`]), compared by path components: a
+/// folder merely named like the start of one (`templates/notes-old`) is not.
+pub fn in_template_folder(rel: &Path) -> bool {
+    TEMPLATE_FOLDERS.iter().any(|d| rel.starts_with(d))
+}
+
+/// `rel` with ` (n)` before the extension of its name (a folder: at the end); `n` 1 is `rel`. The name is worked on as bytes (`git::names`), never as text: a copy of
+/// `caf\xe9.md` in the trash is `caf\xe9 (2).md`, not a name with U+FFFD that the file never had (#1535, SYNC-144). For a name that is text the result is the same as it
+/// was when the name was read as text.
 fn numbered(rel: &Path, n: u32, is_dir: bool) -> PathBuf {
+    use crate::git::names::{os_string, raw_bytes};
     if n <= 1 {
         return rel.to_path_buf();
     }
-    let Some(name) = rel.file_name().map(|s| s.to_string_lossy().into_owned()) else { return rel.to_path_buf() };
-    let ext = rel.extension().map(|e| e.to_string_lossy().into_owned()).filter(|_| !is_dir);
-    let new = match ext {
-        Some(e) => format!("{} ({n}).{e}", &name[..name.len() - e.len() - 1]),
-        None => format!("{name} ({n})"),
-    };
-    rel.with_file_name(new)
+    let Some(name) = rel.file_name().map(|s| raw_bytes(Path::new(s))) else { return rel.to_path_buf() };
+    // the extension is what `Path::extension` says: after the last dot, and a dot at the start is no extension
+    let dot = name.iter().rposition(|b| *b == b'.').filter(|i| *i > 0 && !is_dir);
+    let mut new = name[..dot.unwrap_or(name.len())].to_vec();
+    new.extend(format!(" ({n})").bytes());
+    if let Some(i) = dot {
+        new.extend_from_slice(&name[i..]);
+    }
+    rel.with_file_name(os_string(new))
 }
 
 /// Where `.trash/<YYYY-MM-DD>/<path>` came from: `<path>`. None for anything else (an old
@@ -453,6 +1201,72 @@ pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     Ok(path.to_path_buf())
 }
 
+/// [`new_note_path_in`] with the limit of a typed name, for the tests of VAULT-010.
+#[cfg(test)]
+fn typed_path(v: &Vault, folder: &Path, name: &str) -> PathBuf {
+    new_note_path_in(&v.root, folder, name, fsutil::TYPED_NAME_MAX)
+}
+
+/// The naming of a new note (VAULT-010, VAULT-018, VAULT-027) for the vault at `root`: a name with `/` is a path, `..` and empty parts are dropped, a `folder` outside the vault is the root, and a taken name is numbered.
+pub(crate) fn new_note_path_in(root: &Path, folder: &Path, name: &str, max_bytes: usize) -> PathBuf {
+    let folder = VaultPath::new(folder).unwrap_or_default();
+    first_free(folder.as_path(), name, None, max_bytes, |p| fs::symlink_metadata(root.join(p)).is_ok())
+}
+
+/// [`new_note_path_in`] for a file of another kind, whose name ends in `suffix` (`.drawio`, lower case) and keeps it.
+pub(crate) fn new_file_path_in(root: &Path, folder: &Path, name: &str, suffix: &str, max_bytes: usize) -> PathBuf {
+    let folder = VaultPath::new(folder).unwrap_or_default();
+    first_free(folder.as_path(), name, Some(suffix), max_bytes, |p| fs::symlink_metadata(root.join(p)).is_ok())
+}
+
+/// The path [`new_note_path_in`] gives `name` in `folder` when no file has it: the name without a number.
+pub(crate) fn unnumbered_note_path(folder: &Path, name: &str) -> PathBuf {
+    first_free(folder, name, None, fsutil::TYPED_NAME_MAX, |_| false)
+}
+
+/// The name of a note as a title: its file name without `.md`.
+pub(crate) fn title_of_path(rel: &Path) -> String {
+    markdown::strip_md_ext(&rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()).to_string()
+}
+
+fn first_free(folder: &Path, name: &str, suffix: Option<&str>, max_bytes: usize, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    let name = name.trim().trim_start_matches('/');
+    // the file name is cut below, when the extension and a number are known
+    let count = name.split('/').count();
+    let mut parts: Vec<String> = name.split('/').enumerate().map(|(i, p)| markdown::sanitize_note_name_max(p, if i + 1 == count { usize::MAX } else { fsutil::TYPED_NAME_MAX })).filter(|s| !s.is_empty()).collect();
+    if parts.is_empty() {
+        parts.push("Untitled".into());
+    }
+    let file = parts.pop().unwrap();
+    let mut dir = if name.contains('/') { PathBuf::new() } else { folder.to_path_buf() };
+    for p in parts {
+        dir.push(p);
+    }
+    let (stem, ext) = if let Some(suffix) = suffix {
+        (crate::drawing::excalidraw_md::strip_suffix_ci(&file, suffix).unwrap_or(&file).to_string(), suffix.trim_start_matches('.'))
+    } else if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw.md") {
+        (s.to_string(), "excalidraw.md")
+    } else if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw") {
+        (s.to_string(), "excalidraw")
+    } else {
+        (markdown::strip_md_ext(&file).to_string(), "md")
+    };
+    // the stem is cut so that the number and the extension still fit
+    let fit = |suffix: &str| {
+        let budget = max_bytes.saturating_sub(ext.len() + 1 + suffix.len());
+        let stem = fsutil::portable_name(&stem, budget);
+        let stem = if stem.is_empty() { "Untitled".to_string() } else { stem };
+        dir.join(format!("{stem}{suffix}.{ext}"))
+    };
+    let mut candidate = fit("");
+    let mut i = 1;
+    while taken(&candidate) {
+        candidate = fit(&format!(" {i}"));
+        i += 1;
+    }
+    candidate
+}
+
 /// [`Vault::abs_checked`] as a function of the vault's folder `root`, for a thread that holds no `Vault` (the writer of the add-ons' notes, EXT-118).
 pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     let checked = VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
@@ -465,12 +1279,97 @@ pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     Ok(abs)
 }
 
-/// Write the bytes of an export to `file`, with its folders, all or nothing. `file` is where the person
+/// The `n`-th name of an export `file`: the name itself for 1, `name (2).ext`, `name (3).ext` … next to it after (DATA-016). The caller writes each with
+/// [`write_export_new`] and takes the next number when the name is taken, so an export never replaces a file it was not asked to.
+pub fn numbered_export_path(file: &Path, n: u32) -> PathBuf {
+    if n <= 1 {
+        return file.to_path_buf();
+    }
+    let stem = file.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    file.with_file_name(format!("{stem} ({n}){ext}"))
+}
+
+/// Where an export is written, said once (SYNC-149): inside the vault, which needs the lock on its files (the guard is in the value), or outside it, which
+/// is the person's own place and needs none. Made by [`ExportPlace::of`], the one function that compares the target with the vault's folder; the writers
+/// ([`write_export`], [`write_export_new`]) refuse `Outside` for a path that is in the vault, so a caller cannot leave the lock out by calling it wrong.
+#[derive(Clone, Copy)]
+pub enum ExportPlace<'a> {
+    InVault(&'a TreeGuard, &'a Path),
+    Outside(&'a Path),
+}
+
+impl<'a> ExportPlace<'a> {
+    /// Whether `file` lies in the vault at `root`: by its path as it is written, or once the links of its existing part are followed (a file behind a
+    /// link in the vault leads out of it, and the vault's rules for links then apply: SEC-047). Both are compared as stored (`known_vaults::canonical`), with
+    /// no look at a part that is not there yet. No vault (`root` empty): never.
+    pub fn lies_in(root: &Path, file: &Path) -> bool {
+        if root.as_os_str().is_empty() {
+            return false;
+        }
+        if file.starts_with(root) {
+            return true;
+        }
+        let root = crate::known_vaults::canonical(root);
+        let mut existing = file;
+        let mut rest: Vec<&std::ffi::OsStr> = Vec::new();
+        loop {
+            if existing.exists() {
+                let mut full = crate::known_vaults::canonical(existing);
+                full.extend(rest.iter().rev());
+                return full.starts_with(&root);
+            }
+            match (existing.file_name(), existing.parent()) {
+                (Some(name), Some(parent)) => {
+                    rest.push(name);
+                    existing = parent;
+                }
+                _ => return false,
+            }
+        }
+    }
+
+    /// The place of `file`: in the vault with its lock (`tree`) when it lies there, outside otherwise. A file in the vault and no guard is an error that
+    /// says so, and nothing is written.
+    pub fn of(root: &Path, file: &'a Path, tree: Option<&'a TreeGuard>) -> io::Result<ExportPlace<'a>> {
+        match (Self::lies_in(root, file), tree) {
+            (false, _) => Ok(ExportPlace::Outside(file)),
+            (true, Some(tree)) => Ok(ExportPlace::InVault(tree, file)),
+            (true, None) => Err(io::Error::other("The file is in the vault, whose files are not held for this write, so nothing was written.")),
+        }
+    }
+
+    /// The file.
+    pub fn file(&self) -> &'a Path {
+        match self {
+            ExportPlace::InVault(_, file) | ExportPlace::Outside(file) => file,
+        }
+    }
+
+    /// Whether the file is inside the vault at `root`: checked again by the writers (the guard is of this vault, or the file is not in it).
+    fn inside(&self, root: &Path) -> io::Result<bool> {
+        match self {
+            ExportPlace::InVault(tree, file) => {
+                tree.covers(root)?;
+                if Self::lies_in(root, file) {
+                    Ok(true)
+                } else {
+                    Err(io::Error::other("The file is not in the vault, so nothing was written."))
+                }
+            }
+            ExportPlace::Outside(file) if Self::lies_in(root, file) => Err(io::Error::other("The file is in the vault, whose files are not held for this write, so nothing was written.")),
+            ExportPlace::Outside(_) => Ok(false),
+        }
+    }
+}
+
+/// Write the bytes of an export to `place`, with its folders, all or nothing. `place` is where the person
 /// said (the default is `<vault>/exports/<name>`): inside the vault at `root` no link in its path is
-/// followed (an error, nothing is made or written behind it, SEC-047); outside the vault it is the person's
+/// followed (an error, nothing is made or written behind it, SEC-047) and the lock on its files is held; outside the vault it is the person's
 /// own place, and a link at the file itself, which they may keep there, is followed.
-pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
-    let inside = !root.as_os_str().is_empty() && file.starts_with(root);
+pub fn write_export(root: &Path, place: ExportPlace, bytes: &[u8]) -> io::Result<()> {
+    let inside = place.inside(root)?;
+    let file = place.file();
     if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
         if inside {
             write_path(root, dir)?;
@@ -484,9 +1383,31 @@ pub fn write_export(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     }
 }
 
+/// [`write_export`] that never replaces: the file is created (`AlreadyExists` when something, also a link, is there already, and nothing is written), with the same
+/// rules for links and folders (DATA-016, #1387). The check and the write are one step.
+pub fn write_export_new(root: &Path, place: ExportPlace, bytes: &[u8]) -> io::Result<()> {
+    let inside = place.inside(root)?;
+    let file = place.file();
+    if let Some(dir) = file.parent().filter(|d| !d.as_os_str().is_empty()) {
+        if inside {
+            write_path(root, dir)?;
+        }
+        // (a file where the folder should be is `AlreadyExists` of the folder: that is no taken name, so it must not read as one)
+        fs::create_dir_all(dir).map_err(|e| {
+            let kind = if e.kind() == io::ErrorKind::AlreadyExists { io::ErrorKind::Other } else { e.kind() };
+            io::Error::new(kind, format!("Could not create the folder: {e}"))
+        })?;
+    }
+    if inside {
+        fsutil::ensure_no_links(root, file)?;
+    }
+    fsutil::create_new(file, bytes)
+}
+
 /// [`Vault::trash`] for a vault folder that is not held as a `Vault` (a background job of the TeX
 /// template sets, TEX-006): the move into `.trash/<date>/`, without any index to bring up to date.
-pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
+pub fn move_to_trash(tree: &TreeGuard, root: &Path, rel: &Path) -> io::Result<PathBuf> {
+    tree.covers(root)?;
     let checked = VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
     if checked.as_path().as_os_str().is_empty() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "that is the vault itself"));
@@ -504,7 +1425,7 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
             Ok(()) => {
                 // a folder is kept whole in the trash with a note of where it came from (VAULT-059)
                 if is_dir {
-                    crate::trash::note_folder(root, &day, &numbered(rel, n, true), rel);
+                    crate::trash::note_folder(tree, root, &day, &numbered(rel, n, true), rel);
                 }
                 return Ok(dest);
             }
@@ -513,6 +1434,34 @@ pub fn move_to_trash(root: &Path, rel: &Path) -> io::Result<PathBuf> {
         }
     }
     Err(io::Error::other("there are too many files with that name in today's trash"))
+}
+
+/// A copy of the file `rel` as it is now in `.trash/<date>/<path>` (a number is added when the name is taken), the file itself stays: what is kept before a
+/// re-import replaces it (#1376, ADR-0003). An error means no copy was made, and the caller replaces nothing.
+pub fn copy_to_trash(tree: &TreeGuard, root: &Path, rel: &Path) -> io::Result<PathBuf> {
+    tree.covers(root)?;
+    VaultPath::new(rel).map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, format!("“{}”: {e}", rel.display())))?;
+    let day = Path::new(TRASH_DIR).join(crate::today::today_string());
+    write_path(root, &root.join(&day))?;
+    write_path(root, root.join(rel).parent().unwrap_or(root))?;
+    for n in 1..=1000 {
+        let dest = day.join(numbered(rel, n, false));
+        if let Some(parent) = root.join(&dest).parent() {
+            fs::create_dir_all(parent)?;
+        }
+        match fsutil::copy_new(&root.join(rel), &root.join(&dest)) {
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(e),
+            Ok(()) => return Ok(dest),
+        }
+    }
+    Err(io::Error::other("there are too many files with that name in today's trash"))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many notes [`Vault::refresh_type`] read the `type:` of on this thread, for the tests that count the work of a save (LINK-067).
+    pub(crate) static TYPE_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
@@ -527,6 +1476,13 @@ type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
 
 /// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
 pub struct LinkSnapshot(Vec<RewritePlan>);
+
+impl LinkSnapshot {
+    /// For each note or drawing of the snapshot: its path before the moves, and every path its links pointed at (ADDON-042).
+    pub fn targets(&self) -> Vec<(PathBuf, Vec<PathBuf>)> {
+        self.0.iter().map(|(src, _, links)| (src.clone(), links.iter().map(|(_, want)| want.clone()).collect())).collect()
+    }
+}
 
 /// Does a link target start with `./` or `../` (relative to the linking note)?
 fn is_relative_link(target: &str) -> bool {
@@ -602,9 +1558,10 @@ fn link_name_of(path: &Path, kind: FileKind) -> String {
 }
 
 /// The stamp a note was indexed with; None when it must be read again at the next scan (a note
-/// that could not be read is tried again every time, the cause may be gone).
+/// that could not be decoded is tried again every time, the cause may be gone; one that Shale's reading failed on is not).
 fn known_stamp(n: &NoteIndex) -> Option<FileStamp> {
-    n.mtime.filter(|_| n.unreadable.is_none())
+    // a file that Shale's reading failed on is not read again until it changes: the same file would fail the same way at every scan (DATA-034)
+    n.mtime.filter(|_| n.unreadable.is_none() || n.parse_failed.is_some())
 }
 
 /// What a scan starts from: the vault folder and the stamps the index holds (see [`Vault::scan_input`]).
@@ -612,6 +1569,8 @@ pub struct ScanInput {
     root: PathBuf,
     uid: u64,
     epoch: u64,
+    /// The print of the last applied scan; none when the index changed in structure since
+    applied_print: Option<u64>,
     notes: KnownStamps,
     drawings: KnownStamps,
     formulas: KnownStamps,
@@ -652,7 +1611,7 @@ impl KnownStamps {
 struct ReadNote {
     known: Option<FileStamp>,
     stamp: Option<FileStamp>,
-    text: Result<String, String>,
+    text: Result<(String, Option<NoteForm>), String>,
 }
 
 /// A drawing the scan had to read, with the stamp the index held when the scan began.
@@ -660,6 +1619,8 @@ struct ReadDrawing {
     known: Option<FileStamp>,
     stamp: Option<FileStamp>,
     links: String,
+    /// Shale's reading of the drawing failed: it has no links (DATA-034)
+    failed: bool,
 }
 
 /// An SVG file the scan had to read, with the stamp the index held when the scan began.
@@ -691,8 +1652,48 @@ pub struct Scan {
     bases: HashMap<PathBuf, ReadBase>,
     /// The types of properties the vault declares (EDIT-183), read from `.obsidian/types.json`
     prop_types: crate::properties::Declared,
+    /// What the folder looks like, as one number: see [`Scan::print_of`]
+    print: u64,
+    /// Whether the scan brings anything the index does not have: see [`Scan::is_news`]
+    news: bool,
     /// How long the walk, the stats and the reads took
     pub took: Duration,
+}
+
+impl Scan {
+    /// Whether there is anything to put into the index: a file that was read because its stamp changed, or a folder that looks
+    /// different from the last scan that was applied (a file or folder that came, went or has another time, a link, a declared
+    /// type), or an index that changed in structure since that scan. When not, [`Vault::apply_scan`] would change nothing.
+    pub fn is_news(&self) -> bool {
+        self.news
+    }
+
+    /// Everything of the folder that the index takes as it is, as one number. A note that cannot be read is in it with its
+    /// reason: it has no stamp, so every scan reads it again (DATA-008), and that alone is nothing new.
+    fn print_of(&self) -> u64 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let h = &mut DefaultHasher::new();
+        for f in &self.files {
+            (&f.rel, f.kind, f.created, f.modified).hash(h);
+        }
+        for f in &self.folders {
+            (f, self.folder_times.get(f)).hash(h);
+        }
+        self.links.hash(h);
+        self.prop_types.in_order().hash(h);
+        let mut unreadable: Vec<(&PathBuf, &String)> = self.notes.iter().filter_map(|(rel, n)| Some((rel, n.text.as_ref().err()?))).collect();
+        unreadable.sort();
+        unreadable.hash(h);
+        h.finish()
+    }
+
+    /// The scan with its print, compared with what was applied last.
+    fn compared_with(mut self, applied: Option<u64>) -> Scan {
+        self.print = self.print_of();
+        let read = !self.drawings.is_empty() || !self.formulas.is_empty() || !self.bases.is_empty() || self.notes.values().any(|n| n.known.is_some() || n.text.is_ok());
+        self.news = read || applied != Some(self.print);
+        self
+    }
 }
 
 impl ScanInput {
@@ -762,14 +1763,15 @@ impl ScanInput {
                     if known.is_some() && known == stamp {
                         continue;
                     }
-                    let text = fsutil::read_to_string(&abs).map_err(|e| e.to_string());
+                    let text = scan_note_file(&abs);
                     notes.insert(f.rel.clone(), ReadNote { known, stamp, text });
                 }
                 _ => {}
             }
         }
         let prop_types = read_prop_types(&self.root);
-        Scan { uid: self.uid, epoch: self.epoch, files, folders, links, folder_times, notes, drawings, formulas, bases, prop_types, took: began.elapsed() }
+        let scan = Scan { uid: self.uid, epoch: self.epoch, files, folders, links, folder_times, notes, drawings, formulas, bases, prop_types, print: 0, news: true, took: began.elapsed() };
+        scan.compared_with(self.applied_print)
     }
 }
 
@@ -780,9 +1782,11 @@ fn read_drawing(root: &Path, rel: &Path, known: Option<FileStamp>) -> Option<Rea
     if known.is_some() && known == stamp {
         return None;
     }
-    // an unreadable drawing simply has no links
-    let links = fsutil::read_to_string(&abs).ok().and_then(|t| crate::drawing::Scene::from_file_text(rel, &t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default();
-    Some(ReadDrawing { known, stamp, links })
+    // an unreadable drawing simply has no links, and neither has one whose reading fails with an error in Shale (DATA-034)
+    let text = fsutil::read_to_string(&abs).ok();
+    let read = guarded(text.as_deref().unwrap_or_default(), || text.as_deref().and_then(|t| crate::drawing::Scene::from_file_text(rel, t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default());
+    let failed = read.is_err();
+    Some(ReadDrawing { known, stamp, links: read.unwrap_or_default(), failed })
 }
 
 /// The types of properties a vault declares: Obsidian's `.obsidian/types.json` (EDIT-183). A file that is missing,
@@ -821,6 +1825,16 @@ impl Vault {
         (self.uid, self.rescan_epoch, self.generation)
     }
 
+    /// Which state of which vault the rows of the file list are made from (PERF-031). The rows are the files, folders, links and
+    /// conflict copies, which change only when a scan is merged (`rescan_epoch`: a rename, a move, a new or a trashed file ends in
+    /// one), in the order of the sort. A sort by name reads nothing else, so a key typed or a note saved moves nothing. A sort by
+    /// time reads the times of the files and folders and the `created:` and `modified:` of the notes: a save that changed a
+    /// time counts (`time_changes`), and so does every change of the index but a key typed into plain prose, which cannot
+    /// reach the front matter (`index_epoch`).
+    pub(crate) fn file_list_state(&self, by_time: bool) -> (u64, u64, u64, u64) {
+        (self.uid, self.rescan_epoch, if by_time { self.index_epoch() } else { 0 }, if by_time { self.time_changes } else { 0 })
+    }
+
     pub fn abs(&self, rel: &Path) -> PathBuf {
         self.root.join(rel)
     }
@@ -847,6 +1861,7 @@ impl Vault {
             root: self.root.clone(),
             uid: self.uid,
             epoch: self.rescan_epoch,
+            applied_print: self.applied_print.filter(|(epoch, _)| *epoch == self.rescan_epoch).map(|(_, print)| print),
             notes: KnownStamps::new(self.notes.iter().map(|(r, n)| (r.as_path(), known_stamp(n)))),
             drawings: KnownStamps::new(self.drawings.iter().map(|(r, d)| (r.as_path(), d.mtime))),
             formulas: KnownStamps::new(self.formulas.iter().map(|(r, f)| (r.as_path(), f.mtime))),
@@ -862,7 +1877,10 @@ impl Vault {
         if scan.uid != self.uid || scan.epoch != self.rescan_epoch {
             return None;
         }
-        Some(self.merge(scan))
+        let print = scan.print;
+        let changed = self.merge(scan);
+        self.applied_print = Some((self.rescan_epoch, print));
+        Some(changed)
     }
 
     fn merge(&mut self, mut scan: Scan) -> Vec<PathBuf> {
@@ -876,21 +1894,15 @@ impl Vault {
         self.prop_types = std::mem::take(&mut scan.prop_types);
         let mut changed = Vec::new();
         let mut seen = HashSet::new();
-        let mut drawings_changed = Vec::new();
-        let mut seen_drawings = HashSet::new();
+        let (mut drawings_changed, mut seen_drawings) = (Vec::new(), HashSet::new());
         // the same paths in the same places: the position index of `file` stays right
         let mut structure_changed = files.len() != self.files.len() || folders != self.folders || files.iter().zip(&self.files).any(|(a, b)| a.rel != b.rel);
         for f in &files {
             if f.kind == FileKind::Drawing {
                 seen_drawings.insert(f.rel.clone());
                 if let Some(read) = scan.drawings.remove(&f.rel) {
-                    if self.current_drawing_stamp(&f.rel) == read.known {
-                        let entry = self.drawings.entry(f.rel.clone()).or_default();
-                        entry.mtime = read.stamp;
-                        if entry.text != read.links {
-                            entry.text = read.links;
-                            drawings_changed.push(f.rel.clone());
-                        }
+                    if self.apply_drawing_read(&f.rel, read) {
+                        drawings_changed.push(f.rel.clone());
                     }
                 }
                 continue;
@@ -905,17 +1917,18 @@ impl Vault {
                 continue;
             }
             // never an empty text for a file that could not be read (DATA-008)
-            let (text, unreadable) = match read.text {
-                Ok(t) => (t, None),
-                Err(e) => (String::new(), Some(e)),
+            let (text, form, unreadable) = match read.text {
+                Ok((t, form)) => (t, form, None),
+                Err(e) => (String::new(), None, Some(e)),
             };
-            let differs = self.notes.get(&f.rel).map(|n| n.text != text || n.unreadable != unreadable).unwrap_or(true);
+            let differs = self.notes.get(&f.rel).map(|n| n.text != text || n.unreadable != unreadable || n.form != form).unwrap_or(true);
             let entry = Arc::make_mut(self.notes.entry(f.rel.clone()).or_default());
             entry.mtime = read.stamp;
             if differs {
-                entry.text = text;
-                entry.unreadable = unreadable;
+                entry.set_text(text);
+                (entry.unreadable, entry.form, entry.parse_failed) = (unreadable, form, None);
                 changed.push(f.rel.clone());
+                self.refresh_type(&f.rel);
             }
         }
         let mut formulas_changed = false;
@@ -962,11 +1975,10 @@ impl Vault {
         self.bases.retain(|k, _| seen_bases.contains(k));
         bases_changed |= bases_before != self.bases.len();
         let before = self.notes.len() + self.drawings.len();
-        self.notes.retain(|k, _| seen.contains(k));
+        self.retain_notes(&seen);
         self.drawings.retain(|k, _| seen_drawings.contains(k));
-        if before != self.notes.len() + self.drawings.len() {
-            structure_changed = true;
-        }
+        structure_changed |= before != self.notes.len() + self.drawings.len();
+        structure_changed |= self.track_diagrams(&files);
         self.files = files;
         self.folders = folders;
         if structure_changed || !changed.is_empty() || !drawings_changed.is_empty() {
@@ -986,7 +1998,49 @@ impl Vault {
         } else if formulas_changed || bases_changed {
             self.generation += 1;
         }
+        self.touch(changed)
+    }
+
+    /// Keep the notes of `changed` for [`Vault::take_touched`].
+    fn touch(&mut self, changed: Vec<PathBuf>) -> Vec<PathBuf> {
+        self.touched.extend(changed.iter().cloned());
         changed
+    }
+
+    /// Forget the notes the scan did not see, and their `type:` (LINK-067).
+    fn retain_notes(&mut self, seen: &HashSet<PathBuf>) {
+        let mut gone = Vec::new();
+        self.notes.retain(|k, _| {
+            let keep = seen.contains(k);
+            if !keep {
+                gone.push(k.clone());
+            }
+            keep
+        });
+        for rel in gone {
+            self.set_type(&rel, None);
+            self.touched.insert(rel);
+        }
+    }
+
+    /// The notes that a scan found new, changed or gone and the notes that were written since the last call (PPL-047).
+    pub fn take_touched(&mut self) -> std::collections::BTreeSet<PathBuf> {
+        std::mem::take(&mut self.touched)
+    }
+
+    /// Put what the scan read of the drawing `rel` into the index, unless it was read again since the scan began (what the index holds is newer); whether its links changed.
+    fn apply_drawing_read(&mut self, rel: &Path, read: ReadDrawing) -> bool {
+        if self.current_drawing_stamp(rel) != read.known {
+            return false;
+        }
+        if read.failed {
+            self.note_read_failure(rel);
+        }
+        let entry = self.drawings.entry(rel.to_path_buf()).or_default();
+        entry.mtime = read.stamp;
+        let differs = entry.text != read.links;
+        entry.text = read.links;
+        differs
     }
 
     fn current_drawing_stamp(&self, rel: &Path) -> Option<FileStamp> {
@@ -998,14 +2052,22 @@ impl Vault {
     fn rebuild_aliases(&mut self) -> bool {
         let mut now: HashMap<PathBuf, Vec<String>> = HashMap::new();
         let mut titles: HashMap<PathBuf, String> = HashMap::new();
+        let mut failed = Vec::new();
         for (rel, n) in &self.notes {
-            if let Some(t) = markdown::title_property(&n.text).filter(|_| !self.is_shadow_copy(rel)) {
+            // (a note whose reading fails has no names: it is made an unreadable note below)
+            let Ok((title, a)) = guarded(&n.text, || (markdown::title_property(&n.text), markdown::aliases(&n.text))) else {
+                failed.push(rel.clone());
+                continue;
+            };
+            if let Some(t) = title.filter(|_| !self.is_shadow_copy(rel)) {
                 titles.insert(rel.clone(), t);
             }
-            let a = markdown::aliases(&n.text);
             if !a.is_empty() && !self.is_shadow_copy(rel) {
                 now.insert(rel.clone(), a);
             }
+        }
+        for rel in &failed {
+            self.mark_read_failed(rel);
         }
         self.titles = titles;
         let changed = now != self.aliases;
@@ -1149,18 +2211,25 @@ impl Vault {
 
     /// Put `text` into today's trash as a file next to where `rel` was, named `Name (label).md` (a
     /// number after it when taken): the way to keep a text that is about to be replaced (NET-015).
-    pub fn trash_text(&self, rel: &Path, label: &str, text: &str) -> io::Result<PathBuf> {
+    pub fn trash_text(&self, tree: &TreeGuard, rel: &Path, label: &str, text: &str) -> io::Result<PathBuf> {
+        self.trash_bytes(tree, rel, label, text.as_bytes())
+    }
+
+    /// [`Vault::trash_text`] for bytes that are not UTF-8 (the original of a note converted to UTF-8, DATA-008).
+    pub fn trash_bytes(&self, tree: &TreeGuard, rel: &Path, label: &str, bytes: &[u8]) -> io::Result<PathBuf> {
+        tree.covers(&self.root)?;
         let day = Path::new(TRASH_DIR).join(crate::today::today_string());
         let want = day.join(rel);
         write_path(&self.root, &self.abs(&day))?;
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
-            let dest = crate::git::numbered_name(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
+            // (the copy keeps the bytes of the name, #1535; the conflict copies of SYNC-140 keep `numbered_name`)
+            let dest = crate::git::numbered_name_exact(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
                 fs::create_dir_all(parent)?;
             }
-            match fsutil::create_new(&self.abs(&dest), text.as_bytes()) {
+            match fsutil::create_new(&self.abs(&dest), bytes) {
                 Ok(()) => return Ok(dest),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => tried.push(dest),
                 Err(e) => return Err(e),
@@ -1185,7 +2254,14 @@ impl Vault {
                 let start = note.text[..link.range.start].rfind('\n').map_or(0, |n| n + 1);
                 let line = note.text[..start].matches('\n').count();
                 let end = note.text[start..].find('\n').map_or(note.text.len(), |n| start + n);
-                out.entry(target.clone()).or_default().push(Embed { rel: f.rel.clone(), line, col: link.range.start - start, range: link.range.clone(), text: note.text[start..end].trim().to_string() });
+                out.entry(target.clone()).or_default().push(Embed {
+                    rel: f.rel.clone(),
+                    line,
+                    col: link.range.start - start,
+                    range: link.range.clone(),
+                    text: note.text[start..end].trim().to_string(),
+                    front: crate::markdown::front_matter_lines(&note.text),
+                });
             }
         }
         out
@@ -1203,7 +2279,7 @@ impl Vault {
         let threads = if keys.len() >= PARALLEL_FROM { std::thread::available_parallelism().map_or(1, |n| n.get()).min(8) } else { 1 };
         let chunk = keys.len().div_ceil(threads).max(1);
         let this = &*self;
-        let parsed: Vec<(PathBuf, Parsed)> = if threads == 1 {
+        let parsed: Vec<(PathBuf, Option<Parsed>)> = if threads == 1 {
             keys.iter().map(|k| ((*k).clone(), this.parse_note(k))).collect()
         } else {
             std::thread::scope(|scope| {
@@ -1211,21 +2287,39 @@ impl Vault {
                 handles.into_iter().flat_map(|h| h.join().expect("a parsing thread")).collect()
             })
         };
+        // a note whose reading failed is an unreadable one now (DATA-034); when it had names, what the others resolved by them is made again (it has none any more, so it
+        // cannot fail again and this is the one repeat)
+        let mut named = false;
         for (rel, p) in parsed {
-            if let Some(n) = self.notes.get_mut(&rel) {
-                p.store(Arc::make_mut(n));
+            match p {
+                Some(p) => {
+                    if let Some(n) = self.notes.get_mut(&rel) {
+                        p.store(Arc::make_mut(n));
+                    }
+                }
+                None => {
+                    self.mark_read_failed(&rel);
+                    named |= self.forget_names(&rel);
+                }
             }
+        }
+        if named {
+            return self.reparse_all();
         }
         let keys: Vec<PathBuf> = self.drawings.keys().cloned().collect();
         for k in keys {
             self.reparse_drawing(&k);
         }
+        self.reparse_diagrams();
     }
 
     /// Read a drawing's links again if the file changed. Returns true if its links changed.
     fn index_drawing(&mut self, rel: &Path) -> bool {
         let known = self.current_drawing_stamp(rel);
         let Some(read) = read_drawing(&self.root, rel, known) else { return false };
+        if read.failed {
+            self.note_read_failure(rel);
+        }
         let entry = self.drawings.entry(rel.to_path_buf()).or_default();
         entry.mtime = read.stamp;
         let differs = entry.text != read.links;
@@ -1235,7 +2329,14 @@ impl Vault {
 
     fn reparse_drawing(&mut self, rel: &Path) {
         let Some(d) = self.drawings.get(rel) else { return };
-        let links = markdown::find_links(&d.text);
+        // a drawing whose link text fails to read has no links (DATA-034)
+        let links = match guarded(&d.text, || markdown::find_links(&d.text)) {
+            Ok(links) => links,
+            Err(_) => {
+                self.note_read_failure(rel);
+                Vec::new()
+            }
+        };
         let resolved = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
         let d = self.drawings.get_mut(rel).unwrap();
         d.links = links;
@@ -1254,38 +2355,162 @@ impl Vault {
 
     fn reparse(&mut self, rel: &Path) {
         self.snapshot.clear();
-        let parsed = self.parse_note(rel);
-        if let Some(n) = self.notes.get_mut(rel) {
-            parsed.store(Arc::make_mut(n));
+        match self.parse_note(rel) {
+            Some(parsed) => {
+                if let Some(n) = self.notes.get_mut(rel) {
+                    parsed.store(Arc::make_mut(n));
+                }
+            }
+            None => {
+                self.mark_read_failed(rel);
+                // what the note named is not named any more: the links of the others that resolved by it are made again
+                if self.forget_names(rel) {
+                    self.reparse_all();
+                }
+            }
         }
     }
 
+    /// A note's reading failed with an error in Shale: its entry is the one of a note that cannot be read ([`NoteIndex::fail_read`]), it has no `type:`, and the window is
+    /// told once (DATA-034). The file is not touched.
+    fn mark_read_failed(&mut self, rel: &Path) {
+        self.snapshot.clear();
+        let Some(n) = self.notes.get_mut(rel) else { return };
+        let n = Arc::make_mut(n);
+        n.fail_read();
+        if let Some(text) = n.parse_failed {
+            self.failed_texts.add(text);
+        }
+        self.set_type(rel, None);
+        self.note_read_failure(rel);
+    }
+
+    /// Queue `rel` for [`Vault::take_read_failures`], once for each note of the run.
+    fn note_read_failure(&mut self, rel: &Path) {
+        if self.read_told.insert(rel.to_path_buf()) {
+            self.read_failures.push(rel.to_path_buf());
+        }
+    }
+
+    /// The notes whose reading failed with an error in Shale since the last call, each once for a run (the window tells the person, DATA-034).
+    pub fn take_read_failures(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.read_failures)
+    }
+
+    /// Take the `title:` and the aliases of the note `rel` out of the name indexes; whether it had aliases (the links that resolved by one must be resolved again).
+    fn forget_names(&mut self, rel: &Path) -> bool {
+        self.titles.remove(rel);
+        let had = self.aliases.remove(rel).is_some();
+        if had {
+            self.index_aliases();
+        }
+        had
+    }
+
+    /// What each of `links` of the note `rel` resolves to, as the index holds it.
+    fn resolve_links(&self, rel: &Path, links: &[LinkSpan]) -> Vec<Option<PathBuf>> {
+        links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect()
+    }
+
+    /// What the links of `text` resolve to, were it the text of the note `rel`, as the index would hold it (a link inside a comment is none): for a sink that reads a
+    /// note's text without its comments and the person's versions and wants the files that text shows (EXT-159).
+    pub fn targets_of_text(&self, rel: &Path, text: &str) -> Vec<PathBuf> {
+        self.resolve_links(rel, &markdown::find_links(text)).into_iter().flatten().collect()
+    }
+
     /// What the index holds of the text of the note `rel`: its links (and what they resolve to),
-    /// tasks and tags.
-    fn parse_note(&self, rel: &Path) -> Parsed {
-        let Some(n) = self.notes.get(rel) else { return Parsed::default() };
-        let links = markdown::find_links(&n.text);
-        let tasks = markdown::find_tasks(&n.text);
-        let mut tags: Vec<String> = markdown::find_tags(&n.text).into_iter().map(|t| t.1).collect();
-        tags.extend(markdown::frontmatter_tags(&n.text));
-        tags.sort();
-        tags.dedup();
-        let resolved = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
-        Parsed { links, tasks, tags, resolved, thread: crate::thread::Meta::parse(&n.text).map(Box::new) }
+    /// tasks and tags. `None` when Shale's reading of the text failed (DATA-034): the caller makes the note an unreadable one.
+    fn parse_note(&self, rel: &Path) -> Option<Parsed> {
+        #[cfg(test)]
+        self.parses.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Some(n) = self.notes.get(rel) else { return Some(Parsed::default()) };
+        let (links, tasks, tags, tag_counts, thread) = guarded(&n.text, || {
+            let links = markdown::find_links(&n.text);
+            let tasks = markdown::find_tasks(&n.text);
+            let mut tag_counts = HashMap::new();
+            for t in markdown::find_tags(&n.text).into_iter().map(|t| t.1).chain(markdown::frontmatter_tags(&n.text)) {
+                *tag_counts.entry(t).or_insert(0) += 1;
+            }
+            let mut tags: Vec<String> = tag_counts.keys().cloned().collect();
+            tags.sort();
+            (links, tasks, tags, tag_counts, crate::thread::Meta::parse(&n.text).map(Box::new))
+        })
+        .ok()?;
+        let resolved = self.resolve_links(rel, &links);
+        Some(Parsed { links, tasks, tags, tag_counts, resolved, thread })
+    }
+
+    /// What the index holds of the note that a new parse of `text` would not make (tests of the incremental index, EDIT-283).
+    #[cfg(test)]
+    pub(crate) fn index_fault(&self, rel: &Path, text: &str) -> Option<String> {
+        let n = self.notes.get(rel)?;
+        if n.text != text {
+            return Some(format!("the index holds another text: {:?} for {text:?}", n.text));
+        }
+        let fresh = self.parse_note(rel)?;
+        let same = (&n.links, &n.tasks, &n.tags, &n.tag_counts, &n.resolved) == (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.tag_counts, &fresh.resolved);
+        (!same).then(|| format!("links {:?}, tasks {:?}, tags {:?}; a new parse: links {:?}, tasks {:?}, tags {:?}; text {text:?}", n.links, n.tasks, n.tags, fresh.links, fresh.tasks, fresh.tags))
     }
 
     /// Update the index from an editor buffer (the file itself is written separately).
     pub fn set_note_text(&mut self, rel: &Path, text: &str) {
-        if self.notes.get(rel).is_some_and(|n| n.text == text) {
+        self.set_note_text_in(rel, text, None, None);
+    }
+
+    /// [`Vault::set_note_text`] for a buffer whose editor knows the bytes it changed (`region`, from its block table): the index of the bytes
+    /// before and after them is kept, and only those bytes are read again, so a key costs the blocks it is in, not the note (EDIT-283). A region
+    /// that is not the change from the text the index holds is not used.
+    ///
+    /// `revs` are the revisions of the buffer's text before and after the change ([`crate::doc_text::DocText`]): when the index's copy is that of
+    /// the revision before (`synced`), it is the text the region goes on from and is not compared with it again (EDIT-291).
+    pub fn set_note_text_in(&mut self, rel: &Path, text: &str, region: Option<crate::note_blocks::EditRegion>, revs: Option<(u64, u64)>) {
+        let after = revs.map_or(0, |r| r.1);
+        if let Some(r) = &region {
+            let trusted = revs.is_some_and(|(before, _)| before != 0 && self.notes.get(rel).is_some_and(|n| n.synced == before));
+            if let Some(plain) = self.splice_region(rel, text, r, trusted) {
+                if let Some(n) = self.notes.get_mut(rel) {
+                    Arc::make_mut(n).synced = after;
+                }
+                self.snapshot.clear();
+                self.plain_edits += u64::from(plain);
+                self.region_edits += 1;
+                self.bump_for(rel);
+                return;
+            }
+        }
+        // (an entry that Shale's reading failed on holds no text: the same text is no news for it either, it is read again below)
+        if self.notes.get(rel).is_some_and(|n| n.text == text && n.parse_failed.is_none()) {
+            if let Some(n) = self.notes.get_mut(rel).filter(|n| n.synced != after) {
+                Arc::make_mut(n).synced = after;
+            }
             return;
         }
         self.snapshot.clear();
         let known = self.notes.contains_key(rel);
         let entry = Arc::make_mut(self.notes.entry(rel.to_path_buf()).or_default());
+        entry.synced = after;
         let old = std::mem::replace(&mut entry.text, text.to_string());
+        // a note that Shale's reading failed on is read again from this text, in full: it is no unreadable note any more unless it fails again (DATA-034)
+        let was_failed = entry.parse_failed.take().is_some();
+        if was_failed {
+            entry.unreadable = None;
+        }
         // a key typed into plain prose moves the places in the index and changes nothing else (EDIT-194)
-        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| s.plain_for_index(&old, text));
-        if let Some(span) = plain {
+        // (a save that stamps only `modified:` changes the front matter and nothing the index holds: VAULT-046, LINK-031)
+        let plain = markdown::line_edit::Span::between(&old, text).filter(|s| !was_failed && (s.plain_for_index(&old, text) || s.plain_for_modified(&old, text)));
+        // a key typed into plain prose reaches no front matter, so the note's `type:` is read again only for any other change (LINK-067)
+        if plain.is_none() {
+            self.refresh_type(rel);
+        }
+        if self.read_failed(rel) {
+            // the reading failed already (the `type:`): the note is an unreadable one, and what it named is not named any more (DATA-034)
+            if self.forget_names(rel) {
+                self.reparse_all();
+                self.generation += 1;
+                return;
+            }
+        } else if let Some(span) = plain {
+            self.modified_edits += u64::from(span.plain_for_modified(&old, text));
             if let Some(entry) = self.notes.get_mut(rel) {
                 Arc::make_mut(entry).shift(&span, &old, text);
             }
@@ -1305,6 +2530,121 @@ impl Vault {
         }
     }
 
+    /// The index of the note `rel` after the bytes `r.old` of its text became `r.new` of `text`: the links, tasks and tags of what lies before and
+    /// after them are kept (moved), those of the bytes are made again from them alone. `None`, and nothing changed, when the front matter may
+    /// have changed or the region is not the difference between the index's text and `text`; else whether the change left the links, tasks and
+    /// tags the same but for where they lie (what is made from the index stays then, as for a plain key, EDIT-194).
+    fn splice_region(&mut self, rel: &Path, text: &str, r: &crate::note_blocks::EditRegion, trusted: bool) -> Option<bool> {
+        let entry = self.notes.get(rel)?;
+        // an entry that Shale's reading failed on holds no text to go on from (DATA-034)
+        if entry.parse_failed.is_some() {
+            return None;
+        }
+        let (old, new) = (entry.text.as_bytes(), text.as_bytes());
+        let fits = r.old.start == r.new.start && r.old.end <= old.len() && r.new.end <= new.len() && old.len() - r.old.len() == new.len() - r.new.len();
+        // (a copy that is the text of the revision the edit goes on from is the same before and after the region, which is not read again; a
+        // build with assertions still compares)
+        let same_around = || old[..r.old.start] == new[..r.new.start] && old[r.old.end..] == new[r.new.end..];
+        debug_assert!(!trusted || !fits || same_around(), "the vault's copy of a text it says it has is that text");
+        if !fits || !(trusted || same_around()) || !text.is_char_boundary(r.new.end) || !entry.text.is_char_boundary(r.old.end) {
+            return None;
+        }
+        // the first block holds the front matter, whose aliases and title the whole path reads; an index that is not what this reads is made again
+        if r.old.start == 0 || entry.tag_counts.len() != entry.tags.len() {
+            return None;
+        }
+        let (before, after) = (&entry.text[r.old.clone()], &text[r.new.clone()]);
+        // the reading comes first, before anything is changed: when it fails there is nothing to undo and the whole path decides (DATA-034)
+        let read = guarded(after, || {
+            let off = markdown::comments::Off::set(r.comments_off);
+            let links = markdown::find_links(after);
+            let read = (links, markdown::find_tasks(after), markdown::find_tags(after), markdown::find_tags(before));
+            drop(off);
+            read
+        });
+        let (links, tasks, new_tags, old_tags) = read.ok()?;
+        let resolved: Vec<Option<PathBuf>> = links.iter().map(|l| self.resolve(&l.target, Some(rel))).collect();
+        let lines = after.matches('\n').count() as isize - before.matches('\n').count() as isize;
+        let delta = r.new.len() as isize - r.old.len() as isize;
+        let moved = |at: usize| (at as isize + delta) as usize;
+        let entry = Arc::make_mut(self.notes.get_mut(rel)?);
+        // links and what they resolve to: those before the bytes stay, those inside them are made again, those after them move, in the
+        // list itself (the links are in the order of the text, so each part is a run, EDIT-292)
+        let first = entry.links.partition_point(|l| l.range.end <= r.old.start);
+        let past = first + entry.links[first..].partition_point(|l| l.range.start < r.old.end);
+        let made_links = links.len();
+        let new_links = links.into_iter().map(|mut l| {
+            l.range = l.range.start + r.new.start..l.range.end + r.new.start;
+            l.target_range = l.target_range.start + r.new.start..l.target_range.end + r.new.start;
+            l
+        });
+        let dropped: Vec<LinkSpan> = entry.links.splice(first..past, new_links).collect();
+        drop(entry.resolved.splice(first..past, resolved));
+        let same_links = dropped.len() == made_links
+            && dropped.iter().zip(&entry.links[first..first + made_links]).all(|(a, b)| (&a.target, &a.heading, &a.alias, a.embed, a.markdown_style) == (&b.target, &b.heading, &b.alias, b.embed, b.markdown_style));
+        for l in &mut entry.links[first + made_links..] {
+            l.range = moved(l.range.start)..moved(l.range.end);
+            l.target_range = moved(l.target_range.start)..moved(l.target_range.end);
+        }
+        // tasks
+        let (mut kept, mut tail, mut dropped) = (Vec::new(), Vec::new(), Vec::new());
+        for mut t in std::mem::take(&mut entry.tasks) {
+            if t.check_offset < r.old.start {
+                kept.push(t);
+            } else if t.check_offset >= r.old.end {
+                t.check_offset = moved(t.check_offset);
+                t.line = (t.line as isize + lines) as usize;
+                tail.push(t);
+            } else {
+                dropped.push(t);
+            }
+        }
+        let task_key = |t: &Task| (t.done, t.kind, t.text.clone(), t.indent, t.due.clone());
+        let same_tasks = dropped.len() == tasks.len() && dropped.iter().zip(&tasks).all(|(a, b)| task_key(a) == task_key(b));
+        kept.extend(tasks.into_iter().map(|mut t| {
+            t.check_offset += r.new.start;
+            t.line += r.line;
+            t
+        }));
+        kept.extend(tail);
+        entry.tasks = kept;
+        // tags
+        let same_tags = old_tags.iter().map(|t| &t.1).eq(new_tags.iter().map(|t| &t.1));
+        for (_, t) in &old_tags {
+            if let Some(n) = entry.tag_counts.get_mut(t) {
+                *n -= 1;
+                if *n == 0 {
+                    entry.tag_counts.remove(t);
+                }
+            }
+        }
+        for (_, t) in new_tags {
+            *entry.tag_counts.entry(t).or_insert(0) += 1;
+        }
+        entry.tags = entry.tag_counts.keys().cloned().collect();
+        entry.tags.sort();
+        entry.text.replace_range(r.old.clone(), after);
+        Some(same_links && same_tasks && same_tags)
+    }
+
+    /// The texts that Shale's reading failed on, shared with the writers that run without this `Vault` (DATA-034).
+    pub fn failed_texts(&self) -> FailedTexts {
+        self.failed_texts.clone()
+    }
+
+    /// Did Shale's reading of the note `rel` fail with an error in Shale (DATA-034)?
+    pub fn read_failed(&self, rel: &Path) -> bool {
+        self.notes.get(rel).is_some_and(|n| n.parse_failed.is_some())
+    }
+
+    /// The notes whose reading failed with an error in Shale, in path order (DATA-034): they have no text in the index, so what is made from the index (a plan of a push, a
+    /// site) would have left them out as if they were gone; the callers say so, or do not go on.
+    pub fn read_failed_notes(&self) -> Vec<&Path> {
+        let mut out: Vec<&Path> = self.notes.iter().filter(|(_, n)| n.parse_failed.is_some()).map(|(rel, _)| rel.as_path()).collect();
+        out.sort();
+        out
+    }
+
     /// Move `generation` for a change that concerned the note `rel` only and joins (or starts) its run (PERF-012).
     fn bump_for(&mut self, rel: &Path) {
         let before = self.generation_without(rel);
@@ -1322,19 +2662,38 @@ impl Vault {
         }
     }
 
+    /// The note whose own changes (its text, its times) are all that changed `generation` since the last change of anything else, and
+    /// `generation` as it was before them: what a list that does not read that note's text is kept by, whichever note it is (PERF-050).
+    pub fn current_own_run(&self) -> Option<(&Path, u64)> {
+        match &self.own_run {
+            Some((r, before, last)) if *last == self.generation => Some((r.as_path(), *before)),
+            _ => None,
+        }
+    }
+
     /// `generation` without the keys typed into plain prose: what depends on the names and links of the
     /// vault (the editor's links, which exist or not) is made again only when this changes (EDIT-194).
     pub fn index_epoch(&self) -> u64 {
         self.generation - self.plain_edits
     }
 
+    /// How many saves only gave a `modified:` another value (LINK-056): the one change of a note's dates that moves no [`Vault::index_epoch`].
+    /// The graph that shows the modified dates is made again when it moves, after the typing has settled.
+    pub fn modified_edits(&self) -> u64 {
+        self.modified_edits
+    }
+
     /// The aliases of the note `rel` after its text became `text`; whether they changed (LINK-020).
     fn refresh_aliases(&mut self, rel: &Path, text: &str) -> bool {
-        match markdown::title_property(text).filter(|_| !self.is_shadow_copy(rel)) {
+        let Ok((title, now)) = guarded(text, || (markdown::title_property(text), markdown::aliases(text))) else {
+            // the reading failed: the note is an unreadable one and has no names (DATA-034)
+            self.mark_read_failed(rel);
+            return self.forget_names(rel);
+        };
+        match title.filter(|_| !self.is_shadow_copy(rel)) {
             Some(t) => self.titles.insert(rel.to_path_buf(), t),
             None => self.titles.remove(rel),
         };
-        let now = markdown::aliases(text);
         if self.aliases_of(rel) == now.as_slice() || self.is_shadow_copy(rel) {
             return false;
         }
@@ -1426,6 +2785,21 @@ impl Vault {
             // the lists made from the vault (the Unlinked notes view) are made again
             self.generation += 1;
         }
+    }
+
+    /// Whether [`Vault::set_libraries`] or [`Vault::set_source_folders`] would change something with these.
+    pub(crate) fn settings_differ(&self, libraries: &[Library], folders: &[PathBuf]) -> bool {
+        self.libraries != libraries || self.source_folders != folders
+    }
+
+    /// Whether [`Vault::take_read_failures`] has something to hand out.
+    pub(crate) fn has_read_failures(&self) -> bool {
+        !self.read_failures.is_empty()
+    }
+
+    /// Whether [`Vault::take_touched`] has something to hand out.
+    pub(crate) fn has_touched(&self) -> bool {
+        !self.touched.is_empty()
     }
 
     /// The source folders last handed over ([`Vault::set_source_folders`]), vault-relative.
@@ -1522,8 +2896,13 @@ impl Vault {
     /// Notes and drawings linking to `rel`: (source, [(line number, line text)]). For a drawing
     /// the line is the text of the element with the link.
     pub fn backlinks(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
+        self.backlinks_among(rel, self.visible_linkers())
+    }
+
+    /// The files of `linkers` that link to `rel`, with the lines of their text that do: [`Vault::backlinks`] over the notes and drawings, [`Vault::backlinks_shown`] with the diagrams.
+    fn backlinks_among<'a>(&self, rel: &Path, linkers: impl Iterator<Item = (&'a PathBuf, &'a NoteIndex)>) -> Vec<(PathBuf, Vec<(usize, String)>)> {
         let mut out = Vec::new();
-        for (src, n) in self.visible_linkers() {
+        for (src, n) in linkers {
             let mut lines = Vec::new();
             for (l, r) in n.links.iter().zip(n.resolved.iter()) {
                 if r.as_deref() == Some(rel) && src != rel {
@@ -1551,56 +2930,6 @@ impl Vault {
                 out.extend(n.resolved.iter().flatten().filter(|r| *r != src).cloned());
             }
         }
-        out
-    }
-
-    /// Notes that mention the name of `rel`, or one of its aliases (LINK-020), in plain text without linking it.
-    pub fn unlinked_mentions(&self, rel: &Path) -> Vec<(PathBuf, Vec<(usize, String)>)> {
-        let Some(f) = self.file(rel) else { return vec![] };
-        let names: Vec<String> = std::iter::once(f.display_name()).chain(self.aliases_of(rel).iter().cloned()).map(|n| name_key(&n)).filter(|n| n.len() >= 3).collect();
-        if names.is_empty() {
-            return vec![];
-        }
-        let mut out = Vec::new();
-        for (src, n) in &self.notes {
-            if src == rel || self.is_shadow_copy(src) {
-                continue;
-            }
-            // most notes do not have the name anywhere: one pass over an ASCII text finds that out
-            if n.text.is_ascii() {
-                let lower = n.text.to_ascii_lowercase();
-                if !names.iter().any(|name| lower.contains(name.as_str())) {
-                    continue;
-                }
-            }
-            let link_ranges: Vec<_> = n.links.iter().map(|l| l.range.clone()).collect();
-            let mut lines = Vec::new();
-            for (li, (off, line)) in markdown::lines_with_offsets(&n.text).into_iter().enumerate() {
-                let lower = name_key(line);
-                let hit = if lower.len() != line.len() {
-                    // non-ASCII case folding or normalisation changed lengths; fall back to a simple contains check
-                    names.iter().any(|name| lower.contains(name.as_str())) && !n.links.iter().any(|l| l.range.start >= off && l.range.end <= off + line.len())
-                } else {
-                    names.iter().any(|name| {
-                        let mut start = 0;
-                        while let Some(p) = lower[start..].find(name.as_str()) {
-                            if !link_ranges.iter().any(|r| r.contains(&(off + start + p))) {
-                                return true;
-                            }
-                            start += p + name.len();
-                        }
-                        false
-                    })
-                };
-                if hit {
-                    lines.push((li, line.trim().to_string()));
-                }
-            }
-            if !lines.is_empty() {
-                out.push((src.clone(), lines));
-            }
-        }
-        out.sort_by_cached_key(|(p, _)| sort_key(p));
         out
     }
 
@@ -1645,14 +2974,20 @@ impl Vault {
 
     /// The links of a note or drawing, each target once, with what it resolves to.
     fn outgoing_links(&self, rel: &Path) -> Vec<(&LinkSpan, Option<PathBuf>)> {
-        let Some(n) = self.notes.get(rel).map(|n| &**n).or_else(|| self.drawings.get(rel)) else { return vec![] };
+        let Some(n) = self.notes.get(rel).map(|n| &**n).or_else(|| self.drawings.get(rel)).or_else(|| self.diagram_index(rel)) else { return vec![] };
         let mut seen = HashSet::new();
         n.links.iter().zip(n.resolved.iter()).filter(|(l, _)| !l.target.is_empty() && seen.insert(name_key(&l.target))).map(|(l, r)| (l, r.clone())).collect()
     }
 
+    /// Do the tasks of the note `rel` count (TASK-008)? Not those of a conflict copy with an original (NET-015) and not those of a
+    /// note below a template folder ([`TEMPLATE_FOLDERS`]): they are placeholders, no to-dos.
+    fn tasks_count(&self, rel: &Path) -> bool {
+        !self.is_shadow_copy(rel) && !in_template_folder(rel)
+    }
+
     /// Every task in every note, sorted by note path.
     pub fn all_tasks(&self) -> Vec<(PathBuf, Task)> {
-        let mut notes: Vec<(String, &PathBuf, &NoteIndex)> = self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && !self.is_shadow_copy(p)).map(|(p, n)| (sort_key(p), p, &**n)).collect();
+        let mut notes: Vec<(String, &PathBuf, &NoteIndex)> = self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && self.tasks_count(p)).map(|(p, n)| (sort_key(p), p, &**n)).collect();
         notes.sort_by(|a, b| a.0.cmp(&b.0));
         let mut out = Vec::with_capacity(notes.iter().map(|n| n.2.tasks.len()).sum());
         for (_, p, n) in notes {
@@ -1661,6 +2996,26 @@ impl Vault {
             out[first..].sort_by_key(|(_, t): &(PathBuf, Task)| t.line);
         }
         out
+    }
+
+    /// How many tasks of the note `rel` are open (TASK-007); none for a file that is no note and for a shadow copy and a template, as in
+    /// [`Vault::all_tasks`] (PERF-032).
+    pub fn open_tasks_in(&self, rel: &Path) -> usize {
+        match self.notes.get(rel).filter(|_| self.tasks_count(rel)) {
+            Some(n) => count_open_tasks(n),
+            None => 0,
+        }
+    }
+
+    /// How many tasks of the vault are open, leaving out the note `skip`: the number [`Vault::all_tasks`] gives, counted without
+    /// making the list (PERF-032).
+    pub fn open_tasks_outside(&self, skip: Option<&Path>) -> usize {
+        self.notes.iter().filter(|(p, n)| !n.tasks.is_empty() && Some(p.as_path()) != skip && self.tasks_count(p)).map(|(_, n)| count_open_tasks(n)).sum()
+    }
+
+    /// The tags of the note `rel`, sorted, once each; none for a file that is no note (LINK-058).
+    pub fn tags_of(&self, rel: &Path) -> &[String] {
+        self.notes.get(rel).map(|n| n.tags.as_slice()).unwrap_or_default()
     }
 
     pub fn all_tags(&self) -> Vec<(String, usize)> {
@@ -1675,82 +3030,62 @@ impl Vault {
         v
     }
 
-    /// Pick a path for a new note called `name` (may contain folders) inside `folder`.
-    /// The result is always inside the vault (VAULT-018): `..` and empty parts of `name` are
-    /// dropped, and a `folder` outside the vault is replaced by the vault root. Each part is made
-    /// portable (VAULT-027) and the file name is at most 200 bytes.
-    pub fn new_note_path(&self, folder: &Path, name: &str) -> PathBuf {
-        self.new_note_path_max(folder, name, fsutil::TYPED_NAME_MAX)
-    }
-
-    /// [`Vault::new_note_path`] with the file name (extension and a number included) cut to
+    /// The path of a new note called `name` (may contain folders) inside `folder`, see [`new_note_path_in`], with the file name (extension and a number included) cut to
     /// `max_bytes`: 127 for names Shale makes itself (VAULT-027).
     pub fn new_note_path_max(&self, folder: &Path, name: &str, max_bytes: usize) -> PathBuf {
-        let folder = VaultPath::new(folder).unwrap_or_default();
-        let folder = folder.as_path();
-        let name = name.trim().trim_start_matches('/');
-        // the file name is cut below, when the extension and a number are known
-        let count = name.split('/').count();
-        let mut parts: Vec<String> = name.split('/').enumerate().map(|(i, p)| markdown::sanitize_note_name_max(p, if i + 1 == count { usize::MAX } else { fsutil::TYPED_NAME_MAX })).filter(|s| !s.is_empty()).collect();
-        if parts.is_empty() {
-            parts.push("Untitled".into());
-        }
-        let file = parts.pop().unwrap();
-        let mut dir = if name.contains('/') { PathBuf::new() } else { folder.to_path_buf() };
-        for p in parts {
-            dir.push(p);
-        }
-        let (stem, ext) = if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw.md") {
-            (s.to_string(), "excalidraw.md")
-        } else if let Some(s) = crate::drawing::excalidraw_md::strip_suffix_ci(&file, ".excalidraw") {
-            (s.to_string(), "excalidraw")
-        } else {
-            (markdown::strip_md_ext(&file).to_string(), "md")
-        };
-        // the stem is cut so that the number and the extension still fit
-        let fit = |suffix: &str| {
-            let budget = max_bytes.saturating_sub(ext.len() + 1 + suffix.len());
-            let stem = fsutil::portable_name(&stem, budget);
-            let stem = if stem.is_empty() { "Untitled".to_string() } else { stem };
-            dir.join(format!("{stem}{suffix}.{ext}"))
-        };
-        let mut candidate = fit("");
-        let mut i = 1;
-        while fs::symlink_metadata(self.abs(&candidate)).is_ok() {
-            candidate = fit(&format!(" {i}"));
-            i += 1;
-        }
-        candidate
+        new_note_path_in(&self.root, folder, name, max_bytes)
     }
 
     /// Create a file with content; makes parent folders. Never replaces an existing file
     /// (`AlreadyExists`). Returns its relative path.
-    pub fn create_file(&mut self, rel: &Path, content: &str) -> io::Result<PathBuf> {
+    pub fn create_file(&mut self, tree: &TreeGuard, rel: &Path, content: &str) -> io::Result<PathBuf> {
+        tree.covers(&self.root)?;
         let abs = self.abs_checked(rel)?;
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        // a note made from the text of another (a template, a copy) is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
-        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        let content = new_note_text(rel, content)?;
         fsutil::create_new(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
     }
 
+    /// A new file with the text exactly as it is, never over an existing one (`AlreadyExists`): the text of an open note that gets a new file (VAULT-078), so
+    /// no date is taken from it or added to it. Only the owner may read it (mode 0600): what the note was cannot be told from its text or path, so it may be
+    /// one that was private (a saved chat, SEC-048).
+    pub(crate) fn create_file_as_is(&mut self, tree: &TreeGuard, rel: &Path, text: &str) -> io::Result<()> {
+        tree.covers(&self.root)?;
+        let abs = self.abs_checked(rel)?;
+        check_note_text(text)?;
+        fsutil::create_new_private(&abs, text.as_bytes())?;
+        self.rescan();
+        Ok(())
+    }
+
+    /// [`Vault::create_file_as_is`] for bytes that are no note: a text file in its own encoding, a diagram (VAULT-078).
+    pub(crate) fn create_bytes_private(&mut self, tree: &TreeGuard, rel: &Path, bytes: &[u8]) -> io::Result<()> {
+        tree.covers(&self.root)?;
+        fsutil::create_new_private(&self.abs_checked(rel)?, bytes)?;
+        self.rescan();
+        Ok(())
+    }
+
     /// [`Vault::create_file`] for a note that only the owner may read (mode 0600, SEC-048): a saved
     /// chat holds decrypted messages.
-    pub fn create_file_private(&mut self, rel: &Path, content: &str) -> io::Result<PathBuf> {
+    pub fn create_file_private(&mut self, tree: &TreeGuard, rel: &Path, content: &str) -> io::Result<PathBuf> {
+        tree.covers(&self.root)?;
         let abs = self.abs_checked(rel)?;
         if let Some(p) = abs.parent() {
             fs::create_dir_all(p)?;
         }
-        let content = if kind_of(rel) == FileKind::Note { crate::note_props::unstamped(content) } else { content.to_string() };
+        let content = new_note_text(rel, content)?;
         fsutil::create_new_private(&abs, content.as_bytes())?;
         self.rescan();
         Ok(rel.to_path_buf())
     }
 
-    pub fn create_folder(&mut self, rel: &VaultPath) -> io::Result<()> {
+    pub fn create_folder(&mut self, tree: &TreeGuard, rel: &VaultPath) -> io::Result<()> {
+        tree.covers(&self.root)?;
         fs::create_dir_all(self.abs(rel.as_path()))?;
         self.rescan();
         Ok(())
@@ -1766,63 +3101,281 @@ impl Vault {
     ///
     /// The index follows for notes. (Another program can still write between the check and the
     /// rename; that window is microseconds, and the loser is then a conflict at the next save.)
-    pub fn save_checked(&mut self, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
+    pub fn save_checked(&mut self, tree: &TreeGuard, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
+        self.save_checked_as(tree, rel, text, base, false)
+    }
+
+    /// [`Vault::save_checked`] for the save of the person's own open buffer of the note `rel` (autosave, save, the save after an edit of the buffer): the one writer that is not
+    /// refused for a note whose file Shale's reading failed on. The text the person typed is theirs and is never held back for what the parser did with it (DATA-034,
+    /// #1506); the conflict check still comes first, so a buffer that is not the file's text (`base`) goes to a conflict copy and the file is not written. Any other
+    /// writer is refused for such a note.
+    pub fn save_buffer(&mut self, tree: &TreeGuard, rel: &Path, text: &str, base: Stamp) -> io::Result<Saved> {
+        self.save_checked_as(tree, rel, text, base, true)
+    }
+
+    fn save_checked_as(&mut self, tree: &TreeGuard, rel: &Path, text: &str, base: Stamp, own_buffer: bool) -> io::Result<Saved> {
+        tree.covers(&self.root)?;
+        self.refuse_diagram(rel)?;
         let abs = self.abs_checked(rel)?;
-        let disk = match fsutil::read(&abs) {
-            Ok(b) => Some(b),
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            Err(e) => return Err(e),
-        };
-        if let Some(bytes) = &disk {
-            if Stamp::of_bytes(bytes) != base && bytes != text.as_bytes() {
-                let copy = write_conflict_copy(&self.root, rel, text.as_bytes())?;
-                let theirs = String::from_utf8(bytes.clone()).map_err(|_| "it is not readable text".to_string());
-                self.rescan();
-                return Ok(Saved::Conflict { copy, theirs });
-            }
+        self.refuse_unplaced(rel, &abs)?;
+        let disk = Self::read_disk(&abs)?;
+        // a note that is not UTF-8 is written in its own encoding, whoever writes it: the stamps of a note are over its text, which has no byte
+        // order mark (EDIT-315, #1479)
+        let is_note = kind_of(rel) == FileKind::Note;
+        let single = self.note_charset(rel);
+        let disk_text = disk.as_deref().and_then(|b| disk_note_text(b, single, is_note));
+        // (the person's own buffer is never refused: when it is not the text of the file, the conflict check below writes a conflict copy and never the file)
+        if let Some(on_disk) = disk_text.as_deref().filter(|_| !own_buffer) {
+            self.refuse_failed_read(rel, on_disk)?;
+        }
+        let form = if is_note { write_form(self.notes.get(rel).and_then(|n| n.form), disk.as_deref()) } else { None };
+        // a file that is no note is written as it is: only the text of a note is checked for a NUL (#1487)
+        let mine = || encode_saved(is_note, text, form);
+        if let Some(conflict) = self.check_conflict(tree, rel, (disk.as_deref(), disk_text.as_deref()), text, &mine, base)? {
+            return Ok(conflict);
         }
         // a note gets `created:` once and `modified:` when its body changed (VAULT-045, VAULT-046)
-        let disk_text = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok());
-        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(text, disk_text, crate::time::now())).flatten();
+        let stamped = (kind_of(rel) == FileKind::Note && (disk.is_none() || disk_text.is_some())).then(|| crate::note_props::stamp(rel, text, disk_text.as_deref(), crate::time::now())).flatten();
         let text = stamped.as_deref().unwrap_or(text);
-        if disk.as_deref() != Some(text.as_bytes()) {
-            if let Some(p) = abs.parent() {
-                fs::create_dir_all(p)?;
-            }
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
+        let bytes = encode_saved(is_note, text, form)?;
+        let decode = |b: &[u8]| disk_note_text(b, single, is_note).map(std::borrow::Cow::into_owned);
+        if let Some(conflict) = self.write_checked(tree, rel, &abs, disk.as_deref(), &bytes, &decode)? {
+            return Ok(conflict);
         }
         self.index_written(rel, text);
+        if is_note {
+            self.set_note_form(rel, form);
+        }
         Ok(Saved::Written(Stamp::of(text)))
+    }
+
+    /// Convert the note `rel` that is not UTF-8 to UTF-8 (the person's click on the banner, DATA-008, EDIT-315): `text` is written as UTF-8 through the safe
+    /// write after the original bytes were put in the trash. Nothing is written when the file is not what `base` (the stamp of its text when it was
+    /// opened or saved) says. The trash path of the original.
+    pub fn convert_note_to_utf8(&mut self, tree: &TreeGuard, rel: &Path, text: &str, base: Stamp) -> io::Result<PathBuf> {
+        tree.covers(&self.root)?;
+        let abs = self.abs_checked(rel)?;
+        let bytes = fsutil::read(&abs)?;
+        let (on_disk, form) = decode_note(bytes.clone()).map_err(|why| io::Error::new(io::ErrorKind::InvalidData, why))?;
+        let Some(NoteForm::Single(set)) = form else { return Err(io::Error::other("it is UTF-8 already")) };
+        self.refuse_failed_read(rel, &on_disk)?;
+        if Stamp::of(&on_disk) != base {
+            return Err(io::Error::other("it was changed on disk since it was opened"));
+        }
+        let kept = self.trash_bytes(tree, rel, &format!("original, {}", set.name()), &bytes)?;
+        // replaced only if the file still holds the bytes that were read (#1430); when it does not, or the write fails, the note is as it was and
+        // the copy just put in the trash is not needed (a retry would make another)
+        match replace_note_file(tree, &self.root, rel, &bytes, text, None) {
+            Ok(NoteWrite::Written) => {}
+            Ok(NoteWrite::Changed) => {
+                // their version is at the path, and the original was never replaced by us: the copy is not needed
+                let _ = std::fs::remove_file(self.abs(&kept));
+                return Err(io::Error::other("it was changed on disk since it was opened"));
+            }
+            Err(e) => return Err(self.settle_trash_copy(&kept, &abs, &bytes, e)),
+        }
+        self.index_written(rel, text);
+        self.set_note_form(rel, None);
+        Ok(kept)
+    }
+
+    /// The single-byte set the note `rel` is in when it is not UTF-8 (`None`: UTF-8, or not a note).
+    pub fn note_charset(&self, rel: &Path) -> Option<Charset> {
+        self.notes.get(rel).and_then(|n| n.form).and_then(NoteForm::single)
+    }
+
+    /// Keep the form of the note `rel` in the index as the file now has it, after a write that [`Vault::index_written`] followed (it takes the text only).
+    fn set_note_form(&mut self, rel: &Path, form: Option<NoteForm>) {
+        if let Some(n) = self.notes.get_mut(rel).filter(|n| n.form != form) {
+            Arc::make_mut(n).form = form;
+        }
+    }
+
+    /// [`Vault::save_checked`] for a file that is not UTF-8 text or whose bytes are the person's own (a text file in another
+    /// encoding, EDIT-315): the same check against `base`, the same conflict copy and the same safe write, with `bytes` written as they
+    /// are and no note's stamp.
+    pub fn save_bytes_checked(&mut self, tree: &TreeGuard, rel: &Path, bytes: &[u8], base: Stamp) -> io::Result<Saved> {
+        self.save_bytes_keeping(tree, rel, bytes, base, None).map(|(saved, _)| saved)
+    }
+
+    /// [`Vault::save_bytes_checked`] that first puts the bytes on disk in the trash under the label `keep` (“Name (label).ext”), after the conflict
+    /// check and before the write: the file that a conversion of its encoding is about to replace (EDIT-315, DATA-008). When the trash fails nothing
+    /// is written. There is nothing to keep when the file is not there or holds the bytes already. The trash path of the original comes with it.
+    pub fn save_bytes_keeping(&mut self, tree: &TreeGuard, rel: &Path, bytes: &[u8], base: Stamp, keep: Option<&str>) -> io::Result<(Saved, Option<PathBuf>)> {
+        tree.covers(&self.root)?;
+        let abs = self.abs_checked(rel)?;
+        self.refuse_unplaced(rel, &abs)?;
+        let disk = Self::read_disk(&abs)?;
+        if let Some(on_disk) = disk.as_deref().and_then(|b| std::str::from_utf8(b).ok()) {
+            self.refuse_failed_read(rel, on_disk)?;
+        }
+        if let Some(conflict) = self.check_conflict(tree, rel, (disk.as_deref(), None), "", &|| Ok(std::borrow::Cow::Borrowed(bytes)), base)? {
+            return Ok((conflict, None));
+        }
+        let kept = match (keep, disk.as_deref()) {
+            (Some(label), Some(on_disk)) if on_disk != bytes => Some(self.trash_bytes(tree, rel, label, on_disk)?),
+            _ => None,
+        };
+        match self.write_checked(tree, rel, &abs, disk.as_deref(), bytes, &|_| None) {
+            Ok(None) => {}
+            Ok(Some(conflict)) => {
+                // another program saved in the same moment: nothing was written, the copy of the original is not needed
+                if let Some(copy) = &kept {
+                    let _ = std::fs::remove_file(self.abs(copy));
+                }
+                return Ok((conflict, None));
+            }
+            Err(e) => {
+                // the write is atomic before the exchange, so the original is then still in place: the copy just made is not needed, and a retry would
+                // make another. An error after the exchange (a look at what came out, the exchange back) leaves our text at the path: the copy stays
+                return Err(match (&kept, disk.as_deref()) {
+                    (Some(copy), Some(original)) => self.settle_trash_copy(copy, &abs, original, e),
+                    _ => e,
+                });
+            }
+        }
+        self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
+        Ok((Saved::Written(Stamp::of_bytes(bytes)), kept))
+    }
+
+    /// A write of the note at `abs` failed after the bytes `original` of it were copied to the trash as `kept`: the copy is removed only when the file
+    /// still reads as exactly `original` (nothing was replaced, a retry would make another copy). Else it stays, it may be the only visible original (an
+    /// error after the exchange leaves our text at the path), and the error says where it is.
+    fn settle_trash_copy(&self, kept: &Path, abs: &Path, original: &[u8], e: io::Error) -> io::Error {
+        if fsutil::read(abs).is_ok_and(|now| now == original) {
+            let _ = std::fs::remove_file(self.abs(kept));
+            return e;
+        }
+        io::Error::new(e.kind(), format!("{e}; the original is kept in the trash as {}", kept.display()))
+    }
+
+    /// The bytes of the file at `abs`, or `None` when it is not there.
+    fn read_disk(abs: &Path) -> io::Result<Option<Vec<u8>>> {
+        match fsutil::read(abs) {
+            Ok(b) => Ok(Some(b)),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// A file changed by another program since `base` (and not already holding what is being saved) is a conflict: what is saved goes to a
+    /// copy. `disk` is the file's bytes and its text when it has one (stamped over the text, else over the bytes); `mine` is the text being
+    /// saved and its bytes.
+    fn check_conflict<'a>(&mut self, tree: &TreeGuard, rel: &Path, disk: (Option<&[u8]>, Option<&str>), text: &str, mine: &dyn Fn() -> io::Result<std::borrow::Cow<'a, [u8]>>, base: Stamp) -> io::Result<Option<Saved>> {
+        let (Some(on_disk), disk_text) = disk else { return Ok(None) };
+        let (stamp, same) = match disk_text {
+            Some(t) => (Stamp::of(t), t == text),
+            None => (Stamp::of_bytes(on_disk), on_disk == &*mine()?),
+        };
+        if stamp == base || same {
+            return Ok(None);
+        }
+        let copy = write_conflict_copy(tree, &self.root, rel, &mine()?)?;
+        let theirs = disk_text.map(str::to_string).ok_or_else(|| unreadable_reason(rel, on_disk));
+        self.rescan();
+        Ok(Some(Saved::Conflict { copy, theirs }))
+    }
+
+    /// The safe write of a checked save, unless the file already holds `bytes`: the file is replaced only if it still is what `disk` says (it
+    /// was read for the check): `fsutil::replace_if_unchanged_in` exchanges the two files and looks at what came out, so a program that
+    /// wrote between the check and the replace loses nothing (DATA-003, #1398). When it did, the text goes to a conflict copy like in
+    /// [`Vault::check_conflict`] and the answer is that conflict; `decode` makes the text of the other version, if it has one.
+    fn write_checked(&mut self, tree: &TreeGuard, rel: &Path, abs: &Path, disk: Option<&[u8]>, bytes: &[u8], decode: &dyn Fn(&[u8]) -> Option<String>) -> io::Result<Option<Saved>> {
+        if disk == Some(bytes) {
+            return Ok(None);
+        }
+        if let Some(p) = abs.parent() {
+            fs::create_dir_all(p)?;
+        }
+        match fsutil::replace_if_unchanged_in(&self.root, abs, disk, bytes)? {
+            fsutil::Replaced::Done => Ok(None),
+            replaced => {
+                // a version of another program may sit in a hidden file: no step below may fail without the error saying where it is
+                let hidden = hidden_version(&replaced);
+                let copy = write_conflict_copy(tree, &self.root, rel, bytes).map_err(|e| said_hidden(&hidden, e))?;
+                settle_replaced(&self.root, rel, abs, replaced, bytes)?;
+                let theirs = match Self::read_disk(abs)? {
+                    Some(b) => decode(&b).ok_or_else(|| unreadable_reason(rel, &b)),
+                    None => Err("it was deleted".to_string()),
+                };
+                self.rescan();
+                Ok(Some(Saved::Conflict { copy, theirs }))
+            }
+        }
     }
 
     /// Change a note that has no open buffer: `f` gets the text on disk (read now, not from the
     /// index) and returns the new text, or `None` for no change. A note that can't be read is
     /// an error and stays as it is. Returns whether the file changed.
-    pub fn edit_note(&mut self, rel: &Path, f: impl FnOnce(&str) -> Option<String>) -> io::Result<bool> {
+    ///
+    /// The note is replaced only if it still holds the bytes that were read ([`replace_note_file`]): when another program saved in between, its version
+    /// stays, the note is read again and `f` is applied to the **new** text, at most [`NOTE_TRIES`] times in all; then the answer is an error, and
+    /// nothing was written. So `f` may run more than once and must make its answer from the text it is given, with no state left from an earlier run.
+    /// A note deleted meanwhile is an error too and is not made again (DATA-003, #1430).
+    pub fn edit_note(&mut self, tree: &TreeGuard, rel: &Path, mut f: impl FnMut(&str) -> Option<String>) -> io::Result<bool> {
+        tree.covers(&self.root)?;
+        self.refuse_diagram(rel)?;
         let abs = self.abs_checked(rel)?;
-        let old = fsutil::read_to_string(&abs)?;
-        let Some(new) = f(&old) else { return Ok(false) };
-        if new == old {
-            return Ok(false);
+        for _ in 0..NOTE_TRIES {
+            let read = read_note_bytes(&abs)?;
+            self.refuse_failed_read(rel, &read.text)?;
+            let Some(new) = f(&read.text) else { return Ok(false) };
+            if new == read.text {
+                return Ok(false);
+            }
+            if replace_note_file(tree, &self.root, rel, &read.bytes, &new, read.form)? == NoteWrite::Written {
+                self.index_written(rel, &new);
+                self.set_note_form(rel, read.form);
+                return Ok(true);
+            }
         }
-        fsutil::write_atomic_in(&self.root, &abs, new.as_bytes())?;
-        self.index_written(rel, &new);
-        Ok(true)
+        Err(io::Error::other("it was changed by another program meanwhile"))
+    }
+
+    /// The guard of every writer of an existing note (DATA-034, #1506): an error, in words, when the file `rel` holds `on_disk` as its text and Shale's reading failed on exactly
+    /// that text. The guards of a note that cannot be decoded rely on the read failing; for this note the read succeeds, so this is the one that stops the write. The save of
+    /// the person's own open buffer ([`Vault::save_buffer`]) does not come here: it never writes over a file but by the conflict check.
+    /// Moving or renaming the file stays allowed (the bytes do not change), and so does a file replaced from outside: its stamp changes and it is read again.
+    fn refuse_failed_read(&self, rel: &Path, on_disk: &str) -> io::Result<()> {
+        if self.notes.get(rel).is_some_and(|n| n.failed_on(Stamp::of(on_disk))) {
+            return self.failed_texts.refuse(&rel_to_string(rel), on_disk).map_err(io::Error::other);
+        }
+        Ok(())
+    }
+
+    /// A buffer of which nobody knows where the file went is not written while there is no file at its path: the save would make a second
+    /// one. A file that is there is saved to as any other, with the conflict check.
+    fn refuse_unplaced(&self, rel: &Path, abs: &Path) -> io::Result<()> {
+        if self.unplaced.contains(rel) && abs.symlink_metadata().is_err() {
+            return Err(io::Error::other(crate::i18n::tr_args("move-job-unplaced", &[("name", rel_to_string(rel).as_str())])));
+        }
+        Ok(())
     }
 
     /// Keep the index in step with a note just written (so the write is not seen as an outside change, DATA-002). The public form of what
     /// every write of the vault does, for a note another thread wrote and tells the window about (EXT-118): `text` is what is on disk.
     pub fn index_written(&mut self, rel: &Path, text: &str) {
-        if kind_of(rel) != FileKind::Note {
+        match kind_of(rel) {
+            FileKind::Note => {}
+            // a text file has no index of its text, but its modified time moves: a `.bib` is read again (JOB-039, EDIT-315)
+            FileKind::Text => return self.refresh_times(rel),
+            _ => return,
+        }
+        // a note that was written and then moved away before this was heard of gets no entry at the old path (VAULT-077)
+        if !self.notes.contains_key(rel) && !self.abs(rel).is_file() {
             return;
         }
         let mtime = FileStamp::of(&self.abs(rel));
+        self.touched.insert(rel.to_path_buf());
         self.set_note_text(rel, text);
         self.snapshot.clear();
         self.refresh_times(rel);
         if let Some(n) = self.notes.get_mut(rel).map(Arc::make_mut) {
             n.mtime = mtime;
-            n.unreadable = None;
+            // (a text that Shale's reading failed on stays an unreadable note: its entry has no text, and the buffer that holds it must not take it, DATA-034)
+            if n.parse_failed.is_none() {
+                n.unreadable = None;
+            }
         }
     }
 
@@ -1852,6 +3405,7 @@ impl Vault {
         if changed {
             self.bump_for(rel);
             self.plain_edits += 1;
+            self.time_changes += 1;
         }
     }
 
@@ -1878,12 +3432,24 @@ impl Vault {
 
     /// Move a file or a whole folder into the folder `into` (keeping its name). Links are kept
     /// pointing at what they pointed to (VAULT-015, VAULT-016), in notes and drawings. Returns the
-    /// new path and what happened to links elsewhere.
-    pub fn move_into(&mut self, from: &Path, into: &Path) -> io::Result<(PathBuf, LinkUpdate)> {
+    /// new path and what happened to links elsewhere. The window moves with [`Vault::move_target`] and
+    /// [`Vault::rename_journaled`] (VAULT-075), so only tests use this.
+    #[cfg(test)]
+    pub fn move_into(&mut self, tree: &TreeGuard, from: &Path, into: &Path) -> io::Result<(PathBuf, LinkUpdate)> {
+        let to = self.move_target(from, into)?;
+        if to == from {
+            return Ok((to, LinkUpdate::default()));
+        }
+        let done = self.relocate(tree, from, &to, true)?;
+        Ok((to, done))
+    }
+
+    /// Where [`Vault::move_into`] would put `from` (`from` itself when it is in `into` already); an error when it can't go there.
+    pub(crate) fn move_target(&self, from: &Path, into: &Path) -> io::Result<PathBuf> {
         let name = from.file_name().ok_or_else(|| io::Error::other("nothing to move"))?;
         let to = into.join(name);
         if to == from {
-            return Ok((to, LinkUpdate::default()));
+            return Ok(to);
         }
         if into.starts_with(from) {
             return Err(io::Error::other("a folder can't go into itself"));
@@ -1891,29 +3457,66 @@ impl Vault {
         if self.abs(&to).exists() {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("“{}” already has a “{}”", if into.as_os_str().is_empty() { "the vault".into() } else { rel_to_string(into) }, name.to_string_lossy())));
         }
-        let done = self.relocate(from, &to, true)?;
-        Ok((to, done))
+        Ok(to)
     }
 
     /// Rename a file or folder (`to` is its new vault path). When `update_links`, links in notes
     /// and drawings are kept pointing at what they pointed to (VAULT-013, VAULT-016). Returns the
     /// files whose text was rewritten (notes, drawings and canvases, DRAW-017).
-    pub fn rename(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
-        self.relocate(from, to, update_links)
+    pub fn rename(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        self.relocate(tree, from, to, update_links)
     }
 
     /// The one rewrite routine for rename and move (VAULT-016). Before the change, every link
     /// that resolves is noted with the file it points to (after the change: its new place if it
     /// moved). After the change, each link that would now resolve somewhere else is rewritten to
     /// the shortest form that resolves to that file. Links that were red are left alone.
-    fn relocate(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+    fn relocate(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        let formulas = self.formulas_of_rename(from, to, update_links);
+        self.relocate_with(tree, from, to, update_links, formulas)
+    }
+
+    /// [`Vault::relocate`] with the formula SVGs that follow already named: the journal of the move holds the same (VAULT-075).
+    fn relocate_with(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool, formulas: Vec<FormulaStep>) -> io::Result<LinkUpdate> {
+        tree.covers(&self.root)?;
         let is_dir = self.abs(from).is_dir();
-        let formulas = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
-        let mut done = self.relocate_files(from, to, update_links)?;
+        // the diagrams are only read (EXT-363): the ones that point at what moves are noted now and looked at again after, and an entry of a diagram that moves moves with it
+        let moved = |p: &Path| moved_path(p, from, to, is_dir);
+        let plan = if update_links { self.diagram_plan(&moved) } else { Vec::new() };
+        let carried = self.carry_diagrams(&moved);
+        let mut done = self.relocate_files(tree, from, to, update_links)?;
+        self.restore_diagrams(carried);
+        done.diagrams = self.diagram_broken(plan);
         if !formulas.is_empty() {
-            self.follow_formulas(formulas, update_links, &mut done);
+            self.follow_formulas(tree, formulas, &mut done);
         }
         Ok(done)
+    }
+
+    /// The formula SVGs that the rename of `from` to `to` moves along, with the names they get, before anything moved.
+    fn formulas_of_rename(&self, from: &Path, to: &Path, update_links: bool) -> Vec<FormulaStep> {
+        let is_dir = self.abs(from).is_dir();
+        let found = self.formulas_to_follow(&|p| moved_path(p, from, to, is_dir));
+        self.name_formulas(found, &|p| moved_path(p, to, from, is_dir).unwrap_or_else(|| p.to_path_buf()), update_links)
+    }
+
+    /// The new name of each formula SVG of `found` (VAULT-049): the new note's name while the name is still the one made for the old
+    /// note and "update links" is on. `on_disk` says where a path as it is after the change is on disk now.
+    fn name_formulas(&self, found: Vec<(PathBuf, PathBuf, PathBuf)>, on_disk: &dyn Fn(&Path) -> PathBuf, update_links: bool) -> Vec<FormulaStep> {
+        let mut steps: Vec<FormulaStep> = Vec::new();
+        for (svg, old_note, new_note) in found {
+            let name = svg.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let dir = svg.parent().unwrap_or(Path::new("")).to_path_buf();
+            let taken = |n: &str| {
+                let other = dir.join(n);
+                let (here, there) = (self.abs(&on_disk(&svg)), self.abs(&on_disk(&other)));
+                steps.iter().any(|s| s.to == other) || (there.exists() && !fsutil::is_case_only_rename(&here, &there))
+            };
+            let new_name = if update_links { crate::media::renamed_formula_name(&name, &old_note, &new_note, taken) } else { None };
+            let to = new_name.map_or_else(|| svg.clone(), |n| dir.join(n));
+            steps.push(FormulaStep { svg, to, old_note, new_note });
+        }
+        steps
     }
 
     /// The formula SVGs (EDIT-145) made in notes that `moved` moves: where each one is
@@ -1933,14 +3536,13 @@ impl Vault {
     }
 
     /// Let the formula SVGs of a note that was renamed or moved follow it (VAULT-049): the file gets
-    /// the new note's name (the routine of VAULT-016 rewrites its links) when its name is still
-    /// the one made for the old note and "update links" is on, and `source=` names the new note.
+    /// its new name (the routine of VAULT-016 rewrites its links) and `source=` names the new note.
     /// A step that fails is reported in `done.formula_failures`; the note's rename stands.
-    fn follow_formulas(&mut self, plan: Vec<(PathBuf, PathBuf, PathBuf)>, update_links: bool, done: &mut LinkUpdate) {
+    fn follow_formulas(&mut self, tree: &TreeGuard, plan: Vec<FormulaStep>, done: &mut LinkUpdate) {
         let mut failed = std::mem::take(&mut self.failed_rewrites);
-        for (svg, old_note, new_note) in plan {
+        for FormulaStep { svg, to, old_note, new_note } in plan {
             // nothing is touched of a file that is not what the index says
-            let bytes = match self.formula_with_source(&svg, &old_note, &new_note) {
+            let (read, bytes) = match self.formula_with_source(&svg, &old_note, &new_note) {
                 Ok(b) => b,
                 Err(e) => {
                     done.formula_failures.push((svg, e));
@@ -1948,18 +3550,17 @@ impl Vault {
                 }
             };
             let mut at = svg.clone();
-            let name = svg.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let dir = svg.parent().unwrap_or(Path::new("")).to_path_buf();
-            let taken = |n: &str| self.abs(&dir.join(n)).exists() && !fsutil::is_case_only_rename(&self.abs(&svg), &self.abs(&dir.join(n)));
-            let new_name = if update_links { crate::media::renamed_formula_name(&name, &old_note, &new_note, taken) } else { None };
-            if let Some(new_name) = new_name {
-                let target = dir.join(new_name);
-                match self.relocate_files(&svg, &target, true) {
+            if to != svg {
+                let target = to;
+                match self.relocate_files(tree, &svg, &target, true) {
                     Ok(u) => {
                         for c in u.changed {
                             if !done.changed.contains(&c) {
                                 done.changed.push(c);
                             }
+                        }
+                        if let Some(claims) = &self.claims {
+                            claims.renamed(&svg, &target);
                         }
                         at = target;
                     }
@@ -1967,24 +3568,39 @@ impl Vault {
                 }
                 failed.append(&mut self.failed_rewrites);
             }
-            match fsutil::write_atomic_in(&self.root, &self.abs(&at), &bytes) {
+            match self.write_formula(tree, &at, (&old_note, &new_note), read, bytes) {
                 Ok(()) => done.formulas.push(at),
-                Err(e) => done.formula_failures.push((at, format!("could not be written: {e}"))),
+                Err(e) => done.formula_failures.push((at, e)),
             }
         }
         self.failed_rewrites = failed;
         self.rescan();
     }
 
-    /// The bytes of the formula SVG at `rel` with `source=` set to the note `new`, when the file
-    /// still names the note `old`.
-    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<Vec<u8>, String> {
+    /// Replace the formula SVG at `at` (after the relocation) with `bytes` only if it still holds `read`, the bytes `bytes` were made from (#1433). When another
+    /// program saved it meanwhile its version stays, it is read again **at the new path** and checked again (it must still be a formula SVG of the note `notes.0`), and
+    /// `source=` is applied to the new bytes, at most `NOTE_TRIES` times in all. Changed to something else, deleted, or out of tries: an error (a line of
+    /// `formula_failures`), and the file stays as it is.
+    fn write_formula(&self, tree: &TreeGuard, at: &Path, notes: (&Path, &Path), mut read: Vec<u8>, mut bytes: Vec<u8>) -> Result<(), String> {
+        for _ in 0..NOTE_TRIES {
+            match replace_file_bytes(tree, &self.root, at, &read, &bytes) {
+                Ok(BytesWrite::Written) => return Ok(()),
+                Ok(BytesWrite::Changed { .. }) => (read, bytes) = self.formula_with_source(at, notes.0, notes.1)?,
+                Err(e) => return Err(format!("could not be written: {e}")),
+            }
+        }
+        Err("was changed by another program again and again, so it was left as it is".into())
+    }
+
+    /// The bytes of the formula SVG at `rel` as they were read, and with `source=` set to the note `new`, when the file still names the note `old`.
+    fn formula_with_source(&self, rel: &Path, old: &Path, new: &Path) -> Result<(Vec<u8>, Vec<u8>), String> {
         let bytes = fsutil::read(self.abs(rel)).map_err(|e| format!("could not be read: {e}"))?;
         let Some(f) = crate::math::svg::read(&bytes) else { return Err("is not a formula SVG any more, so it was left as it is".into()) };
         if f.source != rel_to_string(old) {
             return Err("was changed by another program meanwhile, so it was left as it is".into());
         }
-        crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())
+        let new_bytes = crate::math::svg::with_source(&bytes, &rel_to_string(new)).ok_or_else(|| "holds no source= that could be changed".to_string())?;
+        Ok((bytes, new_bytes))
     }
 
     /// Point every link to the file `from` at `to`, a copy of it that is in the vault already (ADDON-033): the links
@@ -1992,18 +3608,18 @@ impl Vault {
     /// the caller can check the copy first and remove `from` last. Both files must exist; a note that could not be
     /// rewritten is in [`Vault::failed_rewrites`]. `to` has a name of no meaning (a hash), so a link without display
     /// text gets the name of `from` as its text (ADDON-033, [`markdown::replace_target_showing`]); a rename does not.
-    pub fn redirect_links(&mut self, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
-        self.relocate_files_as(from, to, true, true)
+    pub fn redirect_links(&mut self, tree: &TreeGuard, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(tree, from, to, true, true)
     }
 
     /// [`Vault::relocate`] without the formula SVGs of the notes that move (VAULT-049).
-    fn relocate_files(&mut self, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
-        self.relocate_files_as(from, to, update_links, false)
+    fn relocate_files(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        self.relocate_files_as(tree, from, to, update_links, false)
     }
 
     /// [`Vault::relocate_files`]; with `copied`, `to` is a copy of the file `from` made already and nothing is renamed
     /// ([`Vault::redirect_links`]).
-    fn relocate_files_as(&mut self, from: &Path, to: &Path, update_links: bool, copied: bool) -> io::Result<LinkUpdate> {
+    fn relocate_files_as(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool, copied: bool) -> io::Result<LinkUpdate> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
         if copied && (!self.abs(from).is_file() || !self.abs(to).is_file()) {
@@ -2025,7 +3641,7 @@ impl Vault {
             fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         }
         self.rescan();
-        Ok(self.rewrite_planned(plan, copied.then_some((from, to))))
+        Ok(self.rewrite_planned(tree, plan, copied.then_some((from, to))))
     }
 
     /// For every note and drawing: its path after the change, its text, and each link that resolves with the file it
@@ -2049,7 +3665,8 @@ impl Vault {
 
     /// Move the file or folder `from` to `to` on disk, never replacing anything, and touch nothing else: no scan, no link
     /// rewritten, the index stays as it was. The caller ends the batch with [`Vault::finish_moves`] (ADDON-038).
-    pub fn move_only(&mut self, from: &Path, to: &Path) -> io::Result<()> {
+    pub fn move_only(&mut self, tree: &TreeGuard, from: &Path, to: &Path) -> io::Result<()> {
+        tree.covers(&self.root)?;
         self.abs_checked(from)?;
         self.abs_checked(to)?;
         if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
@@ -2065,9 +3682,10 @@ impl Vault {
     /// VAULT-016, every link of the `snapshot` that pointed at a path of `moves` (from, to) so it points at the new place, and
     /// let the formula SVGs follow their notes (VAULT-049). What a link looked like and where it pointed was noted before the
     /// first move, so this is the same result as one rename after the other with one scan, not one per file (ADDON-038).
-    pub fn finish_moves(&mut self, mut snapshot: LinkSnapshot, moves: &[(PathBuf, PathBuf)], update_links: bool) -> LinkUpdate {
+    pub fn finish_moves(&mut self, tree: &TreeGuard, mut snapshot: LinkSnapshot, moves: &[(PathBuf, PathBuf)], update_links: bool) -> LinkUpdate {
         let map: HashMap<&Path, &Path> = moves.iter().map(|(f, t)| (f.as_path(), t.as_path())).collect();
-        let formulas = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
+        let found = self.formulas_to_follow(&|p| map.get(p).map(|t| t.to_path_buf()));
+        let formulas = self.name_formulas(found, &|p| p.to_path_buf(), update_links);
         self.failed_rewrites.clear();
         self.rescan();
         let mut done = if update_links {
@@ -2081,12 +3699,12 @@ impl Vault {
                     }
                 }
             }
-            self.rewrite_planned(snapshot.0, None)
+            self.rewrite_planned(tree, snapshot.0, None)
         } else {
             LinkUpdate::default()
         };
         if !formulas.is_empty() {
-            self.follow_formulas(formulas, update_links, &mut done);
+            self.follow_formulas(tree, formulas, &mut done);
         }
         done
     }
@@ -2095,51 +3713,118 @@ impl Vault {
     /// point at the file that is at `to` now. A red link names an old place literally (a path from the vault's top, or one relative to
     /// the note's old folder, as the note may have moved too); a link that still resolves to a `from` that is still a file (a copy was made, its
     /// original not removed yet) goes to `to` as well. Two files of one name in different old folders are told apart, which the repair by file name
-    /// (LINK-012) cannot do. Returns whether every note that needed it was rewritten.
-    pub fn repair_moved(&mut self, done: &[(PathBuf, PathBuf)]) -> bool {
+    /// (LINK-012) cannot do. A pair whose `to` is not a file is left alone (nothing is pointed at a file that is not there). Returns the notes that were
+    /// rewritten and those that needed it and could not be (ADDON-042).
+    pub fn repair_moved(&mut self, tree: &TreeGuard, done: &[(PathBuf, PathBuf)]) -> Repair {
+        self.repair_moved_scoped(tree, done, &[], None)
+    }
+
+    /// [`Vault::repair_moved`] for one note or drawing (`only`) or, with `None`, every one. `was` tells where notes were before they moved, as (now, was), for the notes
+    /// whose own move is not in `done`: a link relative to the note's old folder is read from there. Drawings and canvases are repaired with the routines
+    /// the rewrite of a rename uses for them (VAULT-016, EDIT-190).
+    pub fn repair_moved_scoped(&mut self, tree: &TreeGuard, done: &[(PathBuf, PathBuf)], was: &[(PathBuf, PathBuf)], only: Option<&Path>) -> Repair {
         let by_old: HashMap<String, &PathBuf> = done.iter().map(|(f, t)| (name_key(&rel_to_string(f)), t)).filter(|(_, t)| self.abs(t).is_file()).collect();
-        let old_of: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
-        let mut ok = true;
-        let paths: Vec<PathBuf> = self.notes.keys().cloned().collect();
+        let old_for_new: HashMap<&Path, &Path> = done.iter().map(|(f, t)| (t.as_path(), f.as_path())).collect();
+        let old_of: HashMap<&Path, &Path> = old_for_new.iter().map(|(t, f)| (*t, *f)).chain(was.iter().map(|(now, was)| (now.as_path(), was.as_path()))).collect();
+        let mut out = Repair::default();
+        let paths: Vec<PathBuf> = match only {
+            Some(p) => vec![p.to_path_buf()],
+            None => self.notes.keys().chain(self.drawings.keys()).cloned().collect(),
+        };
         for rel in paths {
-            let Some(n) = self.notes.get(&rel) else { continue };
+            let Some(n) = self.notes.get(&rel).map(|n| &**n).or_else(|| self.drawings.get(&rel)) else { continue };
             let old_dir = old_of.get(rel.as_path()).copied().unwrap_or(rel.as_path()).parent().unwrap_or(Path::new("")).to_path_buf();
             let text = n.text.clone();
-            let mut edits = Vec::new();
+            let mut edits: Vec<(std::ops::Range<usize>, String, PathBuf)> = Vec::new();
+            let mut pairs: Vec<(PathBuf, PathBuf)> = Vec::new();
             for (l, r) in n.links.iter().zip(&n.resolved) {
-                let t = l.target.trim();
-                let want = match r {
-                    Some(r) => by_old.get(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()).copied(),
-                    None if t.contains('/') && outside::spot(t).is_none() => {
-                        let cands = if is_relative_link(t) {
-                            vec![normalize_path(&old_dir, t)]
-                        } else {
-                            let top = t.trim_start_matches('/');
-                            let mut c = vec![normalize_path(Path::new(""), top)];
-                            if !t.starts_with('/') {
-                                c.push(normalize_path(&old_dir, top));
-                            }
-                            c
-                        };
-                        cands.into_iter().flatten().find_map(|c| by_old.get(&name_key(&c)).copied())
-                    }
-                    None => None,
-                };
-                if let Some(want) = want {
+                let lookup = |key: &str| by_old.get(key).copied();
+                if let Some(want) = self.old_named(r, &l.target, &old_dir, &lookup) {
                     let written = self.link_text_for(&markdown::written_target(&text, l), want, &rel);
-                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written)));
+                    edits.push((l.target_range.clone(), markdown::replace_target(&text, l, &written), want.clone()));
+                    if let Some(old) = old_for_new.get(want.as_path()) {
+                        let pair = (old.to_path_buf(), want.clone());
+                        if !pairs.contains(&pair) {
+                            pairs.push(pair);
+                        }
+                    }
                 }
             }
-            if !edits.is_empty() && self.rewrite_note(&rel, &text, edits).is_err() {
-                ok = false;
+            if edits.is_empty() {
+                continue;
+            }
+            let result = self.write_link_edits(tree, &rel, &text, edits);
+            match result {
+                Ok(true) => out.rewritten.push(rel),
+                Ok(false) => {}
+                Err(e) => out.failed.push(RepairFailure { note: rel, pairs, why: e.to_string() }),
             }
         }
-        ok
+        out
+    }
+
+    /// Write `edits` (place in `text`, new link text, file it points to) into the note, drawing or canvas `rel`, with the routines of
+    /// the rewrite of a rename (VAULT-016, EDIT-190), only if the file still holds `text`. Whether it was changed.
+    fn write_link_edits(&mut self, tree: &TreeGuard, rel: &Path, text: &str, edits: Vec<(std::ops::Range<usize>, String, PathBuf)>) -> io::Result<bool> {
+        if self.notes.contains_key(rel) || !self.drawings.contains_key(rel) {
+            return self.rewrite_note(tree, rel, text, edits.into_iter().map(|(r, new, _)| (r, new)).collect());
+        }
+        let ok = |r: &std::ops::Range<usize>| text.is_char_boundary(r.start) && text.is_char_boundary(r.end);
+        let mut done = LinkUpdate::default();
+        if crate::drawing::canvas::is_canvas_path(rel) {
+            let triples: Vec<(String, String, PathBuf)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, want)| (text[r].to_string(), new, want)).collect();
+            self.rewrite_canvas(tree, rel, &triples, &mut done)?;
+        } else {
+            let pairs: Vec<(String, String)> = edits.into_iter().filter(|(r, ..)| ok(r)).map(|(r, new, _)| (text[r].to_string(), new)).collect();
+            self.rewrite_drawing(tree, rel, &mut done, &|t: &str| replace_link_targets(t, &pairs))?;
+        }
+        Ok(!done.changed.is_empty())
+    }
+
+    /// Whether the link `target` (resolved to `resolved`) of a note whose folder was `old_dir` names a path that `lookup` knows by its key (`name_key`): the
+    /// one test that the repair and [`Vault::names_old`] share. A link that resolves names the file it resolves to, and only that file; a red link names the path it
+    /// spells, with or without the `.md` of a note, from the vault's top or relative to the note's old folder.
+    fn old_named<V>(&self, resolved: &Option<PathBuf>, target: &str, old_dir: &Path, lookup: &dyn Fn(&str) -> Option<V>) -> Option<V> {
+        let t = target.trim();
+        match resolved {
+            Some(r) => lookup(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()),
+            None if t.contains('/') && outside::spot(t).is_none() => {
+                let cands = if is_relative_link(t) {
+                    vec![normalize_path(old_dir, t)]
+                } else {
+                    let top = t.trim_start_matches('/');
+                    let mut c = vec![normalize_path(Path::new(""), top)];
+                    if !t.starts_with('/') {
+                        c.push(normalize_path(old_dir, top));
+                    }
+                    c
+                };
+                // the index keeps the target of a link to a note without its `.md` (#1406); an exact file name wins, as in `resolve`
+                cands.into_iter().flatten().find_map(|c| {
+                    let key = name_key(&c);
+                    lookup(&key).or_else(|| lookup(&format!("{key}.md")))
+                })
+            }
+            None => None,
+        }
+    }
+
+    /// Whether a link of the note or drawing `note` (whose path before it moved was `was`) still names `old`, read as the repair reads it (ADDON-042).
+    pub fn names_old(&self, note: &Path, was: &Path, old: &Path) -> bool {
+        let Some(n) = self.notes.get(note).map(|n| &**n).or_else(|| self.drawings.get(note)) else { return false };
+        let key = name_key(&rel_to_string(old));
+        let old_dir = was.parent().unwrap_or(Path::new(""));
+        n.links.iter().zip(&n.resolved).any(|(l, r)| self.old_named(r, &l.target, old_dir, &|k: &str| (k == key).then_some(())).is_some())
+    }
+
+    /// Whether `rel` is a note or a drawing of the index (something whose links are rewritten).
+    pub fn has_linker(&self, rel: &Path) -> bool {
+        self.notes.contains_key(rel) || self.drawings.contains_key(rel)
     }
 
     /// Steps 1 to 3 of the rewrite of VAULT-016, after the files moved and the index was scanned: `plan` says what every
     /// link must point to now.
-    fn rewrite_planned(&mut self, plan: Vec<RewritePlan>, copied: Option<(&Path, &Path)>) -> LinkUpdate {
+    fn rewrite_planned(&mut self, tree: &TreeGuard, plan: Vec<RewritePlan>, copied: Option<(&Path, &Path)>) -> LinkUpdate {
         // 1. work out every new text (nothing is written yet)
         enum Prepared {
             Note(PathBuf, String, String),
@@ -2156,19 +3841,8 @@ impl Vault {
                 self.failed_rewrites.push((src, "it was changed by another program meanwhile".into()));
                 continue;
             }
-            let edits: Vec<_> = links
-                .iter()
-                .filter(|(l, want)| self.resolve(&l.target, Some(&src)).as_deref() != Some(want.as_path()))
-                .map(|(l, want)| {
-                    let written = self.link_text_for(&markdown::written_target(&text, l), want, &src);
-                    let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
-                        Some(name) => markdown::replace_target_showing(&text, l, &written, &name.to_string_lossy()),
-                        None => (l.target_range.clone(), markdown::replace_target(&text, l, &written)),
-                    };
-                    (range, new, want.clone())
-                })
-                .collect();
-            if edits.is_empty() {
+            let edits = self.link_edits(&src, &text, links.iter().map(|(l, want)| (l, want.as_path())), copied);
+            if edits.is_empty() || (!is_drawing && self.is_the_windows(&src, &text, &links)) {
                 continue;
             }
             if is_drawing {
@@ -2191,7 +3865,7 @@ impl Vault {
         let mut ready = Vec::new();
         for p in prepared {
             match p {
-                Prepared::Note(src, old, new) => match fsutil::read_to_string(self.abs(&src)) {
+                Prepared::Note(src, old, new) => match read_note_file(&self.abs(&src)).map(|(t, _)| t) {
                     Ok(d) if d == old => ready.push(Prepared::Note(src, old, new)),
                     Ok(_) => self.failed_rewrites.push((src, "it was changed by another program meanwhile".into())),
                     Err(e) => self.failed_rewrites.push((src, e.to_string())),
@@ -2203,15 +3877,15 @@ impl Vault {
         let mut done = LinkUpdate::default();
         for p in ready {
             match p {
-                Prepared::Note(src, old, new) => match self.write_rewrite(&src, &old, &new) {
+                Prepared::Note(src, old, new) => match self.write_rewrite(tree, &src, &old, &new) {
                     Ok(()) => done.changed.push(src),
                     Err(e) => self.failed_rewrites.push((src, e.to_string())),
                 },
-                Prepared::Drawing(src, pairs) => match self.rewrite_drawing(&src, &mut done, &|t: &str| replace_link_targets(t, &pairs)) {
+                Prepared::Drawing(src, pairs) => match self.rewrite_drawing(tree, &src, &mut done, &|t: &str| replace_link_targets(t, &pairs)) {
                     Ok(()) => {}
                     Err(e) => self.failed_rewrites.push((src, e.to_string())),
                 },
-                Prepared::Canvas(src, triples) => match self.rewrite_canvas(&src, &triples, &mut done) {
+                Prepared::Canvas(src, triples) => match self.rewrite_canvas(tree, &src, &triples, &mut done) {
                     Ok(()) => {}
                     Err(e) => self.failed_rewrites.push((src, e.to_string())),
                 },
@@ -2220,41 +3894,65 @@ impl Vault {
         done
     }
 
+    /// The new text of each link of `text`, a note or drawing at `src`, that does not reach the file named beside it: (range, new text, that
+    /// file). With `copied` (a file and its copy) a link to the copy keeps the old file's name as its text.
+    fn link_edits<'a>(&self, src: &Path, text: &str, links: impl Iterator<Item = (&'a LinkSpan, &'a Path)>, copied: Option<(&Path, &Path)>) -> Vec<(std::ops::Range<usize>, String, PathBuf)> {
+        links
+            .filter(|(l, want)| self.resolve(&l.target, Some(src)).as_deref() != Some(*want))
+            .map(|(l, want)| {
+                let written = self.link_text_for(&markdown::written_target(text, l), want, src);
+                let (range, new) = match copied.and_then(|(from, to)| from.file_name().filter(|_| want == to)) {
+                    Some(name) => markdown::replace_target_showing(text, l, &written, &name.to_string_lossy()),
+                    None => (l.target_range.clone(), markdown::replace_target(text, l, &written)),
+                };
+                (range, new, want.to_path_buf())
+            })
+            .collect()
+    }
+
+    /// Whether the window holds the note `src`, so that a move job does not write it (VAULT-072): what its links have to reach is told then.
+    fn is_the_windows(&self, src: &Path, text: &str, links: &[(LinkSpan, PathBuf)]) -> bool {
+        let wanted = || links.iter().map(|(l, want)| (markdown::written_target(text, l), want.clone())).collect();
+        self.claims.as_ref().is_some_and(|c| !c.job_takes(src, wanted))
+    }
+
     /// Rewrite the links of the canvas at `rel` (EDIT-190): the `file` of file nodes that is one of
     /// the old `triples` becomes the full path of the file it points to now, and the links in text
     /// nodes and in group and edge labels change as in notes. Only those JSON strings are replaced; the rest of the file stays
     /// byte for byte.
-    fn rewrite_canvas(&mut self, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
-        let abs = self.abs_checked(rel)?;
-        let original = fsutil::read_to_string(&abs)?;
+    fn rewrite_canvas(&mut self, tree: &TreeGuard, rel: &Path, triples: &[(String, String, PathBuf)], done: &mut LinkUpdate) -> io::Result<()> {
         let pairs: Vec<(String, String)> = triples.iter().map(|(old, new, _)| (old.clone(), new.clone())).collect();
         let file_edit = |f: &str| triples.iter().find(|(old, ..)| old == f).map(|(.., want)| rel_to_string(want));
         let text_edit = |t: &str| replace_link_targets(t, &pairs);
-        if let Some(text) = crate::drawing::canvas_rewrite::rewrite_links(&original, &file_edit, &text_edit).map_err(io::Error::other)? {
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
-            done.changed.push(rel.to_path_buf());
-            if self.index_drawing(rel) {
-                self.reparse_drawing(rel);
-                self.generation += 1;
-            }
-        }
-        Ok(())
+        self.rewrite_checked(tree, rel, done, &|original: &str| crate::drawing::canvas_rewrite::rewrite_links(original, &file_edit, &text_edit).map_err(io::Error::other))
     }
 
     /// Rewrite the link texts of the drawing at `rel` with `edit` (a canvas goes through
     /// [`Vault::rewrite_canvas`]).
-    fn rewrite_drawing(&mut self, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
+    fn rewrite_drawing(&mut self, tree: &TreeGuard, rel: &Path, done: &mut LinkUpdate, edit: &dyn Fn(&str) -> String) -> io::Result<()> {
+        self.rewrite_checked(tree, rel, done, &|original: &str| crate::drawing::rewrite_link_texts(rel, original, edit).map_err(io::Error::other))
+    }
+
+    /// The write of [`Vault::rewrite_canvas`] and [`Vault::rewrite_drawing`] (#1432): the file is read, `make` gives its new text (None: nothing to change), and the file is
+    /// replaced only if it still holds the bytes that were read ([`replace_file_bytes`]). When another program saved it in between, its version stays, the file is read
+    /// again and `make` is applied to the new text, at most [`NOTE_TRIES`] times in all; then the answer is an error (the caller lists the file in `failed_rewrites`, as
+    /// for a note). A file deleted meanwhile is an error as well and is not made again.
+    fn rewrite_checked(&mut self, tree: &TreeGuard, rel: &Path, done: &mut LinkUpdate, make: &dyn Fn(&str) -> io::Result<Option<String>>) -> io::Result<()> {
         let abs = self.abs_checked(rel)?;
-        let original = fsutil::read_to_string(&abs)?;
-        if let Some(text) = crate::drawing::rewrite_link_texts(rel, &original, edit).map_err(io::Error::other)? {
-            fsutil::write_atomic_in(&self.root, &abs, text.as_bytes())?;
-            done.changed.push(rel.to_path_buf());
-            if self.index_drawing(rel) {
-                self.reparse_drawing(rel);
-                self.generation += 1;
+        for _ in 0..NOTE_TRIES {
+            let bytes = fsutil::read(&abs)?;
+            let original = String::from_utf8(bytes.clone()).map_err(|_| io::Error::new(io::ErrorKind::InvalidData, format!("{}: not valid UTF-8 text", abs.display())))?;
+            let Some(text) = make(&original)? else { return Ok(()) };
+            if replace_file_bytes(tree, &self.root, rel, &bytes, text.as_bytes())? == BytesWrite::Written {
+                done.changed.push(rel.to_path_buf());
+                if self.index_drawing(rel) {
+                    self.reparse_drawing(rel);
+                    self.generation += 1;
+                }
+                return Ok(());
             }
         }
-        Ok(())
+        Err(io::Error::other("it was changed by another program meanwhile"))
     }
 
     /// How a link that was written as `written` in the note `src` should be written so it
@@ -2286,25 +3984,37 @@ impl Vault {
         }
     }
 
-    /// Write `new` over the note `rel` if it still holds `old` on disk, and update the index.
-    fn write_rewrite(&mut self, rel: &Path, old: &str, new: &str) -> io::Result<()> {
+    /// Write `new` over the note `rel` if it still holds `old` on disk, and update the index. Checked twice: the text is compared, and the replace
+    /// itself ([`replace_note_file`]) happens only if the file still holds the bytes that were compared, so a program that saved in between is not
+    /// overwritten (DATA-003, #1430). No second try: the plan's offsets belong to `old`.
+    fn write_rewrite(&mut self, tree: &TreeGuard, rel: &Path, old: &str, new: &str) -> io::Result<()> {
+        self.refuse_diagram(rel)?;
         let abs = self.abs(rel);
-        if fsutil::read_to_string(&abs)? != old {
+        let read = read_note_bytes(&abs)?;
+        if read.text != old {
             return Err(io::Error::other("it was changed by another program meanwhile"));
         }
-        fsutil::write_atomic_in(&self.root, &abs, new.as_bytes())?;
-        self.index_written(rel, new);
-        Ok(())
+        self.refuse_failed_read(rel, &read.text)?;
+        // a rewrite by the host is no edit of a part that an add-on, an import or the chat archive keeps a check value for (OWN-013)
+        let new = &crate::note_rules::rewritten(old, new);
+        match replace_note_file(tree, &self.root, rel, &read.bytes, new, read.form)? {
+            NoteWrite::Written => {
+                self.index_written(rel, new);
+                self.set_note_form(rel, read.form);
+                Ok(())
+            }
+            NoteWrite::Changed => Err(io::Error::other("it was changed by another program meanwhile")),
+        }
     }
 
     /// Apply `edits` (range in `text` -> new text) to the note `rel`, whose text is `text`, write
     /// it in one step and update the index. Returns whether anything changed.
-    fn rewrite_note(&mut self, rel: &Path, text: &str, edits: Vec<(std::ops::Range<usize>, String)>) -> io::Result<bool> {
+    fn rewrite_note(&mut self, tree: &TreeGuard, rel: &Path, text: &str, edits: Vec<(std::ops::Range<usize>, String)>) -> io::Result<bool> {
         let out = apply_edits(text, edits);
         if out == text {
             return Ok(false);
         }
-        self.write_rewrite(rel, text, &out)?;
+        self.write_rewrite(tree, rel, text, &out)?;
         Ok(true)
     }
 
@@ -2329,12 +4039,17 @@ impl Vault {
             return None;
         }
         let new = apply_edits(&text, edits);
-        (new != text).then_some((text, new))
+        // what the buffer takes over is what the vault writes for the same rewrite (OWN-013)
+        (new != text).then(|| {
+            let new = crate::note_rules::rewritten(&text, &new);
+            (text, new)
+        })
     }
 
     /// Fix the red path links of the note `rel` whose file name exists exactly once in the vault
     /// (LINK-012): each is rewritten to point at that file. Returns how many were fixed.
-    pub fn auto_fix_links(&mut self, rel: &Path) -> io::Result<usize> {
+    pub fn auto_fix_links(&mut self, tree: &TreeGuard, rel: &Path) -> io::Result<usize> {
+        tree.covers(&self.root)?;
         let Some(n) = self.notes.get(rel) else { return Ok(0) };
         let text = n.text.clone();
         let mut edits = Vec::new();
@@ -2348,12 +4063,13 @@ impl Vault {
             }
         }
         let count = edits.len();
-        Ok(if self.rewrite_note(rel, &text, edits)? { count } else { 0 })
+        Ok(if self.rewrite_note(tree, rel, &text, edits)? { count } else { 0 })
     }
 
     /// Point every red link with the target `target` in the note `rel` at the file `to` (the
     /// "Fix link" action of LINK-012). Returns how many links changed.
-    pub fn fix_link(&mut self, rel: &Path, target: &str, to: &Path) -> io::Result<usize> {
+    pub fn fix_link(&mut self, tree: &TreeGuard, rel: &Path, target: &str, to: &Path) -> io::Result<usize> {
+        tree.covers(&self.root)?;
         let Some(n) = self.notes.get(rel) else { return Ok(0) };
         let text = n.text.clone();
         let edits: Vec<_> = n
@@ -2367,14 +4083,14 @@ impl Vault {
             })
             .collect();
         let count = edits.len();
-        Ok(if self.rewrite_note(rel, &text, edits)? { count } else { 0 })
+        Ok(if self.rewrite_note(tree, rel, &text, edits)? { count } else { 0 })
     }
 
     /// Move a file or folder to `<vault>/.trash/<date>/<its path in the vault>` instead of
     /// deleting it for good (VAULT-017). Nothing there is replaced: a taken path gets ` (2)`,
     /// ` (3)` … before the extension. Returns where it went, relative to the vault.
-    pub fn trash(&mut self, rel: &Path) -> io::Result<PathBuf> {
-        let dest = move_to_trash(&self.root, rel)?;
+    pub fn trash(&mut self, tree: &TreeGuard, rel: &Path) -> io::Result<PathBuf> {
+        let dest = move_to_trash(tree, &self.root, rel)?;
         self.rescan();
         Ok(dest)
     }
@@ -2383,14 +4099,16 @@ impl Vault {
     /// (VAULT-020, VAULT-057). Never replaces: if something is there, it stays and nothing moves.
     /// The folders it leaves empty in the trash are removed.
     /// Returns the restored path, relative to the vault.
-    pub fn restore(&mut self, trash_rel: &Path) -> io::Result<PathBuf> {
+    #[cfg(test)]
+    pub fn restore(&mut self, tree: &TreeGuard, trash_rel: &Path) -> io::Result<PathBuf> {
         let orig = trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
-        self.restore_to(trash_rel, &orig)
+        self.restore_to(tree, trash_rel, &orig)
     }
 
     /// [`Vault::restore`] to the path `orig` that the Trash view names: for a folder that was moved to the trash whole,
     /// or something in it, that is not the path it has in the trash (` (2)` of a name that was taken, VAULT-059).
-    pub fn restore_to(&mut self, trash_rel: &Path, orig: &Path) -> io::Result<PathBuf> {
+    pub fn restore_to(&mut self, tree: &TreeGuard, trash_rel: &Path, orig: &Path) -> io::Result<PathBuf> {
+        tree.covers(&self.root)?;
         trash_origin(trash_rel).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "that is not an entry of the dated trash"))?;
         let orig = orig.to_path_buf();
         // git's and Shale's own folders are never a place to restore to: a restored hook or setting would be run (SEC-047)
@@ -2412,7 +4130,7 @@ impl Vault {
                 let mut dir = self.abs(trash_rel);
                 while dir.pop() && dir.starts_with(&day_dir) && fs::remove_dir(&dir).is_ok() {}
                 // the day's note of folders kept whole forgets what is gone, and the day goes when only that was left (VAULT-059)
-                crate::trash::tidy_day(&self.root, &trash_rel.components().take(2).collect::<PathBuf>());
+                crate::trash::tidy_day(tree, &self.root, &trash_rel.components().take(2).collect::<PathBuf>());
                 self.rescan();
                 Ok(orig)
             }
@@ -2430,11 +4148,12 @@ impl Vault {
                 continue;
             }
             idx.insert(rel_to_string(&f.rel), nodes.len());
-            nodes.push(GraphNode { key: rel_to_string(&f.rel), label: f.display_name(), rel: Some(f.rel.clone()), kind: f.kind });
+            nodes.push(self.file_node(f));
         }
+        self.add_diagram_nodes(&mut nodes, &mut idx, &|_| true);
         let mut edges = HashSet::new();
         // in the order of the paths: the missing notes get the same places in the graph every start
-        let mut linkers: Vec<_> = self.visible_linkers().collect();
+        let mut linkers: Vec<_> = self.visible_readers().collect();
         linkers.sort_by(|a, b| a.0.cmp(b.0));
         for (src, n) in linkers {
             let Some(&a) = idx.get(&rel_to_string(src)) else { continue };
@@ -2451,7 +4170,7 @@ impl Vault {
                         }
                         let key = format!("missing:{}", name_key(&l.target));
                         *idx.entry(key.clone()).or_insert_with(|| {
-                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other });
+                            nodes.push(GraphNode { key, label: l.target.clone(), rel: None, kind: FileKind::Other, day: None, modified_day: None, ty: String::new() });
                             nodes.len() - 1
                         })
                     }
@@ -2464,6 +4183,71 @@ impl Vault {
         let mut e: Vec<_> = edges.into_iter().collect();
         e.sort();
         (nodes, e)
+    }
+
+    /// The `type:` values the notes of the vault have, each with how many notes (LINK-067): the counts the vault keeps per file
+    /// ([`Vault::refresh_type`]) with the limits of `note_types::limit_counts`, so it reads no note and makes no pass over them. Asked for when
+    /// [`Vault::types_epoch`] moved, never per frame.
+    pub fn type_values(&self) -> Vec<(String, usize)> {
+        crate::note_types::limit_counts(&self.type_counts)
+    }
+
+    /// A number that moves only when the set or the counts of the `type:` values changed (a note got, lost or changed its value, or went), not when
+    /// other text changed: what is made from the values is made again only when it moves (LINK-067).
+    pub fn types_epoch(&self) -> u64 {
+        self.types_epoch
+    }
+
+    /// Read the `type:` of the note `rel` again from the text the index holds and keep it (LINK-067): the one note's old value is taken off the
+    /// counts and its new one put on.
+    fn refresh_type(&mut self, rel: &Path) {
+        #[cfg(test)]
+        TYPE_READS.with(|c| c.set(c.get() + 1));
+        let read = self.notes.get(rel).map(|n| guarded(&n.text, || crate::note_types::type_value(&n.text)));
+        let now = match read {
+            Some(Ok(v)) => v.filter(|v| v.chars().count() <= crate::note_types::MAX_VALUE_CHARS),
+            // the reading failed: the note is an unreadable one and has no type (DATA-034)
+            Some(Err(_)) => {
+                self.mark_read_failed(rel);
+                None
+            }
+            None => None,
+        };
+        self.set_type(rel, now);
+    }
+
+    /// Keep `now` as the value of the note `rel`; the epoch moves when that is not what was kept.
+    fn set_type(&mut self, rel: &Path, now: Option<String>) {
+        if self.type_of.get(rel) == now.as_ref() {
+            return;
+        }
+        if let Some(old) = self.type_of.remove(rel) {
+            if let Some(n) = self.type_counts.get_mut(&old) {
+                *n -= 1;
+                if *n == 0 {
+                    self.type_counts.remove(&old);
+                }
+            }
+        }
+        if let Some(v) = now {
+            *self.type_counts.entry(v.clone()).or_default() += 1;
+            self.type_of.insert(rel.to_path_buf(), v);
+        }
+        self.types_epoch += 1;
+    }
+
+    /// The kept `type:` value of the note `rel` ([`Vault::refresh_type`]); nothing is read.
+    pub fn kept_type(&self, rel: &Path) -> Option<&str> {
+        self.type_of.get(rel).map(String::as_str)
+    }
+
+    /// The `type:` of the front matter of the note `rel` (`note_types::type_value`); none for a file that is no note or has none (LINK-048).
+    pub fn type_value_of(&self, rel: &Path) -> Option<String> {
+        #[cfg(test)]
+        if self.notes.contains_key(rel) {
+            GRAPH_TEXT_READS.with(|c| c.set(c.get() + 1));
+        }
+        self.notes.get(rel).and_then(|n| crate::note_types::type_value(&n.text))
     }
 }
 
@@ -2509,12 +4293,19 @@ impl Shown {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GraphNode {
     pub key: String,
     pub label: String,
     pub rel: Option<PathBuf>,
     pub kind: FileKind,
+    /// the calendar day the note was made (`note_props::created_day`, the day number); none for a missing note and one without a date (LINK-031)
+    pub day: Option<i64>,
+    /// the calendar day the note's body was last changed (`note_props::modified_day`); the graph's build puts it in `day` when the rings go by the modified date
+    /// and then clears it, so it is never part of a built graph (LINK-056)
+    pub modified_day: Option<i64>,
+    /// the id of the note's type in the registry (LINK-048): empty from [`Vault::graph`], filled in by the graph's build, which has the registry
+    pub ty: String,
 }
 
 /// Walk `rel` below `root`. A symbolic link (on Windows also a junction) is listed in `links` and
@@ -2543,6 +4334,15 @@ fn walk(root: &Path, rel: &Path, files: &mut Vec<FileEntry>, folders: &mut Vec<P
         }
     }
 }
+
+#[cfg(test)]
+pub(crate) mod race_tests;
+
+#[cfg(test)]
+mod bom_tests;
+
+#[cfg(test)]
+mod unreadable_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2644,7 +4444,7 @@ mod tests {
     fn renaming_and_moving_update_drawings_and_canvases() {
         let (d, mut v) = vault_with_drawings("drawing-rename");
         let canvas_before = fs::read_to_string(d.join("Overview.canvas")).unwrap();
-        let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         for rel in ["Plain.excalidraw", "Plugin.excalidraw.md"] {
             assert!(done.changed.contains(&PathBuf::from(rel)), "{rel}: {done:?}");
             assert!(texts(&v, rel).contains(&"see [[Thoughts]]".to_string()), "{rel}: {:?}", texts(&v, rel));
@@ -2659,7 +4459,7 @@ mod tests {
         // moving the garden plan: path links in drawings follow, and the canvas's file card
         fs::create_dir_all(d.join("Archive")).unwrap();
         v.rescan();
-        let (_, done) = v.move_into(Path::new("Thesis sample/Abstract.md"), Path::new("Archive")).unwrap();
+        let (_, done) = v.move_into(crate::git::TreeGuard::shared_test(), Path::new("Thesis sample/Abstract.md"), Path::new("Archive")).unwrap();
         assert!(done.changed.contains(&PathBuf::from("Plain.excalidraw")), "{done:?}");
         let link = |rel: &str| crate::drawing::Scene::read_file(&v.abs(Path::new(rel))).unwrap().elements[3].extra["link"].clone();
         assert_eq!(link("Plain.excalidraw"), serde_json::json!("[[Archive/Abstract]]"));
@@ -2729,22 +4529,22 @@ mod tests {
         let d = temp_vault("rename");
         crate::userguide::write_demo_vault(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        let p = v.new_note_path(Path::new(""), "Reading list");
+        let p = typed_path(&v, Path::new(""), "Reading list");
         assert_eq!(p, PathBuf::from("Reading list.md"));
-        v.create_file(&p, "# Reading list\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &p, "# Reading list\n").unwrap();
         assert!(v.exists("Reading list", None));
         // rename Notes and links -> Thoughts updates links elsewhere
-        let changed = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
+        let changed = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         assert!(!changed.changed.is_empty());
         let start = &v.notes[Path::new("Start here.md")].text;
         assert!(start.contains("[[Thoughts]]"));
         assert!(!start.contains("[[Notes and links]]"));
         assert!(!v.exists("Notes and links", None));
         // duplicate name gets a number
-        let p2 = v.new_note_path(Path::new(""), "Thoughts");
+        let p2 = typed_path(&v, Path::new(""), "Thoughts");
         assert_eq!(p2, PathBuf::from("Thoughts 1.md"));
         // trash
-        let gone = v.trash(Path::new("Reading list.md")).unwrap();
+        let gone = v.trash(crate::git::TreeGuard::shared_test(), Path::new("Reading list.md")).unwrap();
         assert!(!v.exists("Reading list", None));
         assert!(d.join(&gone).exists());
         assert_eq!(gone, Path::new(".trash").join(crate::today::today_string()).join("Reading list.md"));
@@ -2806,7 +4606,7 @@ mod tests {
     #[test]
     fn vault_011_a_taken_name_gets_a_number_for_notes_and_drawings_and_nothing_is_overwritten() {
         let (mut v, d) = vault_with("numbered", &[("Name.md", "note"), ("Name.excalidraw", "{}"), ("Name.excalidraw.md", "plugin")]);
-        let at = |v: &Vault, name: &str| v.new_note_path(Path::new(""), name);
+        let at = |v: &Vault, name: &str| typed_path(v, Path::new(""), name);
         assert_eq!(at(&v, "Name"), PathBuf::from("Name 1.md"));
         assert_eq!(at(&v, "Name.excalidraw"), PathBuf::from("Name 1.excalidraw"));
         assert_eq!(at(&v, "Name.excalidraw.md"), PathBuf::from("Name 1.excalidraw.md"));
@@ -2814,13 +4614,13 @@ mod tests {
         for name in ["Name 1.md", "Name 2.md"] {
             let p = at(&v, "Name");
             assert_eq!(p, PathBuf::from(name));
-            v.create_file(&p, "made").unwrap();
+            v.create_file(crate::git::TreeGuard::shared_test(), &p, "made").unwrap();
         }
         assert_eq!(at(&v, "Name"), PathBuf::from("Name 3.md"));
         // a file is never overwritten, not even when a path is asked for directly
-        assert!(v.create_file(Path::new("Name.md"), "other").is_err());
+        assert!(v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Name.md"), "other").is_err());
         assert_eq!(fs::read_to_string(d.join("Name.md")).unwrap(), "note");
-        assert_eq!(fs::read_to_string(d.join("Name 1.md")).unwrap(), "made");
+        assert_eq!(crate::note_props::unstamped(&fs::read_to_string(d.join("Name 1.md")).unwrap()), "made", "a new note has the dates of VAULT-070 besides its text");
     }
 
     // spec: LINK-011
@@ -2974,7 +4774,7 @@ mod tests {
         assert_eq!(v.fix_candidates("@Elsewhere/a.mp4", Some(Path::new("Fix.md"))), Vec::<PathBuf>::new());
         assert!(v.link_hint("@Elsewhere/a.mp4", Some(Path::new("Fix.md"))).is_none());
         assert_eq!(v.fix_candidates("Archive/Plan", Some(Path::new("Fix.md"))).len(), 2, "a red path link still has its candidates");
-        let fixed = v.auto_fix_links(Path::new("Fix.md")).unwrap();
+        let fixed = v.auto_fix_links(crate::git::TreeGuard::shared_test(), Path::new("Fix.md")).unwrap();
         assert_eq!(fixed, 0, "two candidates for the one, none for the outside links");
         assert_eq!(fs::read_to_string(v.root.join("Fix.md")).unwrap(), "![[@Videos/2024/b.mp4]] [[Archive/Plan]]\n![[@Elsewhere/a.mp4]]");
     }
@@ -3034,13 +4834,47 @@ mod tests {
         let before = v.generation;
         let scan = v.scan_input().run();
         // anything that scans the vault in between (a create, a rename, a trash) makes it stale
-        v.create_file(Path::new("Made.md"), "x").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Made.md"), "x").unwrap();
         assert!(v.apply_scan(scan).is_none());
         assert_eq!(v.notes[Path::new("Tasks.md")].text, "outside", "the rescan inside create_file read it");
         assert!(v.generation > before && v.notes.contains_key(Path::new("Made.md")));
         let scan = v.scan_input().run();
         let mut other = Vault::open(&d).unwrap();
         assert!(other.apply_scan(scan).is_none(), "another vault of the same folder");
+    }
+
+    // spec: NET-013, PERF-024
+    #[test]
+    fn net_013_a_scan_says_whether_it_brings_anything_the_index_does_not_have() {
+        let d = temp_vault("scan-news");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let mut v = Vault::open(&d).unwrap();
+        // apply a scan, and say what the next one brings
+        let apply = |v: &mut Vault| {
+            let scan = v.scan_input().run();
+            assert!(v.apply_scan(scan).is_some());
+        };
+        let news = |v: &Vault| v.scan_input().run().is_news();
+        apply(&mut v);
+        assert!(!news(&v), "nothing changed since the last scan");
+        // a note another program wrote, a file that is not read (a picture), a folder, and each of them gone again
+        fs::write(d.join("Tasks.md"), "outside, and of another length").unwrap();
+        assert!(news(&v), "a changed note");
+        apply(&mut v);
+        assert!(!news(&v));
+        fs::write(d.join("photo.png"), "x").unwrap();
+        assert!(news(&v), "a new file that the scan does not read");
+        apply(&mut v);
+        fs::create_dir(d.join("Empty folder")).unwrap();
+        assert!(news(&v), "a new folder");
+        apply(&mut v);
+        fs::remove_file(d.join("photo.png")).unwrap();
+        assert!(news(&v), "a file that went");
+        apply(&mut v);
+        assert!(!news(&v));
+        // the index moved on without a scan being applied: the folder may look as it did then, and the index does not
+        v.rescan();
+        assert!(news(&v), "the index changed since the print was taken");
     }
 
     // spec: NET-013
@@ -3053,7 +4887,7 @@ mod tests {
         let scan = v.scan_input().run();
         let rel = Path::new("Tasks.md");
         let base = Stamp::of("outside");
-        assert!(matches!(v.save_checked(rel, "mine", base).unwrap(), Saved::Written(_)));
+        assert!(matches!(v.save_checked(crate::git::TreeGuard::shared_test(), rel, "mine", base).unwrap(), Saved::Written(_)));
         let changed = v.apply_scan(scan).expect("the vault itself did not change in structure");
         assert!(changed.is_empty(), "the older read is not applied");
         assert_eq!(crate::note_props::unstamped(&v.notes[rel].text), "mine");
@@ -3069,43 +4903,52 @@ mod tests {
         let rel = Path::new("N.md");
         let prop = |key: &str| crate::markdown::front_matter_values(&fs::read_to_string(d.join(rel)).unwrap()).into_iter().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         // the first save
-        let Saved::Written(base) = v.save_checked(rel, "# One\n", Stamp::default()).unwrap() else { panic!("written") };
+        let Saved::Written(base) = v.save_checked(crate::git::TreeGuard::shared_test(), rel, "# One\n", Stamp::default()).unwrap() else { panic!("written") };
         let (created, modified) = (prop("created").unwrap(), prop("modified").unwrap());
         assert!(created.contains('T') && crate::note_props::parse_timestamp(&created).is_some(), "{created}");
         assert!(fs::read_to_string(d.join(rel)).unwrap().ends_with("---\n# One\n"));
         assert_eq!(Stamp::of_bytes(&fs::read(d.join(rel)).unwrap()), base, "the stamp is of what is on disk");
         assert_eq!(v.notes[rel].text, fs::read_to_string(d.join(rel)).unwrap(), "the index holds what was written");
         // a second save of the buffer (still without the properties) with a changed body
-        let Saved::Written(base) = v.save_checked(rel, "# One\nmore\n", base).unwrap() else { panic!("written") };
+        let Saved::Written(base) = v.save_checked(crate::git::TreeGuard::shared_test(), rel, "# One\nmore\n", base).unwrap() else { panic!("written") };
         assert_eq!(prop("created").unwrap(), created, "created is never changed");
         assert!(crate::note_props::parse_timestamp(&prop("modified").unwrap()) >= crate::note_props::parse_timestamp(&modified));
         // a front matter only change leaves modified alone
         let before = prop("modified").unwrap();
-        let Saved::Written(_) = v.save_checked(rel, "---\npriority: high\n---\n# One\nmore\n", base).unwrap() else { panic!("written") };
+        let Saved::Written(_) = v.save_checked(crate::git::TreeGuard::shared_test(), rel, "---\npriority: high\n---\n# One\nmore\n", base).unwrap() else { panic!("written") };
         assert_eq!(prop("modified").unwrap(), before);
         assert_eq!(prop("priority").unwrap(), "high");
         assert_eq!(prop("created").unwrap(), created);
     }
 
-    // spec: VAULT-045
+    // spec: VAULT-045, VAULT-070
     #[test]
-    fn a_note_made_from_the_text_of_another_does_not_inherit_its_created_and_modified() {
+    fn a_note_made_from_the_text_of_another_does_not_inherit_its_created_and_modified_and_gets_its_own_when_made() {
         let d = temp_vault("note-props-seed");
         fs::create_dir_all(&d).unwrap();
         let mut v = Vault::open(&d).unwrap();
+        let prop = |name: &str, key: &str| crate::markdown::front_matter_values(&fs::read_to_string(d.join(name)).unwrap()).into_iter().find(|(k, _)| k == key).map(|(_, v)| v[0].clone());
         let source = "---\ntitle: Plan\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n";
-        v.create_file(Path::new("Copy.md"), source).unwrap();
-        assert_eq!(fs::read_to_string(d.join("Copy.md")).unwrap(), "---\ntitle: Plan\n---\nbody\n", "the other keys stay");
-        v.create_file(Path::new("Only.md"), "---\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n").unwrap();
-        assert_eq!(fs::read_to_string(d.join("Only.md")).unwrap(), "body\n", "an empty block goes");
-        // its first save writes its own
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Copy.md"), source).unwrap();
+        let text = fs::read_to_string(d.join("Copy.md")).unwrap();
+        assert!(!text.contains("2020-") && text.contains("title: Plan") && text.ends_with("---\nbody\n"), "{text}");
+        let (created, modified) = (prop("Copy.md", "created").unwrap(), prop("Copy.md", "modified").unwrap());
+        assert!(crate::note_props::parse_timestamp(&created).is_some() && crate::note_props::parse_timestamp(&modified).is_some(), "it has its own when it is made:\n{text}");
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Only.md"), "---\ncreated: 2020-01-01T00:00:00Z\nmodified: 2020-02-01T00:00:00Z\n---\nbody\n").unwrap();
+        assert!(!fs::read_to_string(d.join("Only.md")).unwrap().contains("2020-"));
+        // a blank note stays blank, a made note keeps its created: through its first save
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Blank.md"), "").unwrap();
+        assert_eq!(fs::read_to_string(d.join("Blank.md")).unwrap(), "");
         let rel = Path::new("Copy.md");
-        v.save_checked(rel, "---\ntitle: Plan\n---\nbody\nmore\n", Stamp::of("---\ntitle: Plan\n---\nbody\n")).unwrap();
-        let text = fs::read_to_string(d.join(rel)).unwrap();
-        assert!(!text.contains("2020-"), "{text}");
-        assert!(text.contains("created: ") && text.contains("title: Plan"));
+        v.save_checked(crate::git::TreeGuard::shared_test(), rel, &text, Stamp::of(&text)).unwrap();
+        assert_eq!(prop("Copy.md", "created").unwrap(), created);
+        // the name prefix and the date: of a source are the created: of a note made now (VAULT-067, VAULT-070)
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("190308_Old.md"), "body\n").unwrap();
+        assert_eq!(crate::note_props::parse_timestamp(&prop("190308_Old.md", "created").unwrap()), crate::note_props::parse_timestamp("2019-03-08"));
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Mail.md"), "---\ntype: email\ndate: 2018-04-05\n---\nHello\n").unwrap();
+        assert_eq!(crate::note_props::parse_timestamp(&prop("Mail.md", "created").unwrap()), crate::note_props::parse_timestamp("2018-04-05"));
         // a drawing's text is not touched
-        v.create_file(Path::new("D.excalidraw.md"), "---\ncreated: 2020\n---\n{}").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("D.excalidraw.md"), "---\ncreated: 2020\n---\n{}").unwrap();
         assert!(fs::read_to_string(d.join("D.excalidraw.md")).unwrap().contains("created: 2020"), "a drawing is written as it is");
     }
 
@@ -3117,13 +4960,13 @@ mod tests {
         let mut v = Vault::open(&d).unwrap();
         for (name, text) in [("data.txt", "plain"), ("Sketch.excalidraw.md", "{\"elements\":[]}"), ("empty.md", "")] {
             let rel = Path::new(name);
-            v.save_checked(rel, text, Stamp::default()).unwrap();
+            v.save_checked(crate::git::TreeGuard::shared_test(), rel, text, Stamp::default()).unwrap();
             assert_eq!(fs::read_to_string(d.join(rel)).unwrap(), text, "{name} is written as it is");
         }
         // a note whose disk bytes are not text has nothing to compare with: no properties
         fs::write(d.join("bin.md"), [0xff, 0xfe, b'x']).unwrap();
         let base = Stamp::of_bytes(&[0xff, 0xfe, b'x']);
-        v.save_checked(Path::new("bin.md"), "text", base).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("bin.md"), "text", base).unwrap();
         assert_eq!(fs::read_to_string(d.join("bin.md")).unwrap(), "text", "no disk text to compare: written as it is");
     }
 
@@ -3144,7 +4987,7 @@ mod tests {
         assert!(!v.note_is_as_indexed(&std::env::temp_dir().join("elsewhere.md")), "outside the vault");
         assert!(!v.note_is_as_indexed(Path::new("N.md")), "no path of the vault");
         // our own save: the index takes over the stamp
-        v.save_checked(Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
         assert!(v.note_is_as_indexed(&n));
         // the decision is the scan's: wherever the scan reads the file, this says no
         let before = fs::metadata(&n).unwrap().modified().unwrap();
@@ -3190,7 +5033,7 @@ mod tests {
         let old = std::time::SystemTime::now() - Duration::from_secs(3600);
         fs::File::options().write(true).open(d.join(&rel)).unwrap().set_modified(old).unwrap();
         v.rescan();
-        v.save_checked(&rel, "bbbbbb", Stamp::of("aaaa")).unwrap();
+        v.save_checked(crate::git::TreeGuard::shared_test(), &rel, "bbbbbb", Stamp::of("aaaa")).unwrap();
         let held = (v.file(&rel).unwrap().created, v.file(&rel).unwrap().modified, v.folder_times[Path::new("sub")]);
         assert_ne!(held.1, Some(old), "the save moved the time of the file");
         v.rescan();
@@ -3230,6 +5073,219 @@ mod tests {
         assert_eq!(v.notes[Path::new("Tasks.md")].links[0].target, "New");
     }
     /// A vault made of `(path, text)` files.
+    // spec: DATA-003, DATA-021, DATA-022
+    #[test]
+    fn data_003_a_program_that_saves_between_the_check_and_the_replace_loses_nothing() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (mut v, d) = vault_with("save-race", &[("N.md", "aaaa")]);
+        let n = d.join("N.md");
+        // another program saves right after the check of `save_checked` and before the replacing step
+        let n2 = n.clone();
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n2, "their text").unwrap())));
+        let saved = v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        let Saved::Conflict { copy, theirs } = saved else { panic!("a conflict, not {saved:?}") };
+        assert_eq!(fs::read_to_string(&n).unwrap(), "their text", "their version stays at the path");
+        assert!(fs::read_to_string(d.join(&copy)).unwrap().contains("bbbb"), "mine is in the copy");
+        assert_eq!(theirs.unwrap(), "their text");
+        assert!(fs::read_dir(&d).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".shale-")), "nothing hidden is left");
+    }
+
+    // spec: DATA-022, DATA-021
+    #[test]
+    fn data_022_a_swap_file_that_a_crash_left_is_removed_when_it_equals_the_file_and_else_a_conflict_copy_and_told() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (_v, d) = vault_with("settle-swap", &[("N.md", "aaaa"), ("M.md", "mmmm")]);
+        // a crash right after the exchange: the old text is under the hidden swap name
+        let crash = |name: &str, expect: &[u8], new: &[u8]| {
+            let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+            let r = fsutil::replace_if_unchanged_in(&d, &d.join(name), Some(expect), new);
+            drop(armed);
+            r.is_err()
+        };
+        let hidden = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(shale_fsio::SWAP_PREFIX)).count();
+        if !crash("N.md", b"aaaa", b"bbbb") {
+            return; // this file system has no exchange: there is no such state
+        }
+        assert!(crash("M.md", b"mmmm", b"mmmm"));
+        assert_eq!(hidden(), 2);
+        let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+        let told = settle_hidden(crate::git::TreeGuard::shared_test(), &d, later).told;
+        assert_eq!(hidden(), 0, "both settled");
+        // M.md: the swap held the same text as the file, nothing to tell; N.md: the old text is kept as a copy
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains("N.md"), "{told:?}");
+        let copies: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
+        assert_eq!(copies.len(), 1, "{copies:?}");
+        assert_eq!(fs::read_to_string(d.join(&copies[0])).unwrap(), "aaaa");
+        assert_eq!(fs::read_to_string(d.join("N.md")).unwrap(), "bbbb");
+    }
+
+    // spec: DATA-022, DATA-003
+    #[test]
+    fn data_022_a_third_version_and_an_undone_exchange_become_conflict_copies_and_nothing_stays_hidden() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let copies = |d: &Path| -> Vec<String> { fs::read_dir(d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect() };
+        let hidden = |d: &Path| fs::read_dir(d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(".shale-")).count();
+        // a third writer between the two exchanges
+        let (mut v, d) = vault_with("save-third", &[("N.md", "aaaa")]);
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let n = d.join("N.md");
+        let (n1, n2) = (n.clone(), n.clone());
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::Run(Box::new(move || fs::write(&n2, "third").unwrap())));
+        let saved = v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "theirs");
+        let mut texts: Vec<String> = copies(&d).iter().map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        texts.sort();
+        assert_eq!(texts.len(), 2, "{texts:?}");
+        assert!(texts[0].contains("bbbb") && texts[1] == "third", "{texts:?}");
+        assert_eq!(hidden(&d), 0);
+        // the second exchange fails: our text is at the path, theirs goes back to it, ours is the copy
+        let (mut v, d) = vault_with("save-swapped", &[("N.md", "aaaa")]);
+        let n = d.join("N.md");
+        let n1 = n.clone();
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::Error);
+        let saved = v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "theirs");
+        let texts: Vec<String> = copies(&d).iter().map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].contains("bbbb"));
+        assert_eq!(hidden(&d), 0);
+    }
+
+    // spec: DATA-022, DATA-003
+    #[test]
+    fn data_022_a_third_writer_after_a_failed_second_exchange_leaves_all_three_versions_visible() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (mut v, d) = vault_with("save-third-writer", &[("N.md", "aaaa")]);
+        if !shale_fsio::exchange_supported(&d) {
+            return;
+        }
+        let n = d.join("N.md");
+        // another program saves before the exchange; then the exchange back fails, and a third one saves in the same moment
+        let (n1, n2) = (n.clone(), n.clone());
+        let armed = fault::arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(&n1, "theirs").unwrap())));
+        fault::also(Step::Exchange, 1, Fault::RunThenError(Box::new(move || fs::write(&n2, "third").unwrap())));
+        let saved = v.save_checked(crate::git::TreeGuard::shared_test(), Path::new("N.md"), "bbbb", Stamp::of("aaaa")).unwrap();
+        drop(armed);
+        assert!(matches!(saved, Saved::Conflict { .. }), "{saved:?}");
+        assert_eq!(fs::read_to_string(&n).unwrap(), "third", "the path is left alone");
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.starts_with(".shale-")), "nothing hidden: {names:?}");
+        let mut copies: Vec<String> = names.iter().filter(|n| n.starts_with("N (conflict ")).map(|c| fs::read_to_string(d.join(c)).unwrap()).collect();
+        copies.sort();
+        assert_eq!(copies.len(), 2, "{names:?}");
+        assert!(copies[0].contains("bbbb") && copies[1] == "theirs", "{copies:?}");
+    }
+
+    // spec: DATA-022, DATA-013
+    #[test]
+    fn data_022_an_empty_hidden_swap_file_is_removed_and_the_texts_left_for_one_note_are_told_once() {
+        let d = temp_vault("settle-many");
+        // what a share without a rename that never replaces left behind (#1421): empty placeholders and older versions; no target is found by the hash
+        let swap = |n: u32, text: &str| fs::write(d.join(format!("{}1-{n}-0-{:016x}-N.md", shale_fsio::SWAP_PREFIX, 0)), text).unwrap();
+        swap(1, "");
+        swap(2, "");
+        swap(3, "version one");
+        swap(4, "version two");
+        swap(5, "version three");
+        let s = settle_hidden(crate::git::TreeGuard::shared_test(), &d, SystemTime::now());
+        assert!(s.stuck.is_empty() && !s.young_swaps, "{s:?}");
+        assert_eq!(s.told.len(), 1, "{:?}", s.told);
+        assert!(s.told[0].contains("N.md") && s.told[0].contains("3 saves"), "{:?}", s.told);
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert!(names.iter().all(|n| !n.starts_with(shale_fsio::SWAP_PREFIX)), "nothing stays hidden: {names:?}");
+        let mut texts: Vec<String> = names.iter().filter(|n| n.starts_with("N (conflict ")).map(|n| fs::read_to_string(d.join(n)).unwrap()).collect();
+        texts.sort();
+        assert_eq!(texts, ["version one", "version three", "version two"], "every text is kept, only the empty files are gone");
+        assert_eq!(settle_hidden(crate::git::TreeGuard::shared_test(), &d, SystemTime::now()).told.len(), 0);
+    }
+
+    // spec: DATA-022, DATA-013
+    #[test]
+    fn data_022_a_hidden_file_that_cannot_be_moved_is_tried_again_and_makes_exactly_one_copy() {
+        use shale_fsio::fault::{self, Fault, Step};
+        let (_v, d) = vault_with("settle-retry", &[("N.md", "aaaa")]);
+        let armed = fault::arm(Step::Verify, 0, Fault::Crash);
+        let crashed = fsutil::replace_if_unchanged_in(&d, &d.join("N.md"), Some(b"aaaa"), b"bbbb").is_err();
+        drop(armed);
+        if !crashed {
+            return; // no exchange here: there is no such state
+        }
+        let later = SystemTime::now() + std::time::Duration::from_secs(3600);
+        let copies = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("N (conflict ")).count();
+        let hidden = || fs::read_dir(&d).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with(shale_fsio::SWAP_PREFIX)).count();
+        // the move fails at its step: nothing is copied, the file stays hidden, and the person is told where it is
+        let armed = fault::arm(Step::Rename, 0, Fault::Error);
+        let told = settle_hidden(crate::git::TreeGuard::shared_test(), &d, later).told;
+        drop(armed);
+        assert_eq!((copies(), hidden()), (0, 1));
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(told[0].contains(shale_fsio::SWAP_PREFIX), "{told:?}");
+        // the next run moves it: exactly one copy
+        let told = settle_hidden(crate::git::TreeGuard::shared_test(), &d, later).told;
+        assert_eq!((copies(), hidden()), (1, 0));
+        assert_eq!(told.len(), 1);
+        assert_eq!(settle_hidden(crate::git::TreeGuard::shared_test(), &d, later).told.len(), 0);
+    }
+
+    // spec: DATA-013, DATA-021, DATA-022
+    #[test]
+    fn data_013_a_half_renamed_note_whose_name_is_taken_becomes_a_conflict_copy_unless_it_is_the_same_text() {
+        let d = temp_vault("settle-taken");
+        let hidden = |name: &str| d.join(format!("{}1-2-0-{name}", shale_fsio::CASE_PREFIX));
+        fs::write(hidden("same.md"), "text").unwrap();
+        fs::write(d.join("same.md"), "text").unwrap();
+        fs::write(hidden("other.md"), "mine").unwrap();
+        fs::write(d.join("other.md"), "theirs").unwrap();
+        fs::create_dir(hidden("Folder")).unwrap();
+        fs::write(hidden("Folder").join("a.md"), "a").unwrap();
+        fs::create_dir(d.join("Folder")).unwrap();
+        let s = settle_hidden(crate::git::TreeGuard::shared_test(), &d, SystemTime::now());
+        assert!(s.stuck.is_empty() && !s.young, "{s:?}");
+        assert_eq!(s.told.len(), 2, "{:?}", s.told);
+        assert!(!hidden("same.md").exists() && !hidden("other.md").exists() && !hidden("Folder").exists(), "nothing stays hidden");
+        assert_eq!(fs::read_to_string(d.join("other.md")).unwrap(), "theirs");
+        let names: Vec<String> = fs::read_dir(&d).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        let other_copy = names.iter().find(|n| n.starts_with("other (conflict ")).expect("a conflict copy of the note");
+        assert_eq!(fs::read_to_string(d.join(other_copy)).unwrap(), "mine");
+        let folder_copy = names.iter().find(|n| n.starts_with("Folder (conflict ")).expect("a free visible name for the folder");
+        assert_eq!(fs::read_to_string(d.join(folder_copy).join("a.md")).unwrap(), "a");
+    }
+
+    // spec: NET-001, NET-002, DATA-002
+    #[test]
+    fn net_002_a_scan_that_missed_a_replace_because_the_mount_kept_the_old_time_finds_it_as_soon_as_the_time_is_right() {
+        // an rclone mount shows every old attribute of a replaced file until its upload is done (about the write-back time): the same size, the same
+        // time, the same inode and change time, only the bytes differ, so a scan cannot see it (#1425). What it must NOT do is to remember the miss:
+        // the next scan finds the change as soon as the attributes are right. A local disk would give the change away by the change time of the
+        // write itself, so the stamp the index holds is set to the one the disk shows after the replace (what a scan of such a mount stores for the
+        // note it read before)
+        let (mut v, d) = vault_with("scan-old-time", &[("N.md", "aaaa")]);
+        let n = d.join("N.md");
+        let before = fs::metadata(&n).unwrap().modified().unwrap();
+        fs::write(&n, "bbbb").unwrap();
+        fs::File::options().write(true).open(&n).unwrap().set_modified(before).unwrap();
+        let stale = FileStamp::of(&n);
+        assert!(stale.is_some(), "the file has a stamp");
+        Arc::make_mut(v.notes.get_mut(Path::new("N.md")).unwrap()).mtime = stale;
+        assert!(v.rescan().is_empty(), "same size and same time: nothing to see");
+        assert!(v.rescan().is_empty(), "and still nothing, a second time");
+        assert_eq!(v.notes[Path::new("N.md")].text, "aaaa", "the index still has what it read");
+        // the time moves on (the upload is done): the next scan reads the file
+        fs::File::options().write(true).open(&n).unwrap().set_modified(before + Duration::from_secs(5)).unwrap();
+        assert_eq!(v.rescan(), [PathBuf::from("N.md")], "found at the next scan after the time is right");
+        assert_eq!(v.notes[Path::new("N.md")].text, "bbbb");
+    }
+
     fn vault_with(tag: &str, files: &[(&str, &str)]) -> (Vault, test_dir::TestDir) {
         let d = temp_vault(tag);
         for (p, t) in files {
@@ -3298,10 +5354,10 @@ mod tests {
     #[test]
     fn net_014_a_rename_rewrites_links_written_in_the_other_normal_form() {
         let (mut v, _d) = vault_with("nfc-rename", &[(&format!("{NFD}.md"), ""), ("A.md", &format!("[[{NFC}]] and [[{NFD}#H|x]] and [[Other]]")), ("Other.md", "")]);
-        v.rename(Path::new(&format!("{NFD}.md")), Path::new("Kaffee.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new(&format!("{NFD}.md")), Path::new("Kaffee.md"), true).unwrap();
         assert_eq!(text(&v, "A.md"), "[[Kaffee]] and [[Kaffee#H|x]] and [[Other]]");
         // and back: the new link text is the file's name as it is on disk
-        v.rename(Path::new("Kaffee.md"), Path::new(&format!("{NFC}.md")), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Kaffee.md"), Path::new(&format!("{NFC}.md")), true).unwrap();
         assert_eq!(text(&v, "A.md"), format!("[[{NFC}]] and [[{NFC}#H|x]] and [[Other]]"));
     }
 
@@ -3309,7 +5365,7 @@ mod tests {
     #[test]
     fn net_014_a_move_keeps_a_link_in_the_other_form_working() {
         let (mut v, _d) = vault_with("nfc-move", &[(&format!("{NFD}.md"), ""), ("Dir/Other.md", ""), ("A.md", &format!("[[{NFC}]]"))]);
-        v.rename(Path::new(&format!("{NFD}.md")), Path::new(&format!("Dir/{NFD}.md")), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new(&format!("{NFD}.md")), Path::new(&format!("Dir/{NFD}.md")), true).unwrap();
         assert_eq!(res(&v, NFC, "A.md"), Some(format!("Dir/{NFD}.md")), "a name link still finds it");
         assert_eq!(text(&v, "A.md"), format!("[[{NFC}]]"), "and needs no rewrite");
     }
@@ -3319,7 +5375,7 @@ mod tests {
     fn net_014_fixing_a_red_path_link_finds_the_file_named_in_the_other_form() {
         let (mut v, _d) = vault_with("nfc-fix", &[(&format!("Sub/{NFD}.md"), ""), ("A.md", &format!("[[Gone/{NFC}]]"))]);
         assert_eq!(v.fix_candidates(&format!("Gone/{NFC}"), Some(Path::new("A.md"))), [PathBuf::from(format!("Sub/{NFD}.md"))]);
-        assert_eq!(v.auto_fix_links(Path::new("A.md")).unwrap(), 1);
+        assert_eq!(v.auto_fix_links(crate::git::TreeGuard::shared_test(), Path::new("A.md")).unwrap(), 1);
         assert_eq!(res(&v, &format!("Sub/{NFC}"), "A.md"), Some(format!("Sub/{NFD}.md")));
         assert!(text(&v, "A.md").starts_with("[[Sub/"));
     }
@@ -3424,7 +5480,7 @@ mod tests {
     /// The index of the note as it is, and as a new parse of its text makes it.
     fn index_and_parse(v: &Vault, rel: &Path) -> (Parsed, Parsed) {
         let n = &v.notes[rel];
-        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel))
+        (Parsed { links: n.links.clone(), tasks: n.tasks.clone(), tags: n.tags.clone(), tag_counts: n.tag_counts.clone(), resolved: n.resolved.clone(), thread: n.thread.clone() }, v.parse_note(rel).expect("the note reads"))
     }
 
     // spec: EDIT-194
@@ -3452,6 +5508,48 @@ mod tests {
         assert_eq!((&idx.links, &idx.resolved), (&fresh.links, &fresh.resolved));
         assert_eq!(idx.links.len(), 3);
         assert!(v.index_epoch() > e);
+    }
+
+    // spec: EDIT-283
+    #[test]
+    fn edit_283_random_edits_read_by_the_blocks_they_changed_leave_the_index_as_a_new_parse_makes_it() {
+        use crate::note_blocks::{Metrics, NoteBlocks};
+        let pieces = ["word ", "more ", "x", " ", "é", "\n", "\n\n", "# H\n", "- [ ] t\n", "[[B]]", "[b](B.md)", "#tag ", "#other\n", "```\n", "%%", "<!--", "-->", "$$\n", "---\n", "[[Nope]]\n"];
+        let mut seed = 0x0bad_cafe_1234_5678_u64;
+        let mut next = |n: usize| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % n as u64) as usize
+        };
+        let (mut v, _d) = vault_with("edit283fuzz", &[("A.md", "a"), ("B.md", "b")]);
+        let rel = Path::new("A.md");
+        let mut text: String = (0..40).map(|_| pieces[next(pieces.len())]).collect();
+        v.set_note_text(rel, &text);
+        let mut blocks = NoteBlocks::new(&text, 40, Metrics::default());
+        for step in 0..800 {
+            let old = text.clone();
+            let mut at = next(text.len() + 1);
+            while !text.is_char_boundary(at) {
+                at += 1;
+            }
+            text.insert_str(at, pieces[next(pieces.len())]);
+            if next(4) == 0 && text.len() > 3 {
+                let mut a = next(text.len());
+                while !text.is_char_boundary(a) {
+                    a += 1;
+                }
+                let b = text[a..].chars().next().map_or(a, |c| a + c.len_utf8());
+                text.replace_range(a..b, "");
+            }
+            blocks.edit(&old, &text);
+            v.set_note_text_in(rel, &text, blocks.take_region(), None);
+            let (idx, fresh) = index_and_parse(&v, rel);
+            assert_eq!((&idx.links, &idx.tasks, &idx.tags, &idx.resolved), (&fresh.links, &fresh.tasks, &fresh.tags, &fresh.resolved), "step {step}: {text:?}");
+            assert_eq!(v.notes.get(rel).map(|n| n.text.as_str()), Some(text.as_str()));
+            assert_eq!(idx.tag_counts, fresh.tag_counts, "step {step}");
+        }
+        assert!(v.region_edits > 100, "many of the edits were read by their blocks: {}", v.region_edits);
     }
 
     // spec: EDIT-194
@@ -3581,11 +5679,11 @@ mod tests {
     #[test]
     fn vault_051_a_rename_leaves_alias_links_and_a_new_name_that_steals_one_rewrites_it() {
         let (mut v, _d) = vault_with("alias-rename", &[("Plan.md", &aliased("Plan", "aliases: [Roadmap]")), ("Other.md", &aliased("Other", "aliases: [Taken]")), ("Top.md", "[[Roadmap]] [[Taken|t]] [[Plan]]")]);
-        v.rename(Path::new("Plan.md"), Path::new("Strategy.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Plan.md"), Path::new("Strategy.md"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[Roadmap]] [[Taken|t]] [[Strategy]]", "the alias link still finds the note");
         assert_eq!(v.resolve("Roadmap", None), Some(PathBuf::from("Strategy.md")));
         // a note renamed to an alias of another steals the links: they are rewritten to keep their target
-        v.rename(Path::new("Strategy.md"), Path::new("Taken.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Strategy.md"), Path::new("Taken.md"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[Roadmap]] [[Other|t]] [[Taken]]");
     }
 
@@ -3594,16 +5692,16 @@ mod tests {
     fn rename_rewrites_links_by_what_they_resolve_to() {
         let (mut v, _d) = vault_with("byres", &[("Projects/Old.md", ""), ("Archive/Old.md", ""), ("Projects/Index.md", "[[Old]] [[Archive/Old]] [[Projects/Old]] [[ÄRGER]]"), ("Ärger.md", ""), ("Top.md", "[[Projects/Old]] [[ärger|a]]")]);
         // `[[Old]]` in Projects/Index means Projects/Old (same folder); `[[Archive/Old]]` does not
-        let changed = v.rename(Path::new("Projects/Old.md"), Path::new("Projects/New.md"), true).unwrap();
+        let changed = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Projects/Old.md"), Path::new("Projects/New.md"), true).unwrap();
         assert_eq!(text(&v, "Projects/Index.md"), "[[New]] [[Archive/Old]] [[Projects/New]] [[ÄRGER]]");
         assert_eq!(text(&v, "Top.md"), "[[Projects/New]] [[ärger|a]]");
         assert_eq!(changed.changed.len(), 2);
         // Unicode case: `[[ÄRGER]]` and `[[ärger]]` point at Ärger.md
-        v.rename(Path::new("Ärger.md"), Path::new("Groll.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Ärger.md"), Path::new("Groll.md"), true).unwrap();
         assert_eq!(text(&v, "Projects/Index.md"), "[[New]] [[Archive/Old]] [[Projects/New]] [[Groll]]");
         assert_eq!(text(&v, "Top.md"), "[[Projects/New]] [[Groll|a]]");
         // the setting off: nothing is rewritten
-        v.rename(Path::new("Groll.md"), Path::new("Wut.md"), false).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Groll.md"), Path::new("Wut.md"), false).unwrap();
         assert!(text(&v, "Top.md").contains("[[Groll|a]]"));
     }
 
@@ -3611,10 +5709,50 @@ mod tests {
     #[test]
     fn rename_keeps_folder_alias_heading_brackets_and_md() {
         let (mut v, _d) = vault_with("keep", &[("Projects/Old.md", ""), ("Top.md", "[[Projects/Old#Goal|the plan]] [[Projects/Old.md]] ![[Projects/Old]] [x](Projects/Old.md#Intro) [y](<Projects/Old.md>) [z](Projects/Old)")]);
-        v.rename(Path::new("Projects/Old.md"), Path::new("Projects/New Plan.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Projects/Old.md"), Path::new("Projects/New Plan.md"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[Projects/New Plan#Goal|the plan]] [[Projects/New Plan.md]] ![[Projects/New Plan]] [x](Projects/New%20Plan.md#Intro) [y](<Projects/New Plan.md>) [z](Projects/New%20Plan)");
         let n = &v.notes[Path::new("Top.md")];
         assert!(n.resolved.iter().all(|r| r.as_deref() == Some(Path::new("Projects/New Plan.md"))), "every link still finds the note");
+    }
+
+    // spec: VAULT-013, VAULT-041, LINK-001, #1210
+    #[test]
+    fn link_001_a_link_with_blanks_around_the_bar_resolves_is_a_backlink_and_keeps_its_spacing_on_a_rename() {
+        let (mut v, _d) = vault_with("spacedbar", &[("Old.md", "# Goal\n"), ("Top.md", "[[Old | the plan]] [[ Old#Goal | the goal ]] ![[Old | 200]]")]);
+        let n = &v.notes[Path::new("Top.md")];
+        assert!(n.resolved.iter().all(|r| r.as_deref() == Some(Path::new("Old.md"))), "{:?}", n.resolved);
+        let from: Vec<PathBuf> = v.backlinks(Path::new("Old.md")).into_iter().map(|(p, _)| p).collect();
+        assert_eq!(from, vec![PathBuf::from("Top.md")]);
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Old.md"), Path::new("New Plan.md"), true).unwrap();
+        assert_eq!(text(&v, "Top.md"), "[[New Plan | the plan]] [[ New Plan#Goal | the goal ]] ![[New Plan | 200]]");
+        assert!(v.notes[Path::new("Top.md")].resolved.iter().all(|r| r.is_some()));
+    }
+
+    // spec: LINK-085, VAULT-013, VAULT-016
+    #[test]
+    fn link_085_a_link_in_a_table_row_is_a_backlink_and_follows_a_rename_and_a_move() {
+        let top =
+            "intro \r\n<!-- shale-table edit=cells -->\r\n| a | b |\r\n|---|---|\r\n| [[Plan\\|the plan]] | [[Plan#Goal\\|goal]] ![[pic.png\\|300]] [[Plan]] |\r\n| [[Folder/Deep\\|d]] | `[[Plan\\|code]]` |\r\n\r\nafter [[Plan|p]]\r\n";
+        let (mut v, _d) = vault_with("tablelink", &[("Plan.md", "# Goal\n"), ("pic.png", ""), ("Folder/Deep.md", ""), ("Top.md", top), ("sub/x", "")]);
+        let n = &v.notes[Path::new("Top.md")];
+        assert!(n.resolved.iter().all(|r| r.is_some()), "{:?}", n.resolved);
+        assert_eq!(v.backlinks(Path::new("Plan.md")).into_iter().map(|(p, _)| p).collect::<Vec<_>>(), vec![PathBuf::from("Top.md")]);
+        let tree = crate::git::TreeGuard::shared_test();
+        v.rename(tree, Path::new("Plan.md"), Path::new("New Plan.md"), true).unwrap();
+        v.rename(tree, Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
+        v.move_into(tree, Path::new("Folder/Deep.md"), Path::new("sub")).unwrap();
+        let want = top
+            .replace("[[Plan\\|the", "[[New Plan\\|the")
+            .replace("[[Plan#Goal", "[[New Plan#Goal")
+            .replace("pic.png", "cover.png")
+            .replace("[[Plan]]", "[[New Plan]]")
+            .replace("[[Folder/Deep", "[[sub/Deep")
+            .replace("after [[Plan|", "after [[New Plan|");
+        assert_eq!(text(&v, "Top.md"), want);
+        assert!(v.notes[Path::new("Top.md")].resolved.iter().all(|r| r.is_some()));
+        // the grid shows the cells with a plain bar
+        let tables = crate::table::find_tables(&want);
+        assert_eq!(tables[0].table.rows[0][0], "[[New Plan|the plan]]");
     }
 
     // spec: VAULT-013, VAULT-041
@@ -3622,9 +5760,9 @@ mod tests {
     fn rename_of_a_picture_pdf_or_attachment_rewrites_embeds_and_links_to_it() {
         let top = "![[img/pic.png]] ![[pic.png|300]] ![[img/pic.png|300x200]] [[pic.png]] ![[doc.pdf#page=2]] [[doc.pdf|the paper]] [a](img/pic.png) ![b](<img/pic.png>) [d](doc.pdf) ![[data.zip]]";
         let (mut v, _d) = vault_with("filelinks", &[("img/pic.png", ""), ("doc.pdf", ""), ("data.zip", ""), ("Top.md", top), ("sub/Deep.md", "![[../img/pic.png]] ![x](../img/pic.png) [y](../doc.pdf)")]);
-        v.rename(Path::new("img/pic.png"), Path::new("img/photo 1.png"), true).unwrap();
-        v.rename(Path::new("doc.pdf"), Path::new("paper.pdf"), true).unwrap();
-        v.rename(Path::new("data.zip"), Path::new("data v2.zip"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("img/pic.png"), Path::new("img/photo 1.png"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("doc.pdf"), Path::new("paper.pdf"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("data.zip"), Path::new("data v2.zip"), true).unwrap();
         assert_eq!(
             text(&v, "Top.md"),
             "![[img/photo 1.png]] ![[photo 1.png|300]] ![[img/photo 1.png|300x200]] [[photo 1.png]] ![[paper.pdf#page=2]] [[paper.pdf|the paper]] [a](img/photo%201.png) ![b](<img/photo 1.png>) [d](paper.pdf) ![[data v2.zip]]"
@@ -3639,11 +5777,11 @@ mod tests {
     fn moving_a_picture_and_a_note_with_markdown_links_keeps_them_working() {
         let (mut v, _d) =
             vault_with("mdmove", &[("a/Note.md", "![p](pic.png) ![q](./pic.png) [s](../Root.md) [t](./Sib.md) ![[pic.png]]"), ("a/pic.png", ""), ("Root.md", "![x](a/pic.png) ![[a/pic.png]] [[pic.png]]"), ("a/Sib.md", ""), ("b/x", "")]);
-        v.move_into(Path::new("a/pic.png"), Path::new("b")).unwrap();
+        v.move_into(crate::git::TreeGuard::shared_test(), Path::new("a/pic.png"), Path::new("b")).unwrap();
         // a link by name still finds the picture, so it stays a name; the relative one follows it
         assert_eq!(text(&v, "a/Note.md"), "![p](pic.png) ![q](../b/pic.png) [s](../Root.md) [t](./Sib.md) ![[pic.png]]");
         assert_eq!(text(&v, "Root.md"), "![x](b/pic.png) ![[b/pic.png]] [[pic.png]]");
-        v.move_into(Path::new("a/Note.md"), Path::new("b")).unwrap();
+        v.move_into(crate::git::TreeGuard::shared_test(), Path::new("a/Note.md"), Path::new("b")).unwrap();
         assert_eq!(text(&v, "b/Note.md"), "![p](pic.png) ![q](../b/pic.png) [s](../Root.md) [t](../a/Sib.md) ![[pic.png]]");
         let n = &v.notes[Path::new("b/Note.md")];
         assert!(n.resolved.iter().all(|r| r.is_some()), "{:?}", n.resolved);
@@ -3661,12 +5799,12 @@ mod tests {
         let mut from: Vec<PathBuf> = v.backlinks(Path::new("Target.md")).into_iter().map(|(p, _)| p).collect();
         from.sort();
         assert_eq!(from, vec![PathBuf::from("Top.md"), PathBuf::from("a/Src.md")]);
-        v.rename(Path::new("Target.md"), Path::new("Goal Note.md"), true).unwrap();
-        v.rename(Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal Note.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
         // the targets change, the titles stay as they were
         assert_eq!(text(&v, "a/Src.md"), "[a](Goal%20Note.md \"the title\") [b](<Goal Note.md> 'it\\'s') [c](../Goal%20Note.md (t)) ![p](cover.png \"pic\") [d](Goal%20Note.md#Intro 't')");
         assert!(v.notes[Path::new("a/Src.md")].resolved.iter().all(|r| r.is_some()));
-        v.move_into(Path::new("Goal Note.md"), Path::new("a")).unwrap();
+        v.move_into(crate::git::TreeGuard::shared_test(), Path::new("Goal Note.md"), Path::new("a")).unwrap();
         assert!(v.notes[Path::new("a/Src.md")].resolved.iter().all(|r| r.is_some()));
         assert!(text(&v, "a/Src.md").contains(" \"the title\")") && text(&v, "a/Src.md").contains(" 'it\\'s')"), "{}", text(&v, "a/Src.md"));
     }
@@ -3676,9 +5814,9 @@ mod tests {
     fn links_in_front_matter_properties_follow_a_rename_and_a_move() {
         let fm = "---\nrelated: \"[[Other]]\"\nlinks:\n  - \"[[Other|the other]]\"\n  - \"[[Sub/Third#Part]]\"\ncover: \"[[pic.png]]\"\nplain: [[Other]]\n---\nBody [[Other]]\n";
         let (mut v, _d) = vault_with("fmlinks", &[("Other.md", ""), ("Sub/Third.md", ""), ("pic.png", ""), ("Top.md", fm)]);
-        v.rename(Path::new("Other.md"), Path::new("Second.md"), true).unwrap();
-        v.move_into(Path::new("Sub/Third.md"), Path::new("")).unwrap();
-        v.rename(Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Other.md"), Path::new("Second.md"), true).unwrap();
+        v.move_into(crate::git::TreeGuard::shared_test(), Path::new("Sub/Third.md"), Path::new("")).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("pic.png"), Path::new("cover.png"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "---\nrelated: \"[[Second]]\"\nlinks:\n  - \"[[Second|the other]]\"\n  - \"[[Third#Part]]\"\ncover: \"[[cover.png]]\"\nplain: [[Second]]\n---\nBody [[Second]]\n");
     }
 
@@ -3688,7 +5826,7 @@ mod tests {
         // renaming Projects/Draft to Plan would make `[[Plan]]` in Projects/ find it instead of
         // the top-level Plan: that link becomes a path
         let (mut v, _d) = vault_with("steal", &[("Plan.md", ""), ("Projects/Draft.md", ""), ("Projects/Index.md", "[[Plan]] [[Draft]]"), ("Top.md", "[[Draft]] [[Plan]]")]);
-        v.rename(Path::new("Projects/Draft.md"), Path::new("Projects/Plan.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Projects/Draft.md"), Path::new("Projects/Plan.md"), true).unwrap();
         assert_eq!(text(&v, "Projects/Index.md"), "[[/Plan]] [[Plan]]");
         // from the top level, `Plan` still finds Plan.md; the renamed note needs its folder
         assert_eq!(text(&v, "Top.md"), "[[Projects/Plan]] [[Plan]]");
@@ -3699,7 +5837,7 @@ mod tests {
     #[test]
     fn folder_rename_rewrites_links_to_its_contents() {
         let (mut v, _d) = vault_with("folder", &[("Projects/Plan.md", "[[./Sub/Deep]]"), ("Projects/Sub/Deep.md", ""), ("Top.md", "[[Projects/Plan]] [[Plan]] [x](Projects/Sub/Deep.md) [[Projects]]")]);
-        let changed = v.rename(Path::new("Projects"), Path::new("Work"), true).unwrap();
+        let changed = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Projects"), Path::new("Work"), true).unwrap();
         assert_eq!(text(&v, "Top.md"), "[[Work/Plan]] [[Plan]] [x](Work/Sub/Deep.md) [[Projects]]");
         assert_eq!(text(&v, "Work/Plan.md"), "[[./Sub/Deep]]", "relative links inside the folder still work");
         assert_eq!(changed.changed, vec![PathBuf::from("Top.md")]);
@@ -3709,14 +5847,14 @@ mod tests {
     #[test]
     fn moving_a_note_keeps_its_relative_links_working() {
         let (mut v, _d) = vault_with("relmove", &[("a/Note.md", "[[../Root]] [[./Sib]] [[Sib]] [[a/Sib]]"), ("a/Sib.md", ""), ("Root.md", ""), ("b/Sib.md", "")]);
-        let (to, changed) = v.move_into(Path::new("a/Note.md"), Path::new("b")).unwrap();
+        let (to, changed) = v.move_into(crate::git::TreeGuard::shared_test(), Path::new("a/Note.md"), Path::new("b")).unwrap();
         assert_eq!(to, PathBuf::from("b/Note.md"));
         // `[[Sib]]` would now find b/Sib: it keeps pointing at a/Sib with a path
         assert_eq!(text(&v, "b/Note.md"), "[[../Root]] [[../a/Sib]] [[a/Sib]] [[a/Sib]]");
         assert_eq!(changed.changed, vec![PathBuf::from("b/Note.md")]);
         // into a deeper folder
-        v.create_folder(&VaultPath::parse("c/d").unwrap()).unwrap();
-        v.move_into(Path::new("b/Note.md"), Path::new("c/d")).unwrap();
+        v.create_folder(crate::git::TreeGuard::shared_test(), &VaultPath::parse("c/d").unwrap()).unwrap();
+        v.move_into(crate::git::TreeGuard::shared_test(), Path::new("b/Note.md"), Path::new("c/d")).unwrap();
         assert_eq!(text(&v, "c/d/Note.md"), "[[../../Root]] [[../../a/Sib]] [[a/Sib]] [[a/Sib]]");
     }
 
@@ -3725,9 +5863,9 @@ mod tests {
     fn rename_never_replaces_an_existing_file_or_folder() {
         let (mut v, d) = vault_with("noreplace", &[("A.md", "a"), ("B.md", "b")]);
         fs::create_dir_all(d.join("Empty")).unwrap();
-        assert!(v.rename(Path::new("A.md"), Path::new("B.md"), true).is_err());
+        assert!(v.rename(crate::git::TreeGuard::shared_test(), Path::new("A.md"), Path::new("B.md"), true).is_err());
         v.rescan();
-        assert!(v.rename(Path::new("A.md"), Path::new("Empty"), true).is_err());
+        assert!(v.rename(crate::git::TreeGuard::shared_test(), Path::new("A.md"), Path::new("Empty"), true).is_err());
         assert_eq!(fs::read_to_string(d.join("B.md")).unwrap(), "b");
         assert_eq!(fs::read_to_string(d.join("A.md")).unwrap(), "a");
     }
@@ -3738,10 +5876,10 @@ mod tests {
         let (mut v, d) = vault_with("fix1", &[("Projects/Plan.md", ""), ("Notes/Index.md", "[[Archive/Plan#Goal|plan]] [x](../Archive/Plan.md) [[Archive/Gone]] [[Plan]]")]);
         let rel = Path::new("Notes/Index.md");
         assert_eq!(v.fix_candidates("Archive/Plan", Some(rel)), vec![PathBuf::from("Projects/Plan.md")]);
-        assert_eq!(v.auto_fix_links(rel).unwrap(), 2);
+        assert_eq!(v.auto_fix_links(crate::git::TreeGuard::shared_test(), rel).unwrap(), 2);
         assert_eq!(text(&v, "Notes/Index.md"), "[[Projects/Plan#Goal|plan]] [x](../Projects/Plan.md) [[Archive/Gone]] [[Plan]]");
         assert_eq!(fs::read_to_string(d.join(rel)).unwrap(), text(&v, "Notes/Index.md"), "written to disk");
-        assert_eq!(v.auto_fix_links(rel).unwrap(), 0, "nothing left to fix");
+        assert_eq!(v.auto_fix_links(crate::git::TreeGuard::shared_test(), rel).unwrap(), 0, "nothing left to fix");
         assert!(fs::read_dir(d.join("Notes")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().contains("shale-tmp")), "no temporary file left");
     }
 
@@ -3750,12 +5888,12 @@ mod tests {
     fn broken_path_links_with_several_candidates_are_left_for_the_user() {
         let (mut v, _d) = vault_with("fix2", &[("a/Plan.md", ""), ("b/Plan.md", ""), ("Index.md", "[[Archive/Plan]]")]);
         let rel = Path::new("Index.md");
-        assert_eq!(v.auto_fix_links(rel).unwrap(), 0);
+        assert_eq!(v.auto_fix_links(crate::git::TreeGuard::shared_test(), rel).unwrap(), 0);
         assert_eq!(text(&v, "Index.md"), "[[Archive/Plan]]");
         assert_eq!(v.fix_candidates("Archive/Plan", Some(rel)).len(), 2);
         assert!(v.link_hint("Archive/Plan", Some(rel)).unwrap().contains("Fix link"));
         // the user picks one
-        assert_eq!(v.fix_link(rel, "Archive/Plan", Path::new("b/Plan.md")).unwrap(), 1);
+        assert_eq!(v.fix_link(crate::git::TreeGuard::shared_test(), rel, "Archive/Plan", Path::new("b/Plan.md")).unwrap(), 1);
         assert_eq!(text(&v, "Index.md"), "[[b/Plan]]");
         assert_eq!(v.fix_candidates("b/Plan", Some(rel)), Vec::<PathBuf>::new());
     }
@@ -3777,8 +5915,8 @@ mod tests {
         put(&d, "a/Note.md", "from a\n");
         put(&d, "b/Note.md", "from b\n");
         let mut v = Vault::open(&d).unwrap();
-        let ta = v.trash(Path::new("a/Note.md")).unwrap();
-        let tb = v.trash(Path::new("b/Note.md")).unwrap();
+        let ta = v.trash(crate::git::TreeGuard::shared_test(), Path::new("a/Note.md")).unwrap();
+        let tb = v.trash(crate::git::TreeGuard::shared_test(), Path::new("b/Note.md")).unwrap();
         assert_eq!(ta, day().join("a/Note.md"));
         assert_eq!(tb, day().join("b/Note.md"));
         assert_eq!(fsutil::read_to_string(d.join(&ta)).unwrap(), "from a\n");
@@ -3793,7 +5931,7 @@ mod tests {
         put(&d, "proj/one.md", "1\n");
         put(&d, "proj/deep/two.md", "2\n");
         let mut v = Vault::open(&d).unwrap();
-        let t = v.trash(Path::new("proj")).unwrap();
+        let t = v.trash(crate::git::TreeGuard::shared_test(), Path::new("proj")).unwrap();
         assert_eq!(t, day().join("proj"));
         assert_eq!(fsutil::read_to_string(d.join(&t).join("one.md")).unwrap(), "1\n");
         assert_eq!(fsutil::read_to_string(d.join(&t).join("deep/two.md")).unwrap(), "2\n");
@@ -3809,7 +5947,7 @@ mod tests {
         for i in 1..=3 {
             put(&d, "Note.md", &format!("version {i}\n"));
             v.rescan();
-            got.push(v.trash(Path::new("Note.md")).unwrap());
+            got.push(v.trash(crate::git::TreeGuard::shared_test(), Path::new("Note.md")).unwrap());
         }
         assert_eq!(got, vec![day().join("Note.md"), day().join("Note (2).md"), day().join("Note (3).md")]);
         for (i, t) in got.iter().enumerate() {
@@ -3819,14 +5957,14 @@ mod tests {
         for _ in 0..2 {
             put(&d, "v1.2/x.md", "x\n");
             v.rescan();
-            v.trash(Path::new("v1.2")).unwrap();
+            v.trash(crate::git::TreeGuard::shared_test(), Path::new("v1.2")).unwrap();
         }
         assert!(d.join(day()).join("v1.2 (2)/x.md").exists());
         // an old entry directly in .trash/ stays where it is
         put(&d, ".trash/Old.md", "old\n");
         put(&d, "Old.md", "new\n");
         v.rescan();
-        v.trash(Path::new("Old.md")).unwrap();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("Old.md")).unwrap();
         assert_eq!(fsutil::read_to_string(d.join(".trash/Old.md")).unwrap(), "old\n");
         assert_eq!(fsutil::read_to_string(d.join(day()).join("Old.md")).unwrap(), "new\n");
     }
@@ -3837,27 +5975,27 @@ mod tests {
         let d = temp_vault("trash-restore");
         put(&d, "a/b/Note.md", "precious\n");
         let mut v = Vault::open(&d).unwrap();
-        let t = v.trash(Path::new("a/b/Note.md")).unwrap();
+        let t = v.trash(crate::git::TreeGuard::shared_test(), Path::new("a/b/Note.md")).unwrap();
         fs::remove_dir_all(d.join("a")).unwrap(); // the folder is gone too: restore makes it again
-        let back = v.restore(&t).unwrap();
+        let back = v.restore(crate::git::TreeGuard::shared_test(), &t).unwrap();
         assert_eq!(back, PathBuf::from("a/b/Note.md"));
         assert_eq!(fsutil::read_to_string(d.join(&back)).unwrap(), "precious\n");
         assert!(!d.join(&t).exists());
         assert!(v.notes.contains_key(Path::new("a/b/Note.md")));
         // trash it again, then put something else in its place
-        let t2 = v.trash(Path::new("a/b/Note.md")).unwrap();
+        let t2 = v.trash(crate::git::TreeGuard::shared_test(), Path::new("a/b/Note.md")).unwrap();
         assert_eq!(t2, t, "restore moved the first trashed copy away, so the path is free again");
         put(&d, "a/b/Note.md", "newer\n");
         v.rescan();
-        let e = v.restore(&t2).unwrap_err();
+        let e = v.restore(crate::git::TreeGuard::shared_test(), &t2).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
         assert!(e.to_string().contains("already there"), "{e}");
         assert_eq!(fsutil::read_to_string(d.join("a/b/Note.md")).unwrap(), "newer\n");
         assert_eq!(fsutil::read_to_string(d.join(&t2)).unwrap(), "precious\n");
         // only entries of the dated trash are restored
-        assert!(v.restore(Path::new("Note.md")).is_err());
-        assert!(v.restore(Path::new(".trash/Old.md")).is_err());
-        assert!(v.restore(&day().join("../../x")).is_err());
+        assert!(v.restore(crate::git::TreeGuard::shared_test(), Path::new("Note.md")).is_err());
+        assert!(v.restore(crate::git::TreeGuard::shared_test(), Path::new(".trash/Old.md")).is_err());
+        assert!(v.restore(crate::git::TreeGuard::shared_test(), &day().join("../../x")).is_err());
     }
 
     /// Make the index believe `rel` is as before: write `text`, then put the old time stamp back,
@@ -3876,7 +6014,7 @@ mod tests {
         // same time stamp: the rescan after the rename keeps the old text, the check right before
         // writing reads the new one
         change_unnoticed(&d, "B.md", "see [[Target]] +\n");
-        let done = v.rename(Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
         assert_eq!(done.changed, vec![PathBuf::from("A.md")]);
         assert_eq!(v.failed_rewrites.len(), 1);
         assert_eq!(v.failed_rewrites[0].0, PathBuf::from("B.md"));
@@ -3895,7 +6033,7 @@ mod tests {
         if fs::read(d.join("B.md")).is_ok() {
             return; // running as root: permissions do not hold
         }
-        let done = v.rename(Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
         fs::set_permissions(d.join("B.md"), fs::Permissions::from_mode(0o644)).unwrap();
         assert_eq!(done.changed, vec![PathBuf::from("A.md")]);
         assert_eq!(v.failed_rewrites.iter().map(|f| f.0.clone()).collect::<Vec<_>>(), vec![PathBuf::from("B.md")]);
@@ -3916,7 +6054,7 @@ mod tests {
         if fs::File::create(d.join("Locked/probe")).is_ok() {
             return; // running as root: permissions do not hold
         }
-        let done = v.rename(Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Notes and links.md"), Path::new("Thoughts.md"), true).unwrap();
         fs::set_permissions(d.join("Locked"), fs::Permissions::from_mode(0o700)).unwrap();
         assert!(done.changed.contains(&PathBuf::from("Plugin.excalidraw.md")), "{done:?}");
         assert!(!done.changed.contains(&PathBuf::from("Locked/Plain.excalidraw")));
@@ -3930,14 +6068,14 @@ mod tests {
         let d = temp_vault("trash-taken");
         put(&d, "Note.md", "one\n");
         let mut v = Vault::open(&d).unwrap();
-        let first = v.trash(Path::new("Note.md")).unwrap();
+        let first = v.trash(crate::git::TreeGuard::shared_test(), Path::new("Note.md")).unwrap();
         put(&d, "Note.md", "two\n");
         v.rescan();
-        let second = v.trash(Path::new("Note.md")).unwrap();
+        let second = v.trash(crate::git::TreeGuard::shared_test(), Path::new("Note.md")).unwrap();
         assert_ne!(first, second);
         assert_eq!(fsutil::read_to_string(d.join(&first)).unwrap(), "one\n");
         assert_eq!(fsutil::read_to_string(d.join(&second)).unwrap(), "two\n");
-        assert!(v.trash(Path::new("Gone.md")).is_err(), "a missing item is not silently ignored");
+        assert!(v.trash(crate::git::TreeGuard::shared_test(), Path::new("Gone.md")).is_err(), "a missing item is not silently ignored");
     }
 
     // spec: VAULT-020
@@ -3946,9 +6084,9 @@ mod tests {
         let d = temp_vault("trash-restore-missing");
         put(&d, "Note.md", "x\n");
         let mut v = Vault::open(&d).unwrap();
-        let t = v.trash(Path::new("Note.md")).unwrap();
-        v.restore(&t).unwrap();
-        assert_eq!(v.restore(&t).unwrap_err().kind(), io::ErrorKind::NotFound, "the entry is gone after the first restore");
+        let t = v.trash(crate::git::TreeGuard::shared_test(), Path::new("Note.md")).unwrap();
+        v.restore(crate::git::TreeGuard::shared_test(), &t).unwrap();
+        assert_eq!(v.restore(crate::git::TreeGuard::shared_test(), &t).unwrap_err().kind(), io::ErrorKind::NotFound, "the entry is gone after the first restore");
     }
 
     // spec: VAULT-020
@@ -3957,8 +6095,8 @@ mod tests {
         let d = temp_vault("trash-restore-dir");
         put(&d, "proj/deep/two.md", "2\n");
         let mut v = Vault::open(&d).unwrap();
-        let t = v.trash(Path::new("proj")).unwrap();
-        assert_eq!(v.restore(&t).unwrap(), PathBuf::from("proj"));
+        let t = v.trash(crate::git::TreeGuard::shared_test(), Path::new("proj")).unwrap();
+        assert_eq!(v.restore(crate::git::TreeGuard::shared_test(), &t).unwrap(), PathBuf::from("proj"));
         assert_eq!(fsutil::read_to_string(d.join("proj/deep/two.md")).unwrap(), "2\n");
     }
 
@@ -4090,16 +6228,16 @@ mod tests {
         std::os::unix::fs::symlink(&*outside, d.join("Linked")).unwrap();
         fs::create_dir_all(d.join(".shale")).unwrap();
         let mut v = Vault::open(&d).unwrap();
-        assert!(v.create_file(Path::new("Linked/New.md"), "x\n").is_err());
-        assert!(v.create_file(Path::new("Linked/deeper/New.md"), "x\n").is_err());
-        assert!(v.create_file_private(Path::new("Linked/New.md"), "x\n").is_err());
+        assert!(v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Linked/New.md"), "x\n").is_err());
+        assert!(v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Linked/deeper/New.md"), "x\n").is_err());
+        assert!(v.create_file_private(crate::git::TreeGuard::shared_test(), Path::new("Linked/New.md"), "x\n").is_err());
         assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0, "nothing reached the folder behind the link");
-        v.create_file(Path::new("Plain.md"), "x\n").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), Path::new("Plain.md"), "x\n").unwrap();
         // the dated trash and the media folder are not reached through a link either
         std::os::unix::fs::symlink(&*outside, d.join(".trash")).unwrap();
-        assert!(move_to_trash(&d, Path::new("Plain.md")).is_err());
+        assert!(move_to_trash(crate::git::TreeGuard::shared_test(), &d, Path::new("Plain.md")).is_err());
         std::os::unix::fs::symlink(&*outside, d.join("z_media")).unwrap();
-        assert!(crate::media::save_bytes(&d, "a.png", b"x", (2026, 1, 2)).is_err());
+        assert!(crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &d, "a.png", b"x", (2026, 1, 2)).is_err());
         assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0);
         assert!(d.join("Plain.md").exists());
     }
@@ -4110,14 +6248,14 @@ mod tests {
         let d = temp_vault("sec-047-restore");
         fs::write(d.join("Hook.md"), "x\n").unwrap();
         let mut v = Vault::open(&d).unwrap();
-        let in_trash = v.trash(Path::new("Hook.md")).unwrap();
+        let in_trash = v.trash(crate::git::TreeGuard::shared_test(), Path::new("Hook.md")).unwrap();
         for bad in [".git/hooks/pre-commit", "sub/.GIT/hooks/x", "GIT~1/hooks/x", ".Shale/settings.json", ".git./x", ".git /x"] {
-            let e = v.restore_to(&in_trash, Path::new(bad)).unwrap_err();
+            let e = v.restore_to(crate::git::TreeGuard::shared_test(), &in_trash, Path::new(bad)).unwrap_err();
             assert_eq!(e.kind(), io::ErrorKind::InvalidInput, "{bad}: {e}");
         }
         assert!(d.join(&in_trash).exists(), "it stays in the trash");
         assert!(!d.join(".git").exists());
-        assert_eq!(v.restore_to(&in_trash, Path::new("sub/Hook.md")).unwrap(), Path::new("sub/Hook.md"));
+        assert_eq!(v.restore_to(crate::git::TreeGuard::shared_test(), &in_trash, Path::new("sub/Hook.md")).unwrap(), Path::new("sub/Hook.md"));
         assert!(is_reserved_name("GiT~1") && is_reserved_name(".shale") && !is_reserved_name(".github") && !is_reserved_name("git"));
     }
 
@@ -4129,15 +6267,17 @@ mod tests {
         if !crate::test_links::link_dir(&behind, &d.join("exports")) {
             return;
         }
-        let e = write_export(&d, &d.join("exports").join("a.pdf"), b"pdf").unwrap_err();
+        let tree = crate::git::TreeLock::for_vault(&d).hold();
+        let a = d.join("exports").join("a.pdf");
+        let e = write_export(&d, ExportPlace::InVault(&tree, &a), b"pdf").unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::PermissionDenied, "{e}");
         assert_eq!(fs::read_dir(&*behind).unwrap().count(), 0, "nothing reached the folder behind the link");
         // a place the person chose outside the vault is theirs, links and all
-        write_export(&d, &behind.join("b.pdf"), b"pdf").unwrap();
+        write_export(&d, ExportPlace::Outside(&behind.join("b.pdf")), b"pdf").unwrap();
         assert_eq!(fs::read(behind.join("b.pdf")).unwrap(), b"pdf");
     }
 
-    // spec: VAULT-010
+    // spec: VAULT-010, PAL-028
     #[test]
     fn vault_010_new_note_names_lose_forbidden_characters_dots_and_spaces() {
         // each of the nine characters becomes `-`, NUL too
@@ -4150,7 +6290,7 @@ mod tests {
         // the same through the path of a new note, where an empty name becomes Untitled
         let d = temp_vault("vault-010");
         let v = Vault::open(&d).unwrap();
-        let at = |name: &str| v.new_note_path(Path::new(""), name);
+        let at = |name: &str| typed_path(&v, Path::new(""), name);
         assert_eq!(at("a\\b:c*d?e\"f<g>h|i\0j"), PathBuf::from("a-b-c-d-e-f-g-h-i-j.md"));
         assert_eq!(at("  ..Name.. "), PathBuf::from("Name.md"));
         assert_eq!(at(""), PathBuf::from("Untitled.md"));
@@ -4158,27 +6298,27 @@ mod tests {
         assert_eq!(at("..."), PathBuf::from("Untitled.md"));
     }
 
-    // spec: VAULT-027, VAULT-010
+    // spec: VAULT-027, VAULT-010, PAL-028
     #[test]
     fn new_note_paths_are_portable_and_within_their_limit() {
         let d = temp_vault("portable-new");
         let mut v = Vault::open(&d).unwrap();
         let name = |p: PathBuf| p.file_name().unwrap().to_string_lossy().into_owned();
-        assert_eq!(name(v.new_note_path(Path::new(""), "Plan: v2?")), "Plan- v2-.md");
-        assert_eq!(name(v.new_note_path(Path::new(""), "CON")), "CON_.md");
-        assert_eq!(name(v.new_note_path(Path::new(""), "Ends with dots...")), "Ends with dots.md");
-        assert_eq!(v.new_note_path(Path::new(""), "Dir: a/Sub*: b/Note"), PathBuf::from("Dir- a/Sub-- b/Note.md"), "every part");
-        assert_eq!(name(v.new_note_path(Path::new(""), "Zeichnung: 1.excalidraw")), "Zeichnung- 1.excalidraw");
-        assert_eq!(name(v.new_note_path(Path::new(""), "Plan.excalidraw.md")), "Plan.excalidraw.md");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Plan: v2?")), "Plan- v2-.md");
+        assert_eq!(name(typed_path(&v, Path::new(""), "CON")), "CON_.md");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Ends with dots...")), "Ends with dots.md");
+        assert_eq!(typed_path(&v, Path::new(""), "Dir: a/Sub*: b/Note"), PathBuf::from("Dir- a/Sub-- b/Note.md"), "every part");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Zeichnung: 1.excalidraw")), "Zeichnung- 1.excalidraw");
+        assert_eq!(name(typed_path(&v, Path::new(""), "Plan.excalidraw.md")), "Plan.excalidraw.md");
         // typed names: 200 bytes with the extension, Shale's own: 127
         let long = "ü".repeat(300);
-        let typed = v.new_note_path(Path::new(""), &long);
+        let typed = typed_path(&v, Path::new(""), &long);
         assert!(name(typed.clone()).len() <= 200 && name(typed).len() > 190);
         let made = v.new_note_path_max(Path::new(""), &long, crate::fsutil::MADE_NAME_MAX);
         assert!(name(made.clone()).len() <= 127 && name(made).ends_with("ü.md"));
         // a number for a taken name still fits
         let first = v.new_note_path_max(Path::new(""), &long, 127);
-        v.create_file(&first, "").unwrap();
+        v.create_file(crate::git::TreeGuard::shared_test(), &first, "").unwrap();
         let second = v.new_note_path_max(Path::new(""), &long, 127);
         assert_ne!(first, second);
         assert!(name(second.clone()).len() <= 127 && name(second).ends_with(" 1.md"));
@@ -4206,7 +6346,7 @@ mod tests {
         check(&v);
         assert!(v.file(Path::new("A.md")).is_none());
         // a rename through the vault
-        v.rename(Path::new("B2.md"), Path::new("Folder/Moved.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("B2.md"), Path::new("Folder/Moved.md"), true).unwrap();
         check(&v);
         assert!(v.file(Path::new("B2.md")).is_none() && v.file(Path::new("Folder/Moved.md")).is_some());
         // an unchanged rescan changes nothing
@@ -4228,6 +6368,27 @@ mod tests {
         assert_eq!(tasks, [("A.md".to_string(), 0, false), ("b.md".into(), 0, false), ("b.md".into(), 1, true), ("c/D.md".into(), 1, false)]);
         let back: Vec<String> = v.backlinks(Path::new("b.md")).into_iter().map(|(p, _)| rel_to_string(&p)).collect();
         assert_eq!(back, ["c/D.md", "e.md"]);
+    }
+    // spec: TASK-008
+    #[test]
+    fn task_008_notes_below_a_template_folder_are_no_tasks() {
+        let (v, _d) = vault_with(
+            "task008",
+            &[
+                ("templates/notes/Todo.md", "- [ ] {{prompt:Todo}}\n"),
+                ("templates/notes/Examples/Meeting.md", "## Action items\n- [ ] \n"),
+                ("templates/tex/mine/Doc.md", "- [ ] {{title}}\n"),
+                ("templates/other.md", "- [ ] outside the template folders\n"),
+                ("Real.md", "- [ ] real\n"),
+            ],
+        );
+        let tasks: Vec<(String, String)> = v.all_tasks().into_iter().map(|(p, t)| (rel_to_string(&p), t.text)).collect();
+        assert_eq!(tasks, [("Real.md".to_string(), "real".to_string()), ("templates/other.md".into(), "outside the template folders".into())]);
+        assert_eq!(v.open_tasks_outside(None), 2);
+        assert_eq!(v.open_tasks_outside(Some(Path::new("Real.md"))), 1);
+        assert_eq!(v.open_tasks_in(Path::new("templates/notes/Todo.md")), 0);
+        assert_eq!(v.open_tasks_in(Path::new("templates/tex/mine/Doc.md")), 0);
+        assert_eq!(v.open_tasks_in(Path::new("Real.md")), 1);
     }
     // spec: EDIT-157
     #[test]
@@ -4291,8 +6452,8 @@ mod tests {
         assert_eq!(v.copies_of(Path::new("Work/Plan.md")), [copy.to_path_buf()]);
         assert!(v.copies_of(Path::new("Other.md")).is_empty() && v.copies_of(Path::new("Work/Lost.md")).is_empty());
         // a text put in the trash keeps its name with a label, and a second one a number
-        let first = v.trash_text(Path::new("Work/Plan.md"), "before", "one").unwrap();
-        let second = v.trash_text(Path::new("Work/Plan.md"), "before", "two").unwrap();
+        let first = v.trash_text(crate::git::TreeGuard::shared_test(), Path::new("Work/Plan.md"), "before", "one").unwrap();
+        let second = v.trash_text(crate::git::TreeGuard::shared_test(), Path::new("Work/Plan.md"), "before", "two").unwrap();
         assert!(first.starts_with(TRASH_DIR) && first.ends_with("Work/Plan (before).md") && second.ends_with("Work/Plan (before 2).md"), "{first:?} {second:?}");
         assert_eq!((fs::read_to_string(v.abs(&first)).unwrap(), fs::read_to_string(v.abs(&second)).unwrap()), ("one".to_string(), "two".to_string()));
         // the original in another folder is no original
@@ -4357,7 +6518,7 @@ mod tests {
                 ("z_media/2026/11/261125_Thesis formula 2.svg", &f2),
             ],
         );
-        let done = v.rename(Path::new("Notes/Thesis.md"), Path::new("Notes/Essay.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Notes/Thesis.md"), Path::new("Notes/Essay.md"), true).unwrap();
         assert!(done.formula_failures.is_empty(), "{:?}", done.formula_failures);
         let (n1, n2) = ("z_media/2026/11/261125_Essay formula 1.svg", "z_media/2026/11/261125_Essay formula 2.svg");
         assert!(v.abs(Path::new(n1)).is_file() && v.abs(Path::new(n2)).is_file());
@@ -4378,7 +6539,7 @@ mod tests {
     fn vault_049_moving_a_note_with_the_same_name_changes_only_source() {
         let (mut v, d) = vault_with("v049move", &[("Notes/Thesis.md", "![[261125_Thesis formula 1.svg]]"), ("Archive/x.md", ""), (SVG1, &formula_text("x", "Notes/Thesis.md"))]);
         let before = fs::read(v.abs(Path::new(SVG1))).unwrap();
-        let (to, done) = v.move_into(Path::new("Notes/Thesis.md"), Path::new("Archive")).unwrap();
+        let (to, done) = v.move_into(crate::git::TreeGuard::shared_test(), Path::new("Notes/Thesis.md"), Path::new("Archive")).unwrap();
         assert_eq!(to, PathBuf::from("Archive/Thesis.md"));
         assert!(v.abs(Path::new(SVG1)).is_file(), "the name is the same");
         assert_eq!(source_of(&v, SVG1), "Archive/Thesis.md");
@@ -4394,7 +6555,7 @@ mod tests {
     #[test]
     fn vault_049_a_rename_into_another_folder_with_a_new_name_does_both() {
         let (mut v, d) = vault_with("v049both", &[("A/Thesis.md", "![[261125_Thesis formula 1.svg]]"), ("B/x.md", ""), (SVG1, &formula_text("x", "A/Thesis.md"))]);
-        v.rename(Path::new("A/Thesis.md"), Path::new("B/Paper.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("A/Thesis.md"), Path::new("B/Paper.md"), true).unwrap();
         assert_eq!(source_of(&v, "z_media/2026/11/261125_Paper formula 1.svg"), "B/Paper.md");
         assert_eq!(text(&v, "B/Paper.md"), "![[261125_Paper formula 1.svg]]");
         let _ = fs::remove_dir_all(&d);
@@ -4413,7 +6574,7 @@ mod tests {
                 ("z_media/2026/11/261125_Notes formula 1.svg", &formula_text("b", "Work/Deep/Notes.md")),
             ],
         );
-        let done = v.rename(Path::new("Work"), Path::new("Job"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Work"), Path::new("Job"), true).unwrap();
         assert!(done.formula_failures.is_empty(), "{:?}", done.formula_failures);
         assert_eq!(source_of(&v, SVG1), "Job/Thesis.md");
         assert_eq!(source_of(&v, "z_media/2026/11/261125_Notes formula 1.svg"), "Job/Deep/Notes.md");
@@ -4428,7 +6589,7 @@ mod tests {
     fn vault_049_a_formula_inside_the_renamed_folder_follows_with_its_note() {
         // the formula SVG itself lives in the renamed folder, and so does its note
         let (mut v, d) = vault_with("v049inside", &[("Work/Thesis.md", "![[Work/261125_Thesis formula 1.svg]]"), ("Work/261125_Thesis formula 1.svg", &formula_text("a", "Work/Thesis.md"))]);
-        v.rename(Path::new("Work"), Path::new("Job"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Work"), Path::new("Job"), true).unwrap();
         assert_eq!(source_of(&v, "Job/261125_Thesis formula 1.svg"), "Job/Thesis.md");
         assert_eq!(text(&v, "Job/Thesis.md"), "![[Job/261125_Thesis formula 1.svg]]");
         let _ = fs::remove_dir_all(&d);
@@ -4452,7 +6613,7 @@ mod tests {
                 (named_like, &formula_text("z", "Other.md")),
             ],
         );
-        v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
         assert_eq!(fs::read_to_string(v.abs(Path::new("z_media/2026/11/261125_Other formula 1.svg"))).unwrap(), other);
         assert_eq!(fs::read_to_string(v.abs(Path::new("Thesis plain.svg"))).unwrap(), plain);
         assert_eq!(source_of(&v, named_like), "Other.md", "a formula of another note keeps its name and source");
@@ -4465,7 +6626,7 @@ mod tests {
     #[test]
     fn vault_049_a_file_renamed_by_hand_keeps_its_name_but_its_source_follows() {
         let (mut v, d) = vault_with("v049hand", &[("Thesis.md", "![[my equation.svg]]"), ("my equation.svg", &formula_text("x", "Thesis.md"))]);
-        let done = v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
         assert!(v.abs(Path::new("my equation.svg")).is_file());
         assert_eq!(source_of(&v, "my equation.svg"), "Paper.md");
         assert_eq!(text(&v, "Paper.md"), "![[my equation.svg]]");
@@ -4486,7 +6647,7 @@ mod tests {
                 ("z_media/2026/11/261125_Paper formula 2.svg", "not a formula"),
             ],
         );
-        v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
         assert_eq!(fs::read_to_string(v.abs(Path::new("z_media/2026/11/261125_Paper formula 2.svg"))).unwrap(), "not a formula", "nothing is overwritten");
         assert_eq!(source_of(&v, "z_media/2026/11/261125_Paper formula 1.svg"), "Gone.md");
         assert_eq!(source_of(&v, "z_media/2026/11/261125_Paper formula 3.svg"), "Paper.md");
@@ -4498,7 +6659,7 @@ mod tests {
     #[test]
     fn vault_049_with_update_links_off_the_file_keeps_its_name_so_embeds_work_and_source_follows() {
         let (mut v, d) = vault_with("v049off", &[("Thesis.md", "![[261125_Thesis formula 1.svg]]"), (SVG1, &formula_text("x", "Thesis.md"))]);
-        v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), false).unwrap();
         assert!(v.abs(Path::new(SVG1)).is_file());
         assert_eq!(source_of(&v, SVG1), "Paper.md");
         assert_eq!(text(&v, "Paper.md"), "![[261125_Thesis formula 1.svg]]");
@@ -4512,7 +6673,7 @@ mod tests {
         // another program changed the file after the scan: it names another note now
         let changed = formula_text("x", "Elsewhere.md");
         fs::write(v.abs(Path::new(SVG1)), &changed).unwrap();
-        let done = v.rename(Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
+        let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Thesis.md"), Path::new("Paper.md"), true).unwrap();
         assert!(v.abs(Path::new("Paper.md")).is_file(), "the note was renamed");
         assert_eq!(done.formula_failures.len(), 1, "{:?}", done.formula_failures);
         assert_eq!(done.formula_failures[0].0, PathBuf::from(SVG1));
@@ -4527,7 +6688,7 @@ mod tests {
     #[test]
     fn vault_049_a_rename_that_only_changes_the_date_prefix_keeps_the_formula_name() {
         let (mut v, d) = vault_with("v049date", &[("260101_Thesis.md", "![[261125_Thesis formula 1.svg]]"), (SVG1, &formula_text("x", "260101_Thesis.md"))]);
-        v.rename(Path::new("260101_Thesis.md"), Path::new("270202_Thesis.md"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("260101_Thesis.md"), Path::new("270202_Thesis.md"), true).unwrap();
         assert!(v.abs(Path::new(SVG1)).is_file(), "the formula name has no date prefix of the note");
         assert_eq!(source_of(&v, SVG1), "270202_Thesis.md");
         let _ = fs::remove_dir_all(&d);
@@ -4553,4 +6714,133 @@ mod tests {
         // `.obsidian` is no part of the vault's files
         assert!(v.files.iter().all(|f| !f.rel.starts_with(".obsidian")));
     }
+
+    fn typed(kind: &str, body: &str) -> String {
+        format!("---\ntype: {kind}\n---\n{body}")
+    }
+
+    fn type_reads() -> usize {
+        TYPE_READS.with(std::cell::Cell::get)
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_the_vault_reads_each_note_once_for_its_type_and_keeps_the_counts_with_the_limits() {
+        TYPE_READS.with(|c| c.set(0));
+        let (v, _d) = vault_with("types-scan", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("\"Recipe\"", "# B\n")), ("C.md", &typed("trip", "# C\n")), ("D.md", "# D\n"), ("E.md", &typed(&"x".repeat(65), "# E\n"))]);
+        assert_eq!(type_reads(), 5, "the scan read the type of each note once and made no other pass");
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 2), ("trip".to_string(), 1)], "counted, lower case, a value of more than 64 characters left out");
+        assert!(v.types_epoch() > 0, "the values that came moved the epoch");
+        let (n, _) = vault_with("types-asking", &[]);
+        assert_eq!((n.types_epoch(), n.type_values()), (0, vec![]), "a vault without notes has no values and an epoch that never moved");
+        let epoch = v.types_epoch();
+        assert_eq!(v.type_values().len() + v.type_values().len(), 4, "asking for the values twice");
+        assert_eq!((type_reads(), v.types_epoch()), (5, epoch), "asking reads no note");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_save_that_leaves_the_type_alone_moves_no_epoch_and_reads_one_note_at_most() {
+        let body = "# A\nprose line\n";
+        let (mut v, _d) = vault_with("types-same", &[("A.md", &typed("recipe", body)), ("B.md", &typed("recipe", "# B\n")), ("C.md", "# C\n")]);
+        let (rel, epoch, counts) = (Path::new("A.md"), v.types_epoch(), v.type_values());
+        TYPE_READS.with(|c| c.set(0));
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline\n"));
+        assert_eq!((type_reads(), v.types_epoch()), (0, epoch), "a key typed into prose reads no front matter");
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline [[B]]\n"));
+        assert_eq!((type_reads(), v.types_epoch()), (1, epoch), "a link typed reads this one note, of 3, and the epoch stays");
+        v.set_note_text(rel, &typed("recipe", "# A\nprose xline [[B]]\n"));
+        assert_eq!(type_reads(), 1, "a save of the same text reads nothing");
+        v.index_written(Path::new("C.md"), "# C\nsee [[A]]\n");
+        assert_eq!((type_reads(), v.types_epoch(), v.type_values()), (2, epoch, counts), "a note without a type that is saved reads itself only");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_save_that_changes_the_type_updates_the_counts_and_moves_the_epoch_once() {
+        let (mut v, _d) = vault_with("types-change", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("recipe", "# B\n")), ("C.md", "# C\n")]);
+        let rel = Path::new("A.md");
+        let epoch = v.types_epoch();
+        TYPE_READS.with(|c| c.set(0));
+        v.set_note_text(rel, &typed("trip", "# A\n"));
+        assert_eq!((v.types_epoch(), type_reads()), (epoch + 1, 1), "one change, one move, one note read");
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 1), ("trip".to_string(), 1)]);
+        v.set_note_text(Path::new("C.md"), &typed("trip", "# C\n"));
+        assert_eq!((v.types_epoch(), v.type_values()), (epoch + 2, vec![("recipe".to_string(), 1), ("trip".to_string(), 2)]), "a note that gets a type");
+        v.set_note_text(rel, "# A\n");
+        assert_eq!((v.types_epoch(), v.type_values()), (epoch + 3, vec![("recipe".to_string(), 1), ("trip".to_string(), 1)]), "a note that loses its type");
+        v.set_note_text(Path::new("B.md"), "# B\n");
+        assert_eq!(v.type_values(), vec![("trip".to_string(), 1)], "a value no note has any more is gone");
+    }
+
+    // spec: LINK-067
+    #[test]
+    fn link_067_a_rename_and_a_delete_move_the_counts_with_the_note() {
+        let (mut v, _d) = vault_with("types-files", &[("A.md", &typed("recipe", "# A\n")), ("B.md", &typed("trip", "# B\n")), ("C.md", "# C\n")]);
+        let epoch = v.types_epoch();
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("C.md"), Path::new("D.md"), true).unwrap();
+        assert_eq!(v.types_epoch(), epoch, "a note without a type that is renamed changes no value");
+        v.rename(crate::git::TreeGuard::shared_test(), Path::new("A.md"), Path::new("Z.md"), true).unwrap();
+        assert_eq!(v.type_values(), vec![("recipe".to_string(), 1), ("trip".to_string(), 1)], "the value stays with the renamed note");
+        assert_eq!(v.type_value_of(Path::new("Z.md")).as_deref(), Some("recipe"));
+        let epoch = v.types_epoch();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("Z.md")).unwrap();
+        assert_eq!(v.type_values(), vec![("trip".to_string(), 1)], "a deleted note takes its value off");
+        assert!(v.types_epoch() > epoch);
+        let epoch = v.types_epoch();
+        v.trash(crate::git::TreeGuard::shared_test(), Path::new("D.md")).unwrap();
+        assert_eq!(v.types_epoch(), epoch, "a deleted note without a type moves nothing");
+    }
+
+    // spec: SYNC-149, SEC-047
+    #[test]
+    fn sync_149_the_export_writers_refuse_a_place_that_does_not_fit_the_vault_and_the_lock_of_another_vault() {
+        let d = temp_vault("sync-149-export");
+        let elsewhere = temp_vault("sync-149-export-elsewhere");
+        let inside = d.join("exports").join("a.pdf");
+        let outside = elsewhere.join("b.pdf");
+        assert!(ExportPlace::lies_in(&d, &inside) && !ExportPlace::lies_in(&d, &outside) && !ExportPlace::lies_in(Path::new(""), &inside));
+        // a file in the vault with no guard is no place; a place outside needs none
+        assert!(ExportPlace::of(&d, &inside, None).is_err());
+        assert!(matches!(ExportPlace::of(&d, &outside, None), Ok(ExportPlace::Outside(_))));
+        // the break: take the check of `inside` out of `write_export`, so `Outside` is written for a path in the vault
+        let e = write_export(&d, ExportPlace::Outside(&inside), b"pdf").unwrap_err();
+        assert!(e.to_string().contains("whose files are not held"), "{e}");
+        assert!(!d.join("exports").exists(), "no folder was made");
+        // the guard of another vault is no proof for this one
+        let tree = crate::git::TreeLock::for_vault(&elsewhere).hold();
+        assert!(write_export_new(&d, ExportPlace::InVault(&tree, &inside), b"pdf").is_err());
+        assert!(!d.join("exports").exists());
+        // the guard of this vault writes
+        let own = crate::git::TreeLock::for_vault(&d).hold();
+        write_export(&d, ExportPlace::InVault(&own, &inside), b"pdf").unwrap();
+        assert_eq!(fs::read(&inside).unwrap(), b"pdf");
+        // a guard for a path outside the vault is refused too
+        assert!(write_export(&d, ExportPlace::InVault(&own, &outside), b"pdf").is_err());
+        assert!(!outside.exists());
+    }
+
+    // spec: DATA-016
+    #[test]
+    fn data_016_an_export_name_is_numbered_and_the_write_never_replaces() {
+        let d = test_dir::TestDir::new("free-export-path");
+        let file = d.join("exports").join("Plan.pdf");
+        assert_eq!(numbered_export_path(&file, 1), file);
+        assert_eq!(numbered_export_path(&file, 3), d.join("exports").join("Plan (3).pdf"));
+        assert_eq!(numbered_export_path(&d.join("Plan"), 2), d.join("Plan (2)"));
+        let tree = crate::git::TreeLock::for_vault(&d).hold();
+        write_export_new(&d, ExportPlace::InVault(&tree, &file), b"one").unwrap();
+        // the write itself refuses: the file is as it was
+        let e = write_export_new(&d, ExportPlace::InVault(&tree, &file), b"two").unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fsutil::read(&file).unwrap(), b"one");
+    }
 }
+
+#[cfg(test)]
+#[path = "vault_read_failed_tests.rs"]
+mod read_failed_tests;
+
+#[cfg(test)]
+#[path = "vault_exact_names_tests.rs"]
+mod exact_names_tests;

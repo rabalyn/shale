@@ -182,3 +182,20 @@ fn edit_206_enter_elsewhere_is_not_touched() {
     assert_eq!(continue_slide(text, 20), None, "not at the end of the line");
     assert_eq!(continue_slide("> [!carousel]\n> ![[]]\n> ![[b.png]]", 21), None, "an empty slide in the middle is no end");
 }
+
+// spec: PERF-072
+#[test]
+fn perf_072_the_carousels_of_a_text_are_found_once_and_again_for_an_edited_one() {
+    let note = format!("{}{}", "a line of the note that is not a carousel\n".repeat(20), NOTE);
+    let before = scans_made();
+    for _ in 0..5 {
+        assert_eq!(find(&note).len(), 1);
+    }
+    assert_eq!(scans_made(), before + 1, "five questions, one scan");
+    let edited = note.replace("Layers", "Stack");
+    assert_eq!(find(&edited)[0].title.as_deref(), Some("Stack"), "an edited text is not given the answer of the old one");
+    assert_eq!(scans_made(), before + 2);
+    assert_eq!(find(&note)[0].title.as_deref(), Some("Layers"));
+    assert_eq!(find(&edited.replace("> ![[plain.png]]\n", "")).len(), 1);
+    assert_eq!(scans_made(), before + 3, "the unedited text was still kept");
+}

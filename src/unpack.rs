@@ -226,8 +226,9 @@ fn pax_path(data: &[u8]) -> Option<String> {
     None
 }
 
-/// The entries of an (uncompressed) tar.
-fn read_tar(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
+/// The entries of an (uncompressed) tar. A symbolic or hard link is refused, unless `links` is given: then its (checked) name is put
+/// there and nothing is made of it. Devices, pipes and every other special file are refused either way.
+fn read_tar(b: &[u8], lim: Limits, mut links: Option<&mut Vec<PathBuf>>) -> Result<Vec<Entry>, String> {
     let broken = || "the tar file is damaged".to_string();
     let (mut at, mut total, mut entries) = (0usize, 0u64, Vec::new());
     let mut long_name: Option<String> = None;
@@ -277,6 +278,12 @@ fn read_tar(b: &[u8], lim: Limits) -> Result<Vec<Entry>, String> {
                 }
                 entries.push(Entry { path: safe_path(&name)?, data: Some(body.to_vec()) });
             }
+            b'1' | b'2' if links.is_some() => {
+                let path = safe_path(&name)?;
+                if let Some(list) = links.as_mut() {
+                    list.push(path);
+                }
+            }
             _ => return Err(format!("the archive has {name:?}, a link or a special file: refused")),
         }
         if entries.len() > lim.entries {
@@ -302,13 +309,25 @@ pub fn extract(bytes: &[u8], dest: &Path) -> Result<(), String> {
 
 /// [`extract`] with other size limits (the program of an update is larger than a template).
 pub fn extract_with(bytes: &[u8], dest: &Path, lim: Limits) -> Result<(), String> {
+    extract_checked(bytes, dest, lim, None)
+}
+
+/// [`extract_with`] for a tar that may hold links (an importer's input, EXT-145): a symbolic or hard link entry is not made and its
+/// path is returned (it is never followed); a zip (which refuses its links as before), a device, a pipe and every other special file are still refused.
+pub fn extract_skipping_links(bytes: &[u8], dest: &Path, lim: Limits) -> Result<Vec<PathBuf>, String> {
+    let mut links = Vec::new();
+    extract_checked(bytes, dest, lim, Some(&mut links))?;
+    Ok(links)
+}
+
+fn extract_checked(bytes: &[u8], dest: &Path, lim: Limits, links: Option<&mut Vec<PathBuf>>) -> Result<(), String> {
     let entries = if bytes.starts_with(b"PK") {
         read_zip(bytes, lim)?
     } else if bytes.starts_with(&[0x1f, 0x8b]) {
-        read_tar(&gunzip(bytes, lim)?, lim)?
+        read_tar(&gunzip(bytes, lim)?, lim, links)?
     } else if bytes.get(257..262) == Some(b"ustar".as_slice()) {
         // a plain tar (a DokuWiki's data folder packed with `tar cf`, #866)
-        read_tar(bytes, lim)?
+        read_tar(bytes, lim, links)?
     } else {
         return Err("that is neither a zip file nor a .tar.gz or .tar file".into());
     };

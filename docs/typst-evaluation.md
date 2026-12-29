@@ -58,7 +58,7 @@ Live in ADR-0019 is the reference), the dist profile (fat LTO, BUILD-044), and m
   already finds (ADR-0040: the system, the vault, the TeX Live) and embed only New Computer Modern Math, which Typst needs
   for formulas; most of the 9.3 MB would go.
 - **Two PDF stacks.** `typst-pdf` pulls `krilla` and with it its own `hayro` 0.7, `skrifa` 0.42, `fontdb` 0.23, `resvg`,
-  `tiny-skia`, `toml` 0.8, `quick-xml` 0.42, next to Shale's vendored and patched `hayro` 0.9, `skrifa` 0.49
+  `tiny-skia`, `toml` 0.8, `quick-xml` 0.42, next to Shale's vendored and patched `hayro` 0.10, `skrifa` 0.49 and 0.50
   and the rest (BUILD-044, #646). Unifying them is not possible while Shale vendors patched copies.
 - Other sources of size: `wasmi` (Typst plugins), `icu_segmenter` data, `rayon`, `typst-html`, `typst-svg`
   (needed by `typst` itself; `typst` has no feature to leave them out).

@@ -6,6 +6,7 @@
 
 use crate::busy::{self, Busy, Cancel};
 use crate::drawing::Scene;
+use crate::one_state::Mark;
 use crate::pdf::book_dialog::PDF_EXPORT;
 use crate::pdf::export::{self, ExportOptions};
 use crate::pdf::export_fonts::Made;
@@ -41,10 +42,23 @@ impl Drop for NoteExport {
 impl NoteExport {
     /// Start the export as a task "Exporting “name” to PDF…". `None`: a built-in PDF export already
     /// runs, and nothing starts (JOB-005). `notify` is called when the job has ended.
-    pub fn start(busy: &Busy, work: Work, notify: impl FnOnce() + Send + 'static) -> Option<NoteExport> {
+    /// `mark` was taken when the window read the text or the drawing of `work`: the pictures must be of the same state of the vault (DATA-040).
+    pub fn start(busy: &Busy, work: Work, mark: Mark, notify: impl FnOnce() + Send + 'static) -> Option<NoteExport> {
         let mut task = busy.begin(PDF_EXPORT, format!("Exporting “{}” to PDF…", work.name))?;
         let cancel = task.cancellable();
-        Some(NoteExport(task.run(move || make(&work, &cancel), notify), Default::default()))
+        let job = move || {
+            #[cfg(test)]
+            mark.reading(crate::git::Reading::Begins);
+            let made = make(&work, &cancel);
+            #[cfg(test)]
+            mark.reading(crate::git::Reading::Ends);
+            if mark.holds(&|| cancel.is_cancelled(), &|| {})? {
+                made
+            } else {
+                Err(crate::one_state::busy_words())
+            }
+        };
+        Some(NoteExport(task.run(job, notify), Default::default()))
     }
 
     /// What the finished job made, once: the PDF or why not.
@@ -139,9 +153,9 @@ mod tests {
         let text = std::fs::read_to_string(dir.join("Pics.md")).unwrap();
         // a task of the key held elsewhere (the export of a folder, or a dialog that was closed while it stopped) refuses it
         let held = busy.begin(PDF_EXPORT, "Exporting “Handbook” to PDF…").unwrap();
-        assert!(NoteExport::start(&busy, work(&dir, What::Note(text.clone()), "Pics"), || {}).is_none());
+        assert!(NoteExport::start(&busy, work(&dir, What::Note(text.clone()), "Pics"), Mark::now(&dir).unwrap(), || {}).is_none());
         drop(held);
-        let job = NoteExport::start(&busy, work(&dir, What::Note(text), "Pics"), || {}).unwrap();
+        let job = NoteExport::start(&busy, work(&dir, What::Note(text), "Pics"), Mark::now(&dir).unwrap(), || {}).unwrap();
         let listed = busy.info(&PDF_EXPORT);
         assert!(listed.as_ref().is_some_and(|t| t.cancellable && t.label == "Exporting “Pics” to PDF…"), "{listed:?}");
         assert!(wait(&job).unwrap().starts_with(b"%PDF"));
@@ -149,7 +163,7 @@ mod tests {
         wait_idle(&busy);
         // a drawing runs as the same task and is made too
         let scene = Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
-        let job = NoteExport::start(&busy, work(&dir, What::Drawing(Box::new(scene.clone())), "Map"), || {}).unwrap();
+        let job = NoteExport::start(&busy, work(&dir, What::Drawing(Box::new(scene.clone())), "Map"), Mark::now(&dir).unwrap(), || {}).unwrap();
         assert!(wait(&job).unwrap().starts_with(b"%PDF"));
         drop(job);
         wait_idle(&busy);

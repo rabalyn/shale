@@ -8,6 +8,7 @@
 use crate::addon_settings::{self, schema, Section};
 use crate::extension::package::installer::Installer;
 use crate::registry::Registry;
+use serde_json::Value;
 use std::collections::BTreeMap;
 
 /// The sections of the installed add-ons and the reasons of those that have none.
@@ -22,7 +23,9 @@ impl Settings {
     pub fn load(installer: &dyn Installer) -> Settings {
         let mut settings = Settings::default();
         for shipped in installer.installed() {
-            let Some(schema) = installer.manifest(&shipped.id).and_then(|m| m.settings_schema) else { continue };
+            let Some(manifest) = installer.manifest(&shipped.id) else { continue };
+            let Some(mut schema) = manifest.settings_schema else { continue };
+            describe(&mut schema, &addon_settings::addon_name(manifest.name.as_deref(), &shipped.id));
             match schema::section_of(&shipped.id, &schema) {
                 Ok(section) => {
                     settings.sections.insert(shipped.id, section);
@@ -55,6 +58,14 @@ impl Settings {
     /// Why the settings of add-on `id` are not available: its schema cannot be expressed.
     pub fn refusal(&self, id: &str) -> Option<&str> {
         self.refused.get(id).map(String::as_str)
+    }
+}
+
+/// A schema that says nothing about itself is described with the add-on's name (EXT-232), where the id would be written else.
+fn describe(schema: &mut Value, name: &str) {
+    let Some(root) = schema.as_object_mut() else { return };
+    if root.get("description").and_then(Value::as_str).is_none_or(|d| d.trim().is_empty()) {
+        root.insert("description".to_string(), Value::String(format!("The settings of the {name} add-on.")));
     }
 }
 

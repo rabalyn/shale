@@ -209,12 +209,12 @@ fn find_signatures(doc: &Doc) -> Vec<Raw> {
 
 /// Is this a mail note: front matter with `type: email` (EDIT-082)?
 pub fn is_mail(text: &str) -> bool {
-    markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|v| v.eq_ignore_ascii_case("email")))
+    crate::note_types::type_value(text).as_deref() == Some("email")
 }
 
 /// Is this a Zammad ticket note: front matter with `type: zammad-ticket` (ZAM-023)?
 pub fn is_ticket(text: &str) -> bool {
-    markdown::front_matter_values(text).iter().any(|(k, v)| k == "type" && v.first().is_some_and(|v| v.eq_ignore_ascii_case("zammad-ticket")))
+    crate::note_types::type_value(text).as_deref() == Some("zammad-ticket")
 }
 
 /// The badge of a folded block that says how many lines it hides (EDIT-071; in a mail or ticket note a quote
@@ -516,8 +516,12 @@ impl View {
 
     /// The veiled rows as byte ranges of `text` (a line's break belongs to it).
     pub fn veiled_bytes(&self, text: &str) -> Vec<Range<usize>> {
-        let starts = markdown::lines_with_offsets(text);
-        self.veiled.iter().filter(|l| **l < starts.len()).map(|l| starts[*l].0..starts.get(l + 1).map_or(text.len(), |(o, _)| *o)).collect()
+        // (the starts of the lines are found once for a text, and only when there is a line to look up, PERF-070)
+        if self.veiled.is_empty() {
+            return Vec::new();
+        }
+        let lines = markdown::line_index::line_count(text);
+        self.veiled.iter().filter(|l| **l < lines).map(|l| markdown::line_index::line_start(text, *l)..markdown::line_index::line_start(text, l + 1)).collect()
     }
 
     /// The hidden lines that include `line`. The ranges are in order and apart: the first that ends after
@@ -533,8 +537,11 @@ impl View {
 
     /// The hidden lines as byte ranges of `text` (a line's break belongs to it).
     pub fn byte_ranges(&self, text: &str) -> Vec<Range<usize>> {
-        let starts = markdown::lines_with_offsets(text);
-        self.hidden.iter().filter(|h| h.start < starts.len()).map(|h| starts[h.start].0..starts.get(h.end).map_or(text.len(), |(o, _)| *o)).collect()
+        if self.hidden.is_empty() {
+            return Vec::new();
+        }
+        let lines = markdown::line_index::line_count(text);
+        self.hidden.iter().filter(|h| h.start < lines).map(|h| markdown::line_index::line_start(text, h.start)..markdown::line_index::line_start(text, h.end)).collect()
     }
 }
 

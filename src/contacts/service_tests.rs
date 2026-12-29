@@ -48,10 +48,12 @@ impl Rig {
         self.matching.tick(Some(&self.vault), &self.settings, &self.busy, &waker, candidates)
     }
 
-    /// Ticks until no matching runs; what the ticks said, together.
+    /// Ticks until no matching runs; what the ticks said, together. The deadline only ends a test that hangs: the matching writes to the
+    /// disk, which can stall for many seconds under load (DEV-130).
     fn settle(&mut self, candidates: &[Candidate]) -> Tick {
         let mut all = Tick::default();
-        for _ in 0..500 {
+        let deadline = Instant::now() + Duration::from_secs(300);
+        while Instant::now() < deadline {
             let t = self.tick(candidates);
             all.toasts.extend(t.toasts);
             all.changed |= t.changed;
@@ -160,12 +162,13 @@ fn ext_115_an_own_note_that_changes_while_the_matching_runs_is_matched_when_it_e
     r.tick(&here);
     std::thread::sleep(REMATCH_AFTER + Duration::from_millis(100));
     r.settle(&here);
-    // a matching that is slow is going (it read the own notes before the change below)
+    // a matching that is slow is going (it read the own notes before the change below); it ends when the test lets it, not after a time
+    let (release, gate) = std::sync::mpsc::channel::<()>();
     let slow = r.busy.spawn_quiet(
         Key::new("contacts-match").with("zammad"),
         "slow",
-        || {
-            std::thread::sleep(Duration::from_millis(1500));
+        move || {
+            let _ = gate.recv();
             Report::default()
         },
         || {},
@@ -176,6 +179,7 @@ fn ext_115_an_own_note_that_changes_while_the_matching_runs_is_matched_when_it_e
     std::thread::sleep(REMATCH_AFTER + Duration::from_millis(100));
     r.tick(&here);
     assert!(!r.contact().contains(LINKED), "the running matching did not see the note");
+    release.send(()).unwrap();
     // when it ended, the change is matched without another change
     let t = r.settle(&here);
     for _ in 0..200 {
@@ -279,4 +283,56 @@ fn ext_115_a_family_whose_folder_is_refused_is_not_matched_and_the_person_is_tol
     let t = r.settle(&[refused]);
     assert_eq!(t.toasts, ["Zammad: the matching with your address book: Address book folder: leaves the addons folder"]);
     assert!(r.contact().contains(LINKED), "the other family is matched as before");
+}
+
+// spec: ADDON-020, EXT-115, ADDON-041
+#[test]
+fn addon_020_no_matching_starts_while_the_source_folders_wait_for_the_answer_and_the_due_one_runs_afterwards() {
+    let mut r = Rig::new("contacts-service-paused");
+    r.own("Max M.md", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n");
+    let here = [candidate(true, true)];
+    // paused (the move of the source folders is unanswered or runs): a run that ended well wishes a matching, and none starts
+    r.matching.set_paused(true);
+    r.matching.runs_ended(&[ended(Outcome::Done)]);
+    for _ in 0..3 {
+        r.tick(&here);
+        assert!(!r.matching.running("zammad"), "nothing is written while paused");
+    }
+    assert_eq!(r.contact(), CONTACT);
+    // the wish is kept, and it is served when the pause is over
+    r.matching.set_paused(false);
+    let t = r.settle(&here);
+    assert!(t.changed && r.contact().contains(LINKED), "{}", r.contact());
+}
+
+// spec: EXT-410, EXT-115
+#[test]
+fn ext_410_a_matching_that_was_started_in_one_vault_and_ends_after_another_was_opened_writes_the_first_vaults_contact_and_not_the_others() {
+    let mut a = Rig::new("contacts-service-switch-a");
+    let mut b = Rig::new("contacts-service-switch-b");
+    // both vaults hold the same contact and an own note that fits it: a matching in either would write the keys of the matching
+    for r in [&mut a, &mut b] {
+        r.own("Max M.md", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n");
+    }
+    let tree = TreeLock::default();
+    a.matching.set_tree(tree.clone());
+    let held = tree.hold();
+    a.matching.runs_ended(&[ended(Outcome::Done)]);
+    let waker: Waker = Arc::new(|| {});
+    a.tick(&[candidate(true, true)]);
+    assert!(a.matching.running("zammad"), "started in the first vault, it waits for the vault's lock");
+    // the other vault is opened while it waits, and the lock is let go there (the add-on is not idle in that vault, so no matching of its own starts there)
+    let not_idle = [candidate(true, false)];
+    a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
+    drop(held);
+    for _ in 0..6000 {
+        a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
+        if !a.matching.running("zammad") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(!a.matching.running("zammad"), "the matching ended");
+    assert!(a.contact().contains(LINKED), "the contact of the vault it was started in has the keys: {}", a.contact());
+    assert_eq!(b.contact(), CONTACT, "the contact of the vault that was opened meanwhile is not touched");
 }

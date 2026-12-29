@@ -56,8 +56,14 @@ pub(super) fn kind<'a>(set: &'a SetInfo, id: &str) -> &'a KindManifest {
     &set.kinds.iter().find(|(i, _)| i == id).unwrap_or_else(|| panic!("no kind {id}")).1
 }
 
+/// The values of the dialog's boxes. The reviewers and the department that the thesis and doctoral kinds of
+/// tuda require (TEX-114) are given too unless the test names them: a kind without those fields ignores them.
 pub(super) fn fields(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-    pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    let mut given: BTreeMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    for (key, value) in [("reviewer", "Prof. Babbage"), ("department", "ce")] {
+        given.entry(key.to_string()).or_insert_with(|| value.to_string());
+    }
+    given
 }
 
 /// Write a note as a kind of the tuda set; the note is `Plan.md` of a vault that has `files` too.
@@ -556,6 +562,54 @@ fn the_dialog_is_prefilled_from_the_properties_and_the_title_is_the_notes_name()
     assert_eq!(letter.iter().find(|(k, _)| k == "recipient").map(|(_, v)| v.as_str()), Some("A \\\\ B"));
 }
 
+// spec: BOOK-031, TEX-018
+#[test]
+fn book_031_a_chapter_takes_the_fields_of_its_book_note_and_its_own_properties_win() {
+    let set = tuda_set(SetSettings::default());
+    let props = |text: &str| crate::markdown::front_matter_values(text);
+    let book = props("---\ntitle: The Book\nauthor: Ada\nreviewer: [Prof. A, Prof. B]\ndepartment: ce\norder: [One]\nbibliography: refs.bib\n---\n");
+    let got = prefill_in_book(&props("---\nauthor: Bob\n---\nbody"), "The Book", &book, kind(&set, "thesis"));
+    let get = |k: &str| got.iter().find(|(key, _, _)| key == k).map(|(_, v, from)| (v.as_str(), *from));
+    assert_eq!(get("author"), Some(("Bob", false)), "the chapter's own value wins");
+    assert_eq!(get("title"), Some(("The Book", true)), "the book's title is the title page's");
+    assert_eq!(get("reviewer"), Some(("Prof. A \\and Prof. B", true)), "a list is joined as the field joins it");
+    assert_eq!(get("department"), Some(("ce", true)));
+    assert_eq!(get("subtitle"), Some(("", false)), "nothing in either: empty");
+    assert!(got.iter().all(|(k, _, _)| !["order", "bibliography"].contains(&k.as_str())), "only the fields of the kind come over");
+    // the chapter's own title wins over the book's
+    let own = prefill_in_book(&props("---\ntitle: Chapter\n---\n"), "The Book", &book, kind(&set, "thesis"));
+    assert_eq!(own.iter().find(|(k, _, _)| k == "title").map(|(_, v, from)| (v.as_str(), *from)), Some(("Chapter", false)));
+    // a book note with a `title:` property gives it, the plan's title (the folder's name) is the fallback
+    let untitled = prefill_in_book(&props(""), "Folder name", &props("---\nauthor: Ada\n---\n"), kind(&set, "thesis"));
+    assert_eq!(untitled.iter().find(|(k, _, _)| k == "title").map(|(_, v, from)| (v.as_str(), *from)), Some(("Folder name", true)));
+}
+
+// spec: TEX-114
+#[test]
+fn tex_114_the_tuda_thesis_and_doctoral_kinds_require_what_their_class_refuses_to_compile_without() {
+    let set = tuda_set(SetSettings::default());
+    let required = |id: &str| kind(&set, id).fields.iter().filter(|f| f.required).map(|f| f.key.as_str()).collect::<Vec<_>>();
+    // tudathesis.cfg: `\g_ptxcd_Required_title_data_clist` is title, author, submissiondate (has `\today`), department and reviewer
+    for id in ["thesis", "phd"] {
+        assert_eq!(required(id), ["title", "author", "reviewer", "department"], "{id}");
+    }
+    // the class checks the title page of a thesis only: the other kinds ask for what they did
+    for id in ["pub", "report", "exercise", "beamer"] {
+        assert!(!required(id).contains(&"reviewer"), "{id}");
+    }
+    // nothing fills the reviewers: the writer says which box is empty, in words, before any TeX runs
+    let thesis = kind(&set, "thesis");
+    let given = |pairs: &[(&str, &str)]| -> BTreeMap<String, String> { pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
+    let none = SetSettings::default();
+    let e = field_values(thesis, &none, &[], "Plan", &given(&[("author", "Ada"), ("department", "ce")])).expect_err("the reviewers are missing");
+    assert_eq!(e, "“Reviewers (separated by \\and)” is empty: fill it in the export dialog or add `reviewer:` to the note's properties");
+    let e = field_values(thesis, &none, &[], "Plan", &given(&[("author", "Ada"), ("reviewer", "Prof. A")])).expect_err("the department is missing");
+    assert!(e.starts_with("“Department (a short name such as ce") && e.contains("`department:`"), "{e}");
+    // the set's department (TEX-017) is a value; so are the properties of the note
+    let settings = SetSettings { department: "Informatik".into(), ..SetSettings::default() };
+    assert!(field_values(thesis, &settings, &[("reviewer".into(), vec!["Prof. A".into()])], "Plan", &given(&[("author", "Ada")])).is_ok());
+}
+
 // spec: TEX-008, TEX-030, TEX-031, TEX-032
 #[test]
 fn every_kind_of_the_tuda_set_writes_the_rich_note() {
@@ -587,7 +641,7 @@ fn blocks_are_found_line_by_line_by_the_rules_of_the_reading_view() {
     assert_eq!(blocks[3], Block::Quote(vec![QuoteLine { depth: 2, text: "deep".into() }, QuoteLine { depth: 1, text: "shallow".into() }]));
     assert_eq!(blocks[4], Block::Rule);
     assert_eq!(blocks[5], Block::Code { lang: "js".into(), lines: vec!["code".into()] });
-    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec!["text ![[b.png]] inline".to_string()]), "{blocks:?}");
+    assert!(matches!(&blocks[6], Block::Embed(l) if l.target == "a.png") && matches!(&blocks[7], Block::Para(p) if p == &vec![crate::pdf::blocks::ParaLine::from("text ![[b.png]] inline")]), "{blocks:?}");
 }
 
 // spec: TEX-012
@@ -631,10 +685,12 @@ fn underline_sub_and_superscript_are_written_as_commands_around_bold_and_italic(
 #[test]
 fn a_footnote_reference_is_the_definitions_text_and_the_definition_is_not_written_where_it_stands() {
     let b = body_of(&doc(NEW_FORMATS, "pub")).to_string();
-    assert!(b.contains("\\footnote{The \\textit{note} with \\(x^2\\) goes on with [\\textasciicircum{}2] here.}"), "the definition with its continuation, nested reference as text: {b}");
+    // the footnote in the footnote is written into the outer one in parentheses (EDIT-318)
+    assert!(b.contains("\\footnote{The \\textit{note} with \\(x^2\\) goes on with (Second.) here.}"), "the definition with its continuation, the nested one in parentheses: {b}");
     assert!(b.contains("[\\textasciicircum{}nope]"), "a reference without a definition stays text: {b}");
     assert_eq!(b.matches("\\footnote{").count(), 1, "{b}");
-    assert!(!b.contains("Second") && !b.contains("]:") && !b.contains("\\textsuperscript{1}"), "the definitions and the mark text are not written: {b}");
+    assert_eq!(b.matches("Second").count(), 1, "the second definition is written once, in the first: {b}");
+    assert!(!b.contains("]:") && !b.contains("\\textsuperscript{1}"), "the definitions and the mark text are not written: {b}");
     assert!(b.contains("After."), "{b}");
 }
 
@@ -1255,7 +1311,7 @@ fn tex_054_a_font_name_that_could_end_the_command_is_not_written() {
     assert!(f.tex(&font_note(&[])).contains("\\setmainfont{Source Serif 4 (Display)-1.0_b:x}"));
 }
 
-// spec: TEX-055
+// spec: TEX-055, TEX-057
 #[test]
 fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_faces() {
     let mut f = Fonts::new();
@@ -1268,8 +1324,7 @@ fn tex_055_a_family_of_the_vault_is_copied_once_and_written_with_path_and_its_fa
     assert_eq!(names, ["Garamond-Bold.ttf", "Garamond-BoldItalic.ttf", "Garamond-Italic.ttf", "Garamond-Regular.ttf"], "the family only, a font the document does not use is not copied");
     let regular = out.files.iter().find(|(n, _)| n == "Garamond-Regular.ttf").unwrap();
     assert_eq!(regular.1, Spec::new("Garamond", 400, false).bytes(), "the file as it is");
-    assert_eq!(out.fonts[0].names, ["Garamond-Regular.ttf", "Garamond-Bold.ttf", "Garamond-Italic.ttf", "Garamond-BoldItalic.ttf"]);
-    assert_eq!(out.fonts[0].label, "Garamond");
+    assert!(out.fonts[0].line.starts_with("\\setmainfont{Garamond-Regular.ttf}[Path=./, BoldFont=Garamond-Bold.ttf"), "the line the add-on may take out again");
     // a face the family lacks is left out
     f.vault = vec![garamond_faces().remove(0), garamond_faces().remove(2)];
     let tex = f.tex(&font_note(&[("print-font", "Garamond")]));
@@ -1375,6 +1430,46 @@ fn tex_067_a_comment_is_not_in_the_tex_but_a_percent_sign_in_code_is() {
     }
 }
 
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_the_tex_but_its_words_are_and_other_tags_print_as_before() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    // (taking `markdown::export_prep::raw_html_out` out of `write_in_shale` prints every address)
+    let d = doc_with(NOTE, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap();
+    let b = body_of(&d.tex);
+    for bit in PRIVATE_BITS {
+        assert!(!d.tex.contains(bit), "{bit} is in the TeX: {}", d.tex);
+    }
+    for word in KEPT {
+        assert!(b.contains(word), "{word} is not in the TeX: {b}");
+    }
+    let said: Vec<&String> = d.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+    assert!(said.len() == 1 && said[0].contains("lines 3, 5, 7, 9") && !said[0].contains("Private"), "{:?}", d.warnings);
+    let other = body_of(&doc_with("## S\n\nA <mark>markedword</mark> here\n", "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap().tex);
+    assert!(other.contains("markedword") && other.contains("mark"), "{other}");
+}
+
+// spec: EDIT-317
+#[test]
+fn edit_317_the_latex_export_says_an_opener_that_is_never_closed_and_prints_the_comment_below_it_as_no_text() {
+    let note = "## S\n\nVisible a <!-- OPEN\n\n%%PRIVATE%% text\n";
+    let d = doc_with(note, "pub", &ExportOptions::for_note(), &[("author", "A")], &[]).unwrap();
+    assert!(!d.tex.contains("PRIVATE"), "the comment below an opener that is text is a comment: {}", d.tex);
+    let said: Vec<&String> = d.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", d.warnings);
+    assert!(said[0].starts_with("“Plan.md”, line 3") && said[0].contains("never closed") && !said[0].contains("PRIVATE"), "{said:?}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_latex_export() {
+    use crate::block_cuts_tests::cross_note::*;
+    let files: [(&str, &[u8]); 2] = [("E.md", E.as_bytes()), ("E2.md", E2.as_bytes())];
+    let tex_of = |text: &str| body_of(&doc_with(text, "pub", &ExportOptions::for_note(), &[("author", "A")], &files).unwrap().tex);
+    let (one, two) = (tex_of(HOST_ONE), tex_of(HOST_TWO));
+    check("the LaTeX export", &|w| one.contains(w), &|w| two.contains(w));
+}
+
 // spec: LINK-009
 #[test]
 fn link_009_a_link_to_a_block_of_the_note_is_a_hyperlink_to_an_anchor_where_the_block_starts() {
@@ -1394,4 +1489,39 @@ fn edit_177_an_align_environment_is_written_as_aligned_with_its_tag_and_no_nonum
     assert!(b.contains("\\begin{aligned}") && b.contains("\\end{aligned}"), "{b}");
     assert!(!b.contains("align*") && !b.contains("gather") && !b.contains("\\nonumber") && !b.contains("\\tag"), "{b}");
     assert!(b.contains("\\qquad\\text{(1)}"), "{b}");
+}
+
+// spec: EDIT-318
+#[test]
+fn edit_318_a_footnote_inside_a_footnote_is_in_parentheses_once_and_a_circle_is_taken_out() {
+    let b = body_of(&doc("a[^1] b[^2]\n\n[^1]: x[^2] end\n\n[^2]: inner words[^1]\n", "pub")).to_string();
+    assert!(b.contains("\\footnote{x (inner words) end}"), "{b}");
+    assert!(b.contains("\\footnote{inner words (x end)}"), "{b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+}
+
+// spec: EDIT-320
+#[test]
+fn edit_320_a_footnote_of_an_embedded_note_has_its_own_text_in_latex_also_with_the_same_label() {
+    let host = "host[^1]\n\n![[E]]\n\n[^1]: words of the host\n";
+    let tex = doc_with(host, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[("E.md", &b"embedded[^1]\n\n[^1]: words of E\n"[..])]).unwrap_or_else(|e| panic!("{e}")).tex;
+    let b = body_of(&tex);
+    assert!(b.contains("host\\footnote{words of the host}") && b.contains("embedded\\footnote{words of E}"), "{b}");
+    assert_eq!(b.matches("\\footnote{").count(), 2, "{b}");
+}
+
+// spec: EDIT-319
+#[test]
+fn edit_319_the_latex_export_names_a_definition_that_nothing_uses_and_the_built_in_pdf_does_not() {
+    let text = "a[^1]\n\n[^1]: used\n\n[^9]: SECRETWORDS\n";
+    let out = doc_with(text, "pub", &ExportOptions::for_note(), &[("author", "Ada")], &[]).unwrap_or_else(|e| panic!("{e}"));
+    assert!(out.warnings.contains(&"“Plan.md”: footnote “9” (line 5) is not used and is left out".to_string()), "{:?}", out.warnings);
+    assert!(!out.tex.contains("SECRETWORDS") && out.warnings.iter().all(|w| !w.contains("SECRETWORDS")), "{}", out.tex);
+}
+
+// spec: TEX-115
+#[test]
+fn tex_115_links_have_no_boxes_where_the_writer_loads_hyperref() {
+    let tex = document(String::new(), false, false, None, &[], &Setup { fonts: &[], thesis: String::new() }, "");
+    assert!(tex.contains("\\IfPackageLoadedTF{hyperref}{}{\\usepackage{hyperref}\\hypersetup{hidelinks}}\n"), "{tex}");
 }

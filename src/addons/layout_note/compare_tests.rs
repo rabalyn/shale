@@ -3,16 +3,30 @@
 //! deleted in #1020) wrote for the same ticket, which are the golden files of `golden/` (EXT-097, EXT-098, EXT-099).
 
 use super::golden;
-use super::hash::edited;
-use super::merge::{merge, plan, Options};
+use super::hash::{fingerprint, owned_text};
+use super::merge::{merge as merge_with_line, plan, Merged, Options};
 use super::parse::Existing;
 use super::section::Resolved;
 use super::zammad_fixture::{arts, input, names, proposal, ticket};
 use super::zammad_layout;
+use super::LayoutExt;
 use crate::property_test_support;
 use proptest::prelude::*;
 use serde_json::json;
 use shale_addon_zammad::note::TicketIn;
+use shale_source_protocol::{LayoutProposal, NoteLayout};
+
+/// The merge of the host, with the note as the golden files of the built-in renderer have it: without the check line, which the host writes last since #1396 (OWN-003). A note
+/// without the line is read by its legacy hash, which proves it unedited (OWN-017), so a note that is fed back is read as the notes of before were.
+fn merge(layout: &NoteLayout, p: &LayoutProposal, existing: Option<&Existing>, resolved: &Resolved, opts: &Options) -> Merged {
+    let m = merge_with_line(layout, p, existing, resolved, opts);
+    Merged { text: crate::own::line::take(&m.text, &|_| false).text, ..m }
+}
+
+/// The legacy hash of the note does not match its owned text (what `hash::edited` told before OWN-001; the hash is now only a proof, OWN-017).
+fn edited(layout: &NoteLayout, e: &Existing) -> bool {
+    layout.hash().is_some() && e.hash.as_deref() != Some(fingerprint(&owned_text(layout, e)).as_str())
+}
 
 /// The note through the generic code, and the bytes of the golden file of the built-in renderer: the same.
 fn both(t: &TicketIn, old: Option<&str>) -> String {
@@ -36,6 +50,7 @@ fn merged(t: &TicketIn, old: Option<&str>) -> String {
         extra: t.extra,
         owner: t.owner.clone(),
         customer: t.customer.clone(),
+        state_type: t.state_type,
         owner_id: t.owner_id,
         customer_id: t.customer_id,
         links: t.links,
@@ -201,7 +216,8 @@ fn ext_098_a_person_edit_of_an_owned_part_is_seen_and_the_person_edit_of_their_o
     let no_articles = arts(&[]);
     let t2 = input(&t, Some(&no_articles), None, &[]);
     let merged = merge(&layout, &proposal(&t2), Existing::parse(&layout, &edited_note).as_ref(), &Resolved::default(), &Options::default());
-    assert!(merged.edited);
+    // (the proposal names no article: nothing of the part is replaced, so there is no copy and no block, OWN-009 a; the hash of the note is what tells)
+    assert!(!merged.copy && merged.blocks == 0 && merged.text.contains("Text EINS"));
 }
 
 // spec: EXT-097, ZAM-055
@@ -385,11 +401,33 @@ fn ext_116_the_title_the_author_of_a_heading_and_a_file_not_downloaded_have_the_
     let mut p = proposal(&i);
     p.too_big = vec![TooBigFile { key: "5".into(), section: "11".into(), name: "big [[x]]\n<i>.iso file:///x".into(), size: 3_000_000, url: ticket_url(i.base_url, t.id) }];
     let (files_dir, rel) = (dir.join("d"), "d".to_string());
-    let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, max_bytes: 1000 };
-    let done = files::run(None, &target, &p, &["11".to_string()]).unwrap();
+    let target = Target { root: &dir, dir: &files_dir, rel_dir: &rel, item: "item", max_bytes: 1000 };
+    let sections = ["11".to_string()];
+    let scratch = test_dir::TestDir::new("ext-116-scratch");
+    let mut fetched = files::Fetched::new(&scratch).unwrap();
+    files::fetch(None, &target, &p, &sections, &mut fetched).unwrap();
+    let files::Placed::Done(done) = files::place(crate::git::TreeGuard::shared_test(), &target, &p, &sections, &fetched, &crate::media::dedup::Reuse::Never).unwrap() else { panic!("nothing is missing: the proposal has no file request") };
     let got = merge(&zammad_layout(), &p, None, &done.resolved, &Options::default()).text;
     assert!(got.contains("## 1. Ann \\<script> \\[[Priv]] Bcc: x, ") && got.contains("# Hi \\[[Secret]] !\\[[x.png]] \\<b>x\\</b> file\\:///etc/passwd\n"), "{got}");
     golden::check(&got);
+}
+
+// spec: EXT-097, EXT-101
+#[test]
+fn ext_097_the_folder_of_the_downloads_is_always_a_new_one_and_what_another_run_left_is_not_touched() {
+    use super::files;
+    let scratch = test_dir::TestDir::new("ext-097-scratch");
+    // a Shale that was stopped left its folders, each with a first download
+    for n in 0..20 {
+        std::fs::create_dir(scratch.join(n.to_string())).unwrap();
+        std::fs::write(scratch.join(n.to_string()).join("0"), "old").unwrap();
+    }
+    let count = || std::fs::read_dir(&*scratch).unwrap().count();
+    let (a, b) = (files::Fetched::new(&scratch).unwrap(), files::Fetched::new(&scratch).unwrap());
+    assert_eq!(count(), 22, "two new folders, none of the old ones is taken");
+    drop((a, b));
+    assert_eq!(count(), 20, "each takes away its own folder only");
+    assert!((0..20).all(|n| std::fs::read(scratch.join(n.to_string()).join("0")).unwrap() == b"old"));
 }
 
 // spec: EXT-113, EXT-108
@@ -483,4 +521,51 @@ fn zam_061_a_contact_note_has_the_bytes_of_people_rs_new_and_updated_and_keeps_t
     let typed = own.replacen("emails: [max@kunde.example, old@kunde.example]", "emails: [max@kunde.example, old@kunde.example, by hand]", 1);
     let kept = merge(&layout, &sent(&user(json!({}))), Existing::parse(&layout, &typed).as_ref(), &Resolved::default(), &Options::default()).text;
     assert!(kept.contains("emails: [max@kunde.example, old@kunde.example, by hand]\n"), "{kept}");
+}
+
+// spec: ZAM-059, ZAM-039
+#[test]
+fn zam_059_the_state_type_is_written_after_the_state_replaced_with_it_and_kept_when_a_proposal_has_none_and_a_person_edit_is_a_copy() {
+    let t = ticket(1, "Drucker");
+    let articles = arts(&[(1, "alt")]);
+    let with = |ty: Option<&'static str>| {
+        let mut i = input(&t, Some(&articles), None, &[]);
+        i.state_type = ty;
+        i
+    };
+    // a new note: the key stands after `state`
+    let first = merged(&with(Some("open")), None);
+    assert!(first.contains("\nstate: open\nzammad-state-type: open\npriority: "), "{first}");
+    // the same ticket with another type replaces the value where it is, and one that sends none (the list was not readable) keeps it
+    let closed = merged(&with(Some("closed")), Some(&first));
+    assert!(closed.contains("\nstate: open\nzammad-state-type: closed\npriority: ") && !closed.contains("zammad-state-type: open"), "{closed}");
+    let kept = merged(&with(None), Some(&closed));
+    let line = "zammad-state-type: closed\n";
+    assert!(kept.contains(line), "a run without the list leaves the value of the note: {kept}");
+    assert_eq!(kept.replacen(line, "", 1).split("zammad-hash").next(), closed.replacen(line, "", 1).split("zammad-hash").next(), "and nothing else: the key only stands with the keys the note kept, after those of the run");
+    // a note of before has no key: the keys-only proposal of the full run (no articles) adds it and touches nothing else
+    let before = merged(&with(None), None);
+    assert!(!before.contains("zammad-state-type"));
+    let mut keys_only = input(&t, None, None, &[]);
+    keys_only.state_type = Some("open");
+    assert_eq!(merged(&keys_only, Some(&before)), first, "only the key is new, the sections and the person's part are as they were");
+    // ZAM-039: a person's edit of an owned part is seen, and the part that is the person's is not
+    let edited_note = first.replacen("alt", "von Hand", 1);
+    assert!(was_edited(&edited_note) && !was_edited(&format!("{first}\nMeine Notiz\n")));
+}
+
+// spec: EXT-121, ZAM-123
+#[test]
+fn ext_121_the_host_reads_the_view_of_the_shipped_manifest_from_its_layout_types_and_the_contact_family_has_none() {
+    let manifest: shale_source_protocol::Manifest = toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the add-on reads");
+    let layouts = manifest.layouts();
+    let view = layouts[0].view.as_ref().expect("the ticket layout has a view");
+    assert_eq!((view.group_key.as_str(), view.date_key.as_deref(), view.state_type_key.as_deref()), ("group", Some("created"), Some("zammad-state-type")));
+    let via = view.filters.iter().find_map(|f| f.via.as_ref()).expect("the department is read through the customer");
+    assert_eq!((via.key.as_str(), via.family.as_str()), ("customer", "contact"));
+    assert!(layouts[1].view.is_none());
+    // a layout without a view says nothing of it on the wire, so a host that does not know the field reads the layout as before
+    let mut without = layouts[0].clone();
+    without.view = None;
+    assert!(serde_json::to_value(&without).unwrap().get("view").is_none());
 }

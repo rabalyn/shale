@@ -12,7 +12,7 @@ use crate::markdown;
 use crate::query_block::store::Shown;
 use crate::query_block::ui::{self as block_ui, Look};
 use crate::query_block::{self, Block};
-use eframe::egui::{self, Pos2, Rect, Ui, Vec2};
+use eframe::egui::{self, Rect, Ui, Vec2};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -71,8 +71,9 @@ impl QueryUi {
 
     /// The blocks to draw: those away from the raw lines `raw` and not folded, and the one the vim cursor (at line
     /// `cursor_line`, in normal mode) is in, which stays drawn.
-    pub fn plan(&self, ctx: &egui::Context, text: &str, rel: &Path, (raw, folds, cursor_line): (&Range<usize>, &View, Option<usize>), base: f32) -> Vec<Planned> {
-        query_block::find(text)
+    /// `found` are the query blocks of the note, `src_of` the text of a block's lines.
+    pub fn plan(&self, ctx: &egui::Context, rel: &Path, (found, src_of): (Vec<query_block::Block>, super::Source), (raw, folds, cursor_line): (&Range<usize>, &View, Option<usize>), base: f32) -> Vec<Planned> {
+        found
             .into_iter()
             .filter_map(|block| {
                 let active = cursor_line.is_some_and(|l| block.lines.contains(&l));
@@ -81,7 +82,7 @@ impl QueryUi {
                 }
                 let look = Look::of(ctx, rel, &block, base);
                 let height = block_ui::height(&look, active) + GAP;
-                let src = text[crate::table::byte_range(text, &block.lines)].to_string();
+                let src = src_of(&block.lines);
                 Some(Planned { block, src, height, look, active })
             })
             .collect()
@@ -89,10 +90,11 @@ impl QueryUi {
 
     /// Draw the blocks over their hidden lines, in the galley of the text, and take in what the pointer did. Gives
     /// the note to open after a double click.
-    pub fn paint(&mut self, ui: &mut Ui, (galley, at): (&Arc<egui::Galley>, Pos2), rel: &Path, planned: &[Planned], width: f32) -> Option<(PathBuf, bool)> {
+    pub fn paint(&mut self, ui: &mut Ui, view: &super::View, rel: &Path, planned: &[Planned], width: f32) -> Option<(PathBuf, bool)> {
         self.rows.clear();
         self.active = None;
-        let text = galley.job.text.clone();
+        let (galley, at) = (view.galley(), view.pos());
+        let text = view.text().to_string();
         let mut open = None;
         for (start, rows) in hidden(&text, &keys(planned)) {
             let p = &planned[start];

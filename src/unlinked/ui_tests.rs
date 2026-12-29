@@ -305,6 +305,40 @@ fn nav_072_the_source_folders_are_everything_below_the_addons_folder_and_the_old
     assert!(w.shows("5 notes in source folders are not listed"), "{:?}", w.texts);
 }
 
+// spec: NAV-072
+#[test]
+fn nav_072_the_notes_below_the_template_folders_are_left_out_of_both_groups_without_a_count() {
+    let files = [
+        ("Own.md", "mine\n", None),
+        ("templates/notes/Weekly.md", "template\n", None),
+        ("templates/notes/Work/Deep.md", "nested template\n", None),
+        ("templates/tex/Paper.md", "tex template\n", None),
+        ("templates/notes-old/Kept.md", "a folder named like the start of a template folder\n", None),
+        ("notes/templates/notes/Elsewhere.md", "not at the vault's templates folder\n", None),
+    ];
+    let mut w = W::new("templates", &files);
+    w.frame(vec![]);
+    w.frame(vec![]);
+    let names = ["Own", "Weekly", "Deep", "Paper", "Kept", "Elsewhere"];
+    assert_eq!(w.names(&names), ["Elsewhere", "Kept", "Own"]);
+    assert!(!w.shows("not listed"), "a template is left out without a line: {:?}", w.texts);
+    w.click("mode:no-backlinks");
+    w.frame(vec![]);
+    assert_eq!(w.names(&names), ["Elsewhere", "Kept", "Own"]);
+    // moved out of the templates folder, the same file is listed again
+    let found = {
+        let dir = test_dir::TestDir::new("templates-moved");
+        std::fs::create_dir_all(dir.join("templates/notes")).unwrap();
+        std::fs::write(dir.join("templates/notes/Weekly.md"), "template\n").unwrap();
+        let v = crate::vault::Vault::open(&dir).unwrap();
+        let before = without_backlinks(&v).entries.len();
+        std::fs::rename(dir.join("templates/notes/Weekly.md"), dir.join("Weekly.md")).unwrap();
+        let v = crate::vault::Vault::open(&dir).unwrap();
+        (before, without_backlinks(&v).entries.iter().map(|e| e.name.clone()).collect::<Vec<_>>())
+    };
+    assert_eq!(found, (0, vec!["Weekly".to_string()]));
+}
+
 // spec: NAV-076, IMP-076
 #[test]
 fn nav_076_the_notes_of_the_import_folder_stay_listed_except_the_imported_ones() {

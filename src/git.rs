@@ -6,8 +6,10 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
+
+use crate::sandbox::Policy;
 
 /// The remote Shale syncs with.
 pub const REMOTE: &str = "origin";
@@ -49,6 +51,12 @@ impl std::ops::DerefMut for GitCommand {
     }
 }
 
+/// How a remote call reaches its server: the socket of its connection broker, and whether the server is spoken to over ssh.
+struct Brokered {
+    socket: PathBuf,
+    ssh: bool,
+}
+
 /// The result of a command that ran.
 #[derive(Debug)]
 pub(crate) struct Out {
@@ -63,6 +71,10 @@ impl Out {
     }
 }
 
+/// Why a remote call over ssh does not run on Windows (SEC-067, #1257): Git's ssh is an msys program, which an AppContainer cannot start,
+/// so it cannot reach the connection broker there.
+pub const SSH_WINDOWS: &str = "git over ssh has no network on Windows yet: Git's ssh cannot run in Shale's sandbox there, so use an https address of the remote (#1257)";
+
 impl Git {
     /// `git -C <dir> args…` with stdin closed, no prompts and no inherited repository variables.
     pub(crate) fn command(&self, dir: &Path, args: &[&OsStr]) -> GitCommand {
@@ -72,22 +84,48 @@ impl Git {
     /// [`Git::command`], and when the call is refused for a reason the person can act on (the repository's settings changed
     /// since it was trusted, or it names a program git would start), that reason in words (SEC-084, SEC-085).
     fn prepare(&self, dir: &Path, args: &[&OsStr]) -> (GitCommand, Option<String>) {
-        // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox
-        let mut c = crate::program::confined(&self.program, &confine::policy(self, dir, args));
+        // SEC-060: git, and whatever a repository's own configuration makes it start, runs inside a sandbox; a call that needs the network
+        // has none and goes through the connection broker of its run (SEC-071)
+        let plan = confine::plan(self, dir, args);
+        let offline = || crate::program::confined(&self.program, &Policy { network: false, ports: vec![], unix_sockets: vec![], ..plan.policy.clone() });
+        // SEC-061: a start that the sandbox refuses is an error with its reason, so no caller takes it for git's own "no"
+        if let Some(why) = crate::sandbox::refused_start(self.program.as_os_str(), &plan.policy) {
+            return self.refused(offline(), Some(format!("git was not started: {why}")));
+        }
         let vetted = match vet(dir, args) {
-            Ok(v) => v,
             Err(denial) => {
                 // SEC-029: nothing runs in a repository that is not trusted; git is pointed at a
                 // folder that is none, and fails
-                c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
                 let why = match denial {
                     Denial::Reason(why) => Some(why),
                     Denial::Untrusted => None,
                 };
-                return (GitCommand { cmd: self.finish_command(c), _lease: None }, why);
+                return self.refused(offline(), why);
             }
+            Ok(v) => v,
         };
-        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &self.pins(&vetted)));
+        let (mut c, net) = match self.start(&plan) {
+            Ok(started) => started,
+            Err(why) => return self.refused(offline(), Some(why)),
+        };
+        let mut pins = self.pins(&vetted);
+        let mut ssh_env = None;
+        match &net {
+            Some(Brokered { socket, ssh: false }) => {
+                crate::sandbox::policies::git::through_broker(&mut c, socket);
+            }
+            Some(Brokered { socket, ssh: true }) => match self.relay_command(&pins, socket) {
+                Ok(command) => {
+                    pins.ssh_command = Some(command.clone());
+                    ssh_env = Some(command);
+                }
+                Err(why) => return self.refused(c, Some(why)),
+            },
+            None => {}
+        }
+        c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &pins));
+        // SYNC-142: git is told what the disk of the vault does with names that differ only in case, whatever the repository's own configuration says
+        c.args(same_name::core_ignorecase(dir));
         c.arg("-C").arg(dir);
         // hidden git-lfs (tests): `git lfs …` becomes an unknown git command, which fails everywhere
         #[cfg(test)]
@@ -96,7 +134,74 @@ impl Git {
             return (GitCommand { cmd: self.finish_command(c), _lease: None }, None);
         }
         c.args(args);
-        (self.leased(self.finish_command(c)), None)
+        let mut run = self.leased(self.finish_command(c));
+        // `GIT_SSH_COMMAND` of the person's environment beats `core.sshCommand`: the run's own, with the relay, beats it again
+        if let Some(command) = ssh_env {
+            run.cmd.env("GIT_SSH_COMMAND", command);
+        }
+        (run, None)
+    }
+
+    /// `c` made to fail like a call in a folder that is no repository, with the reason (if any) for the person; no git command of it runs.
+    fn refused(&self, mut c: Command, why: Option<String>) -> (GitCommand, Option<String>) {
+        c.arg("--git-dir").arg(no_hooks_dir().join("not-a-repository")).args(["rev-parse", "--git-dir"]);
+        (GitCommand { cmd: self.finish_command(c), _lease: None }, why)
+    }
+
+    /// The command of a call under `plan`: a call with no network as it is, a remote call without a network and with the endpoint of its
+    /// connection broker (SEC-071, fail closed: a git too old to use it, an address that is not understood and a broker that does not
+    /// start are errors with the reason and git does not run). `git lfs` never has a network: Shale moves LFS files itself (SEC-105). On
+    /// Windows a remote call over ssh has no network: Git's ssh cannot run in the AppContainer (#1257), and the error says so (SEC-067).
+    fn start(&self, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
+        self.start_as(&self.program, plan)
+    }
+
+    /// [`Git::start`] for `program`: git, or the ssh that asks a server for its LFS address.
+    fn start_as(&self, program: &Path, plan: &confine::Plan) -> Result<(Command, Option<Brokered>), String> {
+        if !plan.policy.network {
+            return Ok((crate::program::confined(program, &plan.policy), None));
+        }
+        let server = plan.server.as_ref().ok_or("the address of the remote is not one Shale connects to (a folder, git:// or not understood), so git does not use the network")?;
+        if server.ssh && cfg!(windows) {
+            return Err(SSH_WINDOWS.to_string());
+        }
+        self.broker_version_ok()?;
+        let mut link = crate::program::Link::new("git", crate::grant::Grant::new().own(&server.host, &[server.port]));
+        link.proxy = crate::sandbox::curl::proxy_link(&|n| std::env::var(n).ok(), true, &server.host);
+        // ssh runs Shale's own program as its `ProxyCommand` (`--relay`, SEC-076): the folder it is in is readable and executable
+        let mut policy = plan.policy.clone();
+        if server.ssh {
+            policy.read.extend(std::env::current_exe().iter().flat_map(|exe| crate::sandbox::policies::install_dirs(exe)));
+        }
+        let (c, endpoint) = crate::program::confined_net(program, &policy, &link)?;
+        Ok((c, Some(Brokered { socket: endpoint, ssh: server.ssh })))
+    }
+
+    /// Whether this git keeps the path of `http.proxy=socks5h://localhost/<socket>` (SEC-071): asked once per program.
+    fn broker_version_ok(&self) -> Result<(), String> {
+        static CHECKED: Mutex<Vec<(PathBuf, Result<(), String>)>> = Mutex::new(Vec::new());
+        if let Some((_, known)) = CHECKED.lock().unwrap_or_else(PoisonError::into_inner).iter().find(|(p, _)| *p == self.program) {
+            return known.clone();
+        }
+        let checked = self.version().ok_or_else(|| format!("git could not be run ({})", self.program.display())).and_then(|text| crate::sandbox::policies::git::check_version_text(&text));
+        CHECKED.lock().unwrap_or_else(PoisonError::into_inner).push((self.program.clone(), checked.clone()));
+        checked
+    }
+
+    /// The ssh command of a run through the broker at `socket` (SEC-076): the one git would use, with the relay as `ProxyCommand`.
+    fn relay_command(&self, pins: &Pins, socket: &Path) -> Result<String, String> {
+        let base = self.ssh_base(pins);
+        let exe = std::env::current_exe().map_err(|e| format!("Shale's own program is not found, so ssh cannot reach the connection broker ({e})"))?;
+        crate::sandbox::policies::git::relay_ssh_command(&base, &exe, socket).ok_or_else(|| "the path of Shale's program or of the broker's socket has a character that cannot be put into an ssh command line".to_string())
+    }
+
+    /// The ssh command git would use: `GIT_SSH_COMMAND`, `core.sshCommand`, `GIT_SSH`, else `ssh`.
+    fn ssh_base(&self, pins: &Pins) -> String {
+        self.env_value("GIT_SSH_COMMAND")
+            .map(|c| c.to_string_lossy().into_owned())
+            .or_else(|| pins.ssh_command.clone())
+            .or_else(|| self.env_value("GIT_SSH").map(|p| format!("\"{}\"", p.to_string_lossy())))
+            .unwrap_or_else(|| "ssh".to_string())
     }
 
     /// The value of the variable `name` in the environment a run gets: this `Git`'s own, else the process's.
@@ -146,6 +251,47 @@ impl Git {
         c
     }
 
+    /// Run like every git of Shale, for a command that a person can stop: a request to stop kills git between two looks.
+    /// `None`: it was stopped.
+    pub(crate) fn run_until(&self, dir: &Path, args: &[&OsStr], cancel: &crate::busy::Cancel) -> Result<Option<Out>, String> {
+        if cancel.is_cancelled() {
+            return Ok(None);
+        }
+        // the command stays until the child has ended: it holds the right of this run to ask for a token (SEC-054)
+        let (mut command, refused) = self.prepare(dir, args);
+        if let Some(why) = refused {
+            return Err(why);
+        }
+        let mut child = crate::program::spawn(&mut command).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+            std::thread::spawn(move || {
+                let mut bytes = Vec::new();
+                if let Some(mut p) = pipe {
+                    let _ = p.read_to_end(&mut bytes);
+                }
+                bytes
+            })
+        };
+        let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+        let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if cancel.is_cancelled() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = (out.join(), err.join());
+                    return Ok(None);
+                }
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                Err(e) => return Err(format!("git could not be waited for: {e}")),
+            }
+        };
+        let stdout = out.join().unwrap_or_default();
+        let stderr = hide_passwords(String::from_utf8_lossy(&err.join().unwrap_or_default()).trim());
+        Ok(Some(Out { ok: status.success(), stdout, stderr }))
+    }
+
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
         // a repository that Shale makes itself is one it trusts (SYNC-004, SYNC-076)
         let makes = args.first().is_some_and(|a| *a == "init") && !is_repo(dir);
@@ -156,9 +302,14 @@ impl Git {
         if let Some(why) = denied {
             return Err(why);
         }
-        let o: Output = cmd.output().map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        let o: Output = crate::program::spawn(&mut cmd).and_then(std::process::Child::wait_with_output).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
         if (makes || rewrites) && o.status.success() {
             known::trust(dir).map_err(|e| e.to_string())?;
+        }
+        if !o.status.success() {
+            if let Some(why) = out_of_reach(dir, &String::from_utf8_lossy(&o.stderr)) {
+                return Err(why);
+            }
         }
         Ok(Out { ok: o.status.success(), stdout: o.stdout, stderr: hide_passwords(String::from_utf8_lossy(&o.stderr).trim()) })
     }
@@ -183,6 +334,14 @@ impl Git {
         let o = c.output().ok()?;
         o.status.success().then(|| String::from_utf8_lossy(&o.stdout).trim().to_string())
     }
+}
+
+/// SYNC-203: what to say when git, in its sandbox, does not find the repository of a trusted vault because `.git` leads out of
+/// the vault; None for any other failure.
+fn out_of_reach(dir: &Path, stderr: &str) -> Option<String> {
+    let lost = ["gitfile does not point to a valid repository", "not a git repository"].iter().any(|w| stderr.contains(w));
+    let folder = (lost && uses_repo(dir)).then(|| known::leads_outside(dir)).flatten()?;
+    Some(format!("Shale cannot use this vault's git repository: its .git leads to {}, outside the vault (a linked worktree or a submodule), and git runs in a sandbox that does not reach there. Sync and history need a vault with its own .git folder, for example a clone of the repository.", folder.display()))
 }
 
 /// Short way to build argument lists.
@@ -219,7 +378,8 @@ fn hooks_blocker() -> &'static Path {
     static FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     FILE.get_or_init(|| {
         let file = no_hooks_dir().join("not-a-folder");
-        let _ = std::fs::write(&file, b"core.hooksPath of every git call of Shale points below this file\n");
+        // made once and kept: a file that is there already is as good (it only has to be a plain file), so nothing is rewritten at every start
+        let _ = crate::fsutil::create_new(&file, b"core.hooksPath of every git call of Shale points below this file\n");
         file.join("hooks")
     })
 }
@@ -310,7 +470,7 @@ fn vet(dir: &Path, args: &[&OsStr]) -> Result<Vetted, Denial> {
     match known::standing(dir, &settings) {
         known::Standing::Untrusted => return Err(Denial::Untrusted),
         known::Standing::Changed => {
-            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Sync to look at it and decide again.".into()));
+            return Err(Denial::Reason("The settings of this vault's git repository changed since you trusted it, so git was not started. Open the vault again or use Settings → Add-ons → Sync to look at it and decide again.".into()));
         }
         known::Standing::Trusted => {}
     }
@@ -367,9 +527,9 @@ pub fn hide_passwords(text: &str) -> String {
     out
 }
 
-/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`): the usual
+/// A user name in a web address that is a secret token (`https://ghp_…@github.com/…`), or any word of a text (the forge composer, FRG-016): the usual
 /// prefixes of the big hosts, or a long run of letters and digits (SEC-031).
-fn looks_like_token(user: &str) -> bool {
+pub fn looks_like_token(user: &str) -> bool {
     let lower = user.to_ascii_lowercase();
     ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "glpat-", "gldt-", "glptt-"].iter().any(|p| lower.starts_with(p))
         || (user.len() >= 32 && user.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') && user.chars().any(|c| c.is_ascii_digit()) && user.chars().any(|c| c.is_ascii_alphabetic()))
@@ -454,6 +614,8 @@ pub struct Options {
     /// The folders whose files may hold personal data (the folders of Shale's default ignore rules, SYNC-089): with a
     /// remote, a file in one of them that the person has not checked is not pushed (SYNC-092).
     pub private_folders: Vec<String>,
+    /// The texts that Shale's own reading of a note failed on (DATA-034): the purge of a rewrite taken in from another device does not write a note that holds one (CHAT-578).
+    pub failed: crate::vault::FailedTexts,
 }
 
 impl Options {
@@ -463,67 +625,71 @@ impl Options {
     }
 }
 
-/// The lock on the vault's working tree. The sync holds it while git changes files; the window
-/// holds it while it writes notes, so a save never lands inside a merge (SYNC-013). The guard
-/// owns its handle, so a window function can keep it across `&mut self` calls.
-#[derive(Clone, Default)]
-pub struct TreeLock(Arc<(Mutex<bool>, Condvar)>);
-
-/// Releases the lock when dropped, also when the holder panics.
-pub struct TreeGuard(TreeLock);
-
-impl TreeLock {
-    fn state(&self) -> MutexGuard<'_, bool> {
-        // the flag is only ever flipped, so a poisoned mutex still holds a true answer
-        self.0 .0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// The lock if it is free right now (the window never blocks on it).
-    pub fn try_hold(&self) -> Option<TreeGuard> {
-        let mut held = self.state();
-        if *held {
-            return None;
-        }
-        *held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// Wait for the lock for at most `limit`.
-    pub fn hold_for(&self, limit: Duration) -> Option<TreeGuard> {
-        let end = Instant::now() + limit;
-        let mut held = self.state();
-        while *held {
-            let left = end.saturating_duration_since(Instant::now());
-            if left.is_zero() {
-                return None;
-            }
-            held = self.0 .1.wait_timeout(held, left).unwrap_or_else(PoisonError::into_inner).0;
-        }
-        *held = true;
-        Some(TreeGuard(self.clone()))
-    }
-
-    /// Wait as long as it takes (the sync job, which has no window to keep alive).
-    pub fn hold(&self) -> TreeGuard {
-        loop {
-            if let Some(g) = self.hold_for(Duration::from_secs(3600)) {
-                return g;
-            }
-        }
-    }
-}
-
-impl Drop for TreeGuard {
-    fn drop(&mut self) {
-        *self.0.state() = false;
-        self.0 .0 .1.notify_all();
-    }
-}
-
 /// `:(exclude,literal)path`: the pathspec that leaves one file out of an add.
-pub(crate) fn literal_exclude(rel: &Path) -> OsString {
-    OsString::from(format!(":(exclude,literal){}", crate::vault::rel_to_string(rel)))
+/// Whether git tracks something at or below `rel` (a vault-relative folder): `git ls-files -z -- :(literal)rel`. A failed call counts as tracked.
+pub(crate) fn tracks_below(git: &Git, vault: &Path, rel: &Path) -> bool {
+    let spec = names::literal(rel);
+    match git.run(vault, &[OsStr::new("ls-files"), OsStr::new("-z"), OsStr::new("--"), spec.as_os_str()]) {
+        Ok(o) => !o.ok || !o.stdout.is_empty(),
+        Err(_) => true,
+    }
 }
+
+/// The pathspecs of `git add -A --` for the whole vault without what belongs to one device only: the undo histories, what the
+/// personal-data check remembers, the private part of the session state (SYNC-235) and the caches. These files hold paths of notes, people's names among them (SYNC-006, PPL-008).
+/// (the `*` of the person colours: also a copy that the sweep makes of a save that a crash interrupted, `person-colours (conflict …).json`)
+pub(crate) const WHOLE_VAULT: &[&str] = &[
+    ".",
+    ":(exclude).shale/undo",
+    ":(exclude).shale/personal-data.json",
+    ":(exclude).shale/personal-scan.json",
+    ":(exclude).shale/media-hashes.json",
+    ":(exclude).shale/person-colours*",
+    ":(exclude).shale/groups-seen*",
+    ":(exclude).shale/state-private*",
+];
+
+/// The pathspecs of `git add` that leave out the hidden names of `shale-fsio` (`shale_fsio::HIDDEN_GLOBS`, DATA-021).
+pub(crate) fn temp_excludes() -> Vec<String> {
+    shale_fsio::HIDDEN_GLOBS.iter().map(|g| format!(":(exclude,glob)**/{g}")).collect()
+}
+
+/// Before a commit takes the whole tree: a file or folder that an interrupted rename left under a hidden `.shale-case-*` name is given its
+/// name back. Without that it would be left out of the commit like any hidden name and look deleted to the sync, which would pass the
+/// deletion on to the other devices (DATA-021). A rename that may be running right now (the name is too young) stops the sync with an error;
+/// the next cycle finds it settled. It gives names back, so it is a write in the vault: the caller holds the lock on the vault's files and says so with
+/// `tree` (SYNC-146).
+/// True when it renamed a file back or made a copy of one (PERF-086).
+pub(crate) fn settle_hidden_names(tree: &TreeGuard, vault: &Path, tracked: &dyn Fn(&Path) -> bool) -> Result<bool, String> {
+    tree.covers(vault).map_err(|e| e.to_string())?;
+    let s = crate::vault::settle_hidden(tree, vault, std::time::SystemTime::now());
+    let wrote = s.renames > 0 || !s.told.is_empty();
+    crate::device_local::tell(s.told);
+    // a folder that cannot be read (the `lost+found` of a disk that holds only the vault) hides nothing git knows; one with tracked files below it
+    // may hold a note under a hidden name, and the sync stops. The check of git counts an error as tracked.
+    for dir in &s.unreadable {
+        let rel = dir.strip_prefix(vault).unwrap_or(dir);
+        if rel.as_os_str().is_empty() || tracked(rel) {
+            return Err(format!("The folder “{}” of the vault cannot be read and git tracks files in it; the sync stops, or it would see a note in it as deleted", dir.display()));
+        }
+        crate::device_local::tell_once(format!("The folder “{}” cannot be read. Git tracks nothing in it, so the sync goes on without it.", dir.display()));
+    }
+    if let Some(first) = s.stuck.first() {
+        return Err(format!("“{}” is left under a hidden name or cannot be read and could not be given back ({} in all); the sync stops, or it would see a note as deleted", first.display(), s.stuck.len()));
+    }
+    if s.young {
+        return Err("a file of the vault is being renamed or was left half renamed a moment ago; the sync waits for the next cycle".into());
+    }
+    Ok(wrote)
+}
+
+pub(crate) fn literal_exclude(rel: &Path) -> OsString {
+    names::exclude_literal(rel)
+}
+
+/// The notes of a merge (or fast-forward) and of a rebase (or reset) of the sync that is going, in the git folder (SYNC-124, SYNC-200).
+pub(crate) const MERGE_NOTE: &str = "shale-merge.json";
+pub(crate) const REBASE_NOTE: &str = "shale-rebase.json";
 
 /// SYNC-005: never step into someone else's unfinished operation. The current branch's name.
 pub(crate) fn ensure_idle(git: &Git, vault: &Path) -> Result<String, String> {
@@ -531,6 +697,19 @@ pub(crate) fn ensure_idle(git: &Git, vault: &Path) -> Result<String, String> {
         let p = git.ok(vault, args!["rev-parse", "--git-path", marker])?.text();
         if vault.join(&p).exists() {
             return Err(format!("git is in the middle of {what}; finish or abort it in the vault first (sync paused)"));
+        }
+    }
+    // SYNC-124: a lock file of git that no program holds any more (it is old) stops every commit: said with its reason, never deleted
+    let lock = vault.join(git.ok(vault, args!["rev-parse", "--git-path", "index.lock"])?.text());
+    if let Ok(age) = std::fs::metadata(&lock).and_then(|m| m.modified()).map(|t| t.elapsed().unwrap_or_default()) {
+        if age > Duration::from_secs(600) {
+            return Err(format!("git's lock file {} is left over from a git program that ended; if no git program runs, delete it (sync paused)", lock.display()));
+        }
+    }
+    // SYNC-200: a pull, a rebase or a reset of the sync that did not finish is put right first: until then a file may be missing that a commit would record as deleted
+    for note in [MERGE_NOTE, REBASE_NOTE] {
+        if vault.join(git.ok(vault, args!["rev-parse", "--git-path", note])?.text()).exists() {
+            return Err("a pull of the sync did not finish; the next sync puts the files right first, nothing is committed until then (sync paused)".into());
         }
     }
     let head = git.run(vault, args!["symbolic-ref", "--quiet", "--short", "HEAD"])?;
@@ -558,24 +737,29 @@ pub(crate) fn identity(git: &Git, vault: &Path) -> Result<Vec<String>, String> {
 /// ones, vault-relative, data files included) that git tracks or may track is added and committed with the subject of the move, and nothing
 /// else (other staged changes stay as they are). What the ignore rules keep out of git (the addons folder is one rule, ZAM-011) is not in it. Returns
 /// the commit, None when the paths change nothing in git. The caller holds the tree lock; nothing is fetched or pushed.
-pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
+pub fn commit_move(tree: &TreeGuard, git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -> Result<Option<String>, String> {
     if !is_repo(vault) || !known::is_trusted(vault) {
         return Err("The vault is no trusted git repository".into());
     }
     ensure_idle(git, vault)?;
     let ident = identity(git, vault)?;
+    settle_hidden_names(tree, vault, &|rel| tracks_below(git, vault, rel))?;
+    // SYNC-143: the names of a pair that this disk takes as one are never committed (the one file would be committed under both)
+    let pair_names = same_name::head_pair_names(git, vault)?;
     let all_specs = |keep: &dyn Fn(&Path) -> bool| -> Vec<OsString> {
-        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && keep(p)).map(|p| OsString::from(format!(":(literal){}", crate::vault::rel_to_string(p)))).collect()
+        paths.iter().filter(|p| !p.as_os_str().is_empty() && !p.starts_with(".shale") && !p.components().any(|c| shale_fsio::is_hidden_name(&c.as_os_str().to_string_lossy())) && keep(p)).map(|p| names::literal(p)).collect()
     };
     // a path that is gone and that git never knew would make `git add` fail as a whole: only what is there or tracked is named
     let mut ls: Vec<OsString> = ["ls-files", "-z", "--"].iter().map(OsString::from).collect();
     ls.extend(all_specs(&|_| true));
     let ls: Vec<&OsStr> = ls.iter().map(OsString::as_os_str).collect();
-    let tracked: Vec<String> = if ls.len() > 3 { git.ok(vault, &ls)?.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| String::from_utf8_lossy(s).into_owned()).collect() } else { vec![] };
-    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.contains(&crate::vault::rel_to_string(p)));
+    // (the names git lists are bytes and stay paths, #1475: a file whose name is not UTF-8 is added and committed under exactly its name)
+    let tracked: Vec<PathBuf> = if ls.len() > 3 { names::paths(&git.ok(vault, &ls)?.stdout)? } else { vec![] };
+    let specs = all_specs(&|p| vault.join(p).symlink_metadata().is_ok() || tracked.iter().any(|t| t == p));
     if specs.is_empty() {
         return Ok(None);
     }
+    staged::keep(tree, git, vault, &[&specs])?;
     // an ignored path makes `git add` refuse that path; the others are added all the same
     let mut add: Vec<OsString> = ["add", "-A", "--ignore-errors", "--"].iter().map(OsString::from).collect();
     add.extend(specs.iter().cloned());
@@ -585,8 +769,19 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     diff.extend(specs.iter().cloned());
     let diff: Vec<&OsStr> = diff.iter().map(OsString::as_os_str).collect();
     let staged = git.ok(vault, &diff)?;
-    let names: Vec<OsString> = staged.stdout.split(|b| *b == 0).filter(|s| !s.is_empty()).map(|s| OsString::from(format!(":(literal){}", String::from_utf8_lossy(s)))).collect();
-    if names.is_empty() {
+    let mut staged: Vec<PathBuf> = names::paths(&staged.stdout)?.into_iter().filter(|p| !pair_names.contains(p)).collect();
+    // SYNC-245: what the personal-data check holds back stays out of this commit too and goes to the store of held-back files, which comes first
+    let repo = history::Repo { git: git.clone(), vault: vault.to_path_buf(), git_dir: None };
+    if history::held::applies(&repo) {
+        // (single files only: a folder that moved would name everything below it that the vault's ignore rules keep out, the add-ons for one, ZAM-011)
+        let private = history::held::ignored(&repo, &mut all_specs(&|p| vault.join(p).is_file()))?;
+        let (kept, _) = history::held::separate(&repo, opts, &history::Request::new(history::Reason::Move, paths.to_vec()), private, &mut staged)?;
+        if let Some(history::Outcome::Busy(why)) = kept.outcome {
+            return Err(why);
+        }
+    }
+    let staged_specs: Vec<OsString> = staged.iter().map(|p| names::literal(p)).collect();
+    if staged_specs.is_empty() {
         return Ok(None);
     }
     let msg = opts.message(crate::addons::migrate::COMMIT_SUBJECT, history::Reason::Move);
@@ -594,7 +789,7 @@ pub fn commit_move(git: &Git, vault: &Path, opts: &Options, paths: &[PathBuf]) -
     args.extend(["commit", "--quiet", "-m"].iter().map(OsString::from));
     args.push(OsString::from(msg));
     args.push(OsString::from("--"));
-    args.extend(names);
+    args.extend(staged_specs);
     let args: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
     git.ok(vault, &args)?;
     rev(git, vault, "HEAD")
@@ -612,29 +807,55 @@ pub(crate) fn rev(git: &Git, vault: &Path, r: &str) -> Result<Option<String>, St
     Ok(o.ok.then(|| o.text()))
 }
 
-/// `dir/Name (conflict 2026-11-14 1530).md`; `.excalidraw.md` stays whole; a taken name gets
+/// The endings of two parts: what follows the last dot alone does not say what such a file is, so a number or a cut goes before both (EXT-517).
+const DOUBLE_ENDINGS: [&[u8]; 2] = [b".excalidraw.md", b".drawio.xml"];
+
+/// How long the ending of two parts is that `name` ends with, the case ignored.
+pub(crate) fn double_ending(name: &[u8]) -> Option<usize> {
+    DOUBLE_ENDINGS.iter().find(|e| name.len() >= e.len() && name[name.len() - e.len()..].eq_ignore_ascii_case(e)).map(|e| e.len())
+}
+
+/// `dir/Name (conflict 2026-11-14 1530).md`; `.excalidraw.md` and `.drawio.xml` stay whole; a taken name gets
 /// a number (`… 1530 2).md`).
 pub fn conflict_name(path: &Path, stamp: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
     numbered_name(path, &format!("conflict {stamp}"), taken)
 }
 
-/// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken.
+/// `dir/Name (label).md`, then `Name (label 2).md` while the name is taken. The name is read as text, so a name that is not UTF-8 shows U+FFFD in the copy
+/// (the conflict copies of SYNC-140 keep exactly that, [`conflict_name`] is its one caller). [`numbered_name_exact`] keeps the bytes: the copies of a restore (SYNC-144) and
+/// of the trash (`Vault::trash_bytes`, SYNC-148) use it.
 pub(crate) fn numbered_name(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
-    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-    let (stem, ext) = if name.to_ascii_lowercase().ends_with(".excalidraw.md") {
-        let i = name.len() - ".excalidraw.md".len();
-        (name[..i].to_string(), name[i..].to_string())
+    numbered(path, label, taken, false)
+}
+
+/// [`numbered_name`] that keeps the bytes of the name: a copy of `caf\xe9.md` is `caf\xe9 (label).md`, never a name with U+FFFD that the original did not
+/// have (a restored note, #1484, SYNC-144). The folder is the path's own in both.
+pub(crate) fn numbered_name_exact(path: &Path, label: &str, taken: impl Fn(&Path) -> bool) -> PathBuf {
+    numbered(path, label, taken, true)
+}
+
+fn numbered(path: &Path, label: &str, taken: impl Fn(&Path) -> bool, exact: bool) -> PathBuf {
+    let name: Vec<u8> = match path.file_name() {
+        Some(n) if exact => names::raw_bytes(Path::new(n)),
+        Some(n) => n.to_string_lossy().into_owned().into_bytes(),
+        None => vec![],
+    };
+    let (stem, ext) = if let Some(n) = double_ending(&name) {
+        name.split_at(name.len() - n)
     } else {
-        match name.rfind('.') {
-            Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
-            _ => (name.clone(), String::new()),
+        match name.iter().rposition(|b| *b == b'.') {
+            Some(i) if i > 0 => name.split_at(i),
+            _ => name.split_at(name.len()),
         }
     };
     let dir = path.parent().unwrap_or(Path::new(""));
     let mut n = 1;
     loop {
         let num = if n == 1 { String::new() } else { format!(" {n}") };
-        let p = dir.join(format!("{stem} ({label}{num}){ext}"));
+        let mut bytes = stem.to_vec();
+        bytes.extend(format!(" ({label}{num})").bytes());
+        bytes.extend_from_slice(ext);
+        let p = dir.join(names::os_string(bytes));
         if !taken(&p) {
             return p;
         }
@@ -678,20 +899,36 @@ pub mod askpass_channel;
 mod confine;
 pub mod credentials;
 pub mod detect;
+pub mod exclude;
 pub mod guard;
+pub mod held_moves;
 pub mod history;
 pub mod holding;
 pub mod host;
 pub mod ignore;
+pub mod incoming;
 pub mod install;
 pub mod install_ui;
+pub(crate) mod interrupted;
 pub mod known;
 pub mod lfs;
 pub mod managed;
+pub mod names;
+pub mod own_server;
+pub(crate) mod partial;
 pub mod purge;
+pub mod same_name;
 pub mod scan;
+pub(crate) mod seen;
 pub mod sources;
+pub mod staged;
 pub mod status;
+pub mod taken_in;
+pub mod trail_file;
+mod tree_lock;
+#[cfg(test)]
+pub(crate) use tree_lock::Reading;
+pub use tree_lock::{TreeGuard, TreeLock};
 
 /// Marks a `Git` whose `git lfs …` calls fail (see `hide_lfs`).
 #[cfg(test)]
@@ -728,6 +965,13 @@ pub fn hide_lfs(git: &mut Git) {
     git.env.push(("PATH".into(), path.clone()));
 }
 
+/// Takes [`hide_lfs`] back, for a test that needs the real git-lfs (its `PATH` entry is overridden by any later one):
+/// only the tests against a real Forgejo, which run on Linux only.
+#[cfg(all(test, target_os = "linux"))]
+pub fn show_lfs(git: &mut Git) {
+    git.env.retain(|(k, _)| k != NO_LFS);
+}
+
 // the fake programs are shell scripts: these run on Unix
 #[cfg(test)]
 pub(crate) mod askpass_channel_tests;
@@ -738,6 +982,10 @@ mod detect_tests;
 #[cfg(test)]
 pub(crate) mod ignore_tests;
 #[cfg(all(test, unix))]
+mod incoming_race_tests;
+#[cfg(test)]
+mod incoming_tests;
+#[cfg(all(test, unix))]
 mod install_tests;
 #[cfg(all(test, unix))]
 mod install_ui_tests;
@@ -745,11 +993,21 @@ mod install_ui_tests;
 mod known_tests;
 #[cfg(test)]
 mod managed_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod non_utf8_tests;
+#[cfg(all(test, unix))]
+mod rewrite_race_tests;
+#[cfg(test)]
+mod same_name_tests;
 #[cfg(test)]
 mod scan_tests;
+#[cfg(test)]
+mod seen_tests;
 #[cfg(test)]
 mod sources_tests;
 #[cfg(test)]
 pub(crate) mod tests;
+#[cfg(test)]
+mod tree_lock_tests;
 #[cfg(all(test, unix))]
 pub(crate) mod trust_tests;

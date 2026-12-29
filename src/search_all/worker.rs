@@ -21,8 +21,9 @@ use super::query::Checked;
 use super::{search_in, ChatSnapshot, Ctx, Found, Query, Snapshot};
 use crate::busy::{self, Busy, Cancel, Key, Task};
 use crate::mail::db;
+use crate::people::waiting::Entry;
 use crate::search_form::vocab::Vocab;
-use crate::search_sources::{Prefixes, Selection};
+use crate::search_sources::{Kind, Prefixes, Selection};
 use crate::social::post_index::{Home, PostIndex};
 use eframe::egui;
 use rusqlite::Connection;
@@ -112,6 +113,8 @@ pub struct Request {
     posts: Home,
     /// the chat messages the window has loaded, copied (CHAT-417); memory only, none without a chat account
     chat: Option<Arc<ChatSnapshot>>,
+    /// the values that wait for an answer: found as text of their note (PPL-069)
+    waiting: Arc<Vec<Entry>>,
 }
 
 impl Request {
@@ -132,6 +135,7 @@ impl Request {
             mail,
             posts: ctx.posts.home().clone(),
             chat: ctx.chat_snapshot().map(Arc::new),
+            waiting: Default::default(),
         }
     }
 
@@ -151,6 +155,7 @@ impl Request {
             mail: None,
             posts: Home::Memory("lane".into()),
             chat: None,
+            waiting: Default::default(),
         }
     }
 
@@ -163,7 +168,21 @@ impl Request {
     /// The question the lists of the filter form ask (QUERY-030): what the tags and the front matter
     /// of the notes of `snapshot` say.
     pub fn vocabulary(snapshot: Arc<Snapshot>) -> Request {
-        Request { snapshot, lane: false, vocab: true, text: String::new(), note_lines: 0, limit: 0, prefixes: Prefixes::default(), shown: Selection::all(), checked: None, mail: None, posts: Home::Memory("vocabulary".into()), chat: None }
+        Request {
+            snapshot,
+            lane: false,
+            vocab: true,
+            text: String::new(),
+            note_lines: 0,
+            limit: 0,
+            prefixes: Prefixes::default(),
+            shown: Selection::all(),
+            checked: None,
+            mail: None,
+            posts: Home::Memory("vocabulary".into()),
+            chat: None,
+            waiting: Default::default(),
+        }
     }
 
     fn query(&self) -> Query<'_> {
@@ -205,7 +224,18 @@ pub(crate) fn run_search(conns: &mut Conns, req: &Request, cancel: &AtomicBool) 
     let Conns { mail, posts } = conns;
     let mail = req.mail.as_deref().and_then(|p| mail_reader(mail, p));
     let posts = post_reader(posts, &req.posts);
-    search_in(&req.snapshot, mail, posts, req.chat.as_deref(), &req.query(), cancel)
+    let query = req.query();
+    let mut found = search_in(&req.snapshot, mail, posts, req.chat.as_deref(), &query, cancel)?;
+    let waiting = crate::search_all::waiting_hits(&req.snapshot, &req.waiting, &query, cancel);
+    if !waiting.is_empty() {
+        // (they are hits of notes and stand with them)
+        let at = found.hits.iter().take_while(|h| h.group == crate::search_all::NOTES).count();
+        if let Some(counts) = &mut found.counts {
+            counts.set(Kind::NOTES, at + waiting.len());
+        }
+        found.hits.splice(at..at, waiting);
+    }
+    Some(found)
 }
 
 /// Run a lane: the notes its query matches (QUERY-004), in the order of the vault. A query that did
@@ -266,6 +296,8 @@ pub struct SearchWorker {
     in_flight: usize,
     /// the queues whose owner is gone, to forget with the next frame (QUERY-030)
     retired: Arc<Mutex<Vec<Slot>>>,
+    /// the values that wait for an answer, which every question also finds as text of their note (PPL-069)
+    pub waiting: Arc<Vec<Entry>>,
 }
 
 impl Default for SearchWorker {
@@ -276,7 +308,19 @@ impl Default for SearchWorker {
 
 impl SearchWorker {
     pub(crate) fn with_runner(run: Runner) -> SearchWorker {
-        SearchWorker { thread: None, run, repaint: egui::Context::default(), next: 0, latest: HashMap::new(), given_up: HashMap::new(), busy: Busy::default(), ready: HashMap::new(), in_flight: 0, retired: Arc::default() }
+        SearchWorker {
+            thread: None,
+            run,
+            repaint: egui::Context::default(),
+            next: 0,
+            latest: HashMap::new(),
+            given_up: HashMap::new(),
+            busy: Busy::default(),
+            ready: HashMap::new(),
+            in_flight: 0,
+            retired: Arc::default(),
+            waiting: Default::default(),
+        }
     }
 
     /// Tests: another runner for the worker the window was built with, which keeps its registry
@@ -325,7 +369,8 @@ impl SearchWorker {
 
     /// Ask for a search. The older query of the slot is given up. The number comes back to
     /// [`SearchWorker::take`] the answer with.
-    pub fn submit(&mut self, slot: Slot, request: Request) -> u64 {
+    pub fn submit(&mut self, slot: Slot, mut request: Request) -> u64 {
+        request.waiting = self.waiting.clone();
         let id = self.next;
         self.next += 1;
         let cancel = Arc::new(AtomicBool::new(false));
@@ -412,8 +457,9 @@ impl Drop for SearchWorker {
 }
 
 /// Start the thread: it works through the jobs in order and ends when the worker is dropped. A
-/// job that was given up before its turn is not started; a search that panics answers with
-/// nothing found and the thread goes on (`jobs::catch`).
+/// job that was given up before its turn is not started; a search that panics answers that it
+/// failed (never "nothing found", #1463), is told once as a job of Shale that failed
+/// (`jobs::catch_job`, CRASH-012) and the thread goes on with the next request.
 fn spawn(run: Runner) -> Thread {
     let (jobs, job_rx) = channel::<Job>();
     let (reply_tx, replies) = channel::<Reply>();
@@ -422,14 +468,7 @@ fn spawn(run: Runner) -> Thread {
         .spawn(move || {
             let mut conns = Conns::default();
             while let Ok(job) = job_rx.recv() {
-                let found = if job.cancel.load(Ordering::Relaxed) {
-                    None
-                } else {
-                    crate::jobs::catch(|| run(&mut conns, &job.request, &job.cancel)).unwrap_or_else(|e| {
-                        tracing::warn!("search: {e}");
-                        Some(Found::default())
-                    })
-                };
+                let found = if job.cancel.load(Ordering::Relaxed) { None } else { crate::jobs::catch_job(crate::job_failure::Job::Search, || run(&mut conns, &job.request, &job.cancel)).unwrap_or_else(|_| Some(Found::failure())) };
                 let _ = reply_tx.send(Reply { slot: job.slot, id: job.id, found });
                 job.repaint.request_repaint();
             }
@@ -463,6 +502,7 @@ mod tests {
             mail: None,
             posts: Home::Memory("none".into()),
             chat: None,
+            waiting: Default::default(),
         }
     }
 
@@ -526,9 +566,9 @@ mod tests {
         assert!(w.take(Slot::PICKER, 99).is_none() && !w.busy());
     }
 
-    // spec: QUERY-014
+    // spec: QUERY-014, CRASH-012
     #[test]
-    fn a_search_that_panics_answers_with_nothing_and_the_thread_goes_on() {
+    fn a_search_that_panics_answers_that_it_failed_and_the_thread_goes_on() {
         fn boom(c: &mut Conns, req: &Request, cancel: &AtomicBool) -> Option<Found> {
             assert!(req.text != "boom", "the search crashed");
             echo(c, req, cancel)
@@ -536,10 +576,13 @@ mod tests {
         let mut w = SearchWorker::with_runner(boom);
         let bad = w.submit(Slot::PICKER, bare("boom"));
         drain(&mut w);
-        assert!(w.take(Slot::PICKER, bad).expect("an answer").hits.is_empty());
+        let failed = w.take(Slot::PICKER, bad).expect("an answer");
+        assert!(failed.hits.is_empty() && failed.failed, "no hits, and it says that the search failed: that is no result");
         let good = w.submit(Slot::PICKER, bare("fine"));
         drain(&mut w);
-        assert_eq!(titles(&w.take(Slot::PICKER, good).unwrap()).len(), 1, "the thread is still there");
+        let next = w.take(Slot::PICKER, good).unwrap();
+        assert!(!next.failed, "the next search works");
+        assert_eq!(titles(&next).len(), 1, "the thread is still there");
     }
 
     // spec: QUERY-017

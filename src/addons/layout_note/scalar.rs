@@ -22,7 +22,17 @@ fn plain_ok(s: &str) -> bool {
 
 /// A value of the front matter: plain when it can be, else in double quotes on one line.
 pub fn scalar(s: &str) -> String {
-    let one: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string();
+    let one: String = s
+        .chars()
+        .map(|c| match c {
+            // a NUL is shown, not blanked: a note that holds one is not read (#1487)
+            '\0' => '\u{fffd}',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .trim()
+        .to_string();
     if plain_ok(&one) {
         one
     } else {
@@ -37,7 +47,7 @@ pub fn flow_list(items: &[String]) -> String {
 
 /// A text that is always in double quotes (the ticket number): a quote inside it is dropped.
 pub fn quoted(s: &str) -> String {
-    format!("\"{}\"", s.replace('"', ""))
+    format!("\"{}\"", crate::remote_text::replace_nul(&s.replace('"', "")))
 }
 
 /// The line text of a value, or `None` when it says nothing and the key is left out (ZAM-050: an empty text, `""`, an

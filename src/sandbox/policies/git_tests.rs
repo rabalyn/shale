@@ -39,7 +39,10 @@ fn sec_060_git_local_reads_the_system_and_the_persons_git_files_and_writes_the_v
     let env = lookup(&[("HOME", home.path())]);
     let stores = [store.clone()];
     let p = local(&GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &stores, temp: &temp, env: &env });
-    assert!(has(&p.read, Path::new("/usr")) && has(&p.read, Path::new("/etc")), "the system: {:?}", p.read);
+    // the system, and of `/etc` its entries and not the folder (SEC-101)
+    let etc = crate::sandbox::policies::etc::root(cfg!(target_os = "macos"));
+    assert!(has(&p.read, Path::new("/usr")) && has(&p.read, &etc.join("gitconfig")) && has(&p.read, &etc.join("localtime")), "the system: {:?}", p.read);
+    assert!(!has(&p.read, Path::new("/etc")) && !has(&p.read, Path::new("/private/etc")), "never /etc whole: {:?}", p.read);
     for file in [".gitconfig", "work.conf", "nested.conf", "elsewhere.conf", ".gitignore_global"] {
         assert!(has(&p.read, &home.join(file)), "the configuration file {file} is read: {:?}", p.read);
     }
@@ -50,6 +53,41 @@ fn sec_060_git_local_reads_the_system_and_the_persons_git_files_and_writes_the_v
     assert!(!p.network && p.ports.is_empty(), "no network");
     assert!(!has(&p.read, &home.join(".ssh")) && !p.read.contains(&home.to_path_buf()), "no ssh keys, not the home: {:?}", p.read);
     assert_eq!(p.env, Env::Inherit, "the person's own variables reach git: the policy is about files and network");
+}
+
+// spec: SEC-101
+#[test]
+fn sec_101_git_reads_the_certificate_files_that_the_persons_configuration_names_and_not_the_repositorys() {
+    let dir = test_dir::TestDir::new("policy-git-ca");
+    let home = test_dir::TestDir::new("policy-git-ca-home");
+    let (vault, temp) = (dir.join("vault"), dir.join("tmp"));
+    std::fs::write(
+        home.join(".gitconfig"),
+        format!(
+            "[http]\n\tsslCAInfo = {ca}\n\tsslCAPath = ~/cas\n[http \"https://git.corp\"]\n\tsslCert = {cert}\n\tsslKey = {key}\n[core]\n\tattributesFile = {attr}\n\texcludesFile = ~/ignore\n",
+            ca = home.join("ca.pem").display(),
+            cert = home.join("client.pem").display(),
+            key = home.join("client.key").display(),
+            attr = home.join("attributes").display()
+        ),
+    )
+    .unwrap();
+    // the repository's own configuration names more, and none of it widens the sandbox: a vault is not trusted to do that
+    std::fs::create_dir_all(vault.join(".git")).unwrap();
+    std::fs::write(vault.join(".git").join("config"), format!("[http]\n\tsslCAInfo = {0}/theirs.pem\n[core]\n\tattributesFile = {0}/theirs.attr\n", dir.display())).unwrap();
+    let env = lookup(&[("HOME", home.path())]);
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
+    let tls_files = ["ca.pem", "cas", "client.pem", "client.key"];
+    for (what, p, tls) in [("local", local(&run), false), ("ssh", remote(&run, &Remote::Ssh(None)), false), ("https", remote(&run, &Remote::Web(443)), true), ("unknown", remote(&run, &Remote::Unknown), true)] {
+        for file in ["attributes", "ignore"] {
+            assert!(has(&p.read, &home.join(file)), "{what}: {file} named by the person's configuration is read: {:?}", p.read);
+        }
+        // the person's TLS key is for the runs that use https: a filter of a repository runs in a local run and could copy it into the vault
+        for file in tls_files {
+            assert_eq!(has(&p.read, &home.join(file)), tls, "{what}: {file}: {:?}", p.read);
+        }
+        assert!(!p.read.iter().any(|r| r.starts_with(dir.join("theirs.pem")) || r.starts_with(dir.join("theirs.attr"))), "{what}: the repository's configuration widens nothing: {:?}", p.read);
+    }
 }
 
 // spec: SEC-060
@@ -76,6 +114,29 @@ fn sec_060_git_reads_what_the_variables_of_the_person_name_and_the_programs_of_i
     assert!(has(&r.read, &key) && has(&r.read, &dir.join("keys").join("hosts")), "the key and known_hosts file that Shale's ssh command names: {:?}", r.read);
 }
 
+// spec: SYNC-110
+#[test]
+fn sync_110_git_reads_the_certificate_files_the_person_names_for_a_server_with_a_ca_of_their_own() {
+    let dir = test_dir::TestDir::new("policy-git-ca");
+    let (info, path, file, folder) = (dir.join("ca").join("one.crt"), dir.join("ca").join("hashed"), dir.join("ca").join("two.crt"), dir.join("ca").join("dir"));
+    let env = move |name: &str| match name {
+        "GIT_SSL_CAINFO" => Some(info.clone().into_os_string()),
+        "GIT_SSL_CAPATH" => Some(path.clone().into_os_string()),
+        "SSL_CERT_FILE" => Some(file.clone().into_os_string()),
+        "SSL_CERT_DIR" => Some(folder.clone().into_os_string()),
+        "HOME" => Some(OsString::from("relative-home")),
+        _ => None,
+    };
+    let temp = dir.join("tmp");
+    let run = GitRun { program: Path::new("/usr/bin/git"), dir: &dir.join("v"), git_dirs: &[], temp: &temp, env: &env };
+    for p in [local(&run), remote(&run, &Remote::Web(3443))] {
+        for named in ["one.crt", "hashed", "two.crt", "dir"] {
+            assert!(has(&p.read, &dir.join("ca").join(named)), "{named} is read: {:?}", p.read);
+        }
+        assert!(!has(&p.write, &dir.join("ca")), "and only read");
+    }
+}
+
 // spec: SEC-060
 #[test]
 fn sec_060_git_remote_operations_use_the_network_to_the_remotes_port_and_read_ssh_files() {
@@ -86,7 +147,7 @@ fn sec_060_git_remote_operations_use_the_network_to_the_remotes_port_and_read_ss
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
     let ssh = remote(&run, &Remote::Ssh(None));
     assert!(ssh.network);
-    assert_eq!(ssh.ports, [22, 80, 443], "ssh, and the web ports of the LFS endpoint of an ssh remote");
+    assert_eq!(ssh.ports, [22, 80, 443], "ssh, and the web ports");
     assert!(has(&ssh.read, &home.join(".ssh")), "config, keys and known_hosts");
     assert!(has(&ssh.write, &home.join(".ssh").join("known_hosts")) && !has(&ssh.write, &home.join(".ssh")), "known_hosts may grow, the keys cannot be changed: {:?}", ssh.write);
     assert!(has(&ssh.write, &vault) && has(&ssh.write, &temp), "and the local policy");
@@ -374,4 +435,109 @@ fn sec_060_a_gitconfig_that_is_a_link_and_the_files_it_includes_are_read_by_thei
         let all = real(&named);
         assert!(all.len() == 2 && all[1] == canon(&named).unwrap(), "{named:?} also by its real path: {all:?}");
     }
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_the_server_of_a_remote_is_its_host_and_port_for_the_grant_of_the_broker() {
+    let dir = Path::new("/work/vault");
+    let at = |url: &str| Server::of_url(url, dir);
+    let server = |host: &str, port: u16, ssh: bool| Some(Server { host: host.to_string(), port, ssh });
+    assert_eq!(at("https://github.com/o/r.git"), server("github.com", 443, false));
+    assert_eq!(at("https://user:token@git.example.org:8443/o/r.git"), server("git.example.org", 8443, false), "a login is not the host");
+    assert_eq!(at("http://192.168.1.5:3000/o/r.git"), server("192.168.1.5", 3000, false));
+    assert_eq!(at("ssh://git@host.example/o/r.git"), server("host.example", 22, true));
+    assert_eq!(at("ssh://git@host.example:2222/o/r.git"), server("host.example", 2222, true));
+    assert_eq!(at("git@github.com:o/r.git"), server("github.com", 22, true), "the scp form");
+    assert_eq!(at("ssh://git@[fd00::5]:2200/r"), server("fd00::5", 2200, true));
+    for none in ["git://host.example/r.git", "/srv/git/r.git", "file:///srv/git/r.git", "../r.git", "", "ftp://host.example/r"] {
+        assert_eq!(at(none), None, "{none:?} has no server a proxy setting reaches");
+    }
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_git_needs_the_version_that_keeps_the_path_of_the_socks_proxy() {
+    assert_eq!(version_of("git version 2.56.1\n"), Some([2, 56, 1]));
+    assert_eq!(version_of("git version 2.45.2.windows.1"), Some([2, 45, 2]));
+    assert_eq!(version_of("git version 2.39"), Some([2, 39, 0]));
+    assert_eq!(version_of("something else"), None);
+    assert!(check_version_text("git version 2.47.0").is_ok() && check_version_text("git version 2.56.1").is_ok() && check_version_text("git version 3.0.0").is_ok());
+    assert!(check_version_text("git version 2.46.2").is_err(), "the release before the fix");
+    let old = check_version_text("git version 2.39.2").unwrap_err();
+    assert!(old.contains("2.39.2") && old.contains("2.47.0") && old.contains("update git"), "{old}");
+    assert!(check_version_text("").unwrap_err().contains("2.47.0"));
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_git_over_https_gets_the_socks_proxy_of_the_broker_socket_and_no_resolved_address() {
+    // Windows (#1250): the device path of the socket, as it is (git does not decode it)
+    let (socket, expected) = if cfg!(windows) {
+        (r"C:\Users\a\AppData\Local\Temp\shale-broker-a\1-0\s.sock", r"http.proxy=socks5h://localhost/\?/C:/Users/a/AppData/Local/Temp/shale-broker-a/1-0/s.sock")
+    } else {
+        ("/run/shale-broker/1-0/s.sock", "http.proxy=socks5h://localhost/run/shale-broker/1-0/s.sock")
+    };
+    let setting = proxy_setting(Path::new(socket));
+    assert_eq!(setting, expected, "socks5h: the broker resolves");
+    assert!(!setting.to_ascii_lowercase().contains("resolve"), "{setting}");
+}
+
+// spec: SEC-071
+#[test]
+fn sec_071_git_through_the_broker_gets_the_proxy_and_on_windows_does_not_ask_the_folders_above_for_their_drive() {
+    let socket = std::env::temp_dir().join("shale-broker-a").join("s.sock");
+    let mut cmd = std::process::Command::new("git");
+    through_broker(&mut cmd, &socket);
+    let args: Vec<&std::ffi::OsStr> = cmd.get_args().collect();
+    assert_eq!(args, [std::ffi::OsStr::new("-c"), std::ffi::OsStr::new(&proxy_setting(&socket))]);
+    let across = cmd.get_envs().find(|(k, _)| *k == "GIT_DISCOVERY_ACROSS_FILESYSTEM").and_then(|(_, v)| v);
+    assert_eq!(across, cfg!(windows).then_some(std::ffi::OsStr::new("1")), "only the AppContainer of Windows cannot read the folders above (#1250)");
+}
+
+// spec: SEC-076
+#[test]
+fn sec_076_git_over_ssh_runs_the_relay_as_proxy_command_and_ssh_keeps_checking_the_host_key_by_name() {
+    let (exe, socket) = (Path::new("/opt/Shale App/shale"), Path::new("/run/shale-broker/1-0/s.sock"));
+    let command = relay_ssh_command("ssh -i /home/u/.ssh/id_ed25519", exe, socket).unwrap();
+    assert_eq!(command, "ssh -i /home/u/.ssh/id_ed25519 -o ProxyJump=none -o 'ProxyCommand=\"/opt/Shale App/shale\" --relay /run/shale-broker/1-0/s.sock %h %p'");
+    // `%h` is the name ssh was asked for, and the host key check is not touched: no `StrictHostKeyChecking`, no `HostKeyAlias`
+    assert!(command.contains("%h %p") && !command.contains("HostKeyAlias") && !command.contains("StrictHostKeyChecking") && !command.contains("UserKnownHostsFile"));
+    // a program path that a shell would read differently is refused
+    for bad in ["/opt/it's/shale", "/opt/\"x\"/shale", "/opt/$HOME/shale", "/opt/`x`/shale"] {
+        assert_eq!(relay_ssh_command("ssh", Path::new(bad), socket), None, "{bad}");
+    }
+}
+
+// spec: SEC-103, SEC-076
+#[test]
+fn sec_103_the_ssh_command_quotes_a_socket_path_that_is_no_plain_word() {
+    let exe = Path::new("/opt/shale");
+    let socket = Path::new("/home/Jane Doe/ü;&(x)~#/s.sock");
+    let command = relay_ssh_command("ssh", exe, socket).unwrap();
+    assert_eq!(command, "ssh -o ProxyJump=none -o 'ProxyCommand=\"/opt/shale\" --relay \"/home/Jane Doe/ü;&(x)~#/s.sock\" %h %p'");
+    // what no quotes of this command line keep as it is, is refused and nothing is run
+    for bad in ["/tmp/o'x/s.sock", "/tmp/\"x\"/s.sock", "/tmp/$x/s.sock", "/tmp/`x`/s.sock", "/tmp/a%h/s.sock", "/tmp/a!b/s.sock", "/tmp/a\\b/s.sock", "/tmp/a\nb/s.sock"] {
+        assert_eq!(relay_ssh_command("ssh", exe, Path::new(bad)), None, "{bad:?}");
+    }
+}
+
+// spec: SEC-103, SEC-076
+#[cfg(unix)]
+#[test]
+fn sec_103_ssh_hands_the_relay_the_socket_path_as_one_argument() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_dir::TestDir::new("ssh-odd");
+    let folder = dir.join("Jane Doe ü;&(x)~#");
+    std::fs::create_dir(&folder).unwrap();
+    // stands in for `shale --relay`: it writes down its arguments, one to a line
+    let (exe, got) = (folder.join("relay"), folder.join("got"));
+    std::fs::write(&exe, "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/got\"\n").unwrap();
+    std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let socket = folder.join("s.sock");
+    let command = relay_ssh_command("ssh -F /dev/null", &exe, &socket).unwrap();
+    // as git runs `GIT_SSH_COMMAND`: a shell reads the line, then ssh reads the option and starts a shell for it
+    std::process::Command::new("sh").arg("-c").arg(format!("{command} host.invalid true")).env("SHELL", "/bin/sh").stdin(std::process::Stdio::null()).output().unwrap();
+    let got = std::fs::read_to_string(&got).unwrap_or_default();
+    assert_eq!(got, format!("--relay\n{}\nhost.invalid\n22\n", socket.display()));
 }

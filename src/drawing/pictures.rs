@@ -73,7 +73,21 @@ pub fn textures(ctx: &egui::Context, scene: &Scene, vault: &Vault, rel: &Path) -
 
 /// The scene's pictures as images (for PDF export), by `fileId`.
 pub fn images(scene: &Scene, vault: &Vault, rel: &Path) -> HashMap<String, image::RgbaImage> {
-    sources(scene, vault, |t| vault.resolve_media(t, Some(rel)))
+    images_where(scene, vault, rel, &|_| true)
+}
+
+/// [`images`] for an export that holds files back (SITE-108): `allow` is asked for every file a picture names, before it is opened; a file it
+/// refuses is left out like one that is not there (its picture is the dashed box), and a picture stored in the drawing itself (`dataURL`) stays.
+pub fn images_where(scene: &Scene, vault: &Vault, rel: &Path, allow: &dyn Fn(&crate::vault::Shown) -> bool) -> HashMap<String, image::RgbaImage> {
+    let resolve = |t: &str| {
+        let shown = vault.resolve_media(t, Some(rel));
+        if allow(&shown) {
+            shown
+        } else {
+            crate::vault::Shown::Nothing
+        }
+    };
+    sources(scene, vault, resolve)
         .into_iter()
         .filter_map(|(id, src)| {
             let img = match src {
@@ -121,7 +135,11 @@ fn base64_decode(s: &str) -> Option<Vec<u8>> {
 
 /// Where the body of `## Embedded Files` is in the text of a plugin drawing (byte offsets).
 fn embedded_section(text: &str) -> Option<std::ops::Range<usize>> {
-    let start = ["\n## Embedded Files\n", "\n# Embedded Files\n"].iter().filter_map(|h| text.find(h).map(|i| i + h.len())).min()?;
+    // after the texts (one may hold the same lines), the last heading: the one the plugin writes
+    let after = crate::drawing::excalidraw_md::after_texts(text);
+    let from = text[..after.start].char_indices().next_back().map_or(0, |(i, _)| i);
+    let found = ["\n## Embedded Files\n", "\n# Embedded Files\n"].iter().filter_map(|h| text[from..after.end].rfind(h).map(|i| from + i + h.len()));
+    let start = found.max()?;
     let body = &text[start..];
     let end = [body.find("\n#"), body.find("\n%%")].into_iter().flatten().min().unwrap_or(body.len());
     Some(start..start + end)
@@ -144,10 +162,11 @@ pub fn embedded_files(text: &str) -> Vec<(String, String)> {
 /// pointing at the copy in the vault (MEDIA-031): only the target changes, so the file keeps its
 /// format, its drawing data (compressed or not) and every other part. None when no entry matches.
 pub fn relink_embedded(text: &str, done: &[(String, PathBuf)]) -> Option<String> {
-    let text = text.replace("\r\n", "\n");
-    let section = embedded_section(&text)?;
-    let r = crate::media::copy_in::relink(&text[section.clone()], done)?;
-    Some(format!("{}{}{}", &text[..section.start], r.text, &text[section.end..]))
+    let ends = crate::drawing::excalidraw_md::Ends::new(text);
+    let section = embedded_section(&ends.lf)?;
+    let r = crate::media::copy_in::relink(&ends.lf[section.clone()], done)?;
+    let changed = ends.rewritten(section.clone(), &r.text);
+    Some(format!("{}{changed}{}", ends.kept(0..section.start), ends.kept(section.end..ends.lf.len())))
 }
 
 /// The targets of the pictures of a drawing that are outside the vault (MEDIA-031): each once, in
@@ -274,7 +293,7 @@ mod tests {
         assert_eq!(relink_embedded(file, &done).as_deref(), Some(want.as_str()), "the drawing data and the other entries stay");
         assert_eq!(relink_embedded(file, &[("@Pics/b.png".into(), PathBuf::from("z_media/b.png"))]), None);
         assert_eq!(relink_embedded("no section", &done), None);
-        assert_eq!(relink_embedded(&file.replace('\n', "\r\n"), &done).as_deref(), Some(want.as_str()), "line ends of a Windows file are read like the plugin does");
+        assert_eq!(relink_embedded(&file.replace('\n', "\r\n"), &done).as_deref(), Some(want.replace('\n', "\r\n").as_str()), "a Windows file keeps its line ends");
         // a plain `.excalidraw` has no entries, so the open drawing takes nothing
         let mut doc = crate::drawing::DrawingDoc::new(PathBuf::from("S.excalidraw"), r#"{"type":"excalidraw","version":2,"elements":[]}"#);
         assert!(!doc.relink_pictures(&done) && !doc.dirty);

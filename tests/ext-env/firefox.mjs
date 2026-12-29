@@ -48,24 +48,34 @@ class Driver {
   cmd(method, path, body) {
     return this.call(method, `/session/${this.session}${path}`, body ?? (method === "POST" ? {} : undefined));
   }
-  /** Run `fn` (a function, called with `args`) in the current tab and return its result; `fn` may be async. */
+  /** Run `fn` (a function, called with `args`) in the current tab and return its result; `fn` may be async. A script that
+   *  only reads is run again when its page was replaced or unloaded while it ran (a tab that is still loading); a script
+   *  that acts (`once`, CLIP-095) is run once and fails then, because running it again could act twice. */
   async run(fn, ...args) {
+    return this.exec(fn, args, true);
+  }
+  /** Like `run`, for a script with an effect (a button press that saves): never run again. */
+  async once(fn, ...args) {
+    return this.exec(fn, args, false);
+  }
+  async exec(fn, args, again) {
     const script = `const done = arguments[arguments.length - 1]; Promise.resolve((${fn.toString()})(...Array.prototype.slice.call(arguments, 0, -1))).then((v) => done({ ok: v === undefined ? null : v }), (e) => done({ err: String((e && e.message) || e) }));`;
-    // geckodriver answers `null` when the page was replaced while the script ran (a tab that is still loading): run it again
-    for (let attempt = 0; attempt < 20; attempt++) {
+    for (let attempt = 0; attempt < (again ? 20 : 1); attempt++) {
       let got;
       try {
         got = await this.cmd("POST", "/execute/async", { script, args });
       } catch (e) {
-        // the same case, answered as an error: the navigation of the tab (about:blank to the page that was asked for) committed
-        // while the script ran, so geckodriver says "Document was unloaded" (#872); only that answer is run again, any other error is real
-        if (!String(e.message).includes("Document was unloaded")) throw e;
+        // geckodriver answers "Document was unloaded" when the navigation of the tab (about:blank to the page that was asked
+        // for) committed while the script ran (#872); only a script that reads is run again, any other error is real
+        if (!again || !String(e.message).includes("Document was unloaded")) throw e;
         got = null;
       }
-      if (got === null) {
+      // `null`: the page was replaced while the script ran
+      if (got === null && again) {
         await sleep(100);
         continue;
       }
+      if (got === null) throw new Error("the page was replaced while a script with an effect ran");
       if (got.err !== undefined) throw new Error(got.err);
       return got.ok;
     }
@@ -265,7 +275,7 @@ export async function launchFirefox({ pageOrigin, content = "page", host = true 
         }
         throw new Error(`the popup did not load: ${location.href}`);
       });
-      await driver.run(async (name) => {
+      await driver.once(async (name) => {
         const button = () => document.querySelector(`#${name}:not([disabled])`);
         // the popup attaches its handlers a moment after it is shown, and nothing says when: press until it answers (a
         // button that is pressed is disabled, so a second press does nothing)

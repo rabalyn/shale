@@ -1,6 +1,6 @@
 //! What a sync of a vault would do, read without changing anything (`shale sync status`, CLI-024):
 //! git runs with `--no-optional-locks`, so reading the state never takes the index lock that a
-//! running sync of the window needs (CLI-014).
+//! running sync of the window needs (CLI-014). The files it counts are those a sync stages (`WHOLE_VAULT`, `temp_excludes`).
 
 use super::{Git, REMOTE};
 use std::ffi::OsStr;
@@ -30,7 +30,11 @@ pub fn status(git: &Git, vault: &Path) -> Result<Status, String> {
     let branch = run(&["symbolic-ref", "--short", "-q", "HEAD"])?;
     let branch = branch.ok.then(|| branch.text()).filter(|b| !b.is_empty());
     let remote = super::remote_url(git, vault).map(|u| super::hide_passwords(&u));
-    let changes = run(&["status", "--porcelain"])?;
+    // the pathspecs of a sync's add, so what a sync leaves out is not counted; every file on its own line, also in a new folder, and
+    // whatever a person's `status.showUntrackedFiles` says (CLI-024)
+    let specs: Vec<String> = super::WHOLE_VAULT.iter().map(|s| (*s).to_string()).chain(super::temp_excludes()).collect();
+    let args: Vec<&str> = ["status", "--porcelain", "--untracked-files=all", "--"].into_iter().chain(specs.iter().map(String::as_str)).collect();
+    let changes = run(&args)?;
     if !changes.ok {
         return Err(format!("git status: {}", changes.stderr));
     }

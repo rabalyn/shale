@@ -1,7 +1,8 @@
 #!/bin/sh
 # Copies the first-party add-on helpers of a build next to the program they ship with (EXT-106, EXT-083): every
 # `shale-source-<id>` (`shale-source-<id>.exe` with --exe) of <from> that has its manifest `shale-source-<id>.toml` beside it
-# (the crate's build puts that file next to the helper, crates/shale-addon-<id>/build.rs), together with that manifest, into <to>.
+# (the crate's build puts that file next to the helper, crates/shale-addon-<id>/build.rs), together with that manifest and the data folders
+# `shale-source-<id>.<dir>/` beside them (EXT-272), into <to>.
 # The host reads the manifest from there, so a helper without one is an error, and so is a build with no helper at all.
 #
 #   sh scripts/ship-helpers.sh [--exe] <from> <to>
@@ -29,6 +30,12 @@ for manifest in "$from"/shale-source-*.toml; do
   chmod 755 "$to/$name$exe"
   cp "$manifest" "$to/$name.toml"
   chmod 644 "$to/$name.toml"
+  # the data folders of the add-on (`<name>.<dir>/`, EXT-272: the template sets of the LaTeX add-on): copied whole, the old copy first
+  for data in "$from/$name".*; do
+    [ -d "$data" ] || continue
+    rm -rf "$to/$(basename "$data")"
+    cp -R "$data" "$to/"
+  done
   found=$((found + 1))
 done
 # a helper binary without its manifest is a build that did not run the crate's build step

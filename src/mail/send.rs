@@ -140,7 +140,8 @@ pub struct SendTiming<'a> {
 
 /// [`queue_draft`] with GnuPG: a draft with Sign or Encrypt goes through the hook of the sending pipeline (MAIL-129, MAIL-194,
 /// MAIL-195). This may wait for a passphrase dialog, so the window runs it as a job. If anything fails nothing is put into the
-/// outbox: the draft stays as it was.
+/// outbox: the draft stays as it was. A signed or encrypted mail is not queued once `cancel` is set: the last check is right before the outbox is written (an
+/// error "Cancelled."), so a flag set at any time before that stops it; this holds for the person's own Cancel too.
 pub fn queue_with(ob: &Outbox, g: &crate::mail::gpg::Gnupg, a: &MailAccount, draft: &Draft, timing: SendTiming, cancel: &std::sync::atomic::AtomicBool) -> Result<Item, String> {
     let SendTiming { undo_secs, now, date } = timing;
     // only a signed or encrypted mail is a flow of its own (DEV-028)
@@ -152,6 +153,10 @@ pub fn queue_with(ob: &Outbox, g: &crate::mail::gpg::Gnupg, a: &MailAccount, dra
         None => crate::mail::compose::identity(b),
     })
     .map_err(|e| e.0)?;
+    // a set flag never queues from here on (MAIL-253): the flag may have been set after the last call of GnuPG, which looks at it only while it runs
+    if (draft.sign || draft.encrypt) && cancel.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(crate::mail::gpg::GpgError::Cancelled.to_string());
+    }
     tracing::info_span!("flow.mail_crypto_send.queue", peer = "outbox").in_scope(|| ob.queue(draft, &built, now, now + i64::from(undo_secs), date))
 }
 

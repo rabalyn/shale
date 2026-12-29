@@ -324,6 +324,26 @@ fn vault_034_a_folder_that_does_not_exist_is_made_and_starts_empty_without_the_b
     assert!(w.choose(Purpose::Create, w.dir("one").join("Welcome.md"), false).is_err(), "a file is not a folder");
 }
 
+// spec: TPL-071
+#[test]
+fn tpl_071_the_chooser_makes_no_examples_and_an_existing_vault_is_untouched() {
+    let mut w = W::new("examples-new");
+    assert!(w.choose(Purpose::Create, w.dir("plain"), false).is_ok());
+    assert_eq!(std::fs::read_dir(w.dir("plain")).unwrap().count(), 0, "Create… without the box stays empty");
+    assert!(w.choose(Purpose::Create, w.dir("guide"), true).is_ok());
+    assert!(!w.dir("guide").join("templates").join("notes").join("New notes").exists(), "the guide is a vault of its own");
+    let listing = |dir: &std::path::Path| {
+        let mut all: Vec<_> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name()).collect();
+        all.sort();
+        all
+    };
+    let before = listing(&w.dir("three"));
+    assert!(w.choose(Purpose::Open, w.dir("three"), false).is_ok());
+    assert!(w.choose(Purpose::Create, w.dir("three"), false).is_err(), "a folder with content cannot start a new vault");
+    crate::vault_menu::start_vault_with_examples(&w.dir("three")).unwrap();
+    assert_eq!(listing(&w.dir("three")), before, "an existing vault is never changed, whichever button");
+}
+
 // spec: VAULT-038
 #[test]
 fn vault_038_a_vault_whose_folder_is_missing_is_greyed_out_and_is_never_created() {
@@ -451,7 +471,7 @@ fn vault_038_the_folders_are_looked_up_once_on_a_worker_and_not_in_every_frame()
     });
     // the start screen: no vault is open
     w.app.presence.clear();
-    w.app.vault = None;
+    *w.app.vault = None;
     w.hl.frames(&mut w.app, 3);
     w.settle();
     w.hl.frames(&mut w.app, 30);

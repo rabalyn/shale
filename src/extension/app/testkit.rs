@@ -6,12 +6,12 @@
 
 use super::{AddonsApp, Env, Launchers};
 use crate::extension::launch::{InProcessLauncher, Launcher, Link};
-use crate::extension::package::installer::{installer, Kind};
+use crate::extension::package::installer::{installer, Installer, Kind};
 use crate::extension::package::target::{Arch, Target};
 use crate::extension::supervise::Timing;
 use crate::update::kind::Os;
 use serde_json::{json, Value};
-use shale_source_protocol::framing::Message;
+use shale_source_protocol::framing::{Id, Message};
 use shale_source_protocol::transport::PipeEndpoint;
 use shale_source_protocol::{methods, Capabilities, ExtensionInfo, Hello, ProtocolVersion};
 use std::io;
@@ -30,7 +30,8 @@ pub(crate) fn linux() -> Target {
 pub(crate) fn quick() -> Timing {
     Timing {
         heartbeat: Duration::from_millis(40),
-        heartbeat_timeout: Duration::from_millis(250),
+        // an answer to a ping is not late for any load of the machine; the test of a hung extension makes its own timing (DEV-130)
+        heartbeat_timeout: Duration::from_secs(60),
         handshake_timeout: Duration::from_secs(30),
         backoff_base: Duration::from_millis(20),
         backoff_max: Duration::from_millis(200),
@@ -78,9 +79,33 @@ pub(crate) struct Script {
     pub(crate) features: Mutex<Vec<String>>,
     /// What `invoke` refuses for an action, one refusal (its message) each time, in order, before any answer is given.
     pub(crate) refusals: Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>,
+    /// The methods whose request the add-on keeps without an answer (`sync`, `usage/prune`, `invoke`) until the test sends it [`RELEASE`] (or `tasks/cancel`), as the SDK's
+    /// add-on does while it waits for its server: every other request but a ping and `tasks/cancel` is answered `busy: a run is going on` meanwhile (EXT-412).
+    pub(crate) held: Mutex<Vec<String>>,
+    /// What the add-on did with `sync` and `usage/prune`, in order: `start:<method>:<account>` when the request came, `end:<method>:<account>` when it was answered,
+    /// `busy:<method>` for a request that was refused because one was held. A held `invoke` writes only `end:invoke:<account>`, when it is answered.
+    pub(crate) events: Mutex<Vec<String>>,
+    /// While it holds a receiver, the next `invoke` waits for a message on it before it answers: a call that is running (EXT-390).
+    pub(crate) gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
+/// A request of the test to the add-on (through [`AddonsApp::request`]): the request that is held is answered.
+pub(crate) const RELEASE: &str = "test/release";
+
+/// A request of the test to the add-on: the add-on ends, without an answer, as a crash does.
+pub(crate) const CRASH: &str = "test/crash";
+
 impl Script {
+    /// From now on the add-on keeps the requests of `methods` until it is released (see [`Script::held`]); none: it answers at once again.
+    pub(crate) fn hold(&self, methods: &[&str]) {
+        *self.held.lock().unwrap() = methods.iter().map(|m| m.to_string()).collect();
+    }
+
+    /// What the add-on did with its runs, in order (see [`Script::events`]).
+    pub(crate) fn events(&self) -> Vec<String> {
+        self.events.lock().unwrap().clone()
+    }
+
     pub(crate) fn seen(&self, method: &str) -> Vec<Value> {
         self.seen.lock().unwrap().iter().filter(|(m, _)| m == method).map(|(_, p)| p.clone()).collect()
     }
@@ -96,11 +121,35 @@ impl Script {
     }
 }
 
+/// The fake add-on asks the host for the service that `send` names (`{"method", "params"}`, the way an add-on asks for `http/request`) and gives what the host said
+/// as `{"ok": ...}` or `{"error": ...}`; none when the host's side is gone.
+fn ask_host(end: &mut PipeEndpoint, send: &Value) -> Option<Value> {
+    let method = send["method"].as_str().unwrap_or("").to_string();
+    let _ = end.send(&Message::request(900, &method, send["params"].clone()));
+    loop {
+        match end.recv() {
+            Ok(Some(Message::Response(x))) if x.id == Id::Number(900) => {
+                return Some(match x.outcome {
+                    Ok(v) => json!({"ok": v}),
+                    Err(e) => json!({"error": {"code": e.code, "message": e.message}}),
+                });
+            }
+            Ok(Some(Message::Request(p))) if p.method == methods::PING => {
+                let _ = end.send(&Message::ok(p.id, json!({})));
+            }
+            Ok(None) | Err(_) => return None,
+            _ => {}
+        }
+    }
+}
+
 /// A source that answers the `hello` and the pings, and that dies at once while `broken` is set.
 pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, mut end: PipeEndpoint) {
     if broken.load(SeqCst) {
         return;
     }
+    // the request of a held method that is not answered yet: its id, its method and its account
+    let mut flying: Option<(shale_source_protocol::framing::Id, String, String)> = None;
     loop {
         let r = match end.recv() {
             Ok(Some(Message::Request(r))) => r,
@@ -110,10 +159,46 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
         let reply = match r.method.as_str() {
             methods::HELLO => Message::ok(r.id, hello_with(&id, &script.features.lock().unwrap())),
             methods::PING => Message::ok(r.id, json!({})),
+            RELEASE => {
+                if let Some((held_id, method, account)) = flying.take() {
+                    script.events.lock().unwrap().push(format!("end:{method}:{account}"));
+                    if end.send(&Message::ok(held_id, json!({}))).is_err() {
+                        return;
+                    }
+                }
+                Message::ok(r.id, json!({}))
+            }
+            CRASH => return,
+            other if flying.is_some() && other != methods::TASKS_CANCEL => {
+                script.events.lock().unwrap().push(format!("busy:{other}"));
+                Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "busy: a run is going on"))
+            }
+            // an action that the add-on keeps without an answer, as it does while it waits for its server, until the test sends it [`RELEASE`]: no event is written for it
+            // except its end, and a pending `invoke` is not blocking, so the pings are answered (EXT-411, EXT-412)
+            methods::INVOKE if script.held.lock().unwrap().iter().any(|m| m == methods::INVOKE) => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let account = r.params.get("account").and_then(Value::as_str).unwrap_or_default().to_string();
+                flying = Some((r.id, r.method.clone(), account));
+                continue;
+            }
             methods::INVOKE => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 for m in script.on_invoke.lock().unwrap().iter() {
                     let _ = end.send(m);
+                }
+                let gate = script.gate.lock().unwrap().take();
+                if let Some(gate) = gate {
+                    let _ = gate.recv();
+                }
+                // (`send` in the params of the action: the call asks the host for a service, EXT-390)
+                if let Some(send) = r.params.get("params").and_then(|p| p.get("send")).cloned() {
+                    match ask_host(&mut end, &send) {
+                        Some(said) => {
+                            let _ = end.send(&Message::ok(r.id, said));
+                            continue;
+                        }
+                        None => return,
+                    }
                 }
                 let action = r.params.get("action").and_then(Value::as_str).unwrap_or_default().to_string();
                 let refusal = script.refusals.lock().unwrap().get_mut(&action).and_then(|a| a.pop_front());
@@ -123,9 +208,59 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                     None => Message::ok(r.id, answer.unwrap_or_else(|| json!("done"))),
                 }
             }
-            methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
-            methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC => {
+            // (`link/card`: the queued answer, else a card whose title is the address asked for)
+            shale_source_protocol::LINK_CARD => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_CARD).and_then(|a| a.pop_front());
+                Message::ok(r.id, answer.unwrap_or_else(|| json!({"card": {"title": format!("Card of {}", r.params["url"].as_str().unwrap_or("")), "kind": "Device"}})))
+            }
+            // (`link/search`: the queued answer, else one hit whose title names the text asked for)
+            shale_source_protocol::LINK_SEARCH => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_SEARCH).and_then(|a| a.pop_front());
+                Message::ok(r.id, answer.unwrap_or_else(|| json!({"hits": [{"title": format!("Hit for {}", r.params["query"].as_str().unwrap_or("")), "kind": "Device", "url": "https://box.example.org/dcim/devices/1/"}]})))
+            }
+            // (`link/picture`: the queued answer, `{"refuse": code}` is an error with that code; none is a small picture of the address)
+            shale_source_protocol::LINK_PICTURE => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_PICTURE).and_then(|a| a.pop_front());
+                match answer.as_ref().and_then(|v| v.get("refuse").and_then(Value::as_i64)) {
+                    Some(code) => Message::err(r.id, shale_source_protocol::framing::RpcError::new(code, "no picture")),
+                    None => Message::ok(r.id, answer.unwrap_or_else(|| crate::extension::link_demo::picture("fixture", r.params["url"].as_str().unwrap_or("")))),
+                }
+            }
+            // (`link/file`: the queued answer, `{"refuse": code}` is an error with that code; none is an error)
+            shale_source_protocol::LINK_FILE => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let answer = script.answers.lock().unwrap().get_mut(shale_source_protocol::LINK_FILE).and_then(|a| a.pop_front());
+                let code = answer.as_ref().map_or(Some(shale_source_protocol::framing::INTERNAL_ERROR), |v| v.get("refuse").and_then(Value::as_i64));
+                match code {
+                    Some(code) => Message::err(r.id, shale_source_protocol::framing::RpcError::new(code, "no file")),
+                    None => Message::ok(r.id, answer.unwrap_or_default()),
+                }
+            }
+            methods::USAGE => Message::ok(r.id, script.usage.lock().unwrap().clone()),
+            methods::USAGE_CLEAR | methods::TASKS_CANCEL | methods::SYNC | methods::USAGE_PRUNE => {
+                script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
+                let account = r.params.get("account").and_then(Value::as_str).unwrap_or_default().to_string();
+                let run = r.method == methods::SYNC || r.method == methods::USAGE_PRUNE;
+                if r.method == methods::TASKS_CANCEL {
+                    // (the SDK ends the run that was cancelled)
+                    if let Some((held_id, method, held_account)) = flying.take() {
+                        script.events.lock().unwrap().push(format!("end:{method}:{held_account}"));
+                        if end.send(&Message::ok(held_id, json!({}))).is_err() {
+                            return;
+                        }
+                    }
+                }
+                if run {
+                    script.events.lock().unwrap().push(format!("start:{}:{account}", r.method));
+                    if script.held.lock().unwrap().contains(&r.method) {
+                        flying = Some((r.id, r.method.clone(), account));
+                        continue;
+                    }
+                    script.events.lock().unwrap().push(format!("end:{}:{account}", r.method));
+                }
                 Message::ok(r.id, json!({}))
             }
             _ => Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::METHOD_NOT_FOUND, "no such method")),
@@ -279,6 +414,47 @@ default = 0.5
 description = \"A fraction.\"
 ";
 
+/// The list of homes of [`paper_rows`] and [`paper_sink`] (EXT-152): the keys of its property, then its items, a folder of the vault and a switch.
+const HOME_LIST: &str = "
+type = \"array\"
+title = \"Homes\"
+description = \"The folders paper reads.\"
+maxItems = 3
+x-unique = \"home\"
+default = [{ home = \"Team\", on = true }]
+";
+
+const HOME_ITEMS: &str = "
+type = \"object\"
+[PATH.items.properties.home]
+type = \"string\"
+format = \"vault-folder\"
+default = \"\"
+title = \"Home folder\"
+description = \"A folder of the vault.\"
+[PATH.items.properties.on]
+type = \"boolean\"
+default = true
+title = \"Counts\"
+description = \"Whether the folder counts.\"
+";
+
+/// The list of homes as the properties of the schema table `table`.
+fn home_list(table: &str) -> String {
+    let path = format!("{table}.properties.homes");
+    format!("[{path}]{HOME_LIST}[{path}.items]{}", HOME_ITEMS.replace("PATH", &path))
+}
+
+/// The `settings_schema` of `paper` with a list of rows of two fields (EXT-152): the add-on's settings.
+pub(crate) fn paper_rows() -> String {
+    format!("\n[settings_schema]\ntype = \"object\"\ndescription = \"Settings of the paper add-on.\"\n{}", home_list("settings_schema"))
+}
+
+/// A sink `push` of `paper` whose settings are the same list of homes, with `home_keys` (EXT-152).
+pub(crate) fn paper_sink() -> String {
+    format!("\n[[sinks]]\nid = \"push\"\nname = \"Test sink\"\npush_label = \"Push to the test sink\"\nhome_keys = \"homes[].home\"\n[sinks.settings_schema]\ntype = \"object\"\n{}", home_list("sinks.settings_schema"))
+}
+
 pub(crate) fn fixture(tag: &str, kind: Kind, timing: Timing, refuse: bool) -> Fixture {
     fixture_with(tag, kind, timing, refuse, "")
 }
@@ -292,8 +468,34 @@ pub(crate) fn with_manifest(tag: &str, addon: &str, head: &str, tail: &str) -> F
     let text = std::fs::read_to_string(&manifest).unwrap();
     let id_line = format!("id = \"{addon}\"\n");
     std::fs::write(&manifest, format!("{}{tail}", text.replacen(&id_line, &format!("{id_line}{head}\n"), 1))).unwrap();
+    // the manifest was changed on disk after the app read it (EXT-155)
+    f.app.installer_changed();
     f.script.features.lock().unwrap().push(shale_source_protocol::feature::CREDENTIAL_STORED.to_string());
     f
+}
+
+/// The manifests of the first-party add-ons whose pages hold settings that once were tabs of their own.
+const FIRST_PARTY: [(&str, &str); 3] =
+    [("matrix", include_str!("../../../crates/shale-addon-matrix/manifest.toml")), ("latex", include_str!("../../../crates/shale-addon-latex/manifest.toml")), ("caldav", include_str!("../../../crates/shale-addon-caldav/manifest.toml"))];
+
+/// The fixture with the Matrix, LaTeX and CalDAV add-ons shipped beside the app, with their real manifests, so that their pages are listed.
+pub(crate) fn first_party(tag: &str) -> Fixture {
+    let f = plain(tag);
+    let shipped = f.dir.join("shipped");
+    for (id, manifest) in FIRST_PARTY {
+        std::fs::write(shipped.join(linux().helper_name(id)), b"#!/bin/sh\n").unwrap();
+        std::fs::write(shipped.join(crate::extension::package::installer::shipped_manifest_name(id)), manifest).unwrap();
+    }
+    f.app.installer_changed();
+    f
+}
+
+/// Gives `app` the [`first_party`] add-ons with `enabled` of them switched on. The folder they ship in lives as long as what is returned.
+pub(crate) fn install_first_party(app: &mut crate::app::ShaleApp, tag: &str, enabled: &[&str]) -> TestDir {
+    let f = first_party(tag);
+    app.addons_app = f.app;
+    app.cfg.enabled_addons.extend(strings(enabled));
+    f.dir
 }
 
 /// The fixture whose downloaded add-on `paper` has `manifest_tail` (TOML tables) added to its manifest.
@@ -307,6 +509,15 @@ fn fixture_with(tag: &str, kind: Kind, timing: Timing, refuse: bool, manifest_ta
 
 /// (`manifest_tail` is added to the manifest before the app reads it: the app loads the settings sections of the manifests when it is made.)
 fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool, manifest_tail: &str) -> Fixture {
+    fixture_wrapped(tag, addon, (kind, timing, refuse), manifest_tail, |i| i)
+}
+
+/// [`fixture_for`] whose installer is `wrap` of the real one: a test that counts what the app asks of the installer (EXT-155).
+pub(crate) fn counted(tag: &str, manifest_tail: &str, wrap: impl FnOnce(Box<dyn Installer>) -> Box<dyn Installer>) -> Fixture {
+    fixture_wrapped(tag, "paper", (Kind::InApp, quick(), false), manifest_tail, wrap)
+}
+
+fn fixture_wrapped(tag: &str, addon: &str, (kind, timing, refuse): (Kind, Timing, bool), manifest_tail: &str, wrap: impl FnOnce(Box<dyn Installer>) -> Box<dyn Installer>) -> Fixture {
     let dir = TestDir::new(&format!("addons-app-{tag}"));
     let (data, shipped) = folders_of(&dir, addon);
     if !manifest_tail.is_empty() {
@@ -318,11 +529,24 @@ fn fixture_for(tag: &str, addon: &str, kind: Kind, timing: Timing, refuse: bool,
     let broken = Arc::new(AtomicBool::new(false));
     let script = Arc::new(Script { usage: Mutex::new(json!([])), ..Script::default() });
     let launchers = TestLaunchers { made: Arc::clone(&made), broken: Arc::clone(&broken), script: Arc::clone(&script), refuse };
-    let installer = installer(kind, crate::extension::package::store::Store::new(data.clone()), linux(), VERSION, shipped);
+    let installer = wrap(installer(kind, crate::extension::package::store::Store::new(data.clone()), linux(), VERSION, shipped));
     let app = AddonsApp::new(Env { installer, launchers: Box::new(launchers), allow_experimental: true, timing, data_root: data.clone(), index_save_every: Duration::ZERO });
     Fixture { app, made, broken, script, data, dir }
 }
 
 pub(crate) fn plain(tag: &str) -> Fixture {
     fixture(tag, Kind::InApp, quick(), false)
+}
+
+/// The `ssp/hello` the window's host sends add-on `id` when it starts it (`AddonsApp::start`, #1467): the features of `host_features` for this manifest in a host
+/// config, so a test that plays the window's host says what Shale says and no more. The services are made for the list only (their spool and device data are in a folder of their own).
+pub(crate) fn window_hello(id: &str, manifest: &shale_source_protocol::Manifest) -> Hello {
+    let dir = TestDir::new(&format!("window-hello-{id}"));
+    let spool = Arc::new(crate::extension::services::spool::Spool::new(&dir.join("spool")).expect("a spool folder"));
+    let services = super::services::Services::new(id, Some(manifest), Arc::new(crate::extension::net::NetService::new()), spool);
+    // (as the app does before it makes the list: the store of an add-on with `[[state]]` adds `device-state`)
+    services.set_device_state(&dir.join("data"), Some(manifest));
+    let mut config = crate::extension::host::Config::new(id, waker());
+    config.features = super::host_features(id, Some(manifest), &services);
+    config.hello()
 }

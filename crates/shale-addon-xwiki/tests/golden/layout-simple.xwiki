@@ -1,0 +1,28 @@
+{{box cssClass="floatinginfobox" title="**Contents**"}}
+{{toc/}}
+{{/box}}
+
+{{info}}
+The lead.
+{{/info}}
+
+{{info}}
+Facts.
+{{/info}}
+
+{{info}}
+**Short**
+
+A summary.
+{{/info}}
+
+== Part ==
+
+Body.
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: Sea//
+)))

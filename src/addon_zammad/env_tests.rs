@@ -281,7 +281,7 @@ impl EnvRig {
                 std::fs::create_dir_all(&shipped).unwrap();
                 std::fs::write(shipped.join(linux().helper_name(shale_addon_zammad::ID)), b"#!/bin/sh\n").unwrap();
                 std::fs::write(shipped.join(shipped_manifest_name(shale_addon_zammad::ID)), shale_addon_zammad::MANIFEST).unwrap();
-                (shipped, Box::new(InProcess { data_root: data.clone() }))
+                (shipped, Box::new(InProcess))
             }
             #[cfg(target_os = "linux")]
             Mode::Sandbox => (helper_dir(), Box::new(Processes { data_root: data.clone() })),
@@ -309,7 +309,7 @@ impl EnvRig {
         rig.set_token(token);
         rig.app.bind_vault(Some(&rig.root), "addons");
         rig.app.start(shale_addon_zammad::ID, &rig.enabled, &waker()).unwrap();
-        rig.app.sync_accounts(&rig.addons, &crate::vault_state::VaultSettings::default());
+        rig.app.sync_accounts(&rig.addons, &[], &crate::vault_state::VaultSettings::default());
         rig
     }
 
@@ -323,7 +323,7 @@ impl EnvRig {
         let mut account = model::read(&self.addons, shale_addon_zammad::ID).remove(0);
         f(&mut account);
         model::upsert(&mut self.addons, shale_addon_zammad::ID, account);
-        self.app.sync_accounts(&self.addons, &crate::vault_state::VaultSettings::default());
+        self.app.sync_accounts(&self.addons, &[], &crate::vault_state::VaultSettings::default());
     }
 
     /// One sync the person has said yes to: the scheduler asks, the add-on runs, and the host writes the notes that were proposed.

@@ -21,6 +21,8 @@ fn window(tag: &str) -> T {
 }
 
 fn open(t: &mut T, folder: &str) {
+    // the wizard is opened from a folder that is there (SYNC-149 refuses one that is gone); one that cannot be made stays missing
+    let _ = std::fs::create_dir_all(t.dir.join(folder));
     t.app.open_new_tex_document(Path::new(folder));
     t.hl.frames(&mut t.app, 4);
 }
@@ -69,7 +71,7 @@ fn tex_071_the_wizard_lists_every_kind_per_set_and_creates_the_note_in_the_folde
     t.click("Create");
     assert!(t.app.modal.is_none(), "Create closes the wizard");
     assert_eq!(active_note(&t), Path::new("Work/Thesis.md"), "a new note of the folder, open in the editor");
-    let text = read(&t, "Work/Thesis.md");
+    let text = crate::note_props::without_new_dates(&read(&t, "Work/Thesis.md"));
     assert!(text.starts_with("---\nlatex-template: hs/thesis\ntitle: <Title>\nauthor: <Author>\ntype: Master thesis\n---\n# Introduction\n"), "{text}");
     // the same kind again does not replace the note
     open(&mut t, "Work");
@@ -82,7 +84,7 @@ fn tex_071_the_wizard_lists_every_kind_per_set_and_creates_the_note_in_the_folde
     t.click("Talk");
     t.click("Create");
     assert_eq!(active_note(&t), Path::new("Talk.md"));
-    assert!(read(&t, "Talk.md").contains("latex-template: hs/slides\ntitle: <Title>\n---\n## Outline\n"));
+    assert!(crate::note_props::without_new_dates(&read(&t, "Talk.md")).contains("latex-template: hs/slides\ntitle: <Title>\n---\n## Outline\n"));
 }
 
 // spec: TEX-071
@@ -120,7 +122,7 @@ fn tex_074_a_hand_written_starter_is_used_as_it_is_with_its_files_and_an_existin
     open(&mut t, "Work");
     assert!(t.shows("ships its own starter note") && !t.shows("Type of the work"), "no choices for a note that is used as it is: {:?}", t.painted());
     t.click("Create");
-    assert_eq!(read(&t, "Work/Thesis.md"), "---\nlatex-template: hs/thesis\ntitle: Mine\nauthor: Me\nbibliography: refs.bib\n---\n# Einleitung\n");
+    assert_eq!(crate::note_props::without_new_dates(&read(&t, "Work/Thesis.md")), "---\nlatex-template: hs/thesis\ntitle: Mine\nauthor: Me\nbibliography: refs.bib\n---\n# Einleitung\n");
     assert_eq!(read(&t, "Work/refs.bib"), "@book{a, title={A}}");
     // a second document: the bibliography of the folder is not replaced
     std::fs::write(t.dir.join("Work/refs.bib"), "@book{mine}").unwrap();
@@ -143,6 +145,16 @@ fn tex_074_a_file_next_to_the_starter_that_cannot_be_made_is_said_and_no_note_is
     std::fs::write(t.dir.join("blocker"), "x").unwrap();
     open(&mut t, "blocker/sub");
     t.click("Create");
-    assert!(t.app.toasts.iter().any(|(m, _)| m.starts_with("Could not create refs.bib")), "{:?}", t.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
+    // the folder cannot be there: nothing is written, the person is told, and no note is made (SYNC-149)
+    assert!(t.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("tex-folder-gone")), "{:?}", t.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
     assert!(!t.dir.join("blocker/sub").exists());
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_the_new_document_wizard_shows_the_note_of_the_missing_add_on() {
+    let mut t = window("newdoc-no-addon");
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    t.app.open_new_tex_document(std::path::Path::new(""));
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
 }

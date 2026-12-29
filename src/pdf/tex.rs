@@ -1,15 +1,16 @@
 //! PDF export through LaTeX templates (ADR-0019, TEX): finding a LuaLaTeX (`engine`), the managed
-//! TeX Live (`install`), compiling with LuaLaTeX and biber (`compile`) and the Settings → LaTeX page
+//! TeX Live (`install`), compiling with LuaLaTeX and biber (`compile`) and the Settings → Add-ons → LaTeX page
 //! (`settings_ui`), the template sets in the vault (`sets`, `import`, `archive`, `sets_ui`). The
 //! writer and the dialog come with #281 and #282; the test stack is `tests/tex-env/`.
 
+pub mod addon;
 pub mod board;
 mod body;
 pub mod book;
 mod callout;
 pub mod catalogue;
 pub mod compile;
-mod confine;
+pub(crate) mod confine;
 mod ctan;
 pub mod dialog;
 pub mod engine;
@@ -19,7 +20,6 @@ mod inline;
 pub mod install;
 pub mod newdoc;
 pub mod newdoc_ui;
-pub(crate) use crate::proc_run as proc;
 pub mod sets;
 pub mod sets_ui;
 pub mod settings_ui;
@@ -40,6 +40,8 @@ mod book_env_tests;
 #[cfg(test)]
 mod book_tests;
 #[cfg(test)]
+mod catalogue_addon_tests;
+#[cfg(test)]
 mod catalogue_env_tests;
 #[cfg(test)]
 mod catalogue_tests;
@@ -49,6 +51,8 @@ pub(crate) mod compile_tests;
 mod confine_tests;
 #[cfg(test)]
 mod ctan_tests;
+#[cfg(test)]
+mod diagram_embed_tests;
 #[cfg(test)]
 mod diagram_tests;
 #[cfg(test)]
@@ -76,6 +80,8 @@ mod overflow_tests;
 #[cfg(test)]
 mod pdf_text;
 #[cfg(test)]
+mod person_tests;
+#[cfg(test)]
 mod sets_env_tests;
 #[cfg(test)]
 mod sets_tests;
@@ -91,6 +97,8 @@ mod setup_tests;
 mod setup_ui_tests;
 #[cfg(test)]
 mod svg_tests;
+#[cfg(test)]
+pub(crate) mod test_addon;
 #[cfg(test)]
 mod thesis_env_tests;
 #[cfg(test)]

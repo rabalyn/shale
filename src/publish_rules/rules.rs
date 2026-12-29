@@ -1,13 +1,12 @@
 //! Which notes are published (SITE-002, SITE-053…SITE-057): the publishing rules of the vault's
 //! `.shale/settings.json` applied to a note. Reading only (SITE-059): nothing here writes a file.
 
+use crate::i18n::tr;
 use crate::markdown;
+use crate::property_doc::{Holds, Property};
 use crate::vault::{name_key, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
 use std::path::Path;
-
-/// The note types that hold private data and that "all notes" leaves out (SITE-056).
-pub const PRIVATE_TYPES: [&str; 9] = ["email", "event", "post", "social-post", "person", "chat-messages", "chat-thread", "chat-archive", "zammad-ticket"];
 
 /// The private kind a type belongs to: a saved post is written as `social-post` (SOC-011) and is
 /// the same kind as `post`, so one tick (and one name in `private_types`) covers both; the notes of
@@ -50,18 +49,13 @@ pub fn publish_property(text: &str) -> Option<bool> {
 
 /// A property of a note that says `true`/`yes` or `false`/`no`: `publish` for the site (SITE-057), `xwiki` for the XWiki (XWIKI-001).
 pub fn bool_property(text: &str, key: &str) -> Option<bool> {
-    let (_, values) = markdown::front_matter_values(text).into_iter().find(|(k, _)| k == key)?;
+    // a byte order mark in front of the text hides the front matter from the first-line check (#1479)
+    let (_, values) = markdown::front_matter_values(crate::vault::without_mark(text)).into_iter().find(|(k, _)| k == key)?;
     match values.first()?.trim().to_lowercase().as_str() {
         "true" | "yes" => Some(true),
         "false" | "no" => Some(false),
         _ => None,
     }
-}
-
-/// The `type:` of a note in lower case.
-pub fn note_type(text: &str) -> Option<String> {
-    let (_, values) = markdown::front_matter_values(text).into_iter().find(|(k, _)| k == "type")?;
-    values.first().map(|v| v.trim().to_lowercase()).filter(|v| !v.is_empty())
 }
 
 /// Whether the folder rule `folder` holds `rel` (the folder itself and everything below it).
@@ -100,7 +94,9 @@ pub fn private_folders(settings: &VaultSettings) -> Vec<(String, &'static str)> 
 /// The private kind of a note, if it has one (SITE-056): its `type:` when that is a private type (so a note dragged out of
 /// the addons folder stays private, ADDON-025), or the kind of the private folder it is in.
 fn private_kind(settings: &VaultSettings, c: &Candidate) -> Option<String> {
-    note_type(c.text).filter(|t| PRIVATE_TYPES.contains(&t.as_str())).or_else(|| private_folders(settings).into_iter().find(|(dir, _)| !dir.trim_matches('/').is_empty() && in_folder(c.rel, dir)).map(|(_, kind)| kind.to_string()))
+    crate::note_types::type_value(c.text)
+        .filter(|t| crate::note_types::known::is_private(t))
+        .or_else(|| private_folders(settings).into_iter().find(|(dir, _)| !dir.trim_matches('/').is_empty() && in_folder(c.rel, dir)).map(|(_, kind)| kind.to_string()))
 }
 
 /// The files that a private note links to which is not published itself (ADDON-036): such a file counts as private,
@@ -111,7 +107,7 @@ pub fn private_linked_files(vault: &Vault, settings: &VaultSettings, published: 
 }
 
 /// Whether a note is of a private kind that is not ticked in the settings (SITE-056).
-fn private_and_not_ticked(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> bool {
+pub fn private_and_not_ticked(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> bool {
     private_kind(vault, c).is_some_and(|t| !s.private_types.iter().any(|x| kind_of(&x.trim().to_lowercase()) == kind_of(&t)))
 }
 
@@ -121,6 +117,24 @@ fn rules_choose(s: &PublishSettings, c: &Candidate) -> bool {
         return false;
     }
     s.all_notes || s.include_folders.iter().any(|f| in_folder(c.rel, f)) || has_tag(c.tags, &s.include_tags)
+}
+
+/// Why an exclusion rule alone keeps the note out (XWIKI-180): a note named in the exclusions, a folder or a tag. None when no exclusion rule names it.
+pub fn excluded_by(s: &PublishSettings, c: &Candidate) -> Option<&'static str> {
+    if s.exclude_notes.iter().any(|n| name_key(n) == name_key(&crate::vault::rel_to_string(c.rel))) {
+        Some("it is on the list of excluded notes")
+    } else if s.exclude_folders.iter().any(|f| in_folder(c.rel, f)) {
+        Some("it lies in an excluded folder")
+    } else if has_tag(c.tags, &s.exclude_tags) {
+        Some("it has an excluded tag")
+    } else {
+        None
+    }
+}
+
+/// Whether the note is of a private kind (an e-mail, an event, a saved post, a ticket, a person, a note below the addons folder: SITE-056), ticked or not.
+pub fn is_private(vault: &VaultSettings, c: &Candidate) -> bool {
+    private_kind(vault, c).is_some()
 }
 
 /// Whether the rules choose the note (SITE-002). The switch of the vault is the caller's (SITE-051).
@@ -143,3 +157,6 @@ pub fn chosen_by(s: &PublishSettings, vault: &VaultSettings, c: &Candidate, key:
 pub fn held_back(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> bool {
     s.exclude_notes.iter().all(|n| name_key(n) != name_key(&crate::vault::rel_to_string(c.rel))) && publish_property(c.text).is_none() && rules_choose(s, c) && private_and_not_ticked(s, vault, c)
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[Property::new("publish", || tr("property-publish")).holds(Holds::Flag), Property::new("graph", || tr("property-graph")).holds(Holds::Flag)];

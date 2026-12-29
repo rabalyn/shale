@@ -32,15 +32,14 @@ pub struct Look {
 #[derive(Default)]
 pub struct Jobs(RefCell<Option<(Key, Arc<LayoutJob>)>>);
 
-type Key = (bool, u32, Color32, [Color32; 3]);
+type Key = (bool, u32, Color32, u64);
 
 impl Hit {
     /// The title of the hit as a job (NAV-056): the line of a note rendered or raw as `look`
     /// says, anything else raw; the found text (`marks`) has a background in all of them.
     pub fn job(&self, look: Look) -> Arc<LayoutJob> {
         let rendered = look.rendered && matches!(self.action, Action::GotoMatch { .. });
-        let p = theme::palette();
-        let key: Key = (rendered, look.size.to_bits(), look.raw_colour, [p.text, p.selection_bg, p.link]);
+        let key: Key = (rendered, look.size.to_bits(), look.raw_colour, theme::generation());
         if let Some((k, job)) = &*self.jobs.0.borrow() {
             if *k == key {
                 return job.clone();
@@ -225,7 +224,7 @@ mod tests {
     fn rendered_lines_drop_their_markup_and_style_what_is_left() {
         let job = rendered_job("**bold** and *it* and `code` and ~~gone~~ and ==lit==", &[], 12.5);
         assert_eq!(job.text, "bold and it and code and gone and lit");
-        assert_eq!(format_at(&job, "bold").color, theme::palette().text_strong);
+        assert!(crate::fonts::is_shale_bold(&format_at(&job, "bold").font_id.family));
         assert_eq!(format_at(&job, "code").font_id.family, eframe::egui::FontFamily::Monospace);
         assert_eq!(format_at(&job, "gone").strikethrough.width, 1.0);
         assert_eq!(format_at(&job, "lit").background, theme::palette().highlight_bg);
@@ -312,7 +311,7 @@ mod tests {
         let rendered = rendered_job(line, &one(at..at + 6), 12.5);
         assert_eq!(rendered.text, "a big banana here");
         assert_eq!(marked(&rendered), "banana");
-        assert_eq!(format_at(&rendered, "banana").color, theme::palette().text_strong, "the style stays under the mark");
+        assert!(crate::fonts::is_shale_bold(&format_at(&rendered, "banana").font_id.family), "the style stays under the mark");
         // a match that starts in the markup and ends in the text marks the visible part
         let at = line.find("**big").unwrap();
         let rendered = rendered_job(line, &one(at..at + 7), 12.5);
@@ -359,5 +358,19 @@ mod tests {
         assert_eq!(raw.text, "**x** y");
         let other = Hit::new("Posts", "**x**".into(), String::new(), Action::Open { rel: "a.md".into(), new_tab: false });
         assert_eq!(other.job(look).text, "**x**", "only the line of a note is rendered");
+    }
+
+    // spec: CFG-062
+    #[test]
+    fn cfg_062_the_kept_job_of_a_hit_is_made_again_for_any_other_palette() {
+        let hit = Hit::new("", "see #idea now".into(), String::new(), Action::GotoMatch { rel: "A.md".into(), line: 0, col: 0 });
+        let look = Look { rendered: true, size: 12.5, raw_colour: Color32::PLACEHOLDER };
+        let before = theme::palette();
+        assert_eq!(format_at(&hit.job(look), "#idea").color, before.tag);
+        // another tag colour, all else as it was
+        let tag = Color32::from_rgb(1, 2, 3);
+        theme::set_palette(theme::Palette { tag, ..before });
+        assert_eq!(format_at(&hit.job(look), "#idea").color, tag);
+        theme::set_palette(before);
     }
 }

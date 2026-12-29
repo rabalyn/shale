@@ -26,7 +26,7 @@ report a security problem there, see Security below.
   while planned and becomes `IS NOW`, with the test name, in the change that makes it true. A test
   that checks a rule carries its ID in the name or in a `// spec: ID` comment.
 - **No warnings** (DEV-001, BUILD-004). `cargo fmt --check`,
-  `cargo clippy --all-targets --locked -- -D warnings` and `cargo test --locked` must be clean. Run tests with empty XDG folders (DEV-047): `T=$(mktemp -d); XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/state cargo test --locked`; test builds never use your real folders either way.
+  `cargo clippy --all-targets --locked -- -D warnings`, the same with `--features bench` (the benchmark harness, BUILD-035) and `cargo test --locked` must be clean. Run tests with empty XDG folders (DEV-047): `T=$(mktemp -d); XDG_CONFIG_HOME=$T/config XDG_DATA_HOME=$T/data XDG_CACHE_HOME=$T/cache XDG_STATE_HOME=$T/state cargo test --locked`; test builds never use your real folders either way.
   Do not silence a warning with `#[allow]`; ask instead.
 - **Every code path gets a sensible test** (DEV-003). Mail and CalDAV are tested against real
   servers in podman test stacks (DEV-005). If a good test is hard to write, propose developer
@@ -41,17 +41,24 @@ report a security problem there, see Security below.
 - **Docs in the same change** (DEV-006, DEV-018). Check the README, `docs/FEATURES.md`, the specs,
   the user guide in `docs/userguide` and the screenshots, and update what the change made stale.
   Add an entry to `docs/changelog-pending/` (not to `CHANGELOG.md`).
+  The guide's media have limits (BUILD-044): a picture is lossless WebP made by `docs/screenshots/regen.sh`, at most 1920 x 1200 pixels (so no recipe `size =` beyond that), 200 KiB and 12 MiB all together; a clip (`docs/screenshots/clips.conf`) is at most 1280 x 720 and 1 MiB, and clips and sounds together stay under 3 MiB. A medium that does not fit is made smaller or shorter.
 - **Lines of code.** `cargo run --example loc_report -- --out target/loc-report.md` writes a
   Markdown report of the lines of code of the project (production and test code, comments, blank
   lines, per feature and featureset, the share of tests, and a chart of the lines per tag) from the
   module tree of `src/main.rs` (DEV-044, DEV-046). A new top-level module goes into a `[[set]]` of `tools/loc-report/featuresets.toml`,
-  or the report lists it under "Other" and its test fails. `scripts/land.sh` keeps
+  or the report lists it under "Other" and its test fails. The big features that came with a tag are
+  named by hand in `tools/loc-report/milestones.toml` (DEV-129); the chart shows them as numbered markers. `scripts/land.sh` keeps
   [`docs/loc-report.md`](docs/loc-report.md), `docs/loc-history.svg` and `docs/loc-history.tsv` current (DEV-045: every landing commits fresh ones), so
   nobody commits that file by hand.
 - **Binary size.** [`docs/size-report.md`](docs/size-report.md) shows what occupies the Linux release
   binary, by crate group, with a pie chart and a history per version (BUILD-045). `scripts/make-tag.sh` and
   `scripts/make-release.sh` make it (`scripts/size-report.sh` builds with a linker map, which takes minutes), so
   nobody commits those files by hand.
+
+## Translations
+
+A language is one file, `i18n/<tag>.ftl`; copy `i18n/en.ftl`, translate it and send it as a pull request. The guide
+note [Translating Shale](docs/userguide/Translating%20Shale.md) says how to try it before.
 
 ## Pull requests
 

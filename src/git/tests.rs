@@ -79,7 +79,7 @@ impl Env {
     }
 
     pub(crate) fn opts(&self, host: &str) -> Options {
-        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None, private_folders: vec![] }
+        Options { commit_prefix: String::new(), commit_suffix: String::new(), host: host.into(), stamp: STAMP.into(), holding: None, private_folders: vec![], failed: Default::default() }
     }
 }
 
@@ -289,28 +289,29 @@ fn sync_098_the_block_of_an_older_shale_gets_the_pictures_and_pdfs_and_nothing_e
     let dir = test_dir::TestDir::new("lfs-refresh");
     let old = lfs::with_block("# mine\n*.md text eol=lf\n", lfs::Routes::Site).unwrap();
     crate::fsutil::write_atomic(&dir.join(".gitattributes"), format!("{old}# after\n*.txt text\n").as_bytes()).unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    // spec: PERF-086
+    assert!(lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap(), "it says that it wrote");
     let now = crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap();
     assert_eq!(now, format!("{}# after\n*.txt text\n", lfs::with_block("# mine\n*.md text eol=lf\n", V).unwrap()), "only Shale's block changed");
     assert!(now.contains("*.png filter=lfs") && now.contains("*.PDF filter=lfs") && now.contains("*.mp3 filter=lfs"));
     // current: nothing is written (the file keeps its modification time)
     let before = fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    assert!(!lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap());
     assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), now);
     assert_eq!(fs::metadata(dir.join(".gitattributes")).unwrap().modified().unwrap(), before);
     // no block of Shale's (the user's own LFS lines, or none): left alone
     for own in ["*.psd filter=lfs diff=lfs merge=lfs -text\n", "", "*.md text\n"] {
         crate::fsutil::write_atomic(&dir.join(".gitattributes"), own.as_bytes()).unwrap();
-        lfs::refresh_block(&dir).unwrap();
+        lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
         assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), own);
     }
     fs::remove_file(dir.join(".gitattributes")).unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
     assert!(!dir.join(".gitattributes").exists());
     // a block without its end is no block (the setup reports it, SYNC-017): left alone
     let broken = "# shale-media-begin\n*.mp3 filter=lfs\n";
     crate::fsutil::write_atomic(&dir.join(".gitattributes"), broken.as_bytes()).unwrap();
-    lfs::refresh_block(&dir).unwrap();
+    lfs::refresh_block(&TreeLock::default().hold(), &dir).unwrap();
     assert_eq!(crate::fsutil::read_to_string(dir.join(".gitattributes")).unwrap(), broken);
 }
 
@@ -425,11 +426,11 @@ fn sync_099_the_one_pointer_check_finds_pointers_by_content_not_by_name_and_word
 // spec: SYNC-020, VAULT-018
 #[test]
 fn the_download_asks_for_one_file_and_the_path_stays_in_the_vault() {
-    let args = |p: &str| lfs::pull_args(Path::new(p)).map(|a| a.iter().map(|s| s.to_string_lossy().into_owned()).collect::<Vec<_>>());
-    assert_eq!(args("Music/Song.mp3").unwrap(), ["lfs", "pull", "--include=Music/Song.mp3", "--exclude="]);
-    assert_eq!(args("./a/./b.ogg").unwrap()[2], "--include=a/b.ogg");
+    let args = |p: &str| lfs::include_pattern(Path::new(p));
+    assert_eq!(args("Music/Song.mp3").unwrap(), "Music/Song.mp3");
+    assert_eq!(args("./a/./b.ogg").unwrap(), "a/b.ogg");
     // glob characters match themselves, they do not widen the include
-    assert_eq!(args("Live [2024] *.mp3").unwrap()[2], "--include=Live ?2024? ?.mp3");
+    assert_eq!(args("Live [2024] *.mp3").unwrap(), "Live ?2024? ?.mp3");
     for bad in ["../Outside.mp3", "a/../../x.mp3", "/etc/passwd", "", "."] {
         assert!(args(bad).is_err(), "{bad}");
     }
@@ -442,4 +443,100 @@ fn the_download_asks_for_one_file_and_the_path_stays_in_the_vault() {
     write(&dir, ".gitattributes", "*.mp3 filter=lfs diff=lfs merge=lfs -text\n");
     assert!(lfs::pull_after_sync(&Always, &dir));
     assert!(!lfs::pull_after_sync(&OnDemand, &dir), "on demand is the default");
+}
+
+// spec: DATA-019
+#[test]
+fn data_019_the_lfs_transfer_runs_without_the_tree_lock_and_the_replacing_of_files_holds_it() {
+    let tree = TreeLock::default();
+    let order = std::cell::RefCell::new(vec![]);
+    let got = lfs::transfer_then_replace(
+        &tree,
+        || {
+            // the person's saves need this lock: it must be free for as long as the objects come in
+            order.borrow_mut().push(("transfer", tree.try_hold().is_some()));
+            Ok(7)
+        },
+        |_, n| {
+            order.borrow_mut().push(("replace", tree.try_hold().is_none()));
+            assert_eq!(n, 7, "what the transfer brought is handed on");
+            Ok(())
+        },
+    );
+    assert_eq!(got, Ok(()));
+    assert_eq!(*order.borrow(), [("transfer", true), ("replace", true)], "free during the transfer, held while the files are replaced");
+    assert!(tree.try_hold().is_some(), "and let go at the end");
+    // a transfer that failed replaces nothing
+    let mut replaced = false;
+    let got = lfs::transfer_then_replace(
+        &tree,
+        || Err::<(), _>("offline".to_string()),
+        |_, ()| {
+            replaced = true;
+            Ok(())
+        },
+    );
+    assert_eq!((got, replaced), (Err("offline".to_string()), false));
+}
+
+// spec: DATA-019
+#[test]
+fn data_019_a_file_that_changed_during_the_download_is_never_replaced() {
+    let dir = test_dir::TestDir::new("lfs-changed");
+    let media = test_dir::TestDir::new("lfs-changed-store");
+    let abs = dir.join("Song.mp3");
+    let held = TreeLock::for_vault(&dir).hold();
+    // the person put their own bytes in its place while the objects came in: no store is even asked for
+    crate::fsutil::write_atomic(&abs, b"mine, typed meanwhile").unwrap();
+    assert_eq!(lfs::place(&held, &dir, &media, Path::new("Song.mp3")), Ok(false));
+    assert_eq!(crate::fsutil::read(&abs).unwrap(), b"mine, typed meanwhile");
+    // a file that is gone is not made again
+    fs::remove_file(&abs).unwrap();
+    assert_eq!(lfs::place(&held, &dir, &media, Path::new("Song.mp3")), Ok(false));
+    assert!(!abs.exists());
+}
+
+// spec: DATA-019
+#[test]
+fn data_019_the_whole_vault_download_writes_only_files_that_are_still_pointers() {
+    let dir = test_dir::TestDir::new("lfs-pull-all-paths");
+    crate::fsutil::write_atomic(&dir.join("a.mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
+    crate::fsutil::write_atomic(&dir.join("edited.mp3"), b"typed by the person").unwrap();
+    crate::fsutil::write_atomic(&dir.join("odd [1].mp3"), lfs::test_pointer(10).as_bytes()).unwrap();
+    // `deleted.mp3` is listed by git but the person deleted it during the download
+    let listed = "a.mp3\nedited.mp3\ndeleted.mp3\nodd [1].mp3\n\n";
+    assert_eq!(lfs::pointers_among(&dir, listed.as_bytes()), [PathBuf::from("a.mp3"), PathBuf::from("odd [1].mp3")]);
+    assert!(lfs::pointers_among(&dir, b"edited.mp3\ndeleted.mp3\n").is_empty());
+}
+
+// spec: SYNC-146, SYNC-145
+#[test]
+fn sync_146_the_two_writes_of_the_sync_before_its_commit_refuse_the_guard_of_another_vault_and_write_nothing() {
+    let (a, b) = (test_dir::TestDir::new("sync-146-steps-a"), test_dir::TestDir::new("sync-146-steps-b"));
+    let old = lfs::with_block("# mine\n*.md text eol=lf\n", lfs::Routes::Site).unwrap();
+    crate::fsutil::write_atomic(&a.join(".gitattributes"), old.as_bytes()).unwrap();
+    let other = TreeLock::for_vault(&b).hold();
+    // the break: take the call of `covers` out of `refresh_block` and `settle_hidden_names`
+    assert!(lfs::refresh_block(&other, &a).is_err());
+    assert!(settle_hidden_names(&other, &a, &|_| false).is_err());
+    assert_eq!(crate::fsutil::read_to_string(a.join(".gitattributes")).unwrap(), old, "nothing was written");
+    drop(other);
+    let own = TreeLock::for_vault(&a).hold();
+    lfs::refresh_block(&own, &a).unwrap();
+    assert_ne!(crate::fsutil::read_to_string(a.join(".gitattributes")).unwrap(), old, "the block of the vault's own lock is brought up to date");
+    settle_hidden_names(&own, &a, &|_| false).unwrap();
+}
+
+// spec: EXT-517
+#[test]
+fn ext_517_a_conflict_copy_and_a_numbered_copy_keep_an_ending_of_two_parts() {
+    use super::{conflict_name, numbered_name_exact};
+    use std::path::{Path, PathBuf};
+    let dir = Path::new("d");
+    for (name, ending) in [("Plan.drawio.xml", ".drawio.xml"), ("Plan.DrawIO.XML", ".DrawIO.XML"), ("Plan.excalidraw.md", ".excalidraw.md"), ("Plan.xml", ".xml")] {
+        let path = dir.join(name);
+        assert_eq!(conflict_name(&path, "S", |_| false), dir.join(format!("Plan (conflict S){ending}")), "{name}");
+        let taken: PathBuf = dir.join(format!("Plan (old){ending}"));
+        assert_eq!(numbered_name_exact(&path, "old", |p| p == taken), dir.join(format!("Plan (old 2){ending}")), "{name}");
+    }
 }

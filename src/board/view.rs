@@ -9,6 +9,7 @@ use super::drag::{self, Dropped, Target, TreeDropped};
 use super::file::{line_value, Board, Chip, Props};
 use super::lanes::{drop_property, PRESETS};
 use super::{Info, LaneView};
+use crate::fonts::BoldText;
 use crate::note_props::Priority;
 use crate::reader::SceneCache;
 use crate::search_all::query::Cache;
@@ -264,7 +265,7 @@ pub struct State {
     pub(crate) lane_offsets: Vec<f32>,
     pub(crate) board_offset: f32,
     /// the part of the window the lanes scroll in
-    board_view: Option<Rect>,
+    pub(crate) board_view: Option<Rect>,
     /// how far the drag scrolls in the next frame
     auto: AutoScroll,
     /// where the "+ Add lane" button was drawn (a folder dropped on it makes a lane, BOARD-037)
@@ -598,11 +599,11 @@ fn confirm_delete(ctx: &egui::Context, st: &mut State, acts: &mut Vec<Act>) {
     }
 }
 
-/// The boards of the vault in a row, the new-board button and the menu of the board itself
-/// (BOARD-007).
+/// The boards of the vault in a row, the new-board button and the buttons of the board itself
+/// (BOARD-007). What does not fit goes on to another row.
 fn strip(ui: &mut Ui, st: &mut State, data: &Data, acts: &mut Vec<Act>) {
     st.add_lane = None;
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         egui::ScrollArea::horizontal().id_salt("board-strip").max_width((ui.available_width() - 190.0).max(100.0)).show(ui, |ui| {
             ui.horizontal(|ui| {
                 for b in data.boards {
@@ -617,52 +618,114 @@ fn strip(ui: &mut Ui, st: &mut State, data: &Data, acts: &mut Vec<Act>) {
             acts.push(Act::NewBoard);
         }
         if data.current.is_some() {
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(8.0);
-                ui.menu_button("Board", |ui| {
-                    let mut every = data.props.every_lane;
-                    if crate::clickable::pointer(ui.checkbox(&mut every, "A card in every lane it matches")).on_hover_text("cards: every-lane. Off: a card is in the first lane that matches it").changed() {
-                        acts.push(Act::SetEveryLane(every));
-                    }
-                    ui.separator();
-                    ui.label(RichText::new("Cards show").color(theme::palette().muted));
-                    for chip in Chip::ALL {
-                        let mut on = data.props.shows.contains(&chip);
-                        if crate::clickable::pointer(ui.checkbox(&mut on, chip.word())).changed() {
-                            let mut shows = data.props.shows.clone();
-                            shows.retain(|c| *c != chip);
-                            if on {
-                                shows.push(chip);
-                            }
-                            shows.sort_by_key(|c| Chip::ALL.iter().position(|a| a == c));
-                            acts.push(Act::SetShows(shows));
-                        }
-                    }
-                });
-                ui.menu_button("▾", |ui| {
-                    for (n, preset) in PRESETS.iter().enumerate() {
-                        if ui.button(preset.name).on_hover_text(format!("A lane with query: {} and sort: {}", preset.query, preset.sort)).clicked() {
-                            acts.push(Act::AddPreset(n));
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Add a lane from a preset");
-                let add = ui.button("+ Add lane").on_hover_text("A lane at the end of the board; set its query with its ⋯ menu (drop a folder of the file list here for a lane of its notes)");
-                st.add_lane = Some(add.rect);
-                if add.clicked() {
-                    acts.push(Act::AddLane);
-                }
-                if ui.button("Edit file").on_hover_text("Open the note of the board in a tab").clicked() {
-                    acts.push(Act::EditFile);
-                }
-                if ui.button("Export PDF…").on_hover_text("The board on landscape pages, then the notes of its cards").clicked() {
-                    acts.push(Act::ExportPdf);
-                }
-            });
+            board_buttons(ui, st, data, acts);
         }
     });
+}
+
+/// The buttons of the board itself, in the order they are seen from the left.
+#[derive(Clone, Copy)]
+enum Tool {
+    ExportPdf,
+    EditFile,
+    AddLane,
+    Preset,
+    Board,
+}
+
+impl Tool {
+    const ALL: [Tool; 5] = [Tool::ExportPdf, Tool::EditFile, Tool::AddLane, Tool::Preset, Tool::Board];
+
+    fn text(self) -> &'static str {
+        match self {
+            Tool::ExportPdf => "Export PDF…",
+            Tool::EditFile => "Edit file",
+            Tool::AddLane => "+ Add lane",
+            Tool::Preset => "▾",
+            Tool::Board => "Board",
+        }
+    }
+}
+
+/// The space at the right of the buttons of the board.
+const TOOLS_END: f32 = 8.0;
+
+/// The buttons at the right end of the row when all fit there, else in the next free places of the wrapping row.
+fn board_buttons(ui: &mut Ui, st: &mut State, data: &Data, acts: &mut Vec<Act>) {
+    let wide = |ui: &Ui, t: Tool| {
+        let text = egui::WidgetText::from(t.text()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button);
+        (text.size().x + 2.0 * ui.spacing().button_padding.x).max(ui.spacing().interact_size.x)
+    };
+    let need: f32 = Tool::ALL.iter().map(|&t| wide(ui, t) + ui.spacing().item_spacing.x).sum::<f32>() + TOOLS_END;
+    let room = ui.available_size_before_wrap().x;
+    if room >= need {
+        let size = Vec2::new(room, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, Layout::right_to_left(Align::Center), |ui| {
+            ui.add_space(TOOLS_END);
+            Tool::ALL.into_iter().rev().for_each(|t| board_button(ui, t, st, data, acts));
+        });
+    } else {
+        Tool::ALL.into_iter().for_each(|t| board_button(ui, t, st, data, acts));
+    }
+}
+
+fn board_button(ui: &mut Ui, tool: Tool, st: &mut State, data: &Data, acts: &mut Vec<Act>) {
+    match tool {
+        Tool::Board => {
+            ui.menu_button(tool.text(), |ui| board_menu(ui, data, acts));
+        }
+        Tool::Preset => {
+            ui.menu_button(tool.text(), |ui| {
+                for (n, preset) in PRESETS.iter().enumerate() {
+                    if ui.button(preset.name).on_hover_text(format!("A lane with query: {} and sort: {}", preset.query, preset.sort)).clicked() {
+                        acts.push(Act::AddPreset(n));
+                        ui.close();
+                    }
+                }
+            })
+            .response
+            .on_hover_text("Add a lane from a preset");
+        }
+        Tool::AddLane => {
+            let add = ui.button(tool.text()).on_hover_text("A lane at the end of the board; set its query with its ⋯ menu (drop a folder of the file list here for a lane of its notes)");
+            st.add_lane = Some(add.rect);
+            if add.clicked() {
+                acts.push(Act::AddLane);
+            }
+        }
+        Tool::EditFile => {
+            if ui.button(tool.text()).on_hover_text("Open the note of the board in a tab").clicked() {
+                acts.push(Act::EditFile);
+            }
+        }
+        Tool::ExportPdf => {
+            if ui.button(tool.text()).on_hover_text("The board on landscape pages, then the notes of its cards").clicked() {
+                acts.push(Act::ExportPdf);
+            }
+        }
+    }
+}
+
+/// The settings of the board in its **Board** menu.
+fn board_menu(ui: &mut Ui, data: &Data, acts: &mut Vec<Act>) {
+    let mut every = data.props.every_lane;
+    if crate::clickable::pointer(ui.checkbox(&mut every, "A card in every lane it matches")).on_hover_text("cards: every-lane. Off: a card is in the first lane that matches it").changed() {
+        acts.push(Act::SetEveryLane(every));
+    }
+    ui.separator();
+    ui.label(RichText::new("Cards show").color(theme::palette().muted));
+    for chip in Chip::ALL {
+        let mut on = data.props.shows.contains(&chip);
+        if crate::clickable::pointer(ui.checkbox(&mut on, chip.word())).changed() {
+            let mut shows = data.props.shows.clone();
+            shows.retain(|c| *c != chip);
+            if on {
+                shows.push(chip);
+            }
+            shows.sort_by_key(|c| Chip::ALL.iter().position(|a| a == c));
+            acts.push(Act::SetShows(shows));
+        }
+    }
 }
 
 /// The arrow keys move the selection between the cards, Enter opens the selected one (BOARD-014).
@@ -749,9 +812,7 @@ fn header(ui: &mut Ui, i: usize, lane: &LaneView, st: &mut State, data: &Data, e
             let r = ui.add(egui::TextEdit::singleline(text).desired_width(LANE_WIDTH - 90.0).id(id));
             r.request_focus();
             if std::mem::take(&mut st.rename_fresh) {
-                let mut edit = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-                edit.cursor.set_char_range(Some(egui::text::CCursorRange::two(egui::text::CCursor::new(0), egui::text::CCursor::new(text.chars().count()))));
-                edit.store(ui.ctx(), id);
+                crate::field_select::select_all(ui.ctx(), id, text.chars().count());
             }
             let (enter, esc) = ui.input(|i| (i.key_pressed(Key::Enter), i.key_pressed(Key::Escape)));
             if enter {
@@ -963,7 +1024,7 @@ fn card_ui(ui: &mut Ui, lane: usize, card: &Card, data: &Data, st: &mut State, e
     let out = egui::Frame::new().fill(pal.bg_primary).stroke(stroke).corner_radius(CornerRadius::same(6)).inner_margin(Margin::same(8)).show(ui, |ui| {
         ui.style_mut().interaction.selectable_labels = false;
         ui.set_width(ui.available_width());
-        ui.add(egui::Label::new(RichText::new(&card.title).strong().color(pal.text_strong)).wrap());
+        ui.add(egui::Label::new(RichText::new(&card.title).bold().color(pal.text_strong)).wrap());
         if card.drawing {
             let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), THUMB_HEIGHT), Sense::hover());
             let bg = if env.dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE };
@@ -994,7 +1055,12 @@ fn card_ui(ui: &mut Ui, lane: usize, card: &Card, data: &Data, st: &mut State, e
     if selected && !card.drawing {
         link_handle(ui, rect, card, st);
     }
-    resp.context_menu(|ui| card_menu(ui, rect, card, env.vault, acts));
+    resp.context_menu(|ui| {
+        card_menu(ui, rect, card, env.vault, acts);
+        if crate::text_select::more_entries(ui) {
+            ui.close();
+        }
+    });
     if resp.clicked() {
         if ui.input(|i| i.modifiers.ctrl || i.modifiers.command) {
             acts.push(Act::OpenTab(card.rel.clone()));

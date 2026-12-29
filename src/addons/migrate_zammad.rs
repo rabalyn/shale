@@ -15,6 +15,7 @@
 
 use crate::config::{AddonRetention, Config};
 use crate::extension::accounts::{model, Account};
+use crate::git::TreeLock;
 use crate::vault_state::{VaultData, ZammadVault};
 use serde_json::{json, Map, Value};
 use std::path::Path;
@@ -253,7 +254,10 @@ pub fn run_vault(root: &Path, data: &mut VaultData) -> Report {
         let (back, _) = VaultData::load(root);
         let kept = back.settings.other.get("addons").and_then(|a| a.get(ID)).and_then(|m| m.get("salt")).is_some();
         if kept {
-            let _ = std::fs::remove_file(&salt_path);
+            // under the vault's lock, tried once; busy, the old file stays (its value is in the settings already)
+            if let Some(_held) = TreeLock::for_vault(root).try_hold() {
+                let _ = std::fs::remove_file(&salt_path);
+            }
         } else {
             report.problems.push("the salt of the pseudonyms of this vault did not read back from its settings, so the old file stays".to_string());
         }

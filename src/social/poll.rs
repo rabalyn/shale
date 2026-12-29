@@ -228,8 +228,10 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &mut Cx, p: &Post, poll: &Poll, idx: u
             }
             let mine = poll.own_votes.contains(&i);
             let label = format!("{}{}", if mine { "✓ " } else { "" }, crate::ui_text::short(&o.title, 80));
-            ui.painter().text(rect.left_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(crate::fonts::px(13.5)), pal.text);
+            ui.painter().text(rect.left_center() + Vec2::new(6.0, 0.0), egui::Align2::LEFT_CENTER, &label, egui::FontId::proportional(crate::fonts::px(13.5)), pal.text);
             let pct = share.map_or("–".to_string(), |s| format!("{s}%"));
+            // (painted over its bar: not dragged over, but part of what Select all of the post copies)
+            crate::text_select::gather(ui.ctx(), rect, None, &format!("{label} {pct}"));
             ui.painter().text(rect.right_center() - Vec2::new(6.0, 0.0), egui::Align2::RIGHT_CENTER, pct, egui::FontId::proportional(crate::fonts::px(13.0)), pal.text_strong);
             cx.rects.push((format!("poll:{idx}:option:{i}"), resp.rect));
         } else if poll.multiple {
@@ -260,7 +262,7 @@ pub(super) fn card(ui: &mut egui::Ui, cx: &mut Cx, p: &Post, poll: &Poll, idx: u
             Some(n) => format!("{n} {}", if n == 1 { "voter" } else { "voters" }),
             None => format!("{} {}", poll.votes_count, if poll.votes_count == 1 { "vote" } else { "votes" }),
         };
-        ui.label(RichText::new(format!("{votes} · {}", poll.time_left(cx.now))).size(crate::fonts::px(12.0)).color(pal.muted));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{votes} · {}", poll.time_left(cx.now))).size(crate::fonts::px(12.0)).color(pal.muted)));
     });
     cx.polls.insert(key, sel);
     vote

@@ -1,0 +1,180 @@
+Before.
+
+{{info}}
+**Note**
+{{/info}}
+
+{{warning}}
+**Title only**
+{{/warning}}
+
+{{success}}
+**Tip**
+{{/success}}
+
+{{error}}
+**Title and empty line**
+{{/error}}
+
+{{info}}
+**Folded and empty**
+{{/info}}
+
+{{info}}
+**Outer with an empty inner**
+
+{{error}}
+**Bug**
+{{/error}}
+{{/info}}
+
+{{info}}
+**Image in a callout**
+
+[[image:pic.png]]
+{{/info}}
+
+{{info}}
+**Video in a callout**
+
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+{{/info}}
+
+{{gallery}}
+[[image:pic.png]]
+{{/gallery}}
+
+== Images ==
+
+[[image:pic.png]]
+
+[[image:pic.png||width="120"]]
+
+[[image:pic.png||width="120"]]
+
+[[image:pic.png||alt="Alt text"]]
+
+[[image:pic.png||alt="Alt text" title="A title"]]
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: a caption//
+)))
+
+Text before [[image:pic.png||width="20"]] and after in one line.
+
+[[image:pic.png]] [[image:pic.png]]
+
+[[image:https://example.org/remote.png]]
+
+missing.png
+
+* item with [[image:pic.png||width="20"]]
+
+|=Picture|=Empty
+|[[image:pic.png||width="20"]]| 
+
+[[pic.png>>attach:pic.png]]
+
+== Videos, sound, PDF ==
+
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>
+{{/html}}
+
+(% class="figure" %)
+(((
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+
+//A clip//
+)))
+
+{{html}}
+<video controls preload="metadata" style="max-width:100%" width="200"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mov"><a href="/wiki/bin/download/Space/WebHome/clip.mov">clip.mov</a></video>
+{{/html}}
+
+(% class="figure" %)
+(((
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+
+//A clip with its caption//
+)))
+
+Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} in a line.
+
+* item with {{html}}<video controls preload="metadata" style="max-width:100%" width="320"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+|=Video
+|{{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}}
+
+(% class="figure" %)
+(((
+{{html}}
+<video controls preload="metadata" style="max-width:100%" width="300"><source src="/wiki/bin/download/Space/WebHome/clip.webm" type="video/webm"><a href="/wiki/bin/download/Space/WebHome/clip.webm">clip.webm</a></video>
+{{/html}}
+
+//A talk//
+)))
+
+(% class="figure" %)
+(((
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+
+//A clip//
+)))
+
+(% class="figure" %)
+(((
+{{html}}
+<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>
+{{/html}}
+
+//A clip//
+//Another caption//
+)))
+
+Text {{html}}<video controls preload="metadata" style="max-width:100%"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //The clip// in a line.
+
+* item with {{html}}<video controls preload="metadata" style="max-width:100%" width="320"><source src="/wiki/bin/download/Space/WebHome/clip.mp4" type="video/mp4"><a href="/wiki/bin/download/Space/WebHome/clip.mp4">clip.mp4</a></video>{{/html}} //Item//
+
+[[clip.mkv>>attach:clip.mkv]]
+
+[[sound.mp3>>attach:sound.mp3]]
+
+[[doc.pdf>>attach:doc.pdf]]
+
+[[clip.mp4>>attach:clip.mp4]]
+
+== Empty things ==
+
+
+-
+
+* ☐ 
+
+{{code}}{{/code}}
+
+~#~#
+
+|= |= 
+| | 
+
+After.

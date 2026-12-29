@@ -9,39 +9,64 @@ mod addon_accounts_ui_tests;
 mod addon_fields;
 #[cfg(test)]
 mod addon_fields_ui_tests;
+#[cfg(test)]
+mod addon_links_ui_tests;
+mod addon_page;
+#[cfg(test)]
+mod addon_pages_ui_tests;
+pub(crate) mod addon_tabs;
 pub(crate) mod addons;
 #[cfg(test)]
 mod addons_ui_tests;
 pub(crate) mod anchor;
 mod appearance;
+#[cfg(test)]
+mod attendee_words_ui_tests;
 mod callouts;
 #[cfg(test)]
 mod callouts_ui_tests;
 #[cfg(test)]
 mod clip_browsers_ui_tests;
+mod clipper_page;
+#[cfg(test)]
+mod clipper_page_ui_tests;
 mod data;
+#[cfg(test)]
+mod data_ui_tests;
+mod drawings;
 mod editor;
 pub(crate) mod find;
 mod font_picker;
 pub(crate) mod fonts;
+pub(crate) mod graph;
+#[cfg(test)]
+mod graph_ui_tests;
 mod help;
 pub(crate) mod import;
+#[cfg(test)]
+mod importer_search_tests;
 mod latex;
+pub(crate) mod logins;
 mod mail_social;
 #[cfg(test)]
 mod media_folder_ui_tests;
 mod notifications;
 mod paperless;
+mod person_colours;
 mod publishing;
 pub(crate) mod registry;
+pub(crate) mod rows_ui;
 mod search;
+pub(crate) mod sink_fields;
 mod sync_calendar;
+mod templates;
 mod vault;
 #[cfg(test)]
 mod vault_ui_tests;
 mod vim;
-mod xwiki;
 
+#[cfg(test)]
+mod drawings_ui_tests;
 #[cfg(test)]
 mod find_tests;
 
@@ -60,62 +85,64 @@ pub enum SettingsTab {
     /// A sub-category of Editor: listed right after it and drawn indented.
     Vim,
     Appearance,
+    /// The settings of drawings (CFG-098).
+    Drawings,
     Fonts,
-    Sync,
-    /// The vault as a Hugo site: the switch, the rules, the target and Publish (SITE-051).
-    Publishing,
     Calendar,
-    Mail,
-    Social,
-    /// The Matrix accounts of the chat view (CHAT-104).
-    Chat,
-    /// The vault's Paperless-ngx server: documents to link, download and upload (DMS-025).
-    Paperless,
     /// The add-ons that ship with Shale: which are on, their state and what this vault needs (EXT-087).
     Addons,
     /// What tells you something happened: per source on/off and how often (NOTIF-061).
     Notifications,
     Search,
+    /// The colours of the note types and the numbers of the graph (LINK-065).
+    Graph,
     /// The focus timer: its sound and its presets (FOCUS-012).
     FocusTimer,
     Import,
+    /// The folder rules, the template problems and the dismissed hints (TPL-046).
+    Templates,
     Data,
-    Latex,
     Updates,
     Help,
     Keybindings,
+    /// The page of one add-on, listed below Add-ons (EXT-230). It is not in [`SettingsTab::ALL`]: the list of pages is `addon_tabs::list`.
+    Addon(addon_tabs::AddonKey),
 }
 
 impl SettingsTab {
+    /// The page "Sync" below Add-ons, for a feature that may not name the pages of the settings module.
+    pub const SYNC: SettingsTab = SettingsTab::Addon(addon_tabs::SYNC);
     /// How far the name of a sub-category is moved to the right in the tab list (points).
     pub const SUB_INDENT: f32 = 14.0;
 
     /// The tab is a sub-category of the one before it (drawn indented).
     pub fn is_sub(self) -> bool {
-        self == SettingsTab::Vim
+        matches!(self, SettingsTab::Vim | SettingsTab::Addon(_))
     }
 
-    /// All tabs in the order of the list.
-    pub const ALL: [SettingsTab; 22] = [
+    /// The page of add-on `id` (a test names a page by the id).
+    #[cfg(test)]
+    pub fn addon(id: &str) -> SettingsTab {
+        SettingsTab::Addon(addon_tabs::AddonKey::of(id))
+    }
+
+    /// All the fixed tabs in the order of the list; the pages of the add-ons follow Add-ons (`addon_tabs::list`).
+    pub const ALL: [SettingsTab; 18] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
         SettingsTab::Appearance,
+        SettingsTab::Drawings,
         SettingsTab::Fonts,
-        SettingsTab::Sync,
-        SettingsTab::Publishing,
         SettingsTab::Calendar,
-        SettingsTab::Mail,
-        SettingsTab::Social,
-        SettingsTab::Chat,
-        SettingsTab::Paperless,
         SettingsTab::Addons,
         SettingsTab::Notifications,
         SettingsTab::Search,
+        SettingsTab::Graph,
         SettingsTab::FocusTimer,
         SettingsTab::Import,
+        SettingsTab::Templates,
         SettingsTab::Data,
-        SettingsTab::Latex,
         SettingsTab::Updates,
         SettingsTab::Help,
         SettingsTab::Keybindings,
@@ -127,24 +154,21 @@ impl SettingsTab {
             SettingsTab::Editor => "Editor",
             SettingsTab::Vim => "Vim",
             SettingsTab::Appearance => "Appearance",
+            SettingsTab::Drawings => "Drawings",
             SettingsTab::Fonts => "Fonts",
-            SettingsTab::Sync => "Sync",
-            SettingsTab::Publishing => "Publishing",
             SettingsTab::Calendar => "Calendar",
-            SettingsTab::Mail => "Mail",
-            SettingsTab::Social => "Feeds",
-            SettingsTab::Chat => "Matrix",
-            SettingsTab::Paperless => "Paperless",
             SettingsTab::Addons => "Add-ons",
             SettingsTab::Notifications => "Notifications",
             SettingsTab::Search => "Search",
+            SettingsTab::Graph => "Graph",
             SettingsTab::FocusTimer => "Focus timer",
             SettingsTab::Import => "Import",
+            SettingsTab::Templates => "Templates",
             SettingsTab::Data => "Data",
-            SettingsTab::Latex => "LaTeX",
             SettingsTab::Updates => "Updates",
             SettingsTab::Help => "Help",
             SettingsTab::Keybindings => "Keybindings",
+            SettingsTab::Addon(key) => key.name(),
         }
     }
 }
@@ -156,26 +180,38 @@ impl SettingsTab {
             SettingsTab::Vault => "The folder this vault lives in, where its contacts are, and its bibliography",
             SettingsTab::Editor => "How notes are edited: the cursor, links, tables and the toolbar",
             SettingsTab::Vim => "Vim-style editing: the switch, the cursor of normal mode and the link preview",
-            SettingsTab::Appearance => "How notes, drawings and media look",
+            SettingsTab::Appearance => "How notes and media look",
+            SettingsTab::Drawings => "How drawings look and open",
             SettingsTab::Fonts => "The font and text size of the editor, dialogs, mail, calendar and feeds",
-            SettingsTab::Sync => "Keep this vault in a git repository",
-            SettingsTab::Publishing => "Publish notes of this vault as a website: which notes, and where",
             SettingsTab::Calendar => "Calendars and the week",
-            SettingsTab::Mail => "Fetching and reading mail",
-            SettingsTab::Social => "Feeds, new posts and the post search",
-            SettingsTab::Chat => "Matrix accounts of the chat view",
-            SettingsTab::Paperless => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
-            SettingsTab::Addons => "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs",
+            SettingsTab::Addons => {
+                "The add-ons that come with Shale: switch them on or off, see what they may do, and what this vault needs. Each add-on's settings are on its own page below, and the pages below also hold services built into Shale"
+            }
             SettingsTab::Notifications => "Which sources tell you what happened, and how often",
             SettingsTab::Search => "Which sources the search looks in, and the letters that choose one in a query",
+            SettingsTab::Graph => "The colour of each note type in the graph, and the numbers of the graph that are settings",
             SettingsTab::FocusTimer => "The timer for work and breaks: its sound, and the presets with their phases, overlay and pictures",
             SettingsTab::Import => "What the Import takes in, and what happens to files from outside the vault",
+            SettingsTab::Templates => "Which folder starts its notes from which template, and the templates that cannot be used",
             SettingsTab::Data => "What Shale keeps on disk, and for how long",
-            SettingsTab::Latex => "The TeX that exports notes to PDF through LaTeX templates",
             SettingsTab::Updates => "New releases: whether Shale looks for them, downloads them or installs them",
             SettingsTab::Help => "The user guide and tools to find problems",
             SettingsTab::Keybindings => "Which keys do what",
+            SettingsTab::Addon(key) => page_about(key),
         }
+    }
+}
+
+/// The line above a page below Add-ons: a built-in service says what it is for, an add-on's page what it holds.
+fn page_about(key: addon_tabs::AddonKey) -> &'static str {
+    match () {
+        _ if key == addon_tabs::EXCALIDRAW => "Excalidraw drawings",
+        _ if key == addon_tabs::SYNC => "Keep this vault in a git repository",
+        _ if key == addon_tabs::PUBLISHING => "Publish notes of this vault as a website: which notes, and where",
+        _ if key == addon_tabs::MAIL => "Fetching and reading mail",
+        _ if key == addon_tabs::FEEDS => "Feeds, new posts and the post search",
+        _ if key == addon_tabs::PAPERLESS => "The Paperless-ngx server of this vault: find its documents while you type, link them, download them",
+        _ => "What this add-on is doing, and its settings",
     }
 }
 
@@ -184,10 +220,11 @@ impl SettingsTab {
 const TAB_GRAB: f32 = 4.0;
 
 /// The width of the tab list when no width is set (CFG-041): the widest tab name laid out on one
-/// line in the font of the tab buttons, plus the padding of a button, rounded up.
-pub(crate) fn auto_tab_width(ui: &Ui) -> f32 {
+/// line in the font of the tab buttons (the pages of the add-ons too), plus the padding of a button, rounded up.
+pub(crate) fn auto_tab_width(ui: &Ui, pages: &[SettingsTab]) -> f32 {
     let widest = SettingsTab::ALL
         .iter()
+        .chain(pages)
         .map(|t| {
             let indent = if t.is_sub() { SettingsTab::SUB_INDENT } else { 0.0 };
             indent + egui::WidgetText::from(t.label()).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x
@@ -207,6 +244,8 @@ pub(crate) fn clamp_tab_width(width: f32, dialog_width: f32) -> f32 {
 pub struct Asks {
     /// Close Settings (a vault was opened or closed).
     pub close: bool,
+    /// Leave the open vault for the start screen, the way closing it does (saved, waited for, nothing dropped that could not be saved).
+    pub leave: bool,
     pub calendars: bool,
     pub mail: bool,
     pub social: bool,
@@ -224,6 +263,22 @@ pub struct Asks {
     pub release_notes: bool,
 }
 
+/// One button of the tab list. A sub-category of the tab before it is moved to the right, with no guide line. `dim`: the page of an add-on that is switched off or not
+/// installed, in the weak colour of a disabled item, and still clickable (EXT-233).
+fn tab_button(ui: &mut Ui, tab: &mut SettingsTab, t: SettingsTab, dim: bool) {
+    let text = if dim { egui::RichText::new(t.label()).color(ui.visuals().weak_text_color()) } else { egui::RichText::new(t.label()) };
+    if t.is_sub() {
+        let salt = if let SettingsTab::Addon(key) = t { key.id() } else { t.label() };
+        ui.scope(|ui| {
+            ui.spacing_mut().indent = SettingsTab::SUB_INDENT;
+            ui.visuals_mut().indent_has_left_vline = false;
+            ui.indent(("settings-sub-tab", salt), |ui| crate::clickable::pointer(ui.selectable_value(tab, t, text)));
+        });
+    } else {
+        crate::clickable::pointer(ui.selectable_value(tab, t, text));
+    }
+}
+
 fn last_tab_id() -> Id {
     Id::unique("settings-last-tab")
 }
@@ -237,10 +292,19 @@ impl ShaleApp {
     /// The content of the dialog: the tab list and the page of the chosen tab. What the page asks
     /// of the dialog is added to `asks`.
     pub fn settings_body(&mut self, ui: &mut Ui, vault_path: &mut String, tab: &mut SettingsTab, keys: &mut KeyDialog, asks: &mut Asks) {
+        let pages = addon_tabs::list(&self.addons_app, &self.cfg.enabled_addons);
+        // the page of an add-on that is gone falls back to Add-ons (EXT-235)
+        if matches!(*tab, SettingsTab::Addon(k) if !pages.iter().any(|p| p.id == k.id())) {
+            *tab = SettingsTab::Addons;
+        }
+        if *tab != SettingsTab::Addons {
+            addon_page::forget_note(ui.ctx());
+        }
         ui.ctx().data_mut(|d| d.insert_temp(last_tab_id(), *tab));
         anchor::begin(ui.ctx());
         let dialog_width = ui.available_width();
-        let auto = auto_tab_width(ui);
+        let page_tabs: Vec<SettingsTab> = pages.iter().map(|p| SettingsTab::Addon(p.key())).collect();
+        let auto = auto_tab_width(ui, &page_tabs);
         let drag_id = Id::unique("settings-tab-width-drag");
         let dragged: Option<f32> = ui.ctx().data(|d| d.get_temp(drag_id));
         let width = dragged.unwrap_or_else(|| self.cfg.settings_tab_width.map_or(auto, |w| clamp_tab_width(w as f32, dialog_width)));
@@ -249,15 +313,11 @@ impl ShaleApp {
                 ui.set_width(width);
                 ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
                     for t in SettingsTab::ALL {
-                        if t.is_sub() {
-                            // a sub-category of the tab before it: moved to the right, no guide line
-                            ui.scope(|ui| {
-                                ui.spacing_mut().indent = SettingsTab::SUB_INDENT;
-                                ui.visuals_mut().indent_has_left_vline = false;
-                                ui.indent(("settings-sub-tab", t.label()), |ui| crate::clickable::pointer(ui.selectable_value(tab, t, t.label())));
-                            });
-                        } else {
-                            crate::clickable::pointer(ui.selectable_value(tab, t, t.label()));
+                        tab_button(ui, tab, t, false);
+                        if t == SettingsTab::Addons {
+                            for p in &pages {
+                                tab_button(ui, tab, SettingsTab::Addon(p.key()), p.state != addon_tabs::PageState::On);
+                            }
                         }
                     }
                 });
@@ -295,21 +355,18 @@ impl ShaleApp {
                     SettingsTab::Editor => self.editor_tab(ui, tab),
                     SettingsTab::Vim => self.vim_tab(ui, tab),
                     SettingsTab::Appearance => self.appearance_tab(ui),
+                    SettingsTab::Drawings => self.drawings_tab(ui),
                     SettingsTab::Fonts => self.fonts_tab(ui),
-                    SettingsTab::Sync => self.sync_tab(ui, asks),
-                    SettingsTab::Publishing => self.publishing_tab(ui),
                     SettingsTab::Calendar => self.calendar_tab(ui, asks),
-                    SettingsTab::Mail => self.mail_tab(ui, asks),
-                    SettingsTab::Social => self.social_tab(ui, asks),
-                    SettingsTab::Chat => self.chat_tab(ui),
-                    SettingsTab::Paperless => self.paperless_tab(ui),
-                    SettingsTab::Addons => self.addons_tab(ui),
+                    SettingsTab::Addons => self.addons_tab(ui, tab),
+                    SettingsTab::Addon(key) => self.addon_page_tab(ui, key, tab, asks),
                     SettingsTab::Notifications => self.notifications_tab(ui),
                     SettingsTab::Search => self.search_tab(ui),
+                    SettingsTab::Graph => self.graph_tab(ui),
                     SettingsTab::FocusTimer => self.focus_timer_tab(ui),
                     SettingsTab::Import => self.import_tab(ui),
+                    SettingsTab::Templates => self.templates_tab(ui),
                     SettingsTab::Data => self.data_tab(ui, asks),
-                    SettingsTab::Latex => self.latex_tab(ui, asks),
                     SettingsTab::Updates => self.updates_tab(ui, asks),
                     SettingsTab::Help => self.help_tab(ui, asks),
                     SettingsTab::Keybindings => {
@@ -338,17 +395,27 @@ impl ShaleApp {
     pub fn settings_header(&mut self, ui: &mut Ui, tab: &mut SettingsTab, keys: &mut KeyDialog, find: &mut Find, asks: &mut Asks) {
         // while a key is recorded or asked about, the keys belong to that (KEY-006)
         let locked = keys.capturing() || self.keymap.recording;
-        find.show(ui, &self.keymap, tab, keys, locked, &addon_fields::extras(&self.addons_app));
+        let mut extras = addon_fields::extras(&self.addons_app, &self.cfg.addons);
+        extras.extend(sink_fields::extras(&self.addons_app, &self.vdata.settings));
+        extras.extend(addon_page::extras(&self.addons_app, &self.cfg.enabled_addons));
+        extras.extend(clipper_page::extras());
+        let installed = self.addons_app.installed();
+        find.absent = [addon_tabs::MATRIX, addon_tabs::LATEX, addon_tabs::CALDAV].into_iter().filter(|k| !installed.iter().any(|s| s.id == k.id())).collect::<Vec<_>>();
+        find.show(ui, &self.keymap, tab, keys, locked, &extras);
+        find.start_pending(ui.ctx());
         let tab = *tab;
-        ui.horizontal(|ui| {
-            crate::theme::hint(ui, tab.about());
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // the button first, then the line about the tab wraps in what is left, so a long one never makes the dialog wider
+        // than a short window (NAV-027)
+        egui::Sides::new().shrink_left().wrap().show(
+            ui,
+            |ui| crate::theme::hint(ui, tab.about()),
+            |ui| {
                 if ui.button("Open settings file").on_hover_text("Edit all settings as text, with a description of each").clicked() {
                     self.open_settings_file();
                     asks.close = true;
                 }
-            });
-        });
+            },
+        );
         ui.separator();
     }
 }
@@ -365,7 +432,7 @@ mod tests {
         ctx.global_style_mut(|s| s.text_styles.get_mut(&TextStyle::Button).unwrap().size = size);
         let (mut auto, mut keys, mut appearance) = (0.0, 0.0, 0.0);
         let mut out = ctx.run_ui(RawInput::default(), |ui| {
-            auto = auto_tab_width(ui);
+            auto = auto_tab_width(ui, &[]);
             let w = |s: &str| egui::WidgetText::from(s).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, TextStyle::Button).size().x;
             (keys, appearance) = (w("Keybindings"), w("Appearance"));
         });

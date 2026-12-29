@@ -8,11 +8,11 @@ use crate::app::{Options, SettingsTab};
 use eframe::egui::{Event, PointerButton, RawInput};
 use egui::accesskit::Role;
 
-pub(super) struct P {
+pub(crate) struct P {
     ctx: egui::Context,
     t: f64,
-    pub(super) app: ShaleApp,
-    pub(super) dir: test_dir::TestDir,
+    pub(crate) app: ShaleApp,
+    pub(crate) dir: test_dir::TestDir,
     /// the text painted in the last frame, and where
     pub(super) painted: Vec<(String, Pos2)>,
     /// the window size (tall, so that a dialog shows whole; a test of a short window sets it)
@@ -28,10 +28,10 @@ fn collect_text(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
 }
 
 /// What is on screen: role, label and place of every widget.
-pub(super) type Seen = Vec<(Role, String, Rect)>;
+pub(crate) type Seen = Vec<(Role, String, Rect)>;
 
 #[derive(Clone, Copy)]
-pub(super) enum Show {
+pub(crate) enum Show {
     Modals,
     Tasks,
     Files,
@@ -44,7 +44,7 @@ impl P {
     }
 
     /// A vault with only these files.
-    pub(super) fn with_files(tag: &str, files: &[(&str, &str)]) -> P {
+    pub(crate) fn with_files(tag: &str, files: &[(&str, &str)]) -> P {
         Self::build(tag, files, false)
     }
 
@@ -82,7 +82,7 @@ impl P {
     }
 
     /// A small place on the text painted as `text` in the last frame.
-    pub(super) fn painted_rect(&self, text: &str) -> Rect {
+    pub(crate) fn painted_rect(&self, text: &str) -> Rect {
         let at = self.painted.iter().find(|(t, _)| t.contains(text)).unwrap_or_else(|| panic!("no {text:?} painted: {:?}", self.painted.iter().map(|x| &x.0).collect::<Vec<_>>())).1;
         Rect::from_center_size(at + Vec2::new(10.0, 6.0), Vec2::new(8.0, 4.0))
     }
@@ -93,7 +93,7 @@ impl P {
         seen.iter().any(|(_, l, _)| l.contains(text)) || self.painted.iter().any(|(t, _)| t.contains(text))
     }
 
-    pub(super) fn frame(&mut self, show: Show, events: Vec<Event>) -> Seen {
+    pub(crate) fn frame(&mut self, show: Show, events: Vec<Event>) -> Seen {
         self.t += 0.05;
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
         let app = &mut self.app;
@@ -136,6 +136,12 @@ impl P {
             .or_else(|| seen.iter().find(|(r, l, _)| l == label && by(r)))
             .unwrap_or_else(|| panic!("no {label:?} on screen: {:?}", seen.iter().map(|x| &x.1).collect::<Vec<_>>()))
             .2
+    }
+
+    /// The button whose label starts with `label` (a menu button has its arrow in its label).
+    pub(super) fn find_starting(&mut self, show: Show, label: &str) -> Rect {
+        let seen = self.look(show);
+        seen.iter().find(|(r, l, _)| l.starts_with(label) && *r == Role::Button).unwrap_or_else(|| panic!("no button {label:?} on screen: {:?}", seen.iter().map(|x| &x.1).collect::<Vec<_>>())).2
     }
 
     pub(super) fn click_rect(&mut self, show: Show, r: Rect, b: PointerButton) {
@@ -268,6 +274,7 @@ fn panel_rename_dialog_renames_shows_errors_and_cancels() {
     p.type_text(Show::Modals, "Thoughts");
     p.key(Show::Modals, Key::Enter);
     assert!(p.app.modal.is_none());
+    p.app.finish_move_job();
     assert!(p.dir.join("Thoughts.md").exists() && !p.dir.join("Notes and links.md").exists());
     // Cancel changes nothing
     p.app.modal = Some(Modal::Rename { rel: PathBuf::from("Thoughts.md"), name: "Other".into(), error: None });
@@ -326,6 +333,7 @@ fn panel_trash_dialog_moves_to_trash_or_cancels() {
     assert!(p.app.modal.is_none() && p.dir.join("Notes and links.md").exists());
     p.app.modal = Some(Modal::ConfirmTrash { rel: PathBuf::from("Notes and links.md") });
     p.click(Show::Modals, "Move to trash");
+    p.app.finish_move_job();
     assert!(p.app.modal.is_none());
     assert!(!p.dir.join("Notes and links.md").exists() && p.dir.join(".trash").is_dir(), "the note is in the vault's trash folder");
     // Esc closes the question as well
@@ -531,15 +539,15 @@ fn panel_settings_dialog_changes_settings_and_closes() {
         assert!(shown.iter().any(|(_, l, _)| l == want), "{want:?} missing");
     }
     // check boxes change the setting
-    let (ctrl, dark) = (p.app.cfg.ctrl_to_follow, p.app.cfg.dark_canvas);
+    let (ctrl, dark) = (p.app.cfg.ctrl_to_follow, p.app.cfg.interface.dark_canvas);
     p.click(Show::Modals, "Editor");
     p.click(Show::Modals, "Follow links only with Ctrl+click (plain click places the cursor)");
     assert_eq!(p.app.cfg.ctrl_to_follow, !ctrl);
     p.click(Show::Modals, "Update links in other notes when renaming");
     assert!(!p.app.cfg.update_links_on_rename);
-    p.click(Show::Modals, "Appearance");
+    p.click(Show::Modals, "Drawings");
     p.click(Show::Modals, "Dark drawing canvas");
-    assert_eq!(p.app.cfg.dark_canvas, !dark);
+    assert_eq!(p.app.cfg.interface.dark_canvas, !dark);
     // opening a vault that is not there is refused with a message, the dialog stays
     p.click(Show::Modals, "Vault");
     if let Some(Modal::Settings { vault_path, .. }) = &mut p.app.modal {
@@ -607,20 +615,22 @@ fn shown_labels(p: &mut P) -> Vec<String> {
 #[test]
 fn set_001_every_tab_of_the_settings_shows_the_settings_of_its_domain() {
     let mut p = P::new("settings-tabs", &[]);
-    let wants: [(SettingsTab, &[&str]); 14] = [
+    let _addons = crate::extension::app::testkit::install_first_party(&mut p.app, "settings-tabs", &["latex"]);
+    let wants: [(SettingsTab, &[&str]); 15] = [
         (SettingsTab::Vault, &["Vault folder", "Address books"]),
         (SettingsTab::Editor, &["Cursor while typing", "Blinking cursor", "Show line numbers in the editor", "Update links in other notes when renaming", "Font colours"]),
         (SettingsTab::Vim, &["Vim-style editing", "Cursor in normal mode", "Esc from insert mode", "Link preview size"]),
-        (SettingsTab::Appearance, &["Readable line length", "Dark drawing canvas"]),
+        (SettingsTab::Appearance, &["Readable line length"]),
+        (SettingsTab::Drawings, &["Dark drawing canvas", "Convert Obsidian canvases to editable drawings when opening them (instead of asking)"]),
         (SettingsTab::Fonts, &["Use the same font and size everywhere", "Font and size"]),
-        (SettingsTab::Sync, &["Git sync"]),
-        (SettingsTab::Publishing, &["Publish this vault as a website"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::SYNC), &["Git sync"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING), &["Publish this vault as a website"]),
         (SettingsTab::Calendar, &["Calendars…", "Calendar weeks start on Monday (otherwise Sunday)"]),
-        (SettingsTab::Mail, &["Mail accounts…", "Fetch new mail every"]),
-        (SettingsTab::Social, &["Feed accounts…", "Look for new posts every", "Post search index"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::MAIL), &["Mail accounts…", "Fetch new mail every"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::FEEDS), &["Feed accounts…", "Look for new posts every", "Post search index"]),
         (SettingsTab::Import, &["Import Word files as notes (needs pandoc)", "pandoc program", "Check again"]),
         (SettingsTab::Data, &["Data usage…"]),
-        (SettingsTab::Latex, &["Which TeX is used", "Check again"]),
+        (SettingsTab::Addon(crate::settings::addon_tabs::LATEX), &["Which TeX is used", "Check again"]),
         (SettingsTab::Help, &["Open user guide (F1)", "Troubleshooting"]),
     ];
     for (tab, labels) in wants {
@@ -892,7 +902,9 @@ fn set_002_settings_open_on_a_short_page() {
     for hidden in ["Show line numbers in the editor", "Readable line length", "Git sync", "Troubleshooting", "Data usage…"] {
         assert!(!shown.iter().any(|(_, l, _)| l == hidden), "{hidden:?} is not on the first page");
     }
-    let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
+    // a text that wraps is in the list twice, as the whole text and as its first row, in no fixed order: its rect is the union of both,
+    // so the height is that of the page and not of whichever came first (#1316: a change of the header changed the order, not the page)
+    let rect = |l: &str| shown.iter().filter(|(_, t, _)| t.starts_with(l)).map(|x| x.2).reduce(|a, b| a.union(b)).unwrap_or_else(|| panic!("no {l:?}"));
     let height = rect("Type [[p followed").bottom() - rect("Vault folder").top();
     // 200 points before the raster of NAV-042 (more room between the lines and the items)
     // (plus one line for each of the two boxes of the start screen and the file dialog, #686, #690)
@@ -900,10 +912,11 @@ fn set_002_settings_open_on_a_short_page() {
     // (and one for the Add address book button, #834)
     // (and one for the Addons folder field, #890: its example is on the hover and under the field only while it is edited; the Move now row only after a run;
     // the page was 474.4 points with the section's heading, hint and example, about 114 more than before; limit 360 plus one line, measured at the batch run: 390.4)
-    assert!(height < 395.0, "the first page is {height} points high");
+    // (measured to the bottom of the last text, which wraps into a second line at this width: 408.4, the 390.4 above plus that line)
+    assert!(height < 413.0, "the first page is {height} points high");
     p.app.open_settings(SettingsTab::Editor);
     let shown = p.look(Show::Modals);
-    let rect = |l: &str| shown.iter().find(|(_, t, _)| t.starts_with(l)).map(|x| x.2).unwrap_or_else(|| panic!("no {l:?}"));
+    let rect = |l: &str| shown.iter().filter(|(_, t, _)| t.starts_with(l)).map(|x| x.2).reduce(|a, b| a.union(b)).unwrap_or_else(|| panic!("no {l:?}"));
     assert!(rect("The colours of the toolbar").bottom() - rect("Cursor while typing").top() > 300.0, "the editor page is the long one");
 }
 
@@ -912,7 +925,7 @@ fn set_002_settings_open_on_a_short_page() {
 fn set_003_the_tab_list_switches_pages_and_the_last_tab_is_remembered() {
     let mut p = P::new("settings-switch", &[]);
     p.app.open_settings(SettingsTab::Vault);
-    for t in [SettingsTab::Mail, SettingsTab::Editor, SettingsTab::Keybindings] {
+    for t in [SettingsTab::Addon(crate::settings::addon_tabs::MAIL), SettingsTab::Editor, SettingsTab::Keybindings] {
         p.click(Show::Modals, t.label());
         assert!(matches!(&p.app.modal, Some(Modal::Settings { tab, .. }) if *tab == t), "{t:?}");
     }
@@ -921,21 +934,24 @@ fn set_003_the_tab_list_switches_pages_and_the_last_tab_is_remembered() {
     assert_eq!(crate::settings::last_tab(&p.ctx), SettingsTab::Keybindings, "Settings comes back where it was left");
 }
 
-// spec: CFG-023
+// spec: CFG-023, DATA-036
 #[test]
 fn set_004_the_simple_mail_calendar_and_feed_settings_are_on_their_tabs() {
     let mut p = P::new("settings-domains", &[]);
-    p.app.open_settings(SettingsTab::Mail);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::MAIL));
     assert!(p.app.cfg.mail_mark_read);
     p.click(Show::Modals, "Opening a message marks it read on the server");
     assert!(!p.app.cfg.mail_mark_read);
     p.click(Show::Modals, "Mail accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_mail_accounts));
+    // an account dialog is never replaced by another one (DATA-036): it is closed first
+    p.click(Show::Modals, "Done");
+    assert!(p.app.modal.is_none());
     p.app.open_settings(SettingsTab::Calendar);
-    assert!(p.app.cfg.week_starts_monday);
+    assert!(p.app.cfg.calendar.week_starts_monday);
     p.click(Show::Modals, "Calendar weeks start on Monday (otherwise Sunday)");
-    assert!(!p.app.cfg.week_starts_monday);
-    p.app.open_settings(SettingsTab::Social);
+    assert!(!p.app.cfg.calendar.week_starts_monday);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::FEEDS));
     p.click(Show::Modals, "Feed accounts…");
     assert!(p.app.modal.as_ref().is_some_and(Modal::is_social));
 }
@@ -1095,7 +1111,7 @@ fn panel_task_list_says_so_when_there_are_none() {
     assert!(p.shows(Show::Tasks, "0 open · 0 done"));
 }
 
-// spec: VAULT-024, BOOK-010, TEX-071
+// spec: VAULT-024, BOOK-010, TEX-071, TPL-010
 #[test]
 fn panel_file_tree_opens_folds_and_offers_menus() {
     let mut p = P::new("tree", &[("Box/Inner.md", "inner\n")]);
@@ -1152,7 +1168,7 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
         assert!(ok, "{item}: {} actions", a.len());
     }
     // the menu of a folder
-    for (item, want) in [("New note here", 0), ("New drawing here", 1), ("New folder here", 2), ("Rename…", 3), ("Move to trash", 4), ("Export to PDF…", 5), ("New document from a template here…", 6)] {
+    for (item, want) in [("New note here", 0), ("New drawing here", 1), ("New folder here", 2), ("Rename…", 3), ("Move to trash", 4), ("Export to PDF…", 5)] {
         let r = p.row("Box");
         p.click_rect(Show::Files, r, PointerButton::Secondary);
         p.actions();
@@ -1164,16 +1180,25 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
             2 => matches!(a.as_slice(), [Action::NewFolder(f)] if f == Path::new("Box")),
             3 => matches!(a.as_slice(), [Action::Rename(f)] if f == Path::new("Box")),
             4 => matches!(a.as_slice(), [Action::Trash(f)] if f == Path::new("Box")),
-            5 => matches!(a.as_slice(), [Action::ExportFolder(f)] if f == Path::new("Box")),
-            _ => matches!(a.as_slice(), [Action::NewTexDocument { folder }] if folder == Path::new("Box")),
+            _ => matches!(a.as_slice(), [Action::ExportFolder(f)] if f == Path::new("Box")),
         };
         assert!(ok, "{item}: {} actions", a.len());
     }
-    // the menu of the empty space below the list: a new document from a template at the top of the vault (TEX-071)
+    // the LaTeX starters of TEX-071 are the LaTeX group of "New note from template" (TPL-010): in the folder's menu, for that folder
+    let r = p.row("Box");
+    p.click_rect(Show::Files, r, PointerButton::Secondary);
+    p.actions();
+    let r = p.find_starting(Show::Files, "New note from template");
+    p.click_rect(Show::Files, r, PointerButton::Primary);
+    p.click(Show::Files, "New LaTeX document…");
+    assert!(matches!(p.actions().as_slice(), [Action::NewTexDocument { folder }] if folder == Path::new("Box")));
+    // the menu of the empty space below the list: the same at the top of the vault
     let r = p.find(Show::Files, None, crate::panels::EMPTY_LIST_SPACE);
     p.click_rect(Show::Files, r, PointerButton::Secondary);
     p.actions();
-    p.click(Show::Files, "New document from a template…");
+    let r = p.find_starting(Show::Files, "New note from template");
+    p.click_rect(Show::Files, r, PointerButton::Primary);
+    p.click(Show::Files, "New LaTeX document…");
     assert!(matches!(p.actions().as_slice(), [Action::NewTexDocument { folder }] if folder.as_os_str().is_empty()));
 }
 
@@ -1181,7 +1206,7 @@ fn panel_file_tree_opens_folds_and_offers_menus() {
 #[test]
 fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
     let mut p = P::new("userguide-help", &[]);
-    let root = p.dir.join("guide-data");
+    let root = crate::known_vaults::canonical(&p.dir).join("guide-data");
     p.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
     p.app.open_settings(SettingsTab::Help);
     let shown = p.look(Show::Modals);
@@ -1207,7 +1232,7 @@ fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
 #[test]
 fn dev_050_the_help_tab_has_restore_and_open_in_buttons() {
     let mut p = P::new("userguide-restore", &[]);
-    let root = p.dir.join("guide-data");
+    let root = crate::known_vaults::canonical(&p.dir).join("guide-data");
     p.app.guide = crate::userguide::Places { files: crate::userguide::tests::SAMPLE, root: Some(root.clone()) };
     let copy = crate::userguide::install(crate::userguide::tests::SAMPLE, &root, env!("CARGO_PKG_VERSION")).unwrap();
     std::fs::write(copy.join("Other.md"), "edited\n").unwrap();
@@ -1247,6 +1272,7 @@ fn vault_028_settings_vault_checks_names_in_the_background_and_renames_one_or_al
     let seen = p.look(Show::Modals);
     let first = seen.iter().filter(|(r, l, _)| *r == egui::accesskit::Role::Button && l == "Rename").map(|x| x.2).min_by(|a, b| a.top().total_cmp(&b.top())).expect("a Rename button");
     p.click_rect(Show::Modals, first, PointerButton::Primary);
+    p.app.finish_move_job();
     let shown = labels_until(&mut p, "1 name would not work on Windows or macOS");
     assert!(p.dir.join(format!("{a2}.md")).exists() && !p.dir.join(&a_md).exists());
     assert_eq!(std::fs::read_to_string(p.dir.join("Linker.md")).unwrap(), format!("[[{a2}]] [[{c}]]\n"), "links are rewritten");
@@ -1259,6 +1285,7 @@ fn vault_028_settings_vault_checks_names_in_the_background_and_renames_one_or_al
     assert!(p.dir.join(&c_md).exists());
     p.click(Show::Modals, "Rename all…");
     p.click(Show::Modals, "Rename all");
+    p.app.finish_move_job();
     labels_until(&mut p, "All names work on Windows and macOS.");
     assert!(p.dir.join(format!("{c2}.md")).exists() && !p.dir.join(&c_md).exists());
     assert_eq!(std::fs::read_to_string(p.dir.join("Linker.md")).unwrap(), format!("[[{a2}]] [[{c2}]]\n"));
@@ -1345,7 +1372,7 @@ fn media_022_the_vault_check_lists_outside_links_by_note_in_the_same_background_
 #[test]
 fn media_023_settings_sync_says_how_many_media_files_are_linked_from_outside_and_not_synced() {
     let mut p = P::with_files("outside-sync-note", &[("Trip.md", "![[@Videos/a.mp4]] ![[@Videos/a.mp4|200]] [[@Videos/b.pdf]]\n"), ("Other.md", "![](<file:///elsewhere/pic.png>) [[Trip]]\n")]);
-    p.app.open_settings(SettingsTab::Sync);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     let shown = shown_labels(&mut p);
     let note = shown.iter().find(|l| l.contains("linked from outside the vault")).unwrap_or_else(|| panic!("{shown:?}"));
     assert!(note.starts_with("3 media files are linked from outside the vault and are not synced"), "each file once, however often it is linked: {note}");
@@ -1353,11 +1380,11 @@ fn media_023_settings_sync_says_how_many_media_files_are_linked_from_outside_and
     assert!(shown.iter().any(|l| l.contains("Settings → Import")), "the way to set the library up: {shown:?}");
     // one file: the singular
     let mut q = P::with_files("outside-sync-note-one", &[("Trip.md", "![[@Videos/a.mp4]]\n")]);
-    q.app.open_settings(SettingsTab::Sync);
+    q.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     assert!(shown_labels(&mut q).iter().any(|l| l.starts_with("1 media file is linked from outside the vault and is not synced")));
     // no links: no note; and the count follows the notes
     let mut r = P::with_files("outside-sync-note-none", &[("Plain.md", "no media\n")]);
-    r.app.open_settings(SettingsTab::Sync);
+    r.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     assert!(!shown_labels(&mut r).iter().any(|l| l.contains("linked from outside the vault")));
     std::fs::write(r.dir.join("Plain.md"), "![[@Videos/c.mp4]]\n").unwrap();
     r.app.vault.as_mut().unwrap().rescan();
@@ -1512,64 +1539,6 @@ fn media_019_library_folders_are_added_renamed_and_removed_in_settings_and_a_bad
     assert_eq!(p.app.cfg.media_libraries.iter().map(|l| l.name.as_str()).collect::<Vec<_>>(), ["Pics"]);
 }
 
-// spec: MEDIA-019, EDIT-019
-#[test]
-fn media_019_the_question_for_pasted_files_copies_links_or_cancels_and_the_answer_reaches_the_editor() {
-    use crate::media::intake::Choice;
-    let mut p = P::new("outside-ask", &[]);
-    let out = test_dir::TestDir::new("ask");
-    for f in ["a.mp4", "b.pdf"] {
-        std::fs::write(out.join(f), f).unwrap();
-    }
-    let one = out.join("a.mp4").to_string_lossy().into_owned();
-    let two = format!("{one}\n{}", out.join("b.pdf").to_string_lossy());
-    let answers = |a: Vec<Action>| match a.as_slice() {
-        [] => None,
-        [Action::PasteFiles(t, how)] => Some((t.clone(), *how)),
-        other => panic!("{} actions", other.len()),
-    };
-    // the editor's question reaches the app and opens the dialog, which names the files
-    p.app.actions.push(Action::AskOutsideFiles(one.clone()));
-    p.app.process_actions();
-    assert!(matches!(&p.app.modal, Some(Modal::OutsideFiles { text }) if *text == one));
-    assert!(p.shows(Show::Modals, "“a.mp4” is outside the vault."));
-    for l in ["Copy into the vault", "Link where they are", "Cancel", "C copy · L link · Esc cancel"] {
-        assert!(p.shows(Show::Modals, l), "{l:?}");
-    }
-    p.click(Show::Modals, "Copy into the vault");
-    assert!(p.app.modal.is_none());
-    assert_eq!(answers(p.actions()), Some((one.clone(), Choice::Copy)));
-    // several files, each answer on its own
-    for (how, press) in [(Choice::Link, "button"), (Choice::Link, "key"), (Choice::Copy, "key"), (Choice::Copy, "enter")] {
-        p.app.modal = Some(Modal::OutsideFiles { text: two.clone() });
-        assert!(p.shows(Show::Modals, "2 files outside the vault: a.mp4, b.pdf."));
-        match (how, press) {
-            (Choice::Link, "button") => p.click(Show::Modals, "Link where they are"),
-            (Choice::Link, _) => p.key(Show::Modals, Key::L),
-            (Choice::Copy, "enter") => p.key(Show::Modals, Key::Enter),
-            _ => p.key(Show::Modals, Key::C),
-        }
-        assert!(p.app.modal.is_none(), "{how:?} {press}");
-        assert_eq!(answers(p.actions()), Some((two.clone(), how)));
-    }
-    // Esc and Cancel: nothing happens
-    p.app.modal = Some(Modal::OutsideFiles { text: one.clone() });
-    p.look(Show::Modals);
-    p.key(Show::Modals, Key::Escape);
-    assert!(p.app.modal.is_none() && p.actions().is_empty(), "Esc");
-    p.app.modal = Some(Modal::OutsideFiles { text: one.clone() });
-    p.click(Show::Modals, "Cancel");
-    assert!(p.app.modal.is_none() && p.actions().is_empty(), "Cancel");
-    // the editor's question becomes the app's action; the answer is handed to the editor of the open note
-    let mut asked = vec![];
-    crate::app::handle_editor_action(&mut asked, crate::editor::EditorAction::AskOutsideFiles(one.clone()), Path::new("Start here.md"));
-    assert!(matches!(asked.as_slice(), [Action::AskOutsideFiles(t)] if *t == one));
-    p.app.open(Path::new("Start here.md"), false);
-    p.app.actions.push(Action::PasteFiles(one.clone(), Choice::Link));
-    p.app.process_actions();
-    assert_eq!(p.app.tabbar.tabs[p.app.tabbar.active].editor.pending_files, Some((one, Choice::Link)));
-}
-
 // spec: VAULT-050
 #[test]
 fn vault_050_open_in_file_browser_is_in_the_menu_of_a_folder_a_note_another_file_and_the_empty_space_and_shows_the_item() {
@@ -1629,12 +1598,13 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
     assert!(p.app.toasts.iter().any(|(m, _)| m.starts_with("Could not show it in the file browser")), "{:?}", p.app.toasts);
 }
 
-// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030
+// spec: DMS-003, DMS-025, DMS-026, DMS-028, DMS-030, DMS-064
+#[cfg(unix)]
 #[test]
 fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_keyring_tests_the_connection_and_removes_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
     let mut p = P::new("settings-paperless", &[]);
-    p.app.open_settings(SettingsTab::Paperless);
+    p.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::PAPERLESS));
     for text in ["Paperless-ngx server", "Address", "Token", "Prefix", "A picked document", "Save", "Test connection"] {
         assert!(p.shows(Show::Modals, text), "{text}");
     }
@@ -1685,16 +1655,24 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
     p.click(Show::Modals, "Save");
     assert!(p.shows(Show::Modals, "is used by another completion"));
     assert_eq!(p.app.vdata.settings.paperless.prefix, "x", "the saved prefix stays");
-    // removing the server forgets it and its token
+    // removing the server forgets it at once; its token goes when the vault's settings file holds the settings without it, and no other vault uses it (DMS-030, DMS-011, #1549)
+    p.app.cfg.vaults = Default::default();
+    let started = crate::settings_file::deletions_started();
     p.click(Show::Modals, "Remove the server");
     assert!(p.app.vdata.settings.paperless.is_default());
-    assert!(crate::secrets::paperless_secret("https://paperless.example").is_none());
     assert!(!p.shows(Show::Modals, "Remove the server"));
+    assert!(crate::secrets::paperless_secret("https://paperless.example").is_some(), "the token waits for the file");
+    assert!(p.app.leaving.has_vault_notes() && crate::settings_file::deletions_started() == started);
+    p.app.vdata.save_settings().unwrap();
+    p.app.settle_paperless_tokens();
+    assert_eq!(crate::settings_file::deletions_started(), started + 1);
+    crate::ui_test_support::poll_until("the token is deleted", || crate::secrets::paperless_secret("https://paperless.example").is_none());
     // the settings are found by the search (CFG-072)
-    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Paperless));
+    assert!(crate::settings::registry::ENTRIES.iter().any(|e| e.id == "paperless.server" && e.tab == SettingsTab::Addon(crate::settings::addon_tabs::PAPERLESS)));
 }
 
 // spec: DMS-037, DMS-039, DMS-040, DMS-041, DMS-042, DMS-043, DMS-044, DMS-045, DMS-046, DMS-047, DMS-024
+#[cfg(unix)]
 #[test]
 fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_person_allowed_it() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1704,16 +1682,17 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     let note = std::path::Path::new("Inbox.md");
     p.app.open(note, false);
     let ctx = p.ctx.clone();
-    // no server: nothing to insert (DMS-030)
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), None);
+    // no server: nothing is done (DMS-030)
+    p.app.dms_pick(7, "Rechnung", note, String::new(), true, &ctx);
+    assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
     p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
     crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl"));
     let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
     // the vault's default is a link: no question, no download
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, false, &ctx), Some(link.clone()));
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), false, &ctx);
     assert!(p.app.modal.is_none() && p.app.dms.downloads.is_empty());
     // Alt+Shift+L takes the other one: a download, which asks first (DMS-043)
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()), "the link is the placeholder");
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), true, &ctx);
     assert!(matches!(p.app.modal, Some(Modal::PaperlessConsent { id: 7, .. })));
     assert!(p.app.dms.downloads.is_empty(), "nothing is fetched before the yes");
     // the placeholder is in the note
@@ -1748,7 +1727,7 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     assert_eq!(fake.requests()[0].header("authorization"), Some("Token tok-dl"));
     // the answer is kept: the next download of this vault asks no more (DMS-043)
     assert!(crate::dms::consent::given(&root));
-    assert_eq!(p.app.dms_pick(7, "Rechnung", note, true, &ctx), Some(link.clone()));
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), true, &ctx);
     assert!(p.app.modal.is_none());
     assert_eq!(p.app.dms.downloads.len(), 1);
     p.app.vdata.settings.paperless.pick = Pick::Download;
@@ -1763,12 +1742,56 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
         p.app.dms_tick(&ctx);
     }
     let before = std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0);
-    assert!(p.app.dms_pick(8, "Brief", note, false, &ctx).is_some());
+    p.app.dms_pick(8, "Brief", note, format!("[Brief]({}/documents/8/details)", fake.address()), false, &ctx);
     assert!(p.app.dms.downloads.is_empty(), "the note's key wins over the vault's default");
     assert_eq!(std::fs::read_dir(root.join("z_media")).map(|d| d.count()).unwrap_or(0), before);
 }
 
+// spec: SYNC-147, DMS-040
+#[cfg(unix)]
+#[test]
+fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written_in_a_later_frame() {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::PaperlessVault;
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a document of the server".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let mut p = P::new("dms-download-busy", &[("Inbox.md", "# Inbox\n\nSee here:\n")]);
+    let note = std::path::Path::new("Inbox.md");
+    p.app.open(note, false);
+    let ctx = p.ctx.clone();
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-dl-busy"));
+    let link = format!("[Rechnung]({}/documents/7/details)", fake.address());
+    p.app.dms_pick(7, "Rechnung", note, link.clone(), true, &ctx);
+    let seen = p.app.notes.get(note).unwrap().text.clone();
+    p.app.edit_note_text(note, &seen, |t| Some(format!("{t}{link}\n")));
+    p.click(Show::Modals, "Allow");
+    // another holder has the files from the start of the download to the end of the test
+    let media = |root: &std::path::Path| std::fs::read_dir(root.join("z_media")).map(|d| d.flatten().map(|e| e.file_name()).collect::<std::collections::BTreeSet<_>>()).ok();
+    let media_before = media(p.app.vault.as_ref().unwrap().root.as_path());
+    let held = p.app.sync.tree.try_hold().expect("a new window has the lock free");
+    let mut ticks = 0;
+    while p.app.dms.arrived.is_empty() && ticks < 400 {
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+        ticks += 1;
+    }
+    let root = p.app.vault.as_ref().unwrap().root.clone();
+    // the break: take the `try_hold_sync_tree` out of `dms_arrived`, so the file is written at once
+    assert_eq!(p.app.dms.arrived.len(), 1, "the file that arrived is kept");
+    assert!(p.app.dms.downloads.is_empty());
+    assert!(crate::dms::origin::load(&root).is_empty(), "nothing was recorded");
+    assert!(p.app.notes.get(note).unwrap().text.contains(&format!("{link}\n")), "the note keeps its link");
+    assert_eq!(media(&root), media_before, "nothing was made in the media folder");
+    assert_eq!(p.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    drop(held);
+    p.app.dms_tick(&ctx);
+    assert!(p.app.dms.arrived.is_empty(), "written in the next frame");
+    assert_eq!(crate::dms::origin::load(&root).len(), 1, "written once");
+    assert!(!p.app.notes.get(note).unwrap().text.contains(&format!("{link}\n")), "the placeholder became the file");
+}
+
 // spec: DMS-040
+#[cfg(unix)]
 #[test]
 fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1783,11 +1806,12 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     assert!(crate::secrets::paperless_secret(&fake.address()).is_none());
     let root = p.app.vault.as_ref().unwrap().root.clone();
     crate::dms::consent::give(&root).unwrap();
-    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    let link = format!("[Brief]({}/documents/3/details)", fake.address());
+    p.app.dms_pick(3, "Brief", note, link.clone(), false, &ctx);
     assert!(p.app.dms.downloads.is_empty());
     crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok"));
     let before = p.app.notes.get(note).unwrap().text.clone();
-    assert!(p.app.dms_pick(3, "Brief", note, false, &ctx).is_some());
+    p.app.dms_pick(3, "Brief", note, link, false, &ctx);
     for _ in 0..400 {
         if p.app.dms.downloads.is_empty() {
             break;
@@ -1801,7 +1825,120 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     assert!(crate::dms::origin::load(&root).is_empty() && !root.join(format!("z_media/{y}/{m:02}")).exists(), "nothing was saved");
 }
 
+/// A window with a Paperless server that answers a download, the vault set to download, and `Inbox.md` holding `text`.
+#[cfg(unix)]
+fn paperless_download(tag: &str, text: &str) -> (P, crate::dms::fake_server::FakePaperless, String) {
+    use crate::dms::fake_server::{FakePaperless, Response};
+    use crate::dms::settings::{PaperlessVault, Pick};
+    let fake = FakePaperless::start(|r| if r.path().ends_with("/download/") { Response::bytes(200, b"%PDF-1.4 a document of the server".to_vec()) } else { Response::json(404, &serde_json::json!({})) });
+    let url = format!("{}/documents/7/details", fake.address());
+    let text = text.replace("URL", &url);
+    let mut p = P::new(tag, &[("Inbox.md", &text)]);
+    p.app.open(std::path::Path::new("Inbox.md"), false);
+    p.app.vdata.settings.paperless = PaperlessVault { url: fake.address(), pick: Pick::Download, ..PaperlessVault::default() };
+    crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok-bar"));
+    (p, fake, url)
+}
+
+#[cfg(unix)]
+fn paperless_done(p: &mut P) {
+    let ctx = p.ctx.clone();
+    for _ in 0..400 {
+        if p.app.dms.downloads.is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        p.app.dms_tick(&ctx);
+    }
+    assert!(p.app.dms.downloads.is_empty(), "the download ended");
+}
+
+/// What the one file saved makes of the placeholder of a document with `title`, as it stands outside a table.
+#[cfg(unix)]
+fn paperless_arrived(p: &P, title: &str) -> String {
+    let record = crate::dms::origin::load(&p.app.vault.as_ref().unwrap().root);
+    assert_eq!(record.len(), 1, "the file is saved and recorded");
+    let base = p.app.vdata.settings.paperless.url.clone();
+    crate::dms::pick::arrived(&crate::media::link_for(std::path::Path::new(&record[0].file)), &base, 7, title)
+}
+
+// spec: DMS-069, DMS-043
+#[cfg(unix)]
+#[test]
+fn dms_069_a_link_in_a_table_row_becomes_the_file_in_its_cell_and_consent_is_asked_first() {
+    const ROW: &str = "| a | b |\n|---|---|\n| [Plan A1\\|22](URL) | x |\n";
+    let (mut p, fake, url) = paperless_download("dms-bar-row", ROW);
+    let note = std::path::Path::new("Inbox.md");
+    let ctx = p.ctx.clone();
+    let link = format!("[Plan A1\\|22]({url})");
+    p.app.dms_pick(7, "Plan A1|22", note, link.clone(), false, &ctx);
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { link: l, .. }) if *l == link), "asked first, with the link as written");
+    assert!(fake.requests().is_empty() && p.app.dms.downloads.is_empty());
+    p.click(Show::Modals, "Allow");
+    paperless_done(&mut p);
+    let put = crate::markdown::escape_bars(&paperless_arrived(&p, "Plan A1|22"));
+    let text = crate::note_props::unstamped(&p.app.notes[note].text);
+    assert_eq!(text, ROW.replace("URL", &url).replace(&link, &put));
+    let row = text.lines().nth(2).unwrap();
+    assert_eq!(crate::table::split_cells(row).len(), 2, "{row}");
+}
+
+// spec: DMS-069
+#[cfg(unix)]
+#[test]
+fn dms_069_a_title_with_a_bar_outside_a_table_gets_no_backslash() {
+    let (mut p, _fake, url) = paperless_download("dms-bar-out", "See [Plan A1|22](URL) now.\n");
+    let note = std::path::Path::new("Inbox.md");
+    let ctx = p.ctx.clone();
+    crate::dms::consent::give(&p.app.vault.as_ref().unwrap().root).unwrap();
+    p.app.dms_pick(7, "Plan A1|22", note, format!("[Plan A1|22]({url})"), false, &ctx);
+    paperless_done(&mut p);
+    let put = paperless_arrived(&p, "Plan A1|22");
+    assert!(!put.contains('\\'), "{put}");
+    assert_eq!(crate::note_props::unstamped(&p.app.notes[note].text), format!("See {put} now.\n"));
+}
+
+// spec: DMS-069
+#[cfg(unix)]
+#[test]
+fn dms_069_a_link_that_is_edited_or_there_twice_leaves_the_note_as_it_is_and_the_file_is_saved() {
+    let cases = [("dms-bar-edit", "| a |\n|---|\n| [Plan A1\\|23](URL) |\n", "is not in the note any more"), ("dms-bar-twice", "| a |\n|---|\n| [Plan A1\\|22](URL) |\n| [Plan A1\\|22](URL) |\n", "is in the note more than once")];
+    for (tag, before, says) in cases {
+        let (mut p, _fake, url) = paperless_download(tag, before);
+        let note = std::path::Path::new("Inbox.md");
+        let ctx = p.ctx.clone();
+        let root = p.app.vault.as_ref().unwrap().root.clone();
+        crate::dms::consent::give(&root).unwrap();
+        let (text, disk) = (p.app.notes[note].text.to_string(), std::fs::read(root.join(note)).unwrap());
+        p.app.dms_pick(7, "Plan A1|22", note, format!("[Plan A1\\|22]({url})"), false, &ctx);
+        paperless_done(&mut p);
+        paperless_arrived(&p, "Plan A1|22");
+        assert_eq!(p.app.notes[note].text.to_string(), text, "{tag}");
+        assert!(!p.app.notes[note].dirty, "{tag}");
+        assert_eq!(std::fs::read(root.join(note)).unwrap(), disk, "{tag}");
+        assert!(p.app.toasts.iter().any(|(t, _)| t.contains(says)), "{tag}: {:?}", p.app.toasts);
+    }
+}
+
+// spec: DMS-069, DMS-058
+#[cfg(unix)]
+#[test]
+fn dms_069_a_link_already_in_a_table_row_is_downloaded_into_its_cell() {
+    const ROW: &str = "| a |\n|---|\n| [Plan A1\\|22](URL) |\n";
+    let (mut p, _fake, url) = paperless_download("dms-bar-menu", ROW);
+    let note = std::path::Path::new("Inbox.md");
+    let ctx = p.ctx.clone();
+    p.app.dms_download_link(note, &url, &ctx);
+    // (the document is named as it is read, not as the row writes it)
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { title, .. }) if title == "Plan A1|22"));
+    p.click(Show::Modals, "Allow");
+    paperless_done(&mut p);
+    let put = crate::markdown::escape_bars(&paperless_arrived(&p, "Plan A1|22"));
+    assert_eq!(crate::note_props::unstamped(&p.app.notes[note].text), format!("| a |\n|---|\n| {put} |\n"));
+}
+
 // spec: DMS-058, DMS-040, DMS-043, DMS-061
+#[cfg(unix)]
 #[test]
 fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_the_placeholder() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1840,7 +1977,7 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
     // Download asks for the consent of the vault first, with the link that stands in the note as the placeholder (DMS-043)
     let download = pick(&p.app, Choice::Download);
     p.app.dms_link_pick(download, &ctx);
-    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: Some(l), .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
+    assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: l, .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
     p.click(Show::Modals, "Allow");
     assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
     let mut ticks = 0;
@@ -1864,6 +2001,7 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
 }
 
 // spec: DMS-059, DMS-061
+#[cfg(unix)]
 #[test]
 fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no_error_banner() {
     use crate::dms::fake_server::{FakePaperless, Response};
@@ -1907,6 +2045,7 @@ fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no
     assert!(links::recognise_in(&ctx, &format!("{}.evil.test/documents/7/details", fake.address())).is_none());
 }
 
+#[cfg(unix)]
 /// A pretend Paperless for the uploads: `duplicate` makes the checksum lookup find a document; every upload becomes document 77.
 fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crate::dms::fake_server::FakePaperless {
     use crate::dms::fake_server::{FakePaperless, Request, Response};
@@ -1924,6 +2063,7 @@ fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crat
     })
 }
 
+#[cfg(unix)]
 /// Frames of the app until the uploads that run have ended or a question has come up, bounded.
 fn finish_uploads(p: &mut P) {
     let ctx = p.ctx.clone();
@@ -1940,14 +2080,17 @@ fn finish_uploads(p: &mut P) {
     panic!("the upload did not end");
 }
 
+#[cfg(unix)]
 fn said(p: &P, what: &str) -> bool {
     p.app.toasts.iter().any(|(m, _)| m.contains(what))
 }
 
+#[cfg(unix)]
 fn posts(fake: &crate::dms::fake_server::FakePaperless) -> Vec<String> {
     fake.requests().into_iter().filter(|r| r.method == "POST").map(|r| String::from_utf8_lossy(&r.body).into_owned()).collect()
 }
 
+#[cfg(unix)]
 fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
     let Some(Modal::PaperlessUpload(d)) = &mut p.app.modal else { panic!("the upload dialog is open") };
     let crate::dms::upload_ui::Stage::Details(f) = &mut d.stage else { panic!("the details stage") };
@@ -1955,6 +2098,7 @@ fn details_form(p: &mut P) -> &mut crate::dms::upload_ui::Form {
 }
 
 // spec: DMS-030, DMS-048, DMS-052, DMS-053, DMS-054, DMS-055, DMS-056, DMS-005, DMS-024
+#[cfg(unix)]
 #[test]
 fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paperless_link_comes_next_to_it() {
     use crate::dms::settings::PaperlessVault;
@@ -2011,6 +2155,7 @@ fn dms_048_the_link_under_the_cursor_is_uploaded_after_the_consent_and_the_paper
 }
 
 // spec: DMS-050, DMS-053
+#[cfg(unix)]
 #[test]
 fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_only_when_the_person_says_so() {
     use crate::dms::settings::PaperlessVault;
@@ -2044,6 +2189,7 @@ fn dms_050_a_file_the_server_has_already_is_shown_with_its_document_and_goes_up_
 }
 
 // spec: DMS-049, DMS-053
+#[cfg(unix)]
 #[test]
 fn dms_049_the_details_dialog_fills_its_lists_from_the_server_and_sends_what_was_chosen() {
     use crate::dms::settings::PaperlessVault;
@@ -2126,4 +2272,93 @@ fn dms_030_the_menu_of_a_file_offers_the_upload_only_with_a_server_and_for_a_typ
     p.click(Show::Files, "Upload to Paperless with details…");
     let a = p.actions();
     assert!(matches!(a.as_slice(), [Action::PaperlessUpload { rel, details: true, local: None }] if rel == std::path::Path::new("Scan.pdf")), "{} actions", a.len());
+}
+
+/// Puts this thread's language back to English when a test ends, also when an assertion fails.
+struct EnglishAgain;
+impl Drop for EnglishAgain {
+    fn drop(&mut self) {
+        crate::i18n::select("en");
+    }
+}
+
+// spec: LANG-009, LANG-010
+#[test]
+fn lang_009_the_language_combo_lists_system_en_de_and_a_drop_in_and_picking_applies_at_once() {
+    let _back = EnglishAgain;
+    let mut p = P::new("i18n-combo", &[]);
+    let dir = p.dir.join("i18n-of-the-user");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("fr.ftl"), "language-name = Fran\u{e7}ais\npalette-hint = Saisir\n").unwrap();
+    crate::i18n::load_drop_ins(&dir);
+    p.app.open_settings(SettingsTab::Appearance);
+    assert_eq!(p.app.cfg.interface.language, "system", "the default");
+    assert!(p.shows(Show::Modals, "Language"));
+    p.click(Show::Modals, "System");
+    for name in ["English", "Deutsch", "Fran\u{e7}ais"] {
+        assert!(p.shows(Show::Modals, name), "{name} can be chosen");
+    }
+    p.click(Show::Modals, "Deutsch");
+    assert_eq!(p.app.cfg.interface.language, "de", "a choice is the setting");
+    assert!(p.shows(Show::Modals, "Sprache"), "the label of the setting is German in the next frame, with no restart");
+    assert_eq!(crate::i18n::tr("palette-hint"), "Befehl eingeben\u{2026}");
+    p.click(Show::Modals, "Deutsch");
+    p.click(Show::Modals, "Fran\u{e7}ais");
+    assert_eq!(p.app.cfg.interface.language, "fr");
+    assert_eq!(crate::i18n::tr("palette-hint"), "Saisir");
+    assert!(p.shows(Show::Modals, "Language"), "a text the file lacks shows in English");
+}
+
+// spec: LANG-007
+#[test]
+fn lang_007_a_broken_drop_in_is_listed_with_its_reason_and_not_offered_in_the_combo() {
+    let _back = EnglishAgain;
+    let mut p = P::new("i18n-broken", &[]);
+    let dir = p.dir.join("i18n-broken-files");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("aa.ftl"), "palette-hint = no name\n").unwrap();
+    std::fs::write(dir.join("bb.ftl"), "language-name = Gut\n").unwrap();
+    crate::i18n::load_drop_ins(&dir);
+    p.app.open_settings(SettingsTab::Appearance);
+    assert!(p.shows(Show::Modals, "aa.ftl: it has no language-name message"), "the file and the reason");
+    p.click(Show::Modals, "System");
+    assert!(p.shows(Show::Modals, "Gut"), "the good file is offered");
+    assert!(!p.shows(Show::Modals, "no name") && crate::i18n::languages().iter().all(|(tag, _)| tag != "aa"), "the broken one is not");
+}
+
+// spec: SYNC-164
+#[test]
+fn sync_164_the_new_folder_dialog_keeps_the_typed_name_while_the_files_are_busy() {
+    let mut p = P::new("newfolder-busy", &[]);
+    p.app.sync.tree_wait = Some(std::time::Duration::from_millis(50));
+    p.app.modal = Some(Modal::NewFolder { parent: PathBuf::new(), name: String::new() });
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Plans");
+    let lock = p.app.sync.tree.try_hold().expect("the files are free");
+    p.click(Show::Modals, "Create");
+    assert!(matches!(&p.app.modal, Some(Modal::NewFolder { name, .. }) if name == "Plans"), "the dialog stays with the name");
+    assert!(!p.dir.join("Plans").exists());
+    assert!(p.app.toasts.iter().any(|(m, _)| m.contains(&crate::i18n::tr("templates-tree-busy"))));
+    drop(lock);
+    p.click(Show::Modals, "Create");
+    assert!(p.app.modal.is_none() && p.dir.join("Plans").is_dir());
+}
+
+// spec: SYNC-164
+#[test]
+fn sync_164_a_note_of_a_template_is_kept_while_the_files_are_busy_and_made_once_they_are_free() {
+    const MADE: &str = "Answered text\n";
+    let mut p = P::new("template-busy", &[]);
+    p.app.cfg.date_prefix_new_notes = false;
+    let t = crate::templates::Template::parse("mine/hello", "---\ntemplate:\n  name: Hello\n  kind: [new-note]\n---\nHello\n").unwrap();
+    let lock = p.app.sync.tree.try_hold().expect("the files are free");
+    p.app.make_template_note(&t, Path::new(""), crate::templates::Expanded { text: MADE.into(), cursor: 0, file_name: "Typed title".into() });
+    p.look(Show::Modals);
+    assert!(!p.dir.join("Typed title.md").exists());
+    p.click(Show::Modals, "Create");
+    assert!(matches!(p.app.modal, Some(Modal::NewNoteKept(_))), "still busy: the dialog stays");
+    drop(lock);
+    p.click(Show::Modals, "Create");
+    assert!(p.app.modal.is_none());
+    assert!(std::fs::read_to_string(p.dir.join("Typed title.md")).unwrap().contains(MADE));
 }

@@ -14,7 +14,14 @@ impl ShaleApp {
     pub(crate) fn pick_tick(&mut self, ctx: &Context) {
         let (cfg, vault) = (&self.cfg, self.vault.as_ref());
         self.pick.frame(ctx, cfg.system_file_dialog, || place_inputs(cfg, vault));
+        self.pick.vault_frame(ctx, self.vault.as_ref().map(|v| v.root.as_path()), self.cfg.system_file_dialog);
         self.vault_pick_tick();
+        self.unplaced_save_answer();
+        // after the picker, so that the question of a close that would lose text is not drawn over the folder that it asked for (DATA-037)
+        self.close_hold_ui(ctx);
+        if !self.close_hold.asking() {
+            self.diagram_question_ui(ctx);
+        }
     }
 }
 

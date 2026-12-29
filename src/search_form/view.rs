@@ -47,9 +47,25 @@ fn edit(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> bool {
     finish(r, value)
 }
 
-/// The last field of a row: it takes the rest of the row, at least `min` wide.
+/// What the frame of a text box adds to the width it is asked for.
+const FIELD_FRAME: f32 = 8.0;
+
+/// Room in a row for a field at least `min` wide: a new line of the row when the rest of this one is narrower, and the
+/// width the field gets, which is never more than a line has (QUERY-021, the form stands in a sidebar that does not grow).
+fn room(ui: &mut Ui, min: f32) -> f32 {
+    let line = ui.max_rect().width();
+    // (in a wrapping row `available_width` is the whole line: what is left of this one is the rect before the wrap)
+    let mut left = ui.available_rect_before_wrap().width();
+    if left < min.min(line - FIELD_FRAME) + FIELD_FRAME {
+        ui.end_row();
+        left = line;
+    }
+    (left - FIELD_FRAME).max(0.0)
+}
+
+/// The last field of a row: it takes the rest of its line, on a line of its own when less than `min` is left.
 fn edit_rest(ui: &mut Ui, value: &mut String, hint: &str, min: f32) -> bool {
-    let width = (ui.available_width() - 8.0).max(min);
+    let width = room(ui, min);
     edit(ui, value, hint, width)
 }
 
@@ -74,16 +90,18 @@ fn fields(ui: &mut Ui, what: &mut What, i: usize, comp: &mut Complete, vault: &V
     }
     match what {
         What::Tag(v) => {
-            let width = (ui.available_width() - 8.0).max(100.0);
+            let width = room(ui, 100.0);
             comp.field(ui, vault, worker, &spec(i, Slot::Tag, "", "tag", width), v)
         }
         What::Prop { key, value } => {
-            let changed = comp.field(ui, vault, worker, &spec(i, Slot::Key, "", "name", 90.0), key);
-            let width = (ui.available_width() - 8.0).max(90.0);
+            let width = room(ui, 80.0).min(90.0);
+            let changed = comp.field(ui, vault, worker, &spec(i, Slot::Key, "", "name", width), key);
+            let width = room(ui, 100.0);
             changed | comp.field(ui, vault, worker, &spec(i, Slot::Value, key, "value", width), value)
         }
         What::Due { cmp, day } => {
             let before = *cmp;
+            room(ui, 80.0);
             egui::ComboBox::from_id_salt(("due-cmp", i)).selected_text(cmp.label()).width(80.0).show_pointer(ui, |ui| {
                 for c in DueCmp::ALL {
                     crate::clickable::pointer(ui.selectable_value(cmp, c, c.label()));
@@ -99,7 +117,7 @@ fn fields(ui: &mut Ui, what: &mut What, i: usize, comp: &mut Complete, vault: &V
         }
         What::Blocked | What::Blocking | What::Orphan | What::NoBacklinks => false,
         What::Folder(v) => {
-            let width = (ui.available_width() - 8.0).max(110.0);
+            let width = room(ui, 110.0);
             comp.field(ui, vault, worker, &spec(i, Slot::Folder, "", "Folder/", width), v)
         }
         What::Links(v) => text_rest(ui, v, "Note", 110.0, typed),
@@ -119,7 +137,10 @@ fn take_entry(what: &mut What, slot: Slot, entry: String) {
 /// popover of a lane closes the popover with the choice (#632), and a choice here only closes the list.
 fn add_menu(ui: &mut Ui, label: &str, choices: impl FnOnce(&mut Ui)) {
     let button = ui.button(label);
-    egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+    // (an id of its own: the lines above the form come and go with the search, and the id of a button counts the widgets
+    // before it, so the open menu would be another one and close)
+    let id = ui.scope_id().with(("form-add", label));
+    egui::Popup::from_toggle_button_response(&button).id(id).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(110.0);
         choices(ui);
     });
@@ -133,12 +154,12 @@ fn filter_rows(ui: &mut Ui, st: &mut State, vault: &Vault, worker: &mut SearchWo
     let comp = &mut st.complete;
     for (i, row) in st.rows.iter_mut().enumerate() {
         ui.push_id(("filter-row", i), |ui| {
-            // (not wrapped: the last field takes the rest of the line)
-            ui.horizontal(|ui| {
+            // (wrapped: a part that has no room goes on to the next line, the form never widens its panel)
+            ui.horizontal_wrapped(|ui| {
                 if ui.small_button("✕").on_hover_text("Remove this filter").clicked() {
                     remove = Some(i);
                 }
-                ui.label(RichText::new(row.what.label()).color(theme::palette().muted));
+                ui.add(egui::Label::new(RichText::new(row.what.label()).color(theme::palette().muted)).extend());
                 edited |= crate::clickable::pointer(ui.checkbox(&mut row.not, "not")).changed();
                 edited |= fields(ui, &mut row.what, i, comp, vault, worker, typed);
             });
@@ -237,6 +258,46 @@ fn sort_rows(ui: &mut Ui, st: &mut sort::State) -> bool {
     edited
 }
 
+/// The row above the filters: All of and Any of, and Advanced at its right end, on a line of its own where the row is too
+/// narrow (LAY-041). Gives the Advanced button and whether All of or Any of was chosen anew.
+fn head_row(ui: &mut Ui, st: &mut State, (fits, as_text): (bool, bool), first: &mut Option<egui::Response>) -> (Option<egui::Response>, bool) {
+    let one_row = as_text || fits_one_row(ui, &["All of", "Any of", "Advanced"]);
+    let (mut switch, mut mode_clicked) = (None, false);
+    ui.horizontal(|ui| {
+        if !as_text {
+            for (mode, label) in [(Mode::All, "All of"), (Mode::Any, "Any of")] {
+                let r = ui.selectable_label(st.mode == mode, label).on_hover_text(if mode == Mode::All { "A note must match all the filters" } else { "A note must match one of the filters" });
+                if r.clicked() && st.mode != mode {
+                    st.mode = mode;
+                    mode_clicked = true;
+                }
+                first.get_or_insert(r);
+            }
+        }
+        if one_row {
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| switch = Some(advanced_switch(ui, fits, as_text)));
+        }
+    });
+    if !one_row {
+        ui.horizontal(|ui| switch = Some(advanced_switch(ui, fits, as_text)));
+    }
+    (switch, mode_clicked)
+}
+
+/// The Advanced switch (QUERY-026).
+fn advanced_switch(ui: &mut Ui, fits: bool, as_text: bool) -> egui::Response {
+    let tip = if fits { "Edit the query as text" } else { "A query that does not fit the form is edited as text" };
+    ui.add_enabled(fits, egui::Button::new("Advanced").selected(as_text)).on_hover_text(tip).on_disabled_hover_text(tip)
+}
+
+/// Do buttons with these labels stand side by side in this row (LAY-041)?
+fn fits_one_row(ui: &Ui, labels: &[&str]) -> bool {
+    let padding = ui.spacing().button_padding.x * 2.0;
+    let width = |label: &str| egui::WidgetText::from(label).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x + padding;
+    let gaps = ui.spacing().item_spacing.x * labels.len().saturating_sub(1) as f32;
+    labels.iter().map(|l| width(l)).sum::<f32>() + gaps <= ui.available_width()
+}
+
 /// Draw the form of the query `text`, and of the sort text `sort` when the host has one (a lane).
 /// It edits the text it is given, and says what it changed. `cache` checks the text (QUERY-013);
 /// `advanced` is the remembered Advanced switch (QUERY-026), which the form turns on by itself
@@ -252,30 +313,16 @@ pub fn show(ui: &mut Ui, st: &mut State, text: &mut String, cache: &mut Cache, a
     let as_text = *advanced || !fits;
     let focus = std::mem::take(&mut st.focus);
     let mut first = None;
-    let mut mode_clicked = false;
-    ui.horizontal(|ui| {
-        if !as_text {
-            for (mode, label) in [(Mode::All, "All of"), (Mode::Any, "Any of")] {
-                let r = ui.selectable_label(st.mode == mode, label).on_hover_text(if mode == Mode::All { "A note must match all the filters" } else { "A note must match one of the filters" });
-                if r.clicked() && st.mode != mode {
-                    st.mode = mode;
-                    mode_clicked = true;
-                }
-                first.get_or_insert(r);
-            }
+    let (switch, mode_clicked) = head_row(ui, st, (fits, as_text), &mut first);
+    if let Some(r) = switch {
+        if r.clicked() {
+            *advanced = !*advanced;
+            changed.advanced = true;
         }
-        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            let tip = if fits { "Edit the query as text" } else { "A query that does not fit the form is edited as text" };
-            let r = ui.add_enabled(fits, egui::Button::new("Advanced").selected(as_text)).on_hover_text(tip).on_disabled_hover_text(tip);
-            if r.clicked() {
-                *advanced = !*advanced;
-                changed.advanced = true;
-            }
-            if as_text && opts.host_box {
-                first.get_or_insert(r);
-            }
-        });
-    });
+        if as_text && opts.host_box {
+            first.get_or_insert(r);
+        }
+    }
     if as_text {
         match &st.fit {
             Fit::Complex => {
@@ -374,11 +421,15 @@ mod tests {
         wait: bool,
         with_sort: bool,
         count: Option<String>,
+        /// a line stands above the form, as the lines of a search do
+        line_above: bool,
         /// what the frames reported, since the last `take_changed`
         changed: Changed,
         nodes: Vec<(Role, Option<String>, Rect, bool)>,
         /// the vault's folder, removed after the vault is gone
         _dir: test_dir::TestDir,
+        /// how wide the window is
+        width: f32,
     }
 
     impl Host {
@@ -402,6 +453,8 @@ mod tests {
                 host_box: false,
                 with_sort: false,
                 count: None,
+                line_above: false,
+                width: 520.0,
                 changed: Changed::default(),
                 nodes: vec![],
                 _dir: dir,
@@ -419,14 +472,17 @@ mod tests {
 
         fn frame(&mut self, events: Vec<Event>) {
             self.t += 0.05;
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(520.0, 700.0))), time: Some(self.t), events, ..Default::default() };
-            let Host { ctx, st, text, sort, cache, advanced, host_box, with_sort, count, changed, vault, worker, wait, .. } = self;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 700.0))), time: Some(self.t), events, ..Default::default() };
+            let Host { ctx, st, text, sort, cache, advanced, host_box, with_sort, count, line_above, changed, vault, worker, wait, .. } = self;
             while *wait && worker.busy() {
                 worker.begin_frame(ctx);
                 std::thread::yield_now();
             }
             worker.begin_frame(ctx);
             let mut out = ctx.run_ui(raw, |ui| {
+                if *line_above {
+                    ui.label("Searching…");
+                }
                 let mut opts = Opts { vault, worker, prefixes: Prefixes::default(), host_box: *host_box, count: count.as_deref() };
                 let c = show(ui, st, text, cache, advanced, with_sort.then_some(sort), &mut opts);
                 changed.query |= c.query;
@@ -531,7 +587,7 @@ mod tests {
             let rel = std::path::Path::new(name);
             // (a note of the vault is a file as well: the vocabulary is read from the files)
             if !self.vault.notes.contains_key(rel) {
-                self.vault.create_file(rel, "").unwrap();
+                self.vault.create_file(crate::git::TreeGuard::shared_test(), rel, "").unwrap();
             }
             self.vault.set_note_text(rel, text);
             self.frames(2);
@@ -545,6 +601,33 @@ mod tests {
         fn take_changed(&mut self) -> Changed {
             std::mem::take(&mut self.changed)
         }
+    }
+
+    // spec: LAY-041
+    #[test]
+    fn lay_041_advanced_takes_a_line_of_its_own_when_the_row_is_too_narrow() {
+        let mut h = Host::new("");
+        assert!((h.find("Advanced").center().y - h.find("Any of").center().y).abs() < 2.0, "one row where there is room");
+        h.width = 150.0;
+        h.frames(3);
+        let (any, advanced) = (h.find("Any of"), h.find("Advanced"));
+        assert!(advanced.min.y >= any.max.y, "Advanced is below: {any:?} {advanced:?}");
+        assert!(any.max.x <= h.width && advanced.max.x <= h.width, "no button is cut: {any:?} {advanced:?}");
+    }
+
+    // spec: QUERY-021
+    #[test]
+    fn query_021_a_line_that_appears_above_the_form_leaves_the_add_menu_open() {
+        let mut h = Host::new("");
+        h.click("+ Add filter");
+        assert!(h.has("tag is"), "the menu is open");
+        h.line_above = true;
+        h.frames(3);
+        assert!(h.has("tag is"), "it stays open when a line appears above");
+        h.line_above = false;
+        h.frames(3);
+        h.click("tag is");
+        assert_eq!(h.st.rows.len(), 1, "and its choice adds the row");
     }
 
     // spec: QUERY-021, QUERY-031

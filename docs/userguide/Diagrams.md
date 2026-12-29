@@ -3,10 +3,11 @@ title: Diagrams
 language: en
 features:
   - Diagrams (Mermaid)
+created: 2026-12-01T17:53:15+01:00
 ---
 A fenced block whose language is `mermaid` is a **diagram**, as in Obsidian: a flowchart, a state diagram, a pie chart, a sequence diagram, a class diagram or an ER diagram written as text. The **reading view** ([[Reading view]]) and the editor's Markdown preview show the picture instead of the block; the text stays the text of the note and nothing is written to the vault when a diagram is drawn. Back to [[Start here]]; the code block itself is described in [[Editor]].
 
-![[diagram-flowchart.png]]
+![[diagram-flowchart.webp]]
 
 # What is drawn
 
@@ -32,15 +33,15 @@ flowchart LR
 
 That block is the demo: here in the reading view it is a picture. Press **Show code** under a diagram to see its text, **Show diagram** to go back.
 
-![[diagram-state.png]]
+![[diagram-state.webp]]
 
-![[diagram-pie.png]]
+![[diagram-pie.webp]]
 
-![[diagram-sequence.png]]
+![[diagram-sequence.webp]]
 
-![[diagram-class.png]]
+![[diagram-class.webp]]
 
-![[diagram-er.png]]
+![[diagram-er.webp]]
 
 # Colours
 
@@ -73,9 +74,31 @@ With the **Markdown preview** on ([[Editor]]), the editor draws a diagram in pla
 
 - **PDF** (the built-in one): a diagram is printed as **vector** drawing and real text, not as a picture, so it stays sharp at any zoom. It is as big as it is on screen, made smaller to fit the width of the text and the height of the page, and it is always in the light colours of the paper, whatever theme you use. Its labels use the font of the PDF.
 - **Site** ([[Publishing a vault]]): each diagram is written as an **SVG file** below `media/diagrams/` (its name comes from a hash of the diagram, so it does not change between exports), and the page shows it as an image with the diagram's code as its alt text. It needs no JavaScript, is drawn in the light colours on a white card in a dark page too, and a link of the diagram is never part of the file.
+- One export reads at most 256 MiB of diagram pictures; a diagram over that is named in the warnings. A stopped export writes nothing.
 - A diagram that cannot be drawn is printed or published as its **code block**, and the export's warnings name the note and say why, as the line under the block does on screen.
 - **LaTeX**: a diagram is a **one-page PDF** of vector drawing and text, written next to the `.tex` (`diagram-<hash>.pdf`) and included with `\includegraphics`, as wide as it is on screen and no wider than the text. The labels are part of the picture, never of the TeX.
 - **Typst**: a diagram is an **SVG file** that the document shows as an image, as wide as it is on paper and no wider than the text.
 - **Word**: a diagram is a **PNG picture** (two pixels for each unit of the diagram, so it stays sharp on a dense screen), on a transparent ground in the light colours, as wide as it is on screen and no wider than the text of the page. Word needs pandoc as before; the picture is made by Shale.
 - A **book** or a folder export does the same for each note of it, with any engine.
 - A diagram that cannot be drawn is the code block in these too, with the line "Not drawn as a diagram: why." under it.
+
+# draw.io files
+
+With the **draw.io** add-on installed ([[Add-ons]]) a `.drawio`, `.dio` or `.drawio.xml` file opens in a tab of its own, and you can change it there:
+
+To make one, use **New draw.io diagram**: in the file list, in a folder's menu, in the ribbon or in the command palette. **Insert new draw.io diagram here**, in the ⋯ menu of a note, also puts `![[Diagram.drawio]]` at the end of the note. The file is named like a new drawing, and no existing file is replaced.
+
+**Bringing a diagram over from draw.io.** The web editor saves an export as `Name.drawio.xml` or `Name.xml`. Drop the file on Shale, or use Import ([[Import]]): a `.drawio`, `.dio` or `.drawio.xml` file is copied into the media folder as it is, without a note, and opened. A `.xml` file that holds a diagram stays a text file; its tab says so and offers **Open as diagram**, which makes a copy named `Name.drawio` next to it and opens the copy. The `.xml` file itself is not changed.
+
+- **Move** a box by dragging it, **resize** it by dragging one of the four corners of the selected one.
+- **Edit text**: double click an item, or select it and press **Edit text**. Ctrl+Enter or a click elsewhere keeps what you typed, Escape drops it. A text with formatting of its own cannot be changed here.
+- **Style**: the fill, line and text colours, the line width, the text size, dashed or solid lines.
+- **Insert shape**: a rectangle, a rounded rectangle, an ellipse, a rhombus or a text, in the middle of what you see.
+- **Connect**: select an item, press **Connect** and click the other one.
+- **Delete** (also the Delete key) removes the selected item. **Undo** and **Redo** work as in a drawing.
+
+What the file locks (a cell or a layer) cannot be changed, and a new shape goes to a layer that is shown and not locked. A file that names another encoding than UTF-8 is shown and not changed. A page with a very large amount of text or pictures shows a part of it and says so.
+
+Edits are saved after a short rest, or at once with **Save**. Only what you changed is rewritten; the rest of the file stays as it was. When the file holds something Shale did not write, a copy of it goes into the vault's trash before the first change. When another program changed the file meanwhile, its version stays and yours is written next to it as a conflict copy. When a change cannot be saved, the file stays as it was, and closing the tab or quitting asks first; kept changes are offered again the next time you open the diagram. A text that is not taken (too long, or with characters a diagram cannot hold) stays in its field with the reason: your other changes are saved all the same, and closing asks. Kept changes of a file that was renamed meanwhile are offered for the new file, with the old path named; when the folder of the old file is not there, the offer says so, and the changes stay kept for the old file too.
+
+`.drawio.svg` and `.drawio.png` files are shown, not changed. Links in diagrams are not rewritten when you rename a note: the message of the rename names the diagrams that still point at the old name.

@@ -1,7 +1,7 @@
 //! Sidebars (files, search, tags, linked notes, outline, local graph), the vault-wide
 //! to-do list and the dialogs.
 
-use crate::app::{graph_click, muted, Action, LeftPanel, Modal, RightPanel, ShaleApp, View};
+use crate::app::{graph_event, muted, Action, LeftPanel, Modal, RightPanel, ShaleApp, View};
 use crate::keys::{Action as KeyAction, Scope};
 use crate::layout::{icon_button, paint_icon, Icon};
 use crate::markdown;
@@ -13,8 +13,23 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// What a panel about a note says while none is open: each names what it would show (LAY-040).
+fn no_note_text(panel: RightPanel) -> String {
+    match panel {
+        RightPanel::Backlinks => crate::i18n::tr("panel-no-note-backlinks"),
+        RightPanel::Outline => crate::i18n::tr("panel-no-note-sections"),
+        RightPanel::LocalGraph => crate::i18n::tr("panel-no-note-graph"),
+        _ => crate::i18n::tr("panel-no-note-links"),
+    }
+}
+
 impl ShaleApp {
     pub fn left_sidebar(&mut self, ui: &mut Ui) {
+        // the file list, the search results and the tags can be copied (TXT-006)
+        crate::text_select::view(ui, egui::Id::unique("left-sidebar-text"), |ui| self.left_body(ui));
+    }
+
+    fn left_body(&mut self, ui: &mut Ui) {
         match self.left_view() {
             Some(LeftPanel::Files) => self.file_explorer(ui),
             Some(LeftPanel::Search) => self.search_panel(ui),
@@ -36,13 +51,18 @@ impl ShaleApp {
     /// companion of a main view (LAY-028). A copy of Files, Search or Tags draws the same state
     /// as the one on the other side (LAY-024); Mail has a state of its own (LAY-031).
     pub(crate) fn movable_view_body(&mut self, ui: &mut Ui, item: crate::sidebar::Item) {
+        crate::text_select::view(ui, egui::Id::unique(("pane-text", item.tip())), |ui| self.pane_text(ui, item));
+    }
+
+    fn pane_text(&mut self, ui: &mut Ui, item: crate::sidebar::Item) {
         match item {
             crate::sidebar::Item::Files => self.file_explorer(ui),
             crate::sidebar::Item::Search => self.search_panel(ui),
             crate::sidebar::Item::Tags => self.tags_panel(ui),
             crate::sidebar::Item::Source(s) => {
                 use crate::sidebar_sources::Pane;
-                match s.descriptor().pane {
+                let Some(pane) = s.descriptor().pane else { return };
+                match pane {
                     // a click on a message opens it in the Mail tab (LAY-030)
                     Pane::Mail => {
                         if let Some(m) = self.side.panes.mail.show(ui, &self.mail, &self.cfg) {
@@ -51,7 +71,7 @@ impl ShaleApp {
                     }
                     // a click on an event shows it in the Calendar tab (LAY-033)
                     Pane::Calendar => {
-                        let monday = self.cfg.week_starts_monday;
+                        let monday = self.cfg.calendar.week_starts_monday;
                         // a drop on the pane that is not on a day moves nothing and imports nothing: the pane is the calendar's (CAL-041)
                         self.drag.add_calendar_area(ui.available_rect_before_wrap());
                         let font = self.fonts.area(crate::fonts::Area::Calendar);
@@ -62,6 +82,10 @@ impl ShaleApp {
                         // a move by dragging, or Ctrl+Z, as in the calendar views (CAL-041)
                         if let Some(a) = out.action {
                             self.calendar_action(a);
+                        }
+                        // the button under a calendar whose add-on is off or not installed (EXT-187)
+                        if let Some(addon) = out.open_addon {
+                            self.open_addon_page(&addon, None);
                         }
                     }
                     // a click on a post opens its conversation in the Feeds tab (LAY-034)
@@ -88,6 +112,14 @@ impl ShaleApp {
         }
     }
 
+    /// The header buttons that make a drawing, and the diagrams an add-on makes (EXT-513).
+    fn new_drawing_buttons(&mut self, ui: &mut Ui, folder: &Path) {
+        if icon_button(ui, Icon::Drawing, 26.0, false, "New drawing").clicked() {
+            self.actions.push(Action::NewDrawing { folder: folder.to_path_buf(), embed_into: None });
+        }
+        self.diagram_header_buttons(ui, folder);
+    }
+
     fn file_explorer(&mut self, ui: &mut Ui) {
         self.tree_keys(ui);
         // dropping anywhere on the file list (outside a folder) moves to the top of the vault
@@ -102,9 +134,7 @@ impl ShaleApp {
             if icon_button(ui, Icon::NewFolder, 26.0, false, "New folder").clicked() {
                 self.actions.push(Action::NewFolder(folder.clone()));
             }
-            if icon_button(ui, Icon::Drawing, 26.0, false, "New drawing").clicked() {
-                self.actions.push(Action::NewDrawing { folder: folder.clone(), embed_into: None });
-            }
+            self.new_drawing_buttons(ui, &folder);
             if icon_button(ui, Icon::Collapse, 26.0, false, "Collapse all folders").clicked() {
                 self.tree.expanded.clear();
             }
@@ -121,6 +151,10 @@ impl ShaleApp {
             });
         });
         ui.add_space(4.0);
+        // how fresh the push states are, and the ghost rows that are not drawn (XWIKI-098, XWIKI-099)
+        for line in [self.tree.marks.as_of(), self.tree.marks.more_line(), self.tree.marks.unused_line()].into_iter().flatten() {
+            ui.label(muted(line).size(11.5));
+        }
         egui::ScrollArea::vertical().max_height(ui.available_height()).auto_shrink([false, false]).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 1.0;
             // dragging near the top or bottom edge scrolls the list
@@ -159,8 +193,11 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: PathBuf::new(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: PathBuf::new() });
+                self.diagram_menu_entries(ui, Path::new(""), "");
+                // the vault's templates, the LaTeX starters and the add-ons' (TPL-010, TPL-011)
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &PathBuf::new()));
                     ui.close();
                 }
                 ui.separator();
@@ -180,6 +217,9 @@ impl ShaleApp {
                     self.actions.push(Action::OpenTrash);
                     ui.close();
                 }
+                if crate::text_select::more_entries(ui) {
+                    ui.close();
+                }
             });
         });
     }
@@ -187,20 +227,20 @@ impl ShaleApp {
     /// The rows the file list shows right now, top to bottom (PERF-011): made again only when the
     /// vault, the sort setting or the open folders changed.
     pub(crate) fn tree_rows(&mut self) -> Arc<Vec<Row>> {
-        match &self.vault {
-            Some(v) => self.tree.rows.get(v, self.cfg.file_sort, &self.tree.expanded),
+        match self.vault.as_ref() {
+            Some(v) => self.tree.rows.get(v, self.cfg.file_sort, &self.tree.expanded, &self.tree.marks),
             None => Arc::default(),
         }
     }
 
     /// The rows the file list shows right now, top to bottom: (path, is a folder).
     pub(crate) fn visible_tree_rows(&self) -> Vec<(PathBuf, bool)> {
-        let Some(v) = &self.vault else { return vec![] };
+        let Some(v) = self.vault.as_ref() else { return vec![] };
         tree_rows::build(v, self.cfg.file_sort, &self.tree.expanded).into_iter().map(|r| (r.rel.clone(), r.is_folder())).collect()
     }
 
-    /// Keys while the file list has the keyboard: j / k files, Ctrl+J / Ctrl+K folders, Space
-    /// opens or closes a folder, Enter opens, Esc back to the editor.
+    /// Keys while the file list has the keyboard: j / k files, Shift+J / Shift+K folders, l into the folder and h out of it
+    /// (KEY-078), Space opens or closes a folder, Enter opens, Esc back to the editor.
     fn tree_keys(&mut self, ui: &Ui) {
         let Some(sel) = self.tree.sel.clone() else { return };
         if ui.ctx().memory(|m| m.focused().is_some()) {
@@ -222,7 +262,16 @@ impl ShaleApp {
             let found = if down { (cur + 1..rows.len()).find(pick) } else { (0..cur).rev().find(pick) };
             found.unwrap_or(cur)
         };
-        let new = if next_dir {
+        // l: open the folder, or step into it when it is open; h: close the open folder, or go to the parent (KEY-078)
+        let (into, out) = (is(KeyAction::TreeIntoFolder), is(KeyAction::TreeOutOfFolder));
+        let open_folder = rows[cur].is_folder() && self.tree.expanded.contains(&rows[cur].rel);
+        let parent = rows.iter().position(|r| r.is_folder() && rows[cur].rel.parent() == Some(r.rel.as_path()));
+        let first_child = (cur + 1 < rows.len() && rows[cur + 1].rel.parent() == Some(rows[cur].rel.as_path())).then_some(cur + 1);
+        let new = if into && open_folder {
+            first_child.unwrap_or(cur)
+        } else if out && !open_folder {
+            parent.unwrap_or(cur)
+        } else if next_dir {
             step(true, true)
         } else if prev_dir {
             step(false, true)
@@ -233,13 +282,18 @@ impl ShaleApp {
         } else {
             cur
         };
-        let (path, is_dir, is_link) = (rows[new].rel.clone(), rows[new].is_folder(), rows[new].link.is_some());
+        // a symbolic link and a ghost row (XWIKI-099) are never opened
+        let (path, is_dir, is_link) = (rows[new].rel.clone(), rows[new].is_folder(), rows[new].link.is_some() || rows[new].ghost.is_some());
         self.tree.scroll |= new != cur;
         self.tree.sel = Some(path.clone());
         if (space || enter) && is_dir {
             if !self.tree.expanded.remove(&path) {
                 self.tree.expanded.insert(path);
             }
+        } else if into && is_dir && !open_folder {
+            self.tree.expanded.insert(path);
+        } else if out && open_folder {
+            self.tree.expanded.remove(&path);
         } else if enter && !is_link {
             // a symbolic link is never opened (VAULT-008)
             self.actions.push(Action::Open { rel: path, new_tab: false });
@@ -289,6 +343,8 @@ impl ShaleApp {
         for row in &rows[first..end] {
             if row.is_folder() {
                 self.tree_folder(ui, row);
+            } else if row.ghost.is_some() {
+                self.tree_ghost(ui, row);
             } else if let Some(link) = &row.link {
                 self.tree_link(ui, row, link);
             } else {
@@ -304,7 +360,12 @@ impl ShaleApp {
         {
             let f = row.rel.clone();
             let open = self.tree.expanded.contains(&f);
-            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, "");
+            let mark = self.tree.marks.folders.get(&f).copied();
+            let resp = tree_row(ui, row.depth, &row.name, Lead::Folder(open), false, theme::palette().text, Tag { mark, ..Tag::default() });
+            let resp = match self.tree.marks.folder_hint(&f) {
+                Some(hint) => resp.on_hover_text(hint),
+                None => resp,
+            };
             self.mark_tree_sel(ui, &f, &resp);
             self.drag.add_drop_zone(resp.rect.intersect(ui.clip_rect()), f.clone(), None);
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), f.clone(), !open));
@@ -327,8 +388,10 @@ impl ShaleApp {
                     self.actions.push(Action::NewDrawing { folder: f.clone(), embed_into: None });
                     ui.close();
                 }
-                if ui.button("New document from a template here…").clicked() {
-                    self.actions.push(Action::NewTexDocument { folder: f.clone() });
+                self.diagram_menu_entries(ui, &f, " here");
+                let templates = self.template_list(ui.ctx());
+                if let Some(pick) = ui.menu_button("New note from template", |ui| crate::templates::new_note_menu(ui, &templates, &self.cfg.dismissed_hints, &self.addon_links(shale_source_protocol::Place::DialogNewNote))).inner.flatten() {
+                    self.actions.push(crate::app::templates::pick_action(pick, &f));
                     ui.close();
                 }
                 if ui.button("New folder here").clicked() {
@@ -352,6 +415,9 @@ impl ShaleApp {
                     self.actions.push(Action::Trash(f.clone()));
                     ui.close();
                 }
+                if crate::text_select::more_entries(ui) {
+                    ui.close();
+                }
             });
         }
     }
@@ -360,7 +426,7 @@ impl ShaleApp {
     /// opened, dragged or dropped on, and has no menu that changes anything: Shale never goes
     /// through a link.
     fn tree_link(&mut self, ui: &mut Ui, row: &Row, link: &crate::tree_rows::LinkRow) {
-        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, &row.badge);
+        let resp = tree_row(ui, row.depth, &row.name, Lead::Link, false, theme::palette().muted, Tag { badge: &row.badge, mark: None });
         self.mark_tree_sel(ui, &row.rel, &resp);
         let note = link.note();
         let resp = resp.on_hover_text(note.clone());
@@ -373,14 +439,31 @@ impl ShaleApp {
                     ui.close();
                 }
             }
+            if crate::text_select::more_entries(ui) {
+                ui.close();
+            }
         });
+    }
+
+    /// A ghost row (XWIKI-099): the note is gone and its page is still at the other end of a push. It is only drawn: no file is behind it, it
+    /// has no menu and no drop target, and a click does nothing.
+    fn tree_ghost(&mut self, ui: &mut Ui, row: &Row) {
+        let text = row.ghost.clone().unwrap_or_default();
+        let resp = tree_row(ui, row.depth, &row.name, Lead::File, false, theme::palette().text, Tag { mark: Some(crate::push_status::Mark::Gone), ..Tag::default() });
+        self.mark_tree_sel(ui, &row.rel, &resp);
+        let _hover = resp.on_hover_text(self.tree.marks.ghost_hint(&text));
     }
 
     fn tree_file(&mut self, ui: &mut Ui, row: &Row, active: bool) {
         {
             let (rel, kind) = (row.rel.clone(), row.kind.unwrap_or(FileKind::Other));
             let color = if kind == FileKind::Other { theme::palette().muted } else { theme::palette().text };
-            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, &row.badge);
+            let note = self.tree.marks.notes.get(&rel).cloned();
+            let resp = tree_row(ui, row.depth, &row.name, Lead::File, active, color, Tag { badge: &row.badge, mark: note.as_ref().map(|n| n.mark) });
+            let resp = match self.tree.marks.note_hint(&rel) {
+                Some(hint) => resp.on_hover_text(hint),
+                None => resp,
+            };
             self.mark_tree_sel(ui, &rel, &resp);
             // dropping on a file puts the dragged thing next to it
             self.drag.tree_targets.push((resp.rect.intersect(ui.clip_rect()), rel.parent().map(|p| p.to_path_buf()).unwrap_or_default(), false));
@@ -417,6 +500,13 @@ impl ShaleApp {
                     ui.ctx().copy_text(link);
                     ui.close();
                 }
+                // the person's copy of a shipped template (TPL-023)
+                if let Some(id) = self.template_copy_key(&rel) {
+                    if ui.button("Restore original template").on_hover_text("Your copy goes to the trash and the original is offered again").clicked() {
+                        self.actions.push(Action::RestoreTemplate { id });
+                        ui.close();
+                    }
+                }
                 self.file_list_menu(ui, &rel);
                 if ui.button("Open in file browser").clicked() {
                     self.actions.push(Action::RevealInFileBrowser(rel.clone()));
@@ -439,6 +529,9 @@ impl ShaleApp {
                     self.actions.push(Action::Trash(rel.clone()));
                     ui.close();
                 }
+                if crate::text_select::more_entries(ui) {
+                    ui.close();
+                }
             });
         }
     }
@@ -446,7 +539,7 @@ impl ShaleApp {
     fn tags_panel(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Tags").size(13.0).color(theme::palette().muted));
         ui.add_space(4.0);
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let tags = v.all_tags();
         if tags.is_empty() {
             ui.label(muted("No #tags in this vault yet."));
@@ -468,6 +561,13 @@ impl ShaleApp {
 
     /// The panel of one view of the right sidebar (LAY-003).
     pub fn right_panel_body(&mut self, ui: &mut Ui, panel: RightPanel) {
+        match crate::text_views::of_panel(panel) {
+            crate::text_views::Text::Shown => crate::text_select::view(ui, egui::Id::unique(("panel-text", panel)), |ui| self.panel_text(ui, panel)),
+            crate::text_views::Text::Not(_) => self.panel_text(ui, panel),
+        }
+    }
+
+    fn panel_text(&mut self, ui: &mut Ui, panel: RightPanel) {
         // the panel of a source is drawn by its registry entry (EXT-047)
         if let RightPanel::Source(source) = panel {
             (source.descriptor().body)(self, ui, source.key());
@@ -485,216 +585,240 @@ impl ShaleApp {
             self.focus_panel_body(ui);
             return;
         }
-        let Some(rel) = self.current_path() else {
-            ui.label(muted("Open a note to see its links."));
+        let Some(rel) = self.panel_path() else {
+            ui.label(muted(no_note_text(panel)));
             return;
         };
-        let Some(v) = &self.vault else { return };
-        let name = v.file(&rel).map(|f| f.display_name()).unwrap_or_default();
+        // the note of a ticket that a view shows is read, never changed from here (EXT-126); nor is a diagram, which is only read (EXT-363)
+        let writable = self.current_path().as_deref() == Some(rel.as_path()) && !self.vault.as_ref().is_some_and(|v| v.has_diagram(&rel));
         match panel {
-            RightPanel::Backlinks => {
-                let bl = self.vault_cache.backlinks(v, &rel);
-                let um = self.vault_cache.unlinked(v, &rel);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    section_header(ui, &format!("Linked mentions  {}", bl.len()));
-                    if bl.is_empty() {
-                        ui.label(muted(format!("No notes link to “{name}” yet.")).size(12.5));
-                    }
-                    for (src, lines) in bl.iter() {
-                        self.mention_block(ui, src, lines);
-                    }
-                    ui.add_space(10.0);
-                    section_header(ui, &format!("Unlinked mentions  {}", um.len()));
-                    for (src, lines) in um.iter() {
-                        self.mention_block(ui, src, lines);
-                    }
-                });
-            }
-            RightPanel::Outgoing => {
-                let out = v.outgoing(&rel);
-                let outside = v.outgoing_outside(&rel);
-                egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-                    let (ok, missing): (Vec<_>, Vec<_>) = out.into_iter().partition(|o| o.2.is_some());
-                    section_header(ui, &format!("Links  {}", ok.len()));
-                    for (display, _target, r) in ok {
-                        if let Some(r) = r {
-                            let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link)));
-                            if resp.clicked() {
-                                self.actions.push(Action::Open { rel: r, new_tab: false });
-                            }
-                        }
-                    }
-                    if !outside.is_empty() {
-                        // media outside the vault: no notes, nothing to create (MEDIA-016)
-                        ui.add_space(10.0);
-                        section_header(ui, &format!("Outside the vault  {}", outside.len()));
-                        for (display, target) in outside {
-                            let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
-                            if resp.clicked() {
-                                self.actions.push(Action::OpenLink { target, heading: None, from: Some(rel.clone()), new_tab: false });
-                            }
-                        }
-                    }
-                    ui.add_space(10.0);
-                    section_header(ui, &format!("Not created yet  {}", missing.len()));
-                    for (display, target, _) in missing {
-                        // a path link whose name exists in other places: offer them (LINK-012)
-                        let candidates = v.fix_candidates(&target, Some(&rel));
-                        ui.horizontal_wrapped(|ui| {
-                            let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
-                            if resp.clicked() {
-                                self.actions.push(Action::OpenLink { target: target.clone(), heading: None, from: Some(rel.clone()), new_tab: false });
-                            }
-                            if !candidates.is_empty() {
-                                ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
-                                    ui.label(muted("Point the link at:").size(12.0));
-                                    for c in &candidates {
-                                        if ui.button(markdown::strip_md_ext(&rel_to_string(c))).clicked() {
-                                            self.actions.push(Action::FixLink { note: rel.clone(), target: target.clone(), to: c.clone() });
-                                            ui.close();
-                                        }
-                                    }
-                                })
-                                .response
-                                .on_hover_text(format!("No file at this path; {} file(s) have this name", candidates.len()));
-                            }
-                        });
-                    }
-                });
-            }
-            RightPanel::Outline => {
-                let text = self.notes.get(&rel).map(|d| d.text.clone()).or_else(|| v.notes.get(&rel).map(|n| n.text.clone())).unwrap_or_default();
-                // in a book the numbers are the export's (BOOK-025), as in the editor
-                let numbers = crate::reader::Extras::numbers_with(&text, self.cfg.numbered_headings, self.book_heading_numbers(&rel).as_deref());
-                let heads = markdown::heading_numbers(&text);
-                // a reference in a heading is a footnote mark when the note defines it (EDIT-050)
-                let _defined = markdown::DefinedFootnotes::set(markdown::find_footnotes(&text).defined());
-                // the section in view is the highlighted entry; a click on an entry holds it until the note is scrolled (LINK-028)
-                let now = ui.input(|i| i.time);
-                let active = self.tabbar.active;
-                let (current, tab_id) = match self.tabbar.tabs.get(active) {
-                    Some(t) => (t.follow.current(&heads, |h| h.0), t.id),
-                    None => (None, 0),
-                };
-                if let Some(t) = self.tabbar.tabs.get_mut(active) {
-                    t.follow.shown = current;
-                    if let Some(after) = t.follow.settling(now) {
-                        ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(after));
-                    }
-                }
-                let memo_id = ui.scope_id().with(("outline-follow", tab_id));
-                let mut memo = ui.data(|d| d.get_temp::<OutlineMemo>(memo_id));
-                let by_hand = memo.as_ref().is_some_and(|m| now < m.hand_until);
-                // keep the highlighted entry in view, once per change, and not while the outline is being scrolled
-                let follow = !by_hand && memo.as_ref().is_none_or(|m| m.followed != current);
-                let mut followed = false;
-                let palette = theme::palette();
-                let area = egui::ScrollArea::vertical().auto_shrink([false, false]).animated(false).show(ui, |ui| {
-                    if heads.is_empty() {
-                        ui.label(muted("No headings in this note."));
-                    }
-                    let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
-                    let lines = markdown::lines_with_offsets(&text);
-                    for (line, level, title, _) in &heads {
-                        let (line, level) = (*line, *level);
-                        let marked = current == Some(line);
-                        let backdrop = ui.painter().add(egui::Shape::Noop);
-                        let row = ui.horizontal(|ui| {
-                            ui.add_space((level - min) as f32 * 14.0);
-                            if let Some(n) = numbers.get(&line) {
-                                ui.label(muted(n).size(14.0));
-                            }
-                            let links: Vec<_> = markdown::find_links(title)
-                                .into_iter()
-                                .map(|l| {
-                                    let ok = v.exists(&l.target, Some(&rel));
-                                    (l, ok)
-                                })
-                                .collect();
-                            // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146)
-                            let _svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(&rel)).map(|r| v.abs(&r))));
-                            let job = crate::editor::outline_job(title, &links, 14.0);
-                            let line_bytes = lines.get(line).map(|(start, l)| *start..*start + l.len());
-                            let site = line_bytes.map(|line| crate::editor::OutlineSite { rel: &rel, line });
-                            let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
-                            if label.clicked() {
-                                if let Some(t) = self.tabbar.tabs.get_mut(active) {
-                                    t.follow.clicked(line, now);
-                                }
-                                self.actions.push(Action::GotoHeading { rel: rel.clone(), line });
-                            }
-                        });
-                        if marked {
-                            // the theme's selection colour and a bar at the left edge: the colour is not all there is to see
-                            let (r, full) = (row.response.rect, ui.max_rect());
-                            let band = Rect::from_min_max(Pos2::new(full.min.x, r.min.y - 1.0), Pos2::new(full.max.x, r.max.y + 1.0));
-                            let bar = Rect::from_min_size(band.min, Vec2::new(3.0, band.height()));
-                            ui.painter().set(backdrop, egui::Shape::Vec(vec![egui::Shape::rect_filled(band, CornerRadius::same(3), palette.selection_bg), egui::Shape::rect_filled(bar, CornerRadius::same(1), palette.accent)]));
-                            if follow {
-                                ui.scroll_to_rect(band, None);
-                                followed = true;
-                            }
-                        }
-                    }
-                });
-                // whether the person moved the outline: its scroll changed in a frame where this panel did not scroll it
-                let offset = area.state.clamped_offset().y;
-                let mut m = memo.take().unwrap_or(OutlineMemo { offset, hand_until: 0.0, followed: None });
-                if !followed && (offset - m.offset).abs() > 0.5 {
-                    m.hand_until = now + crate::outline_follow::HAND;
-                }
-                m.offset = offset;
-                if follow && (followed || current.is_none() || heads.is_empty()) {
-                    m.followed = current;
-                }
-                if m.followed != current && m.hand_until > now {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(m.hand_until - now + 0.05));
-                }
-                ui.data_mut(|d| d.insert_temp(memo_id, m));
-            }
+            RightPanel::Backlinks => self.backlinks_panel(ui, &rel),
+            RightPanel::Outgoing => self.outgoing_panel(ui, &rel, writable),
+            RightPanel::Outline => self.outline_panel(ui, &rel, writable),
             RightPanel::Source(_) | RightPanel::History | RightPanel::Thread | RightPanel::FocusTimer => {}
-            RightPanel::LocalGraph => {
-                ui.horizontal(|ui| {
-                    ui.label(muted("Depth"));
-                    let mut d = self.graphs.local.depth as i32;
-                    if ui.add(egui::Slider::new(&mut d, 1..=3)).changed() {
-                        self.graphs.local.depth = d as usize;
-                    }
-                });
-                if self.graphs.local.focus.as_deref() != Some(rel.as_path()) {
-                    self.graphs.local.focus = Some(rel.clone());
-                }
-                if let Some(c) = self.graphs.local.ui(ui, v, Some(&rel), true) {
-                    graph_click(&mut self.actions, c);
-                }
-            }
+            RightPanel::LocalGraph => self.local_graph_panel(ui, &rel),
         }
     }
 
-    fn mention_block(&mut self, ui: &mut Ui, src: &Path, lines: &[(usize, String)]) {
-        let Some(v) = &self.vault else { return };
-        let name = v.file(src).map(|f| f.display_name()).unwrap_or_default();
-        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().text_strong))).clicked() {
-            self.actions.push(Action::Open { rel: src.to_path_buf(), new_tab: false });
-        }
-        for (line, text) in lines.iter().take(5) {
-            let shown: String = text.chars().take(160).collect();
-            let resp = egui::Frame::new().fill(theme::palette().bg_primary).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(egui::RichText::new(shown).size(12.5).color(theme::palette().muted)).wrap());
+    /// The linked and the unlinked mentions of the note `rel` (the open note, or the one a view shows, EXT-126).
+    fn backlinks_panel(&mut self, ui: &mut Ui, rel: &Path) {
+        let Some(v) = self.vault.as_ref() else { return };
+        let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
+        let bl = self.vault_cache.backlinks(v, rel);
+        let um = self.vault_cache.unlinked(v, rel);
+        // only the entries in view are laid out (PERF-093)
+        let (rows, actions) = (&mut self.side.link_rows, &mut self.actions);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            section_header(ui, &format!("Linked mentions  {}", bl.len()));
+            if bl.is_empty() {
+                ui.label(muted(format!("No notes link to “{name}” yet.")).size(12.5));
+            }
+            rows.show(ui, "linked", bl.len(), MENTION_H, |ui, i| mention_block(ui, v, actions, &bl[i]));
+            ui.add_space(10.0);
+            match &um {
+                Some(um) => {
+                    section_header(ui, &format!("Unlinked mentions  {}", um.len()));
+                    rows.show(ui, "unlinked", um.len(), MENTION_H, |ui, i| mention_block(ui, v, actions, &um[i]));
+                }
+                None => {
+                    section_header(ui, "Unlinked mentions");
+                    ui.label(muted("Searching…").size(12.5));
+                }
+            }
+        });
+    }
+
+    /// The links of the note `rel`; `writable`: it is the open note, so a link can be fixed in it (EXT-126).
+    fn outgoing_panel(&mut self, ui: &mut Ui, rel: &Path, writable: bool) {
+        let Some(v) = self.vault.as_ref() else { return };
+        // what settled, made once per update of the panels, not at every key (PERF-062)
+        let out = self.vault_cache.outgoing(v, rel, self.side.settle.epoch());
+        // only the entries in view are laid out (PERF-094)
+        let (rows, actions) = (&mut self.side.link_rows, &mut self.actions);
+        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            section_header(ui, &format!("Links  {}", out.linked.len()));
+            rows.show(ui, "links", out.linked.len(), LINK_H, |ui, i| {
+                let (display, r) = &out.linked[i];
+                let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link)));
+                if resp.clicked() {
+                    actions.push(Action::Open { rel: r.clone(), new_tab: false });
+                }
             });
-            if resp.response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Go to this line").clicked() {
-                self.actions.push(Action::GotoLine { rel: src.to_path_buf(), line: *line });
+            if !out.outside.is_empty() {
+                // media outside the vault: no notes, nothing to create (MEDIA-016)
+                ui.add_space(10.0);
+                section_header(ui, &format!("Outside the vault  {}", out.outside.len()));
+                rows.show(ui, "outside", out.outside.len(), LINK_H, |ui, i| {
+                    let (display, target) = &out.outside[i];
+                    let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
+                    if resp.clicked() {
+                        actions.push(Action::OpenLink { target: target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
+                    }
+                });
+            }
+            ui.add_space(10.0);
+            section_header(ui, &format!("Not created yet  {}", out.missing.len()));
+            rows.show(ui, "missing", out.missing.len(), LINK_H, |ui, i| {
+                let m = &out.missing[i];
+                // a path link whose name exists in other places: offer them (LINK-012)
+                ui.horizontal_wrapped(|ui| {
+                    let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&m.display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
+                    if resp.clicked() {
+                        actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
+                    }
+                    if writable && !m.candidates.is_empty() {
+                        ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
+                            ui.label(muted("Point the link at:").size(12.0));
+                            for c in &m.candidates {
+                                if ui.button(markdown::strip_md_ext(&rel_to_string(c))).clicked() {
+                                    // by names, found again in the note as it is: "Nothing to fix" when the link was changed since
+                                    actions.push(Action::FixLink { note: rel.to_path_buf(), target: m.target.clone(), to: c.clone() });
+                                    ui.close();
+                                }
+                            }
+                        })
+                        .response
+                        .on_hover_text(format!("No file at this path; {} file(s) have this name", m.candidates.len()));
+                    }
+                });
+            });
+        });
+    }
+
+    /// The outline of the note `rel`; `writable`: it is the open note of the tab, whose `follow` the highlight and a click go by (EXT-126).
+    fn outline_panel(&mut self, ui: &mut Ui, rel: &Path, writable: bool) {
+        let Some(v) = self.vault.as_ref() else { return };
+        // what the outline reads of the text is read once for a text, not in every frame (PERF-051)
+        // and from the text that settled, not the key just typed (PERF-062); the live text is for the section in view and for a
+        // click, which find what they need in it again (PERF-063, PERF-064)
+        let live = self.notes.get(rel).map(|d| d.text.as_str()).or_else(|| v.notes.get(rel).map(|n| n.text.as_str())).unwrap_or_default();
+        let settled = self.side.settle.text_of(rel).cloned();
+        let note_text = settled.as_deref().unwrap_or(live);
+        let parsed = crate::outline_follow::parsed(note_text);
+        let numbered = markdown::headings_numbered(note_text, self.cfg.numbered_headings);
+        // in a book the numbers are the export's (BOOK-025), as in the editor
+        let book = self.book_heading_numbers(rel);
+        let heads = &parsed.heads;
+        // a reference in a heading is a footnote mark when the note defines it (EDIT-050)
+        let _defined = markdown::DefinedFootnotes::set(parsed.defined.clone());
+        // the section in view is the highlighted entry; a click on an entry holds it until the note is scrolled (LINK-028)
+        let now = ui.input(|i| i.time);
+        let active = self.tabbar.active;
+        // the note of a ticket that a view shows is not the note of the tab: the tab's `follow` is about another note (or none), so
+        // nothing is highlighted, no click is recorded and nothing waits for a repaint (EXT-126)
+        let foreign = !writable;
+        // the line at the top of the view is a line of the live text; the headings are those of the settled one
+        let top = self.tabbar.tabs.get(active).and_then(|t| t.follow.top).filter(|_| !foreign).map(|t| self.side.settle.settled_line(live, t));
+        let (current, tab_id) = match self.tabbar.tabs.get(active) {
+            Some(t) if !foreign => (t.follow.current(heads, |h| (h.0, h.1, h.2.as_str()), top), t.id),
+            Some(t) => (None, t.id),
+            None => (None, 0),
+        };
+        if let Some(t) = self.tabbar.tabs.get_mut(active) {
+            t.follow.shown = current;
+            if let Some(after) = t.follow.settling(now).filter(|_| !foreign) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(after));
             }
         }
-        ui.add_space(6.0);
+        // (a memo of its own for the pane's note: the one of the tab's note keeps its place when the person goes back to it)
+        let memo_id = ui.scope_id().with(("outline-follow", tab_id, foreign));
+        let mut memo = ui.data(|d| d.get_temp::<OutlineMemo>(memo_id));
+        let jobs_id = memo_id.with("jobs");
+        let jobs = crate::outline_follow::Jobs::of(ui.data(|d| d.get_temp::<crate::outline_follow::Jobs>(jobs_id)), &parsed, v, self.side.settle.index_epoch(), rel);
+        ui.data_mut(|d| d.insert_temp(jobs_id, jobs.clone()));
+        let by_hand = memo.as_ref().is_some_and(|m| now < m.hand_until);
+        // keep the highlighted entry in view, once per change, and not while the outline is being scrolled
+        let follow = !by_hand && memo.as_ref().is_none_or(|m| m.followed != current);
+        let mut followed = false;
+        let palette = theme::palette();
+        let area = egui::ScrollArea::vertical().auto_shrink([false, false]).animated(false).show(ui, |ui| {
+            if heads.is_empty() {
+                ui.label(muted("No headings in this note."));
+            }
+            let min = heads.iter().map(|h| h.1).min().unwrap_or(1);
+            for (at, (line, level, title, own)) in heads.iter().enumerate() {
+                let (line, level) = (*line, *level);
+                let marked = current == Some(line);
+                let backdrop = ui.painter().add(egui::Shape::Noop);
+                let row = ui.horizontal(|ui| {
+                    ui.add_space((level - min) as f32 * 14.0);
+                    // the numbers: the book's, else the note's own (BOOK-025)
+                    let number = crate::reader::Extras::number_for(numbered, book.as_deref(), line, own.as_ref());
+                    if let Some(n) = number {
+                        ui.label(muted(n).size(14.0));
+                    }
+                    // a formula SVG in a heading is drawn as the math of its TeX (EDIT-146): such a title is made in each frame, the
+                    // others are kept (PERF-051)
+                    let (job, _svgs) = outline_title_job(&jobs, &parsed, at, v, rel);
+                    // what a click writes to the note (a formula's menu) is found in the note as it is, not in the one the outline
+                    // was made from (PERF-063)
+                    let entry = || crate::outline_follow::Entry { line, level, title: title.clone() };
+                    let line_now = || crate::outline_follow::refind_bytes(live, &crate::outline_follow::Entry { line: self.side.settle.in_live(live, line), ..entry() });
+                    let site = Some(crate::editor::OutlineSite { rel, line: &line_now });
+                    let label = crate::editor::outline_label(ui, job, 14.0, site).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    label.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, marked, title.as_str()));
+                    if label.clicked() {
+                        if let Some(t) = self.tabbar.tabs.get_mut(active).filter(|_| !foreign) {
+                            t.follow.clicked(entry(), now);
+                        }
+                        self.actions.push(Action::GotoHeading { rel: rel.to_path_buf(), line, entry: Some(entry()) });
+                    }
+                });
+                if marked {
+                    // the theme's selection colour and a bar at the left edge: the colour is not all there is to see
+                    let (r, full) = (row.response.rect, ui.max_rect());
+                    let band = Rect::from_min_max(Pos2::new(full.min.x, r.min.y - 1.0), Pos2::new(full.max.x, r.max.y + 1.0));
+                    let bar = Rect::from_min_size(band.min, Vec2::new(3.0, band.height()));
+                    ui.painter().set(backdrop, egui::Shape::Vec(vec![egui::Shape::rect_filled(band, CornerRadius::same(3), palette.selection_bg), egui::Shape::rect_filled(bar, CornerRadius::same(1), palette.accent)]));
+                    if follow {
+                        ui.scroll_to_rect(band, None);
+                        followed = true;
+                    }
+                }
+            }
+        });
+        // whether the person moved the outline: its scroll changed in a frame where this panel did not scroll it
+        let offset = area.state.clamped_offset().y;
+        let mut m = memo.take().unwrap_or(OutlineMemo { offset, hand_until: 0.0, followed: None });
+        if !followed && (offset - m.offset).abs() > 0.5 {
+            m.hand_until = now + crate::outline_follow::HAND;
+        }
+        m.offset = offset;
+        if follow && (followed || current.is_none() || heads.is_empty()) {
+            m.followed = current;
+        }
+        if m.followed != current && m.hand_until > now {
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(m.hand_until - now + 0.05));
+        }
+        ui.data_mut(|d| d.insert_temp(memo_id, m));
+    }
+
+    /// The graph around the note `rel`.
+    fn local_graph_panel(&mut self, ui: &mut Ui, rel: &Path) {
+        let Some(v) = self.vault.as_ref() else { return };
+        ui.horizontal(|ui| {
+            ui.label(muted("Depth"));
+            let mut d = self.graphs.local.depth as i32;
+            if ui.add(egui::Slider::new(&mut d, 1..=3)).changed() {
+                self.graphs.local.depth = d as usize;
+            }
+        });
+        if self.graphs.local.focus.as_deref() != Some(rel) {
+            self.graphs.local.focus = Some(rel.to_path_buf());
+        }
+        let (week_monday, epoch, prefixes) = (self.cfg.calendar.week_starts_monday, self.side.settle.index_epoch(), self.cfg.search.prefixes());
+        let types = self.settings_note_types(ui.ctx());
+        let (view, roster) = self.graphs.split_local();
+        let env = crate::graph::Env { epoch, worker: &mut self.search_worker };
+        if let Some(c) = view.ui(ui, v, Some(rel), true, crate::graph::Prefs::of(&self.vdata.settings, week_monday, roster, &types, &self.cfg.note_type_colours, prefixes), env) {
+            let id = self.graphs.local.id.clone();
+            graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
+        }
     }
 
     pub fn tasks_view(&mut self, ui: &mut Ui) {
-        let Some(v) = &self.vault else { return };
-        let all = self.vault_cache.tasks(v);
-        let open = self.vault_cache.open_tasks(v);
+        let Some(v) = self.vault.as_ref() else { return };
+        let (all, open) = self.vault_cache.tasks_with_open(v);
         let done = all.len() - open;
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             let full = ui.available_width();
@@ -714,8 +838,8 @@ impl ShaleApp {
                     ui.painter().rect_filled(r, CornerRadius::same(3), theme::palette().bg_hover);
                     ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * frac, r.height())), CornerRadius::same(3), theme::palette().accent);
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.tasks.query).hint_text("Filter tasks or #tags…").desired_width(260.0));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.tasks.query).hint_text("Filter tasks or #tags…").desired_width(ui.available_width().min(260.0)));
                         crate::clickable::pointer(ui.checkbox(&mut self.tasks.show_done, "Show done"));
                         crate::clickable::pointer(ui.checkbox(&mut self.tasks.only_due, "Only with due date"));
                     });
@@ -749,7 +873,7 @@ impl ShaleApp {
                             ui.add_space(8.0);
                             let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
                             let folder = rel.parent().map(rel_to_string).filter(|s| !s.is_empty());
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(15.0).color(theme::palette().text_strong))).clicked() {
                                     actions.push(Action::Open { rel: rel.clone(), new_tab: false });
                                 }
@@ -759,44 +883,7 @@ impl ShaleApp {
                             });
                             return;
                         };
-                        ui.push_id((rel, t.line), |ui| {
-                            let row = ui.horizontal(|ui| {
-                                ui.add_space(t.indent as f32 * 8.0);
-                                // a cancelled task is listed with the done ones (TASK-007)
-                                let finished = !t.open();
-                                let mut d = finished;
-                                let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
-                                if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
-                                    actions.push(Action::ToggleTask { rel: rel.clone(), offset: t.check_offset });
-                                }
-                                if t.kind == markdown::TaskKind::InProgress && !t.done {
-                                    ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
-                                }
-                                let shown = strip_due(&t.text);
-                                let text_from = ui.cursor().min.x;
-                                let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, finished);
-                                // a click on the text goes to its line: the pointing hand all over it
-                                let text = Rect::from_min_max(Pos2::new(text_from, ui.min_rect().min.y), ui.min_rect().max);
-                                if ui.rect_contains_pointer(text) {
-                                    ui.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                if let Some(a) = link {
-                                    crate::app::handle_reader_action(actions, a, rel);
-                                } else if plain {
-                                    actions.push(Action::GotoLine { rel: rel.clone(), line: t.line });
-                                }
-                                if let Some(due) = &t.due {
-                                    let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
-                                    ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
-                                }
-                                if only_due {
-                                    ui.label(muted(v.file(rel).map(|f| f.display_name()).unwrap_or_default()).size(12.0));
-                                }
-                            });
-                            if ui.rect_contains_pointer(row.response.rect) {
-                                crate::reader::note_hovered_task(ui.ctx(), Some(rel.clone()), t.check_offset);
-                            }
-                        });
+                        ui.push_id((rel, t.line), |ui| task_row(ui, v, rel, t, only_due, actions));
                     });
                     if shown == 0 {
                         ui.add_space(20.0);
@@ -808,27 +895,98 @@ impl ShaleApp {
         });
     }
 
+    /// The formula builder dialog for one frame (EDIT-152): whether it stays open.
+    fn formula_modal(&mut self, ctx: &egui::Context, f: &mut crate::formula_builder::FormulaBuilder) -> bool {
+        let mut keep = true;
+        let outcome = f.show(ctx);
+        // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
+        self.formula_use_peek(ctx);
+        if std::mem::take(&mut self.boards.used_stale) {
+            f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
+        }
+        match outcome {
+            crate::formula_builder::Outcome::Keep => {}
+            crate::formula_builder::Outcome::Close => {
+                keep = false;
+                self.close_peek();
+                self.focus_editor();
+            }
+            crate::formula_builder::Outcome::Insert(req) => {
+                let (rel, place) = (f.rel.clone(), f.place.clone());
+                match self.formula_answer(&rel, &place, &req) {
+                    Ok(()) => {
+                        keep = false;
+                        self.close_peek();
+                    }
+                    Err(why) => f.error = Some(why),
+                }
+            }
+            crate::formula_builder::Outcome::ShowUses => {
+                if let Some(used) = f.used.clone() {
+                    self.open_formula_use(ctx, used, 0);
+                }
+            }
+        }
+        keep
+    }
+
+    /// The question before a file goes to the trash; false: the dialog is closed.
+    fn confirm_trash(&mut self, ctx: &egui::Context, rel: &Path) -> bool {
+        let mut keep = true;
+        // other notes that link to the file are named before it goes (VAULT-065)
+        let linkers = self.trash_linkers(rel);
+        // and the values that wait for it, which go with it (PPL-067)
+        let waiting = self.waiting_of(rel);
+        let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(ctx, |ui| {
+            crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
+            if !linkers.is_empty() {
+                crate::theme::paragraph(ui, format!("{} this file and will show it as missing:", if linkers.len() == 1 { "A note links" } else { "These notes link" }));
+                for n in &linkers {
+                    ui.label(rel_to_string(n));
+                }
+            }
+            if !waiting.is_empty() {
+                crate::theme::paragraph(ui, "These values wait for your answer and are thrown away with it:".to_string());
+                for e in &waiting {
+                    let (field, change) = crate::properties_ui::waiting::describe(e);
+                    ui.label(format!("{}: {field}: {change}", crate::people::waiting::title(&e.note)));
+                }
+            }
+            ui.horizontal(|ui| {
+                if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
+                    self.start_trash(rel, waiting.clone());
+                    keep = false;
+                }
+                if ui.button("Cancel").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        if resp.should_close() {
+            keep = false;
+        }
+        keep
+    }
+
     pub fn modals(&mut self, ui: &mut Ui) {
         // the font scan of the exports runs whether or not a dialog is open (JOB-040)
         self.font_scan_tick(ui.ctx());
         self.shared_edit_dialog(ui.ctx());
-        let Some(mut modal) = self.modal.take() else { return };
+        // the palette is drawn by `palette_dialog` (which does nothing when no dialog is open); every other dialog is taken out here
+        let Some(mut modal) = self.modal.take_if(|m| !matches!(m, Modal::Palette)) else { return self.palette_dialog(ui) };
         let mut keep = true;
-        let mut open_calendars = false;
-        let mut open_usage = false;
+        let (mut open_calendars, mut open_usage) = (false, false);
         let mut open_history = false;
-        let mut open_guide = false;
-        let mut open_restore = false;
+        let (mut open_guide, mut open_restore) = (false, false);
         let mut open_guide_in = false;
-        let mut open_mail = false;
-        let mut open_social = false;
+        let (mut open_mail, mut open_social) = (false, false);
         let mut open_tex_setup = false;
         let mut open_release_notes = false;
         let ctx = ui.ctx().clone();
         match &mut modal {
             Modal::Picker(p) => {
                 let rendered = self.search_rendered();
-                if let Some(v) = &self.vault {
+                if let Some(v) = self.vault.as_ref() {
                     let data = crate::search_all::Ctx { vault: v, mail: self.mail.index(), posts: &self.social.index, chat: Some(&self.chat) };
                     let out = crate::picker::show(&ctx, p, &data, &mut self.search_worker, &self.keymap, &mut self.cfg.search, rendered);
                     if out.save {
@@ -845,54 +1003,8 @@ impl ShaleApp {
                     }
                 }
             }
-            Modal::QuickSwitch { query, sel } => {
-                let resp = crate::dialog::Dialog::new("quick-switch", "Open a note").width(520.0).show(&ctx, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(query).hint_text("Find or create a note…").desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
-                    r.request_focus();
-                    let Some(v) = &self.vault else { return };
-                    let mut items: Vec<(i32, PathBuf, String)> = v.files.iter().filter_map(|f| markdown::fuzzy_score(query, &rel_to_string(&f.rel)).map(|s| (s, f.rel.clone(), f.display_name()))).collect();
-                    // a note found by its title line or `title:` (VAULT-052): `Title → name`
-                    for (title, rel) in v.all_titles() {
-                        if let (Some(s), Some(f)) = (markdown::fuzzy_score(query, &title), v.file(rel)) {
-                            items.push((s, rel.to_path_buf(), format!("{title} → {}", f.display_name())));
-                        }
-                    }
-                    items.sort_by(|a, b| b.0.cmp(&a.0).then(a.2.cmp(&b.2)));
-                    items.truncate(12);
-                    let create = !query.trim().is_empty()
-                        && !items.iter().any(|(_, _, n)| crate::vault::name_key(n) == crate::vault::name_key(query.trim()))
-                        && !v.all_titles().iter().any(|(t, _)| crate::vault::name_key(t) == crate::vault::name_key(query.trim()));
-                    let n = items.len() + create as usize;
-                    let keys = crate::picker::ListKeys::take(ui, &self.keymap);
-                    keys.select(sel, n);
-                    let mut pick: Option<usize> = if keys.enter && n > 0 { Some(*sel) } else { None };
-                    for (i, (_, rel, name)) in items.iter().enumerate() {
-                        let folder = rel.parent().map(rel_to_string).unwrap_or_default();
-                        let label = if folder.is_empty() { name.clone() } else { format!("{name}    {folder}") };
-                        if ui.selectable_label(i == *sel, label).clicked() {
-                            pick = Some(i);
-                        }
-                    }
-                    if create && ui.selectable_label(*sel == items.len(), egui::RichText::new(format!("＋ Create “{}”", query.trim())).color(theme::palette().link_missing)).clicked() {
-                        pick = Some(items.len());
-                    }
-                    crate::theme::prose(ui, muted(crate::picker::ListKeys::hint(&self.keymap)).size(11.5));
-                    if let Some(p) = pick {
-                        if p < items.len() {
-                            self.actions.push(Action::Open { rel: items[p].1.clone(), new_tab: false });
-                        } else {
-                            self.actions.push(Action::OpenLink { target: query.trim().to_string(), heading: None, from: None, new_tab: false });
-                        }
-                        keep = false;
-                    }
-                    if keys.esc {
-                        keep = false;
-                    }
-                });
-                if resp.should_close() {
-                    keep = false;
-                }
-            }
+            Modal::QuickSwitch { query, sel } => keep = crate::quick_switch::show(&ctx, query, sel, &mut self.quick_switch, self.vault.as_ref(), &self.keymap, &mut self.actions),
+            Modal::Headings { rel, query, sel } => keep = self.headings_window(&ctx, rel, query, sel),
             Modal::Rename { rel, name, error } => {
                 let resp = crate::dialog::Dialog::new("rename", "Rename").width(420.0).show(&ctx, |ui| {
                     let r = ui.add(egui::TextEdit::singleline(name).desired_width(f32::INFINITY));
@@ -908,7 +1020,7 @@ impl ShaleApp {
                         if ui.button("Rename").clicked() || enter {
                             let r2 = rel.clone();
                             let n2 = name.clone();
-                            match self.rename(&r2, &n2) {
+                            match self.start_rename(&r2, &n2) {
                                 Ok(()) => keep = false,
                                 Err(e) => *error = Some(e),
                             }
@@ -922,57 +1034,8 @@ impl ShaleApp {
                     keep = false;
                 }
             }
-            Modal::NewFolder { parent, name } => {
-                let resp = crate::dialog::Dialog::new("new-folder", "New folder").width(380.0).show(&ctx, |ui| {
-                    let r = ui.add(egui::TextEdit::singleline(name).hint_text("Folder name").desired_width(f32::INFINITY));
-                    r.request_focus();
-                    let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                    ui.horizontal(|ui| {
-                        if (ui.button("Create").clicked() || enter) && !name.trim().is_empty() {
-                            match self.create_folder(parent, name) {
-                                Ok(rel) => {
-                                    let mut p = Some(rel.as_path());
-                                    while let Some(dir) = p.filter(|d| !d.as_os_str().is_empty()) {
-                                        self.tree.expanded.insert(dir.to_path_buf());
-                                        p = dir.parent();
-                                    }
-                                }
-                                Err(e) => self.toasts.push((format!("Could not create folder: {e}"), std::time::Instant::now())),
-                            }
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-                if resp.should_close() {
-                    keep = false;
-                }
-            }
             Modal::ConfirmTrash { rel } => {
-                // other notes that link to the file are named before it goes (VAULT-065)
-                let linkers = self.trash_linkers(rel);
-                let resp = crate::dialog::Dialog::new("trash", "Move to trash?").width(400.0).show(&ctx, |ui| {
-                    crate::theme::paragraph(ui, format!("“{}” will be moved to the .trash folder inside your vault. You can get it back from there.", rel_to_string(rel)));
-                    if !linkers.is_empty() {
-                        crate::theme::paragraph(ui, format!("{} this file and will show it as missing:", if linkers.len() == 1 { "A note links" } else { "These notes link" }));
-                        for n in &linkers {
-                            ui.label(rel_to_string(n));
-                        }
-                    }
-                    ui.horizontal(|ui| {
-                        if ui.button(egui::RichText::new("Move to trash").color(theme::palette().link_missing)).clicked() {
-                            let r = rel.clone();
-                            self.trash(&r);
-                            keep = false;
-                        }
-                        if ui.button("Cancel").clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-                if resp.should_close() {
+                if !self.confirm_trash(&ctx, rel) {
                     keep = false;
                 }
             }
@@ -1032,6 +1095,7 @@ impl ShaleApp {
                     keep = false;
                 }
             }
+            Modal::PathPaste(ask) => keep = self.path_paste_dialog(&ctx, ask),
             Modal::LiftPaste { text } => {
                 let resp = crate::dialog::Dialog::new("lift-paste", "Lift headings?").width(440.0).show(&ctx, |ui| {
                     crate::theme::paragraph(ui, "The pasted text has no # heading. Lift its headings?");
@@ -1052,29 +1116,8 @@ impl ShaleApp {
                     keep = false;
                 }
             }
-            Modal::PaperlessConsent { id, title, note, link } => {
-                let (id, title, note, link) = (*id, title.clone(), note.clone(), link.clone());
-                let resp = crate::dialog::Dialog::new("paperless-consent", "Save Paperless documents in this vault?").width(460.0).show(&ctx, |ui| {
-                    crate::theme::paragraph(ui, "A document you pick from Paperless is to be saved as a PDF in the media folder of this vault, and its link in the note becomes the file.");
-                    crate::theme::hint(ui, "Where each copy came from is recorded in .shale/paperless.json, which git sync leaves out by default. You are asked once for this vault; Settings → Paperless works without it for plain links.");
-                    ui.horizontal(|ui| {
-                        if ui.button(egui::RichText::new("Allow").strong()).clicked() {
-                            match self.vault.as_ref().map(|v| crate::dms::consent::give(&v.root)) {
-                                Some(Ok(())) => self.dms_start_link(id, &title, &note, link, &ctx),
-                                Some(Err(e)) => self.toast(format!("The answer could not be kept: {e}")),
-                                None => {}
-                            }
-                            keep = false;
-                        }
-                        if ui.button("Not now").on_hover_text("The note keeps the link to the document in Paperless").clicked() {
-                            keep = false;
-                        }
-                    });
-                });
-                if resp.should_close() {
-                    keep = false;
-                }
-            }
+            Modal::LinkConsent { request, note, vault } => keep = self.link_consent(&ctx, request, note, vault),
+            Modal::PaperlessConsent { id, title, note, link } => keep = self.paperless_consent(&ctx, *id, title, note, link),
             Modal::AddonConsent(ask) => {
                 let ask = ask.clone();
                 let resp = crate::dialog::Dialog::new("addon-consent", format!("Let {} write notes into this vault?", ask.name)).width(480.0).show(&ctx, |ui| {
@@ -1099,46 +1142,7 @@ impl ShaleApp {
                     keep = false;
                 }
             }
-            Modal::OutsideFiles { text } => {
-                // the keyboard belongs to the question, not to the note behind it
-                if let Some(id) = ctx.memory(|m| m.focused()) {
-                    ctx.memory_mut(|m| m.surrender_focus(id));
-                }
-                let names: Vec<String> = crate::media::pasted_files(text).unwrap_or_default().iter().filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
-                let mut answer = None;
-                let resp = crate::dialog::Dialog::new("outside-files", "Files from outside the vault").width(460.0).show(&ctx, |ui| {
-                    crate::theme::paragraph(ui, if names.len() == 1 { format!("“{}” is outside the vault.", names[0]) } else { format!("{} files outside the vault: {}.", names.len(), names.join(", ")) });
-                    crate::theme::hint(ui, "A copy goes to the media folder and is synced with the vault. A link points to the file where it is: nothing is copied, and the file is not synced.");
-                    ui.horizontal(|ui| {
-                        if ui.button(egui::RichText::new("Copy into the vault").strong()).on_hover_text("C or Enter").clicked() {
-                            answer = Some(Some(crate::media::intake::Choice::Copy));
-                        }
-                        if ui.button("Link where they are").on_hover_text("L").clicked() {
-                            answer = Some(Some(crate::media::intake::Choice::Link));
-                        }
-                        if ui.button("Cancel").on_hover_text("Esc").clicked() {
-                            answer = Some(None);
-                        }
-                    });
-                    ui.label(egui::RichText::new("C copy · L link · Esc cancel").small().color(theme::palette().faint));
-                    ui.input_mut(|i| {
-                        if i.consume_key(Modifiers::NONE, Key::C) || i.consume_key(Modifiers::NONE, Key::Enter) {
-                            answer = Some(Some(crate::media::intake::Choice::Copy));
-                        } else if i.consume_key(Modifiers::NONE, Key::L) {
-                            answer = Some(Some(crate::media::intake::Choice::Link));
-                        }
-                    });
-                });
-                if resp.should_close() && answer.is_none() {
-                    answer = Some(None);
-                }
-                if let Some(how) = answer {
-                    if let Some(how) = how {
-                        self.actions.push(Action::PasteFiles(std::mem::take(text), how));
-                    }
-                    keep = false;
-                }
-            }
+            Modal::AddonsMove => keep = self.addons_move_dialog(&ctx),
             Modal::Thesis(d) => match crate::thesis_bar::dialogs::show(&ctx, d, &self.keymap) {
                 crate::thesis_bar::dialogs::Outcome::Keep => {}
                 crate::thesis_bar::dialogs::Outcome::Close => {
@@ -1151,41 +1155,16 @@ impl ShaleApp {
                     keep = false;
                 }
             },
-            Modal::Formula(f) => {
-                let outcome = f.show(&ctx);
-                // the peek of a use is drawn over the dialog; a close of it counts the uses again (EDIT-152)
-                self.formula_use_peek(&ctx);
-                if std::mem::take(&mut self.boards.used_stale) {
-                    f.used = f.place.svg_file().and_then(|file| self.vault.as_ref().map(|v| crate::formula_builder::Used::new(v.embeds_of(file))));
-                }
-                match outcome {
-                    crate::formula_builder::Outcome::Keep => {}
-                    crate::formula_builder::Outcome::Close => {
-                        keep = false;
-                        self.close_peek();
-                        self.focus_editor();
-                    }
-                    crate::formula_builder::Outcome::Insert(req) => {
-                        let (rel, place) = (f.rel.clone(), f.place.clone());
-                        match self.formula_answer(&rel, &place, &req) {
-                            Ok(()) => {
-                                keep = false;
-                                self.close_peek();
-                            }
-                            Err(why) => f.error = Some(why),
-                        }
-                    }
-                    crate::formula_builder::Outcome::ShowUses => {
-                        if let Some(used) = f.used.clone() {
-                            self.open_formula_use(&ctx, used, 0);
-                        }
-                    }
-                }
-            }
+            Modal::Formula(f) => keep = self.formula_modal(&ctx, f),
             Modal::Vaults(_)
             | Modal::Source(_)
             | Modal::TexSetup
             | Modal::NewTexDocument(_)
+            | Modal::NewFolder { .. }
+            | Modal::NewNoteKept(_)
+            | Modal::TemplateChanges(_)
+            | Modal::CaptureMenu(_)
+            | Modal::Capture(_)
             | Modal::Export(_)
             | Modal::ExportDocx(_)
             | Modal::Import(_)
@@ -1195,7 +1174,8 @@ impl ShaleApp {
             | Modal::History
             | Modal::Changes
             | Modal::Conflict(_)
-            | Modal::SyncWizard => {}
+            | Modal::SyncWizard
+            | Modal::Palette => {}
             Modal::ConvertCanvas { rel, new_tab, always, existing } => {
                 let resp = crate::dialog::Dialog::new("convert-canvas", "Convert to an editable drawing?").width(460.0).show(&ctx, |ui| {
                     let name = rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -1256,6 +1236,7 @@ impl ShaleApp {
                     },
                 );
                 let done = st.6;
+                self.settings_leave(&mut asks);
                 if done || asks.close {
                     keep = false;
                 }
@@ -1368,21 +1349,32 @@ impl ShaleApp {
         if let Modal::NewTexDocument(w) = &mut modal {
             keep = self.new_tex_document_dialog(&ctx, w);
         }
+        if let Modal::NewFolder { parent, name } = &mut modal {
+            keep = self.new_folder_dialog(&ctx, parent, name);
+        }
+        if let Modal::NewNoteKept(note) = &modal {
+            keep = self.kept_note_dialog(&ctx, note);
+        }
+        if let Some(k) = self.template_modals(&ctx, &mut modal) {
+            keep = k;
+        }
         if let Modal::Import(d) = &mut modal {
-            let folders = self.import_folders();
-            let tags = self.tag_choices();
+            let (folders, tags, importers, links) = (self.import_folders(), self.tag_choices(), self.importer_entries(), self.addon_links(shale_source_protocol::Place::DialogImport));
             let mut st = (&mut **d, None);
             let resp = crate::dialog::Dialog::new("import", "Import into the vault").width(620.0).show_with_footer(
                 &ctx,
                 &mut st,
                 |ui, (d, out)| *out = crate::import::dialog::show(ui, d, &folders, &tags),
-                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d).or(out.take()),
+                |ui, (d, out)| *out = crate::import::dialog::footer(ui, d, &importers, &links).or(out.take()),
             );
             let close_asked = resp.should_close();
-            // the Word files are converted: go on with the import (IMP-035)
+            // the Word files are converted and the files the import may link are read: go on with the import (IMP-035, IMP-101)
             let asked = st.1;
-            self.take_import_picks(d);
-            let action = asked.or_else(|| d.poll_conversion().then_some(crate::import::dialog::ImportAction::Import));
+            // the button of an importer: its add-on's page takes the place of this dialog (EXT-244)
+            if self.take_import_picks(d) {
+                keep = false;
+            }
+            let action = asked.or_else(|| d.poll_jobs().then_some(crate::import::dialog::ImportAction::Import));
             if let Some(a) = action {
                 if self.import_action(d, a) {
                     keep = false;
@@ -1424,28 +1416,23 @@ impl ShaleApp {
             let resp = crate::dialog::Dialog::new("export-pdf", title).width(460.0).show_with_footer(&ctx, &mut st, |ui, (d, _)| crate::pdf::export_dialog::show(ui, d), |ui, (d, out)| *out = crate::pdf::export_dialog::footer(ui, d));
             let close_asked = resp.should_close();
             let result = st.1;
-            let done = |s: &mut Self, d: &mut crate::pdf::export_dialog::ExportDialog, out: PathBuf| {
-                s.toast(format!("Exported to {}", out.display()));
-                if d.open_after {
-                    if let Err(e) = crate::opener::open_exported_pdf(&out) {
-                        s.toast(e);
-                    }
-                }
-            };
             match finished {
                 Some(Ok(out)) => {
-                    done(self, d, out);
+                    self.exported(d, out);
                     keep = false;
                 }
-                Some(Err(e)) => d.error = Some(e),
+                Some(Err(e)) => d.error = self.export_failed(e),
                 None => {}
             }
+            // a file that is there is not replaced without asking: the first press says so, the second replaces it (DATA-016)
+            let cancelled = result == crate::pdf::export_dialog::DialogResult::Cancel;
+            let result = self.gate_replace(d, result);
             match result {
                 // an export that waited for the font scan starts when it is in, or after a while (PDF-037)
                 crate::pdf::export_dialog::DialogResult::Cancel if d.fonts_wait.is_some() => d.fonts_wait = None,
                 crate::pdf::export_dialog::DialogResult::Open if d.fonts_wait.is_some() => d.error = if d.book.is_some() { self.start_book_export(d, &ctx) } else { self.start_note_export(d, &ctx) }.err(),
                 // a note's or a folder's export through LaTeX (TEX-016, BOOK-013)
-                crate::pdf::export_dialog::DialogResult::Export if d.latex() => d.error = self.start_tex_export(d, &ctx).err(),
+                crate::pdf::export_dialog::DialogResult::Export if d.latex() => d.error = self.press_tex_export(d, &ctx).err(),
                 crate::pdf::export_dialog::DialogResult::Export if d.book.is_some() => d.error = self.start_book_export(d, &ctx).err(),
                 crate::pdf::export_dialog::DialogResult::Cancel if d.book.as_ref().is_some_and(|b| b.working()) => {
                     // Cancel stops the export that is running, and a second one closes the dialog
@@ -1459,29 +1446,95 @@ impl ShaleApp {
                 crate::pdf::export_dialog::DialogResult::Cancel => keep = false,
                 crate::pdf::export_dialog::DialogResult::Open => {}
             }
-            if let Some(on) = d.include_books_asked.take() {
-                self.write_include_books(d, on);
-            }
+            self.book_dialog_asks(d);
             if d.tex.as_ref().is_some_and(|t| t.save_requested) {
                 self.save_failed_tex(d);
             }
             // a hint's "Set up…", or the first LaTeX choice while something is missing (TEX-017)
             if let Some(step) = self.tex_setup_wanted(d) {
-                let ret = if d.book.is_some() { crate::pdf::tex::setup::Return::ExportFolder(d.rel.clone()) } else { crate::pdf::tex::setup::Return::Export(d.rel.clone()) };
-                self.open_tex_setup(Some(step), ret);
+                self.open_tex_setup(Some(step), crate::pdf::tex::setup::Return::of_dialog(d));
                 keep = false;
             }
             if close_asked {
                 keep = false;
             }
+            // a cancelled export or a closed dialog does not leave the answer "replace" behind (DATA-016)
+            if cancelled || !keep {
+                self.export_replace = None;
+            }
         }
         if let Modal::ExportDocx(d) = &mut modal {
             keep &= self.docx_export_modal(&ctx, d);
         }
-        if keep && self.modal.is_none() {
-            self.modal = Some(modal);
+        self.put_back_modal(modal, keep);
+    }
+}
+
+/// The heights a mention block and a link row are taken to have until they were drawn once (PERF-093, PERF-094).
+const MENTION_H: f32 = 70.0;
+const LINK_H: f32 = 18.0;
+
+/// One task of the Tasks view: the box, then its text, due date and note, which go on to more rows beside the box.
+fn task_row(ui: &mut Ui, v: &crate::vault::Vault, rel: &Path, t: &markdown::Task, only_due: bool, actions: &mut Vec<Action>) {
+    let row = ui.horizontal(|ui| {
+        ui.add_space(t.indent as f32 * 8.0);
+        // a cancelled task is listed with the done ones (TASK-007)
+        let finished = !t.open();
+        let mut d = finished;
+        let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
+        if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
+            actions.push(Action::ToggleTask { rel: rel.to_path_buf(), offset: t.check_offset });
+        }
+        if t.kind == markdown::TaskKind::InProgress && !t.done {
+            ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
+        }
+        ui.horizontal_wrapped(|ui| {
+            let shown = strip_due(&t.text);
+            let text_from = ui.cursor().min.x;
+            let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, finished);
+            // a click on the text goes to its line: the pointing hand all over it
+            let text = Rect::from_min_max(Pos2::new(text_from, ui.min_rect().min.y), ui.min_rect().max);
+            if ui.rect_contains_pointer(text) {
+                ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if let Some(a) = link {
+                crate::app::handle_reader_action(actions, a, rel);
+            } else if plain {
+                actions.push(Action::GotoLine { rel: rel.to_path_buf(), line: t.line });
+            }
+            if let Some(due) = &t.due {
+                let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
+                ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
+            }
+            if only_due {
+                ui.label(muted(v.file(rel).map(|f| f.display_name()).unwrap_or_default()).size(12.0));
+            }
+        });
+    });
+    if ui.rect_contains_pointer(row.response.rect) {
+        crate::reader::note_hovered_task(ui.ctx(), Some(rel.to_path_buf()), t.check_offset);
+    }
+}
+
+/// One note that mentions the shown one: its name and up to five of the lines.
+fn mention_block(ui: &mut Ui, v: &crate::vault::Vault, actions: &mut Vec<Action>, (src, lines): &(PathBuf, Vec<(usize, String)>)) {
+    let name = v.file(src).map(|f| f.display_name()).unwrap_or_default();
+    if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().text_strong))).clicked() {
+        actions.push(Action::Open { rel: src.clone(), new_tab: false });
+    }
+    for (line, text) in lines.iter().take(5) {
+        let shown: String = text.chars().take(160).collect();
+        let resp = egui::Frame::new().fill(theme::palette().bg_primary).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(egui::RichText::new(shown).size(12.5).color(theme::palette().muted)).wrap());
+        });
+        if resp.response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Go to this line").clicked() {
+            actions.push(Action::GotoLine { rel: src.clone(), line: *line });
         }
     }
+    // the space after the block is part of its height: a row of the list
+    let end = ui.min_rect().bottom() + 6.0;
+    ui.expand_to_include_y(end);
 }
 
 fn section_header(ui: &mut Ui, t: &str) {
@@ -1493,12 +1546,14 @@ fn section_header(ui: &mut Ui, t: &str) {
 #[derive(Default)]
 pub struct FileTree {
     pub expanded: HashSet<PathBuf>,
-    /// the selected row of the file list while it has the keyboard (Ctrl+H, Ctrl+Shift+B)
+    /// the selected row of the file list while it has the keyboard (Ctrl+0, Ctrl+Shift+E)
     pub sel: Option<PathBuf>,
     /// scroll the selected file list row into view on the next frame
     pub(crate) scroll: bool,
     /// the rows of the open folders, kept while nothing they come from changes (PERF-011)
     pub(crate) rows: TreeRows,
+    /// the push state of the notes, worked out off the UI thread (XWIKI-094 to XWIKI-099)
+    pub(crate) marks: Arc<crate::push_status::Marks>,
 }
 
 /// One row in the file tree. `open` is Some for folders.
@@ -1523,8 +1578,17 @@ enum Lead {
     Link,
 }
 
-fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, badge: &str) -> egui::Response {
+/// What a row shows at its right end: the tag of the file ("canvas", "conflict") and the push state (XWIKI-094).
+#[derive(Clone, Copy, Default)]
+struct Tag<'a> {
+    badge: &'a str,
+    mark: Option<crate::push_status::Mark>,
+}
+
+fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, color: egui::Color32, tag: Tag) -> egui::Response {
+    let Tag { badge, mark } = tag;
     let h = TREE_ROW_H;
+    let look = mark.map(|m| crate::push_status::look::look(&theme::palette(), m));
     // click to open, drag to move into another folder
     let (r, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), h), Sense::click_and_drag());
     let resp = crate::clickable::pointer(resp);
@@ -1533,6 +1597,9 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
         crate::clickable::hover_ring(ui, &resp);
     } else if resp.hovered() {
         ui.painter().rect_filled(r, CornerRadius::same(5), theme::palette().bg_hover);
+    } else if let Some(tint) = look.and_then(|l| l.tint) {
+        // the push state of the note or folder (XWIKI-094); the letter below stands beside it
+        ui.painter().rect_filled(r, CornerRadius::same(5), tint);
     }
     let x = r.min.x + 6.0 + depth as f32 * 16.0;
     // indent guides
@@ -1555,10 +1622,22 @@ fn tree_row(ui: &mut Ui, depth: usize, name: &str, lead: Lead, active: bool, col
         paint_icon(ui.painter(), ir, Icon::Link, theme::palette().muted);
         tx += 18.0;
     }
-    let fg = if active { theme::palette().text_strong } else { color };
+    let fg = if active {
+        theme::palette().text_strong
+    } else if look.is_some_and(|l| l.dim) {
+        look.map_or(color, |l| l.ink)
+    } else {
+        color
+    };
     let galley = ui.painter().layout_no_wrap(name.to_string(), FontId::proportional(13.5), fg);
-    let clip = Rect::from_min_max(Pos2::new(tx, r.min.y), Pos2::new(r.max.x - if badge.is_empty() { 4.0 } else { 60.0 }, r.max.y));
+    let letter = look.map_or("", |l| l.letter);
+    let letter_w = if letter.is_empty() { 0.0 } else { 18.0 };
+    let clip = Rect::from_min_max(Pos2::new(tx, r.min.y), Pos2::new(r.max.x - letter_w - if badge.is_empty() { 4.0 } else { 60.0 }, r.max.y));
     ui.painter().with_clip_rect(clip).galley(Pos2::new(tx, r.center().y - galley.size().y / 2.0), galley, fg);
+    if let Some(l) = look.filter(|l| !l.letter.is_empty()) {
+        let at = r.max.x - 4.0 - if badge.is_empty() { 0.0 } else { 56.0 } - 7.0;
+        ui.painter().text(Pos2::new(at, r.center().y), egui::Align2::CENTER_CENTER, l.letter, FontId::proportional(12.0), l.ink);
+    }
     if !badge.is_empty() {
         let br = Rect::from_min_max(Pos2::new(r.max.x - 58.0, r.center().y - 8.0), Pos2::new(r.max.x - 4.0, r.center().y + 8.0));
         ui.painter().rect_filled(br, CornerRadius::same(4), theme::palette().bg_hover);
@@ -1718,8 +1797,6 @@ mod tree_key_tests {
     use eframe::egui::{self, Event, Key, Modifiers, Pos2, RawInput, Rect, Vec2};
     use std::path::{Path, PathBuf};
 
-    const CTRL: Modifiers = Modifiers { alt: false, ctrl: true, shift: false, mac_cmd: false, command: true };
-
     // spec: VAULT-008
     #[test]
     fn vault_008_enter_on_a_link_row_opens_nothing() {
@@ -1778,7 +1855,7 @@ mod tree_key_tests {
             app.tree.sel.clone()
         };
         let p = |s: &str| Some(PathBuf::from(s));
-        // Ctrl+H / Ctrl+Shift+B: the file list gets the keyboard with the open note selected
+        // Ctrl+0 / Ctrl+Shift+E: the file list gets the keyboard with the open note selected
         app.focus_sidebar(&ctx);
         assert_eq!(app.tree.sel, p("r1.md"));
         // rows: A, B (closed folders), r1, r2. j / k only stop on files
@@ -1786,24 +1863,24 @@ mod tree_key_tests {
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r2.md"), "stops at the end");
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"));
         assert_eq!(press(&mut app, Key::K, Modifiers::NONE), p("r1.md"), "no file above r1 (only folders)");
-        // Ctrl+J / Ctrl+K only stop on folders
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
-        assert_eq!(press(&mut app, Key::J, CTRL), p("B"));
-        assert_eq!(press(&mut app, Key::K, CTRL), p("A"));
+        // Shift+J / Shift+K only stop on folders
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("B"));
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("A"));
         // Space opens the folder; its files join the rows
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(app.tree.expanded.contains(Path::new("A")));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a1.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("A/a2.md"));
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("r1.md"), "B is a folder: skipped");
-        assert_eq!(press(&mut app, Key::J, CTRL), p("r1.md"), "no folder below");
-        assert_eq!(press(&mut app, Key::K, CTRL), p("B"));
+        assert_eq!(press(&mut app, Key::J, Modifiers::SHIFT), p("r1.md"), "no folder below");
+        assert_eq!(press(&mut app, Key::K, Modifiers::SHIFT), p("B"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert_eq!(press(&mut app, Key::J, Modifiers::NONE), p("B/b1.md"));
         // Space again closes A (select it first); Enter on a file opens it, keyboard to the editor
-        press(&mut app, Key::K, CTRL);
-        press(&mut app, Key::K, CTRL);
+        press(&mut app, Key::K, Modifiers::SHIFT);
+        press(&mut app, Key::K, Modifiers::SHIFT);
         assert_eq!(app.tree.sel, p("A"));
         press(&mut app, Key::Space, Modifiers::NONE);
         assert!(!app.tree.expanded.contains(Path::new("A")));
@@ -1908,7 +1985,18 @@ mod canvas_dialog_tests {
 mod dialogs_ui_tests;
 #[cfg(test)]
 #[path = "panels_ui_tests.rs"]
-mod ui_tests;
+pub(crate) mod ui_tests;
+
+/// The job of the title number `at` of the outline, and the formula SVGs in force while it is drawn (EDIT-146): the kept one of
+/// `jobs`, or, for a title with an embed (read from a file), one made now (PERF-051).
+fn outline_title_job(jobs: &crate::outline_follow::Jobs, parsed: &crate::outline_follow::Parsed, at: usize, v: &crate::vault::Vault, rel: &Path) -> (egui::text::LayoutJob, crate::math::svg::Scope) {
+    if let Some(job) = jobs.job(at) {
+        return (job, crate::math::svg::Scope::set(Default::default()));
+    }
+    let links: Vec<_> = parsed.links[at].iter().map(|l| (l.clone(), v.exists(&l.target, Some(rel)))).collect();
+    let svgs = crate::math::svg::Scope::set(crate::math::svg::embeds_of(&links, |t| v.resolve(t, Some(rel)).map(|r| v.abs(&r))));
+    (crate::editor::outline_job(&parsed.heads[at].2, &links, 14.0), svgs)
+}
 
 /// What the Outline panel remembers between frames of one tab (LINK-028): where its scroll was left, until when the person is
 /// scrolling it, and the heading line it last scrolled to.

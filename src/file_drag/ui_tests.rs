@@ -32,7 +32,7 @@ impl W {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.date_prefix_new_notes = false;
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.settle();
         w
     }
@@ -141,7 +141,7 @@ impl W {
 
     /// The place just before the char `n` of the text of the note in the editor.
     fn editor_char(&self, n: usize) -> Pos2 {
-        let (galley, pos) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout.clone().expect("the note was drawn");
+        let (galley, pos) = self.app.tabbar.tabs[self.app.tabbar.active].editor.last_layout().expect("the note was drawn");
         pos + galley.pos_from_cursor(CCursor::new(n)).left_center().to_vec2() + vec2(1.0, 0.0)
     }
 
@@ -302,10 +302,10 @@ fn edit_217_the_menu_of_a_file_inserts_its_link_at_the_cursor_and_only_while_a_n
 #[test]
 fn edit_217_the_key_of_the_file_list_inserts_a_link_to_the_selected_file() {
     let mut w = W::with_note("key");
-    w.key(Key::B, Modifiers::COMMAND | Modifiers::SHIFT);
+    w.key(Key::E, Modifiers::COMMAND | Modifiers::SHIFT);
     assert!(w.app.tree.sel.is_some(), "the file list has the keyboard");
     w.select_row("Beta.md");
-    w.key(Key::L, Modifiers::NONE);
+    w.key(Key::I, Modifiers::SHIFT);
     w.settle();
     let text = w.host();
     assert_eq!(text.replacen("[[Beta]]", "", 1), HOST, "{text:?}");
@@ -317,11 +317,24 @@ fn edit_217_the_key_of_the_file_list_inserts_a_link_to_the_selected_file() {
 #[test]
 fn edit_217_the_key_with_no_note_open_says_so_and_changes_nothing() {
     let mut w = W::without_note("keynone");
-    w.key(Key::B, Modifiers::COMMAND | Modifiers::SHIFT);
+    w.key(Key::E, Modifiers::COMMAND | Modifiers::SHIFT);
     w.select_row("Beta.md");
-    w.key(Key::L, Modifiers::NONE);
+    w.key(Key::I, Modifiers::SHIFT);
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Open a note in the editor")), "{:?}", w.app.toasts);
     assert_eq!(std::fs::read_to_string(w.dir.join("Host.md")).unwrap(), HOST);
+}
+
+// spec: MAIL-246, MAIL-127, #1482
+#[test]
+fn mail_246_a_note_dropped_on_the_mail_window_says_how_many_comments_go_along() {
+    let mut w = W::with_compose("attach-private");
+    std::fs::write(w.dir.join("Alpha.md"), "Alpha %%SECRET%% <!-- SECRET -->\n").unwrap();
+    let to = w.window_outside_body();
+    w.drag_drop("Alpha", to);
+    assert_eq!(w.attachments(), [("Alpha.md".to_string(), "text/markdown".to_string())]);
+    assert!(w.painted("Alpha.md: This note holds 2 comments. They are sent with the file."), "{:?}", w.hl.text);
+    assert!(!w.hl.text.iter().any(|(t, _)| t.contains("SECRET")));
+    assert_eq!(w.app.mail.compose.as_ref().unwrap().draft.attachments[0].data.as_slice(), "Alpha %%SECRET%% <!-- SECRET -->\n".as_bytes(), "the bytes are the file");
 }
 
 // spec: MAIL-246

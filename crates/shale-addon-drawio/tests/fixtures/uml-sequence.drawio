@@ -1,0 +1,53 @@
+<mxfile host="test" version="24.0.0">
+  <diagram id="uml-seq" name="Sequence">
+    <mxGraphModel dx="800" dy="600" grid="1" gridSize="10" page="1" pageScale="1" pageWidth="827" pageHeight="1169">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="frame" value="sd checkout" style="shape=umlFrame;whiteSpace=wrap;html=1;pointerEvents=0;width=90;height=24;" vertex="1" parent="1">
+          <mxGeometry x="20" y="20" width="460" height="320" as="geometry" />
+        </mxCell>
+        <mxCell id="shopper" value="Shopper" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=0;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;newEdgeStyle=1;size=30;" vertex="1" parent="1">
+          <mxGeometry x="60" y="60" width="100" height="260" as="geometry" />
+        </mxCell>
+        <mxCell id="shop" value="Shop" style="shape=umlLifeline;perimeter=lifelinePerimeter;whiteSpace=wrap;html=1;container=0;dropTarget=0;collapsible=0;recursiveResize=0;outlineConnect=0;portConstraint=eastwest;size=30;" vertex="1" parent="1">
+          <mxGeometry x="240" y="60" width="100" height="260" as="geometry" />
+        </mxCell>
+        <mxCell id="bar" value="" style="html=1;points=[];perimeter=orthogonalPerimeter;" vertex="1" parent="1">
+          <mxGeometry x="285" y="110" width="10" height="120" as="geometry" />
+        </mxCell>
+        <mxCell id="msg" value="login" style="html=1;verticalAlign=bottom;endArrow=block;" edge="1" parent="1" source="shopper" target="shop">
+          <mxGeometry relative="1" as="geometry">
+            <Array as="points">
+              <mxPoint x="200" y="150" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="order" value="order(items)" style="html=1;verticalAlign=bottom;endArrow=block;entryX=0;entryY=0;rounded=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="110" y="110" as="sourcePoint" />
+            <mxPoint x="285" y="110" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="ack" value="confirmation" style="html=1;verticalAlign=bottom;endArrow=open;dashed=1;endSize=8;exitX=0;exitY=0.95;rounded=0;" edge="1" parent="1">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="285" y="226" as="sourcePoint" />
+            <mxPoint x="110" y="226" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="self" value="check stock" style="html=1;align=left;spacingLeft=2;endArrow=block;rounded=0;edgeStyle=orthogonalEdgeStyle;curved=0;" edge="1" parent="1" source="bar" target="bar">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="destroy" value="" style="shape=umlDestroy;whiteSpace=wrap;html=1;strokeWidth=3;" vertex="1" parent="1">
+          <mxGeometry x="95" y="300" width="30" height="30" as="geometry" />
+        </mxCell>
+        <mxCell id="actor" value="Customer" style="shape=umlActor;verticalLabelPosition=bottom;verticalAlign=top;html=1;outlineConnect=0;" vertex="1" parent="1">
+          <mxGeometry x="520" y="60" width="30" height="60" as="geometry" />
+        </mxCell>
+        <mxCell id="note" value="Retries&#xa;twice" style="shape=note;whiteSpace=wrap;html=1;size=14;fillColor=#fff2cc;strokeColor=#d6b656;" vertex="1" parent="1">
+          <mxGeometry x="520" y="160" width="100" height="60" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

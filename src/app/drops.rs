@@ -1,6 +1,7 @@
 //! Drag and drop into the app (e-mails, calendar events, files, text) and the Import dialog.
 
-use super::{Action, Modal, ShaleApp};
+use super::sync::TreeHold;
+use super::{Action, Modal, NoteDoc, ShaleApp};
 use crate::file_picker::Request;
 use crate::import::dialog::{ImportAction, ImportDialog};
 use crate::import::{self, Item};
@@ -41,6 +42,8 @@ const IMPORT_READ: &str = "import-read";
 /// over the window, and the drops being read in the background.
 #[derive(Default)]
 pub(crate) struct DragState {
+    /// files that come in by the clipboard instead (MEDIA-033)
+    pub(crate) paste: super::paste_files::Pasting,
     /// where things can be dropped this frame
     pub(crate) drop_zones: Vec<DropZone>,
     /// file list drop targets this frame: (row, folder to move into, a closed folder row)
@@ -67,6 +70,13 @@ pub(crate) struct DragState {
 }
 
 impl DragState {
+    /// The start of a frame: nothing is a place to drop yet, the widgets say where they are while they are drawn.
+    pub(crate) fn begin_frame(&mut self) {
+        self.drop_zones.clear();
+        self.calendar_areas.clear();
+        self.tree_targets.clear();
+    }
+
     /// Remember where things can be dropped this frame (the smallest zone under the pointer wins).
     pub fn add_drop_zone(&mut self, rect: Rect, folder: PathBuf, note: Option<PathBuf>) {
         if rect.is_positive() {
@@ -77,6 +87,28 @@ impl DragState {
     /// Calendar areas: an event dropped back on them is not imported.
     pub fn add_calendar_area(&mut self, rect: Rect) {
         self.calendar_areas.push(rect);
+    }
+
+    /// A move (VAULT-077): the reads that have not ended keep the folder and the note they were dropped on.
+    pub(crate) fn moved(&mut self, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        for (folder, note) in self.pending_drops.iter_mut().filter_map(|p| p.zone.as_mut()) {
+            for path in std::iter::once(folder).chain(note) {
+                if let Some(new) = remap(path) {
+                    *path = new;
+                }
+            }
+        }
+    }
+
+    /// `rel` went to the trash (VAULT-077): a read that has not ended is not aimed at it any more, so that its import makes nothing where it was.
+    pub(crate) fn gone(&mut self, rel: &Path) {
+        for drop in &mut self.pending_drops {
+            match &mut drop.zone {
+                Some((folder, _)) if folder.starts_with(rel) => drop.zone = None,
+                Some((_, note)) if note.as_ref().is_some_and(|n| n.starts_with(rel)) => *note = None,
+                _ => {}
+            }
+        }
     }
 
     /// Start reading `rx` for the Import dialog as a task with `label`; `zone` is where it was dropped.
@@ -91,10 +123,19 @@ impl DragState {
     }
 }
 
+/// What one import made.
+struct ImportResult<'a> {
+    made: &'a [PathBuf],
+    files: &'a [PathBuf],
+    linked: &'a [import::Linked],
+    reused: &'a [import::Reused],
+    errors: Vec<String>,
+}
+
 impl ShaleApp {
     /// The vault's folders for the folder picker (without the media folder and hidden ones).
     pub fn import_folders(&self) -> Vec<String> {
-        let Some(v) = &self.vault else { return vec![] };
+        let Some(v) = self.vault.as_ref() else { return vec![] };
         let media = crate::media::MediaFolder::load(&v.root);
         let mut f: Vec<String> = v.folders.iter().map(|p| rel_to_string(p)).filter(|s| !s.is_empty() && !media.holds(std::path::Path::new(s)) && !s.split('/').any(|p| p.starts_with('.'))).collect();
         f.sort_by_key(|s| s.to_lowercase());
@@ -104,7 +145,7 @@ impl ShaleApp {
     /// The vault-relative source folder of an addon for the Import dialog (`addons/Mail`), checked on
     /// the resolved path now (ADDON-006); empty when the setting is refused (the import then says why).
     pub fn import_source_dir(&self, source: crate::source_folders::Source) -> String {
-        let Some(v) = &self.vault else { return String::new() };
+        let Some(v) = self.vault.as_ref() else { return String::new() };
         crate::addons::source_path(&v.root, &self.vdata.settings, source, "").map(|p| rel_to_string(p.as_path())).unwrap_or_default()
     }
 
@@ -123,7 +164,7 @@ impl ShaleApp {
     /// Tags to offer: the recently used ones, then the vault's most used ones.
     pub fn tag_choices(&self) -> Vec<String> {
         let mut out: Vec<String> = self.vdata.state.recent_tags.clone();
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             let mut all = v.all_tags();
             all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
             for (t, _) in all {
@@ -148,17 +189,25 @@ impl ShaleApp {
     /// Show the Import dialog with these items (or add them to the open one).
     /// `zone`: where they were dropped (folder, and a note to link them from).
     pub fn open_import(&mut self, mut items: Vec<Item>, notes: Vec<String>, zone: Option<(PathBuf, Option<PathBuf>)>) {
-        let Some(v) = &self.vault else {
+        if self.vault.is_none() {
             self.toast("Open a vault first to import into it.");
             return;
-        };
-        import::word_items(&mut items, &self.word_import());
-        import::mark_duplicates(v, &mut items);
-        import::find_continues(v, &mut items);
-        import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
+        }
+        // another dialog that holds something is not replaced: nothing is imported and the message says so (#1519); an Import dialog that is open takes the items
+        if self.refuse_import_for_dialog() {
+            return;
+        }
+        {
+            self.diagram_import_items(&mut items);
+            let Some(v) = self.vault.as_ref() else { return };
+            import::word_items(&mut items, &self.word_import());
+            import::mark_duplicates(v, &mut items);
+            import::find_continues(v, &mut items);
+            import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
+        }
         // files from outside the vault start with what the setting says (Ask: Copy, the dialog asks)
         import::preset_how(&mut items, self.cfg.outside_files.preset());
-        if let Some(Modal::Import(mut d)) = self.modal.take() {
+        if let Some(mut d) = self.take_import_dialog() {
             let first_new = d.items.len();
             d.items.extend(items);
             d.follow_mode();
@@ -175,7 +224,7 @@ impl ShaleApp {
                 d.follow_continued_folder();
             }
             self.suggest_tags(&mut d);
-            self.modal = Some(Modal::Import(d));
+            self.put_import_dialog(d);
             return;
         }
         let zone_given = zone.is_some();
@@ -207,7 +256,7 @@ impl ShaleApp {
         let mut d = Box::new(ImportDialog::new(items, notes, folder, String::new(), link_into, link_on).with_busy(&self.busy));
         (d.mail_dir, d.social_dir) = (mail_dir, social_dir);
         d.people_dir = self.vdata.settings.new_contact_folder();
-        d.root = v.root.clone();
+        d.root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         d.header_list = self.cfg.import_header_list;
         d.skip_signatures = self.cfg.import_skip_signatures;
         d.leave_out_quoted = self.cfg.import_leave_out_quoted;
@@ -218,13 +267,13 @@ impl ShaleApp {
         }
         import::apply_skip_signatures(&mut d.items, d.skip_signatures);
         self.suggest_tags(&mut d);
-        self.modal = Some(Modal::Import(d));
+        self.put_import_dialog(d);
     }
 
     /// Tags for the dialog's items: the vault's tags written in them are put in right away, the
     /// learned ones offered as suggestions.
     pub fn suggest_tags(&self, d: &mut ImportDialog) {
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let text: String = d.items.iter().filter(|i| i.include).map(|i| i.tag_text()).collect::<Vec<_>>().join("\n");
         let known: Vec<String> = v.all_tags().into_iter().map(|t| t.0).filter(|t| !t.eq_ignore_ascii_case("person")).collect();
         let mut tags = import::parse_tags(&d.tags);
@@ -242,7 +291,15 @@ impl ShaleApp {
 
     /// Let the tag learner work a step; what it reports is shown as toasts.
     pub fn learn_tags_tick(&mut self) {
-        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy) {
+        for m in self.tag_learner.tick(self.vault.as_ref(), &self.busy, Some(&*self.sync.tree)) {
+            self.toast(m);
+        }
+    }
+
+    /// Let the person colours work a step (PPL-008): count in the background, save, and set the snapshot the views ask; what it reports is
+    /// shown as toasts. Before the frame draws a person, so a colour that changed shows in the same frame.
+    pub fn person_colours_tick(&mut self) {
+        for m in self.person_colours.frame(self.vault.as_ref(), &self.sync.tree, &self.vdata.settings, &self.busy) {
             self.toast(m);
         }
     }
@@ -251,10 +308,12 @@ impl ShaleApp {
     pub fn create_person(&mut self, name: &str) {
         let dir = self.vdata.settings.new_contact_folder();
         let other = self.vdata.settings.book_folders();
-        let Some(v) = &mut self.vault else { return };
+        // tried once, never waited for (SYNC-160): busy, no note is made; the `[[p Name` link is in the text and makes it at a click
+        let Some(tree) = self.hold_for_new_note() else { return };
+        let Some(v) = self.vault.as_mut() else { return };
         let p = crate::import::people::Person { name: name.trim().to_string(), email: String::new(), role: crate::import::people::Role::From, existing: None, on: true };
-        match crate::import::people::ensure_note(v, &dir, &other, &p) {
-            Ok(rel) => self.toast(format!("Contact note “{}” made", rel_to_string(&rel))),
+        match crate::import::people::ensure_note(&tree, v, &dir, &other, &p) {
+            Ok(rel) => self.toast_note(format!("Contact note “{}” made", rel_to_string(&rel)), rel.clone()),
             Err(e) => self.toast(e),
         }
     }
@@ -265,12 +324,13 @@ impl ShaleApp {
     pub(crate) fn add_import_paths(&mut self, d: &mut ImportDialog, paths: &[PathBuf]) -> bool {
         let (mut items, notes) = import::items_from_paths(paths);
         import::word_items(&mut items, &self.word_import());
+        self.diagram_import_items(&mut items);
         import::preset_how(&mut items, self.cfg.outside_files.preset());
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             import::mark_duplicates(v, &mut items);
             import::find_continues(v, &mut items);
         }
-        if let Some(v) = &self.vault {
+        if let Some(v) = self.vault.as_ref() {
             import::find_people(v, &self.vdata.settings.book_folders(), &mut items);
         }
         let added = !items.is_empty();
@@ -283,11 +343,21 @@ impl ShaleApp {
         added
     }
 
-    /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075).
-    pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) {
+    /// The files the person chose with "Add files…" are added to the Import dialog (IMP-075). True: the button of an importer was pressed and its add-on's page took
+    /// the place of this dialog, which the person chose in the dialog itself (EXT-244, #1519): the dialog closes.
+    pub(crate) fn take_import_picks(&mut self, d: &mut ImportDialog) -> bool {
+        let mut left = false;
+        if let Some(key) = d.importer.take() {
+            if self.open_importer(&key) {
+                left = true;
+            } else {
+                d.error = Some("That importer is not installed.".into());
+            }
+        }
         if let Some(picked) = self.pick.take(IMPORT_PICK) {
             self.add_import_paths(d, &picked.paths);
         }
+        left
     }
 
     /// Apply what the Import dialog asked for. True when it should close.
@@ -301,20 +371,21 @@ impl ShaleApp {
                 }
                 false
             }
+            ImportAction::AddonLink(click) => {
+                // the link opens the page of an add-on in Settings in place of this dialog: the person chose that in the dialog, so it closes (#1519)
+                self.actions.push(Action::AddonLink(click));
+                true
+            }
             ImportAction::Browse => {
                 self.pick.ask(IMPORT_PICK, Request::files("Add files to import").button("Add").filters(import::pick_filters()));
                 false
             }
             ImportAction::Import => {
+                // what a job proved counts for this attempt only: one that ends early (a busy lock) forgets it, and the next reads again (IMP-101)
+                let proved = d.proved.take();
                 // the box is the free subfolder of a source folder when every ticked item is a mail, event or post, else a vault folder
                 let mode = import::addon::of_items(&d.items);
-                let free = d.folder.trim().trim_matches('/').to_string();
-                let folder = match mode {
-                    Some(_) if free.is_empty() => Ok(PathBuf::new()),
-                    Some(m) => crate::addons::path::check_relative(&free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
-                    None => import::clean_folder(&d.folder),
-                };
-                let folder = match folder {
+                let folder = match import_folder(&d.folder, mode) {
                     Ok(f) => f,
                     Err(e) => {
                         d.error = Some(e);
@@ -341,46 +412,44 @@ impl ShaleApp {
                     other_books: self.vdata.settings.book_folders(),
                     header_list: d.header_list,
                     cut: import::mail_segments::TextCut { skip_signatures: d.skip_signatures, leave_out_quoted: d.leave_out_quoted },
+                    ..Default::default()
                 };
                 // a mail in a thread rewrites the line of its neighbours: unsaved edits are saved first,
                 // as for a rename (IMP-071, VAULT-042)
                 // an item imported before and ticked again replaces its note: an open buffer of it is saved first, then reloaded (ADDON-012)
                 let replaces = d.items.iter().any(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some());
                 let chains = replaces || d.items.iter().any(|i| i.include && i.continues.as_ref().is_some_and(|c| c.on));
-                let _tree = if chains {
-                    let Some(g) = self.hold_sync_tree() else {
-                        d.error = Some("The sync is still changing files in the vault; try again in a moment.".into());
-                        return false;
-                    };
-                    self.flush_dirty();
-                    Some(g)
-                } else {
-                    None
+                // every import writes into the vault, so every import holds the lock on its files; the window only tries (SYNC-151): busy, the dialog stays
+                // open with its items and choices and says why, and nothing is made
+                let Some(tree) = self.try_hold_sync_tree() else {
+                    d.error = Some(crate::i18n::tr("import-tree-busy"));
+                    return false;
                 };
+                if chains {
+                    self.flush_dirty(&tree);
+                }
                 // the text a re-import replaces is kept in the history first (ADDON-012)
                 let replaced: Vec<PathBuf> = d.items.iter().filter(|i| i.include && i.already.is_some() && import::addon::of_source(&i.source).is_some()).filter_map(|i| i.already.clone()).collect();
                 for p in &replaced {
-                    self.history_before_overwrite(p);
+                    self.history_before_overwrite(&tree, p);
                 }
-                let Some(v) = &mut self.vault else { return true };
-                // pandoc takes its time: the Word files are converted in a job first (IMP-035), and
-                // the dialog calls this again when it is done
-                if d.converting.is_none() {
-                    match d.start_conversion(v.root.clone()) {
-                        Ok(true) => return false,
-                        Ok(false) => {}
-                        Err(e) => {
-                            d.error = Some(e);
-                            return false;
-                        }
+                let Some(v) = self.vault.as_mut() else { return true };
+                // pandoc takes its time: the Word files are converted in a job first (IMP-035), and the files of the vault the import may link are read in
+                // another (IMP-101), never on this thread; the dialog calls this again when they are done
+                d.proved = proved;
+                match d.start_jobs(v.root.clone()) {
+                    Ok(true) => return false,
+                    Ok(false) => {}
+                    Err(e) => {
+                        d.error = Some(e);
+                        return false;
                     }
                 }
-                let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(v, &d.items, &opts);
-                // the open buffers of the neighbours show the line that was written
+                let opts = import::Options { reuse: d.proved.take().unwrap_or_default(), ..opts };
+                let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(&tree, v, &d.items, &opts);
+                // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {
-                    if let (Some(doc), Some(n)) = (self.notes.get_mut(c), v.notes.get(c)) {
-                        doc.reload(n.text.clone(), n.unreadable.clone());
-                    }
+                    self.reload_buffer(c);
                 }
                 if made.is_empty() && files.is_empty() && linked.is_empty() && reused.is_empty() {
                     d.error = Some(if errors.is_empty() { "Nothing was imported.".into() } else { errors.join("\n") });
@@ -392,7 +461,7 @@ impl ShaleApp {
                 self.clip_dialog_done(&d.items);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
-                        self.add_links(&note, &made, &files, &linked, &reused);
+                        self.add_links(&note, &made, &files, &linked, &reused, Some(&tree));
                     }
                 }
                 // remember the folder and tags for next time
@@ -423,69 +492,78 @@ impl ShaleApp {
                 self.save_config();
                 // a mail, event or post is in the dated folders below its source folder (and the free subfolder)
                 let place_folder = if mode.is_some() { PathBuf::from(source_dir).join(&folder) } else { folder.clone() };
-                let place = if place_folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(&place_folder)) };
-                let note_text = match made.len() {
-                    0 => String::new(),
-                    1 => format!("Imported 1 note into {place}"),
-                    n => format!("Imported {n} notes into {place}"),
-                };
-                let file_text = match files.len() {
-                    0 => String::new(),
-                    1 => "Saved 1 file to the media folder".to_string(),
-                    n => format!("Saved {n} files to the media folder"),
-                };
-                let linked_text = match linked.len() {
-                    0 => String::new(),
-                    1 => "Linked 1 file where it is".to_string(),
-                    n => format!("Linked {n} files where they are"),
-                };
-                let reused_text = match reused.len() {
-                    0 => String::new(),
-                    1 => "Linked 1 file the vault has already".to_string(),
-                    n => format!("Linked {n} files the vault has already"),
-                };
-                self.toast([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
-                // two or more results: a window says what was made (IMP-056); else the one is opened
-                let summary = made.len() + files.len() + linked.len() + reused.len() >= 2;
-                let mut errors = errors;
-                if !summary {
-                    for e in errors.drain(..) {
-                        self.toast(e);
-                    }
-                }
-                // the folder of the notes, or the folder of the first file (none for files that stay outside)
-                let shown = if let Some(first) = made.first() {
-                    Some(if mode.is_some() { first.parent().unwrap_or(Path::new("")).to_path_buf() } else { folder.clone() })
-                } else {
-                    files.first().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf())
-                };
-                if let Some(shown) = shown {
-                    self.tree.expanded.insert(shown.clone());
-                    let mut p = shown.parent();
-                    while let Some(x) = p {
-                        if !x.as_os_str().is_empty() {
-                            self.tree.expanded.insert(x.to_path_buf());
-                        }
-                        p = x.parent();
-                    }
-                }
-                self.actions.push(Action::Rescan);
-                if summary {
-                    if let Some(v) = &self.vault {
-                        self.modal = Some(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, &made, &files, &linked, errors, place))));
-                    }
-                } else if let Some(rel) = made.first().or(files.first()) {
-                    self.actions.push(Action::Open { rel: rel.clone(), new_tab: false });
-                }
+                // the folder of the notes; none when there are only files (the first file says where they are)
+                let notes_folder = made.first().map(|first| if mode.is_some() { first.parent().unwrap_or(Path::new("")).to_path_buf() } else { folder.clone() });
+                self.show_imported(&place_folder, notes_folder, ImportResult { made: &made, files: &files, linked: &linked, reused: &reused, errors });
                 true
             }
         }
     }
 
+    /// Say what an import made: the toasts, the folder opened in the tree, and the summary window or the one note.
+    fn show_imported(&mut self, place_folder: &Path, notes_folder: Option<PathBuf>, result: ImportResult) {
+        let ImportResult { made, files, linked, reused, errors } = result;
+        let place = if place_folder.as_os_str().is_empty() { "the vault".to_string() } else { format!("“{}”", rel_to_string(place_folder)) };
+        let note_text = match made.len() {
+            0 => String::new(),
+            1 => format!("Imported 1 note into {place}"),
+            n => format!("Imported {n} notes into {place}"),
+        };
+        let file_text = match files.len() {
+            0 => String::new(),
+            1 => "Saved 1 file to the media folder".to_string(),
+            n => format!("Saved {n} files to the media folder"),
+        };
+        let linked_text = match linked.len() {
+            0 => String::new(),
+            1 => "Linked 1 file where it is".to_string(),
+            n => format!("Linked {n} files where they are"),
+        };
+        let reused_text = match reused.len() {
+            0 => String::new(),
+            1 => "Linked 1 file the vault has already".to_string(),
+            n => format!("Linked {n} files the vault has already"),
+        };
+        let mut message = crate::messages::Message::new([note_text, file_text, linked_text, reused_text].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join(". "));
+        if let Some(first) = made.first() {
+            message = message.open(crate::messages::Target::Note(first.clone()));
+        }
+        self.say(message);
+        // two or more results: a window says what was made (IMP-056); else the one is opened
+        let summary = made.len() + files.len() + linked.len() + reused.len() >= 2;
+        let mut errors = errors;
+        if !summary {
+            for e in errors.drain(..) {
+                self.toast(e);
+            }
+        }
+        // the folder of the notes, or the folder of the first file (none for files that stay outside)
+        let shown = notes_folder.or_else(|| files.first().map(|f| f.parent().unwrap_or(Path::new("")).to_path_buf()));
+        if let Some(shown) = shown {
+            self.tree.expanded.insert(shown.clone());
+            let mut p = shown.parent();
+            while let Some(x) = p {
+                if !x.as_os_str().is_empty() {
+                    self.tree.expanded.insert(x.to_path_buf());
+                }
+                p = x.parent();
+            }
+        }
+        self.actions.push(Action::Rescan);
+        if summary {
+            if let Some(v) = self.vault.as_ref() {
+                self.open_modal(Modal::ImportSummary(Box::new(crate::import::summary::ImportSummary::new(v, made, files, linked, errors, place))));
+            }
+        } else if let Some(rel) = made.first().or(files.first()).or_else(|| reused.iter().find_map(|r| r.open.as_ref())) {
+            self.actions.push(Action::Open { rel: rel.clone(), new_tab: false });
+        }
+    }
+
     /// Add "- [[note]]" lines for the new notes and "- ![[file]]" / "- [[file]]" lines for the saved
     /// media files, and a line with the link of each file that stays where it is, at the end of
-    /// `note` (also when it is open).
-    fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused]) {
+    /// `note` (also when it is open). `tree` is the guard of the tree lock that the caller holds already (the lock is not
+    /// re-entrant: taking it again would wait 30 s and then add nothing, #1373); none: it is taken here.
+    pub(super) fn add_links(&mut self, note: &Path, made: &[PathBuf], files: &[PathBuf], linked: &[import::Linked], reused: &[import::Reused], tree: Option<&crate::git::TreeGuard>) {
         let mut lines: String = made.iter().map(|m| format!("- [[{}]]\n", crate::markdown::strip_md_ext(&m.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))).collect();
         lines.extend(files.iter().map(|f| format!("- {}\n", crate::media::link_for(f))));
         lines.extend(linked.iter().map(|l| format!("- {}\n", l.link)));
@@ -499,18 +577,64 @@ impl ShaleApp {
             t.push_str(&lines);
             t
         };
-        if let Some(doc) = self.notes.get_mut(note) {
-            doc.text = join(&doc.text);
+        let append = |doc: &mut NoteDoc| {
+            doc.text = join(&doc.text).into();
             doc.dirty = true;
-            doc.last_edit = std::time::Instant::now() - std::time::Duration::from_secs(10);
+            doc.last_edit = crate::scheduler::now() - std::time::Duration::from_secs(10);
+        };
+        if self.add_to_open_note(note, &append) {
             return;
         }
-        let Some(_tree) = self.hold_sync_tree() else { return };
-        let Some(v) = &mut self.vault else { return };
+        let own;
+        let tree = if let Some(tree) = tree {
+            tree
+        } else {
+            own = match self.hold_or_follow() {
+                TreeHold::Held(g) => g,
+                // the lock was not free in time (a sync), or a move of the source folders had ended and was followed, which renames buffers: the links
+                // are not dropped. A buffer that is at the note now gets them; else a new one is made from the index; both are saved by the
+                // autosave as soon as the lock is free and flushed at the exit (SYNC-013, DATA-018)
+                TreeHold::Busy | TreeHold::Followed => {
+                    if self.add_to_open_note(note, &append) {
+                        return;
+                    }
+                    let from_index = self.vault.as_ref().and_then(|v| v.notes.get(note)).filter(|n| n.unreadable.is_none()).map(|n| n.text.clone());
+                    match from_index {
+                        Some(text) => {
+                            let mut doc = NoteDoc::loaded(text, None);
+                            append(&mut doc);
+                            self.notes.insert(note.to_path_buf(), doc);
+                        }
+                        None => self.links_not_added(note, "the note is not in the vault at this place any more, or it could not be read"),
+                    }
+                    return;
+                }
+            };
+            &own
+        };
+        let Some(v) = self.vault.as_mut() else { return };
         // the file as it is now; one that can't be read is left alone
-        if let Err(e) = v.edit_note(note, |old| Some(join(old))) {
-            self.toast(format!("Could not add the links: {e}"));
+        if let Err(e) = v.edit_note(tree, note, |old| Some(join(old))) {
+            self.links_not_added(note, &e.to_string());
         }
+    }
+
+    /// `append` the links to the open buffer of `note`; false when it is not open. A buffer of a note that could not be read is not edited (DATA-008, DATA-034): nothing
+    /// would ever save it, and the rescue at the end leaves it out, so the person is told now.
+    fn add_to_open_note(&mut self, note: &Path, append: &dyn Fn(&mut NoteDoc)) -> bool {
+        let Some(doc) = self.notes.get_mut(note) else { return false };
+        if doc.unreadable.is_some() {
+            self.links_not_added(note, "it could not be read");
+        } else {
+            append(doc);
+        }
+        true
+    }
+
+    /// Say that the links were not put into `note`. The imported files are in the vault, so the person must not import again.
+    fn links_not_added(&mut self, note: &Path, why: &str) {
+        let text = format!("The links were NOT added to “{}” ({why}). The imported notes and files are in the vault: add the links by hand, and do not import again", rel_to_string(note));
+        self.say(crate::messages::Message::new(text).open(crate::messages::Target::Note(note.to_path_buf())));
     }
 
     /// Take drops (files from the window system, data from Wayland, events dragged out of the
@@ -519,7 +643,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         // files dropped through the window system (X11, macOS, Windows)
         let (dropped, hovering_files) = ctx.input(|i| (i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>(), !i.raw.hovered_files.is_empty()));
-        // the setup of the LaTeX export and Settings → LaTeX take the files first: a logo or a set of
+        // the setup of the LaTeX export and Settings → Add-ons → LaTeX take the files first: a logo or a set of
         // templates is not something to import into the vault (TEX-017)
         let tex_target = self.tex_drop_target();
         // files dropped on the compose box of the Feeds tab became pictures there (SOC-058)
@@ -749,4 +873,14 @@ impl ShaleApp {
 
 fn pointer_now(ctx: &egui::Context) -> Option<Pos2> {
     ctx.input(|i| i.pointer.latest_pos())
+}
+
+/// The folder the Import dialog's box names: a free subfolder of a source folder for a mail, event or post (`mode`), else a vault folder.
+fn import_folder(typed: &str, mode: Option<crate::source_folders::Source>) -> Result<PathBuf, String> {
+    let free = typed.trim().trim_matches('/');
+    match mode {
+        Some(_) if free.is_empty() => Ok(PathBuf::new()),
+        Some(m) => crate::addons::path::check_relative(free).map(|p| p.into_path_buf()).map_err(|r| format!("{}: {r}", m.setting_name())),
+        None => import::clean_folder(typed),
+    }
 }

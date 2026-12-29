@@ -5,20 +5,27 @@
 //! and `vault/state`. It knows the two families of the add-on (EXT-112): the tickets, the main family, and the contacts, whose
 //! notes it keeps by their identity keys `zammad-account` and `zammad-user-id` in a list of their own, so a proposal for a contact
 //! and a ticket of the same number are two notes. It stands in for the host in the crate's tests and, behind the `fake` feature, in the host-side suite.
+//!
+//! The recording, the refusals, the cancelling, the waits, the progress, `vault/state` and the host's side of a wire are the SDK's fake
+//! host (`shale_addon_sdk::testing::FakeHost`, EXT-251, EXT-254); this one wraps it and derefs to it, so a test reads `host.calls`,
+//! `host.refuse`, `host.cancelled`, `host.waits`, `host.progress`, `host.state` and sets `host.cancel_at_step` as on the SDK's. What stays
+//! here is Zammad: the pretend server, the vault bookkeeping of two families, the spool of a big answer and what a test does to it.
 
 use crate::fake_server::{FakeZammad, TOKEN};
-use crate::host::Host;
-use serde_json::{json, Value};
+use crate::state::Document;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
+use shale_addon_sdk::host::Host;
+use shale_addon_sdk::serve::Wire;
+use shale_addon_sdk::testing::FakeHost as SdkHost;
 use shale_source_protocol::framing::{Id, Message, RpcError, INTERNAL_ERROR, INVALID_PARAMS, METHOD_NOT_FOUND};
-use shale_source_protocol::transport::Endpoint;
 use shale_source_protocol::validate::Validate;
+use shale_source_protocol::{join_entries, split_entry};
 use shale_source_protocol::{
-    methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, KeyValue, LargeBody, LayoutKey, LayoutProposal, ListedNote, ProposeStatus, RetireMode, TaskProgress, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire,
-    VaultRetired, VaultState, VaultStateValue,
+    methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, KeyValue, LargeBody, LayoutKey, LayoutProposal, ListedNote, ProposeStatus, RetireMode, VaultList, VaultListed, VaultPropose, VaultProposed, VaultRetire, VaultRetired,
 };
 use std::collections::HashMap;
-use std::io::{Read, Write};
+use std::ops::{Deref, DerefMut};
 use std::time::Duration;
 
 /// How many notes a page of `vault/list` holds, unless a test says otherwise.
@@ -36,16 +43,19 @@ pub enum Damage {
     Cut,
 }
 
-/// The host as the add-on's tests and the host-side suite see it.
+/// The methods this fake answers itself; every other method (`vault/state`, `progress`, ...) is the SDK's fake host's.
+const OWN_METHODS: [&str; 5] = [methods::HTTP_REQUEST, methods::HTTP_READ, methods::VAULT_LIST, methods::VAULT_PROPOSE, methods::VAULT_RETIRE];
+
+/// The host as the add-on's tests and the host-side suite see it. It derefs to the SDK's fake host, which holds `calls`, `refuse`,
+/// `cancelled`, `cancel_after`, `cancel_at_step`, `waits`, `progress` and `state`.
 pub struct FakeHost {
+    base: SdkHost,
     /// the pretend server that answers `http/request`
     pub zammad: FakeZammad,
     /// the token the real host would add as `Authorization: Token token=…` (EXT-094)
     pub token: String,
     /// every `http/request` as the add-on sent it, before the host added the credentials
     pub sent: Vec<HttpRequest>,
-    /// every request and notification the add-on made, in order: `(method, params)`
-    pub calls: Vec<(String, Value)>,
     /// the notes of the account as `vault/list` shows them
     pub notes: Vec<ListedNote>,
     /// the notes of the family `contact` as `vault/list` shows them
@@ -54,23 +64,11 @@ pub struct FakeHost {
     pub proposals: Vec<VaultPropose>,
     /// the retirements the add-on asked for, in order
     pub retired: Vec<VaultRetire>,
-    /// what `vault/state` holds
-    pub state: HashMap<String, Value>,
-    /// the progress notifications, in order
-    pub progress: Vec<TaskProgress>,
-    /// how long the add-on waited between tries
-    pub waits: Vec<Duration>,
-    /// the task is cancelled once a progress notification with this `step` arrives
-    pub cancel_at_step: Option<String>,
     /// `conflicts` and `files_skipped` of every `vault/propose` answer
     pub conflicts: u32,
     pub files_skipped: u32,
     /// how many notes a page of `vault/list` holds
     pub page_size: usize,
-    /// a refusal to answer for a method (a host that does not know it, a failure)
-    pub refuse: HashMap<String, RpcError>,
-    /// the running task is cancelled (a `tasks/cancel` arrived)
-    pub cancelled: bool,
     /// Whether the host keeps an answer over one line for `http/read` (the feature `http-read`, EXT-110); when false a
     /// big answer comes whole, as it did before the feature.
     pub large_answers: bool,
@@ -85,23 +83,21 @@ pub struct FakeHost {
 impl Default for FakeHost {
     fn default() -> FakeHost {
         FakeHost {
+            base: {
+                let mut base = SdkHost::new();
+                base.caches = vec!["cursors".into()];
+                base
+            },
             zammad: FakeZammad::new(),
             token: TOKEN.into(),
             sent: Vec::new(),
-            calls: Vec::new(),
             notes: Vec::new(),
             contact_notes: Vec::new(),
             proposals: Vec::new(),
             retired: Vec::new(),
-            state: HashMap::new(),
-            progress: Vec::new(),
-            waits: Vec::new(),
-            cancel_at_step: None,
             conflicts: 0,
             files_skipped: 0,
             page_size: PAGE,
-            refuse: HashMap::new(),
-            cancelled: false,
             large_answers: true,
             large: HashMap::new(),
             reads: Vec::new(),
@@ -145,6 +141,18 @@ fn text_of(v: &KeyValue) -> String {
 impl FakeHost {
     pub fn new() -> FakeHost {
         FakeHost::default()
+    }
+
+    /// What the host holds of a document of `account` in `vault`, as the add-on would read it.
+    pub fn stored<T: Document>(&self, account: &str, vault: &str) -> T {
+        let held = self.base.documents.get(&(Some(account.to_string()), Some(vault.to_string()), T::NAME.to_string())).cloned().unwrap_or_default();
+        T::from_values(join_entries(held).expect("whole entries")).expect("a document of this kind")
+    }
+
+    /// Puts `value` in place of what the host holds.
+    pub fn store<T: Document>(&mut self, account: &str, vault: &str, value: T) {
+        let entries = value.to_values().expect("entries").into_iter().flat_map(|(k, v)| split_entry(&k, v)).collect();
+        self.base.documents.insert((Some(account.to_string()), Some(vault.to_string()), T::NAME.to_string()), entries);
     }
 
     /// The `vault/list` entry of the ticket `id`.
@@ -213,7 +221,7 @@ impl FakeHost {
         });
         let note = &mut self.notes[at];
         for k in all {
-            if !matches!(k.key.as_str(), "zammad-updated-at" | "zammad-queries" | "zammad-anonymized") {
+            if !matches!(k.key.as_str(), "zammad-updated-at" | "zammad-queries" | "zammad-anonymized" | "zammad-state-type") {
                 continue;
             }
             let value = match (&k.value, note.keys.iter().find(|n| n.key == k.key)) {
@@ -249,9 +257,6 @@ impl FakeHost {
     }
 
     fn answer(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
-        if let Some(e) = self.refuse.get(method) {
-            return Err(e.clone());
-        }
         match method {
             methods::HTTP_REQUEST => {
                 let mut request: HttpRequest = serde_json::from_value(params).map_err(|e| bad(method, e))?;
@@ -338,34 +343,22 @@ impl FakeHost {
                 self.retired.push(p);
                 Ok(serde_json::to_value(VaultRetired { found: at.is_some() }).unwrap_or(Value::Null))
             }
-            methods::VAULT_STATE => {
-                let p: VaultState = serde_json::from_value(params).map_err(|e| bad(method, e))?;
-                p.validate().map_err(|e| bad(method, e))?;
-                match p {
-                    VaultState::Get { key } => Ok(serde_json::to_value(VaultStateValue { value: self.state.get(&key).cloned() }).unwrap_or(Value::Null)),
-                    VaultState::Set { key, value } => {
-                        self.state.insert(key, value);
-                        Ok(json!({}))
-                    }
-                    VaultState::Unknown => Err(bad(method, "an operation this host does not know")),
-                }
-            }
             other => Err(RpcError::new(METHOD_NOT_FOUND, format!("no method {other}"))),
         }
     }
 
     /// The host's side of a real connection to the helper: sends `method` and answers what the helper asks meanwhile, until its answer comes.
-    pub fn request_over<R: Read, W: Write>(&mut self, endpoint: &mut Endpoint<R, W>, id: i64, method: &str, params: Value) -> Result<Value, RpcError> {
-        endpoint.send(&Message::request(id, method, params)).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+    pub fn request_over(&mut self, wire: &mut impl Wire, id: i64, method: &str, params: Value) -> Result<Value, RpcError> {
+        wire.send(&Message::request(id, method, params)).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
         loop {
-            match endpoint.recv() {
+            match wire.recv() {
                 Ok(Some(Message::Response(r))) if r.id == Id::Number(id) => return r.outcome,
                 Ok(Some(Message::Request(r))) => {
                     let reply = match self.call(&r.method, r.params) {
                         Ok(v) => Message::ok(r.id, v),
                         Err(e) => Message::err(r.id, e),
                     };
-                    endpoint.send(&reply).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
+                    wire.send(&reply).map_err(|e| RpcError::new(INTERNAL_ERROR, e.to_string()))?;
                 }
                 Ok(Some(Message::Notification(n))) => self.notify(&n.method, n.params),
                 Ok(Some(Message::Response(_))) => {}
@@ -376,29 +369,45 @@ impl FakeHost {
     }
 }
 
+impl Deref for FakeHost {
+    type Target = SdkHost;
+
+    fn deref(&self) -> &SdkHost {
+        &self.base
+    }
+}
+
+impl DerefMut for FakeHost {
+    fn deref_mut(&mut self) -> &mut SdkHost {
+        &mut self.base
+    }
+}
+
 impl Host for FakeHost {
     fn call(&mut self, method: &str, params: Value) -> Result<Value, RpcError> {
-        self.calls.push((method.to_string(), params.clone()));
-        self.answer(method, params)
-    }
-
-    fn notify(&mut self, method: &str, params: Value) {
-        self.calls.push((method.to_string(), params.clone()));
-        if method == methods::PROGRESS {
-            if let Ok(p) = serde_json::from_value::<TaskProgress>(params) {
-                if self.cancel_at_step.as_deref().is_some_and(|s| p.step.as_deref() == Some(s)) {
-                    self.cancelled = true;
-                }
-                self.progress.push(p);
-            }
+        if !OWN_METHODS.contains(&method) {
+            return self.base.call(method, params);
+        }
+        self.base.calls.push((method.to_string(), params.clone()));
+        // (the SDK's fake host looks at `cancel_after` for the calls it answers itself)
+        if self.base.cancel_after.as_ref().is_some_and(|(m, n)| self.base.count(m) >= *n) {
+            self.base.cancelled = true;
+        }
+        match self.base.refuse.get(method) {
+            Some(e) => Err(e.clone()),
+            None => self.answer(method, params),
         }
     }
 
+    fn notify(&mut self, method: &str, params: Value) {
+        self.base.notify(method, params);
+    }
+
     fn cancelled(&mut self) -> bool {
-        self.cancelled
+        self.base.cancelled()
     }
 
     fn wait(&mut self, duration: Duration) {
-        self.waits.push(duration);
+        self.base.wait(duration);
     }
 }

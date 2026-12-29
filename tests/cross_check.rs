@@ -30,6 +30,10 @@ fn dev_015_every_known_wine_failure_is_a_test_that_exists_and_has_a_reason() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut srcs = vec![];
     sources(&root.join("src"), &mut srcs);
+    // the tests of the crates below crates/ too (the file crate's tests moved there, #1366)
+    for c in fs::read_dir(root.join("crates")).unwrap().flatten().filter(|c| c.path().join("src").is_dir()) {
+        sources(&c.path().join("src"), &mut srcs);
+    }
     let list = fs::read_to_string(root.join("scripts/wine-known-failures.txt")).unwrap();
     let mut n = 0;
     for line in list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
@@ -38,7 +42,7 @@ fn dev_015_every_known_wine_failure_is_a_test_that_exists_and_has_a_reason() {
         assert!(!reason.trim().is_empty(), "no reason after `#` for {name}");
         assert!(name.contains("::") && !name.contains(char::is_whitespace), "not a full test name: {line}");
         let last = name.rsplit("::").next().unwrap();
-        assert!(is_test(&srcs, last), "{name} in scripts/wine-known-failures.txt is not a test in src/");
+        assert!(is_test(&srcs, last), "{name} in scripts/wine-known-failures.txt is not a test in src/ or crates/*/src");
         n += 1;
     }
     assert!(n > 0, "the list has no entries");

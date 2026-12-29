@@ -1,3 +1,6 @@
+---
+created: 2026-11-22T02:15:22+01:00
+---
 Back to [[Start here]]. The windows and keys are in [[Search and pickers]], mail in [[Mail]],
 posts in [[Feeds]].
 
@@ -69,7 +72,7 @@ is underlined with its reason below the box, nothing is searched and the last li
 | `links:[[Note]]` | notes that link to Note |
 | `blocked` | the note has `blocked-by: [[A]], [[B]]` and one of them exists and is not `status: done` (on a board the cards in a done lane do not count as done here, see [[Boards]]) |
 | `blocking` | the note is not done and another note that is not done names it in `blocked-by:` |
-| `orphan` | a note or drawing with no link in or out: a link must reach a note or drawing of the vault, so a link to itself, a red link, and a link to an image, a PDF or other media do not count. Notes below the folders that outside sources fill (chats, tickets, posts, clips) and the notes imported from a mail or an event (property `imported`) are never matched, see [[Unlinked notes]] |
+| `orphan` | a note or drawing with no link in or out: a link must reach a note or drawing of the vault, so a link to itself, a red link, and a link to an image, a PDF or other media do not count. Notes below the folders that outside sources fill (chats, tickets, posts, clips) and the notes imported from a mail or an event (property `imported`) are never matched, and neither are the templates (below `templates/notes` and `templates/tex`), see [[Unlinked notes]] |
 | `no-backlinks` | a note or drawing that no other note or drawing links to (it may link out; a link to itself does not count). `orphan AND NOT no-backlinks` is empty, and `no-backlinks AND NOT orphan` finds the notes that only link out |
 | `"AND"` | a quoted word is text: `"AND"`, `"#not a tag"`, `"blocked"`, `"orphan"` |
 | `file:meeting` | notes whose **file name** (without `.md`, any case) contains "meeting"; `*` and `?` work. The folder is not part of it: use `path:` for that. A property named `file` is found by `[file:x]` |
@@ -185,7 +188,8 @@ back is loaded first). The fields are **`from:`** and **`in:`**.
 The **⋯** menu of a room has **Search this room's history** (**Ctrl+F** while a room is shown). It looks
 through the messages this window has loaded **and** through the notes your automatic archive and your saves
 made of this room (found by the `room-id` and `account` of their front matter), newest first. `from:` and
-words work as above; `in:` means nothing there, you are in the room already. A click on a loaded message opens
+words work as above; `in:` means nothing there, you are in the room already. It lists 60 hits and more as
+you scroll to the end of the list. A click on a loaded message opens
 the room scrolled to it; a click on a message of a note opens the note on that message.
 
 ## One room's notes in the search of everything
@@ -236,7 +240,7 @@ refused. Tab and Shift+Tab can be changed in **Settings → Keybindings** ("List
 | Sidebar search | **Ctrl+Shift+F** | notes, mail and posts, in groups with counts; up to 20 lines per note, 200 hits per group | all of this note, including the query language; the sources and buttons as above |
 | Search picker | **Space f g** (every view, [[Search and pickers]]) | the same search in a window; 3 lines per note, 20 hits per group | the same |
 | File picker | **Space f f** | **file names** only: the letters you type must be in the name in this order | letters in order, no wildcards, no fields; never creates a note |
-| Quick switcher | **Ctrl+O** | note names, like the file picker | letters in order; creates the note when nothing matches |
+| Quick switcher | **Ctrl+P** (Ctrl+O) | note names, like the file picker | letters in order; creates the note when nothing matches |
 | The search of the mail view | **/** in the mail view, or the field above the list | mail only, **all folders** or **this folder** (**t** switches) | the same as mail above: words as word starts, wildcards, `"phrases"` and the five fields. The empty field reminds you of them |
 
 Mail is part of the sidebar and the picker only while your mail is set up and open. In every
@@ -255,3 +259,5 @@ the Markdown preview is on or the note you are in is in the [[Reading view]], ra
 **Raw markdown** or **Rendered**.
 
 #userguide #search
+
+The search finds the text of your own versions in add-on notes (their tags, tasks and links count) and never the hidden check line at the end of such a note; a find in a note never selects it, and the word count does not count it.

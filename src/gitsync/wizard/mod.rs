@@ -259,7 +259,7 @@ type JoinJob = busy::Job<Result<bool, String>>;
 #[derive(Default)]
 pub struct Joining {
     count: Arc<AtomicUsize>,
-    pub(super) job: Option<(PathBuf, String, JoinJob)>,
+    pub(crate) job: Option<(PathBuf, String, JoinJob)>,
 }
 
 /// Counts a connecting job as running until it is dropped (also when the job panics).
@@ -291,7 +291,7 @@ pub struct Setup {
     pub wizard: Option<Wizard>,
     pub detect: Detect,
     pub moveout: MoveOut,
-    /// Settings → Sync shows the address field and **Connect** (SYNC-047).
+    /// Settings → Add-ons → Sync shows the address field and **Connect** (SYNC-047).
     pub advanced: bool,
     /// The home folder for SSH keys (tests use another).
     pub home: Option<PathBuf>,

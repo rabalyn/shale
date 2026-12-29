@@ -1,0 +1,51 @@
+<mxfile host="app.diagrams.net" modified="2026-12-01T10:00:00.000Z" agent="Mozilla/5.0" etag="abc123" version="24.0.0" type="device" compressed="false">
+  <diagram id="page-flow" name="Order flow">
+    <mxGraphModel dx="1100" dy="700" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="850" pageHeight="1100" math="0" shadow="0" background="#ffffff">
+      <root>
+        <mxCell id="0" />
+        <mxCell id="1" parent="0" />
+        <mxCell id="lane" value="Shop" style="swimlane;startSize=23;container=1;collapsible=1;" vertex="1" parent="1">
+          <mxGeometry x="40" y="40" width="360" height="220" as="geometry" />
+        </mxCell>
+        <mxCell id="start" value="Start" style="ellipse;whiteSpace=wrap;html=1;fillColor=#dae8fc;strokeColor=#6c8ebf;" vertex="1" parent="lane">
+          <mxGeometry x="20" y="50" width="80" height="50" as="geometry" />
+        </mxCell>
+        <mxCell id="check" value="&lt;b&gt;Stock&lt;/b&gt; available?" style="rhombus;whiteSpace=wrap;html=1;" vertex="1" parent="lane">
+          <mxGeometry x="150" y="40" width="100" height="70" as="geometry" />
+        </mxCell>
+        <mxCell id="ship" value="Ship" style="rounded=1;whiteSpace=wrap;html=1;fontStyle=1" vertex="1" parent="lane">
+          <mxGeometry x="270" y="55" width="70" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="e1" style="edgeStyle=orthogonalEdgeStyle;endArrow=classic;html=1;" edge="1" parent="lane" source="start" target="check">
+          <mxGeometry relative="1" as="geometry" />
+        </mxCell>
+        <mxCell id="e2" value="yes" style="edgeStyle=orthogonalEdgeStyle;html=1;" edge="1" parent="lane" source="check" target="ship">
+          <mxGeometry x="-0.2" relative="1" as="geometry">
+            <mxPoint as="offset" />
+            <Array as="points">
+              <mxPoint x="260" y="75" />
+            </Array>
+          </mxGeometry>
+        </mxCell>
+        <mxCell id="e3" value="no" style="endArrow=open;html=1;dashed=1;" edge="1" parent="1" source="check" target="wait">
+          <mxGeometry relative="1" as="geometry">
+            <mxPoint x="200" y="300" as="sourcePoint" />
+            <mxPoint x="200" y="340" as="targetPoint" />
+          </mxGeometry>
+        </mxCell>
+        <object label="Wait for %supplier%" placeholders="1" supplier="ACME" link="https://example.org/acme" tooltip="Supplier lead time" id="wait">
+          <mxCell style="rounded=0;whiteSpace=wrap;html=1;" vertex="1" parent="1">
+            <mxGeometry x="150" y="340" width="120" height="50" as="geometry" />
+          </mxCell>
+        </object>
+        <mxCell id="note" value="Draft&#xa;second line" style="text;html=0;align=left;" vertex="1" parent="1">
+          <mxGeometry x="450" y="40" width="100" height="40" as="geometry" />
+        </mxCell>
+        <mxCell id="layer2" value="Notes layer" style="" parent="0" visible="0" />
+        <mxCell id="hidden" value="Hidden note" style="shape=note;" vertex="1" parent="layer2">
+          <mxGeometry x="450" y="120" width="80" height="60" as="geometry" />
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>

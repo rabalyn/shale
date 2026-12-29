@@ -1,6 +1,7 @@
-//! The fingerprint of the owned parts (EXT-098, ZAM-039): the host writes the first 32 hex digits of the SHA-256 of the
-//! owned text of the finished note, and a note whose owned text no longer gives it was edited by the person (the old
-//! file is then kept as a copy). The text is built exactly as `Existing::owned_text` of today's `zammad/note.rs` does.
+//! The legacy fingerprint of the owned parts (EXT-098, ZAM-039, OWN-015): the host writes the first 32 hex digits of the SHA-256 of the
+//! owned text of the finished note **without the person's blocks**, so that an older Shale, which counts them in the section, sees a hash that does not
+//! match and keeps its own copy before it writes. A newer Shale reads it as the proof that a note nobody edited since is unedited (OWN-017). The text is
+//! built exactly as `Existing::owned_text` of today's `zammad/note.rs` does.
 
 use super::parse::Existing;
 use super::LayoutExt;
@@ -38,10 +39,4 @@ pub fn owned_text(layout: &NoteLayout, e: &Existing) -> String {
         out.push('\n');
     }
     out
-}
-
-/// The person changed a part the add-on owns since the host wrote the note (EXT-098). A note without its hash cannot be
-/// told apart, so it counts as changed. A family with no hash key has no fingerprint and so no edit to tell (EXT-111).
-pub fn edited(layout: &NoteLayout, e: &Existing) -> bool {
-    layout.hash().is_some() && e.hash.as_deref() != Some(&fingerprint(&owned_text(layout, e)))
 }

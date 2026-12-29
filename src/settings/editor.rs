@@ -56,12 +56,6 @@ impl ShaleApp {
         changed |=
             anchor(ui, "editor.new_notes_next_to_current", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.new_notes_next_to_current, "Create notes from red links next to the current note (instead of the vault root)")).changed());
         changed |= anchor(ui, "editor.update_links_on_rename", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.update_links_on_rename, "Update links in other notes when renaming")).changed());
-        crate::theme::section(ui, "Drawings");
-        changed |= anchor(ui, "editor.auto_convert_canvas", |ui| {
-            crate::clickable::pointer(ui.checkbox(&mut self.cfg.auto_convert_canvas, "Convert Obsidian canvases to editable drawings when opening them (instead of asking)"))
-                .on_hover_text("Off: Shale asks, and can show the canvas read-only. The canvas file is never changed.")
-                .changed()
-        });
         crate::theme::section(ui, "Editing");
         changed |= anchor(ui, "editor.format_toolbar", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.format_toolbar, "Show formatting toolbar above the text of a note")).changed());
         ui.add_enabled_ui(self.cfg.format_toolbar, |ui| {

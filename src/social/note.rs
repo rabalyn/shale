@@ -167,11 +167,11 @@ pub fn marker(post_id: &str) -> String {
 }
 
 /// Whether a note's text says it was made from this post (as the first post of its thread, or
-/// as any other post of the thread): look at the first lines.
+/// as any other post of the thread): look at its front matter, and only there (a line of a stranger's text is no identity).
 pub fn note_has_post(note_text: &str, post_id: &str) -> bool {
     let m = marker(post_id);
     let quoted = yaml(&crate::remote_text::neutralise(&crate::remote_text::plain_name(post_id)));
-    note_text.lines().take(40).any(|l| {
+    crate::import::own_text::front_lines(note_text).any(|l| {
         let l = l.trim();
         l == m || (l.starts_with("thread-ids:") && l.contains(&quoted))
     })
@@ -621,7 +621,7 @@ mod tests {
     // spec: JOB-036
     #[test]
     fn job_036_saving_asks_to_stop_before_the_thread_and_before_each_file_and_gives_nothing_when_it_does() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));

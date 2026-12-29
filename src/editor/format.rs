@@ -6,6 +6,7 @@
 //! that of formatting the whole text at once (a cache with one block does that).
 
 use super::*;
+use crate::block_cuts::{CutScan, Lookahead};
 use crate::markdown::Footnotes;
 use std::collections::{HashMap, HashSet};
 
@@ -21,6 +22,16 @@ struct LinkMark {
     embed: bool,
     /// the note it points to exists
     exists: bool,
+    /// the colour of the person it points to (PPL-013); none for a missing link, an embed and a note that is no person
+    colour: crate::people::colour::Colour,
+}
+
+impl LinkMark {
+    /// The mark of a link in the block that starts at byte `start`; `people` is `None` when nobody has a colour.
+    fn new((l, exists): &(LinkSpan, bool), start: usize, people: Option<&crate::people::colour::Snapshot>) -> LinkMark {
+        let colour = people.filter(|_| *exists && !l.embed).map(|p| p.of_link(&l.target)).unwrap_or_default();
+        LinkMark { range: l.range.start.saturating_sub(start)..l.range.end.saturating_sub(start), markdown_style: l.markdown_style, embed: l.embed, exists: *exists, colour }
+    }
 }
 
 /// The height `images` gives (in place of a row height) a picture that stands inside its line
@@ -96,7 +107,7 @@ impl Input {
         // a callout's colour follows the vault's custom types (EDIT-162)
         crate::callout::custom::generation().hash(&mut h);
         for l in &self.links {
-            (l.range.start, l.range.end, l.markdown_style, l.embed, l.exists).hash(&mut h);
+            (l.range.start, l.range.end, l.markdown_style, l.embed, l.exists, l.colour).hash(&mut h);
         }
         for (r, ok) in &self.cites {
             (r.start, r.end, ok).hash(&mut h);
@@ -221,6 +232,8 @@ impl FormatCache {
         }
         let Marked { cites, embeds } = marked;
         let cuts = cuts(text, links, self.min_block);
+        // the people of the open vault: asked once for the pass, and not at all when no person has a colour (PPL-013)
+        let people = crate::people::colour::with_colours();
         self.starts = cuts.iter().map(|c| c.byte).collect();
         let end_of = |n: usize| cuts.get(n + 1).map_or(text.len(), |c| c.byte);
         // the labels the note defines: a block with a footnote mark is formatted for them
@@ -260,13 +273,7 @@ impl FormatCache {
                 next_link += 1;
             }
             mine.sort_unstable();
-            let links_here = mine
-                .into_iter()
-                .map(|i| {
-                    let (l, exists) = &links[i];
-                    LinkMark { range: l.range.start.saturating_sub(a)..l.range.end.saturating_sub(a), markdown_style: l.markdown_style, embed: l.embed, exists: *exists }
-                })
-                .collect();
+            let links_here = mine.into_iter().map(|i| LinkMark::new(&links[i], a, people.as_deref())).collect();
             let cites_here: Vec<(Range<usize>, bool)> = {
                 let mut mine = Vec::new();
                 while next_cite < cites.len() && cites[next_cite].0.start < b {
@@ -339,55 +346,28 @@ impl FormatCache {
 }
 
 /// The blocks of `text` by where they start: after a blank line, at least `min` bytes after the
-/// block before, and nowhere that something is carried over: in front matter, in a code fence, in a
-/// formula of several lines, in a link, or before a line that would start front matter.
+/// block before, and nowhere that something is carried over (EDIT-109, the rule of `block_cuts`,
+/// which the block table of the windowed editor reads too): in front matter, in a code fence, in a
+/// formula, comment or alignment wrapper of several lines, before a line that would start front
+/// matter, or in a link.
 fn cuts(text: &str, links: &[(LinkSpan, bool)], min: usize) -> Vec<Cut> {
     let mut cuts = vec![Cut { byte: 0, line: 0 }];
     if text.len() < min.saturating_mul(2).max(1) {
         return cuts;
     }
-    // what a cut may not fall into
     let mut inside: Vec<Range<usize>> = links.iter().map(|(l, _)| l.range.clone()).collect();
-    if text.contains("$$") {
-        inside.extend(markdown::find_math(text).into_iter().filter(|m| m.lines.len() > 1).map(|m| m.range));
-    }
-    // an alignment wrapper is kept whole in a block (PDF-028): its two lines are formatted together
-    if text.contains("<div") {
-        let lines = markdown::lines_with_offsets(text);
-        inside.extend(markdown::align_blocks(text).into_iter().map(|w| lines[w.open].0..lines[w.close].0 + lines[w.close].1.len()));
-    }
-    // a comment is dimmed in one piece (EDIT-156)
-    inside.extend(markdown::comments::find(text).into_iter().filter(|r| text[r.clone()].contains('\n')));
     inside.sort_by_key(|r| r.start);
-    let (mut next, mut reach) = (0, 0);
-    let (mut in_front, mut after_blank) = (false, false);
-    let mut in_code: Option<markdown::FenceMark> = None;
-    let mut offset = 0;
-    let mut last = 0;
+    let mut scan = CutScan::new(min, text.len());
+    let mut ahead = Lookahead::new(text);
+    let (mut next, mut reach, mut offset) = (0, 0, 0);
     for (li, line) in text.split('\n').enumerate() {
-        let plain = line.strip_suffix('\r').unwrap_or(line);
         while next < inside.len() && inside[next].start < offset {
             reach = reach.max(inside[next].end);
             next += 1;
         }
-        if li > 0 && after_blank && !in_front && in_code.is_none() && offset < text.len() && offset - last >= min && plain.trim() != "---" && reach <= offset {
+        if scan.step(offset, line, reach > offset, &mut ahead) {
             cuts.push(Cut { byte: offset, line: li });
-            last = offset;
         }
-        let opens = markdown::FenceMark::open(plain);
-        let fence = in_code.map_or(opens.is_some(), |mark| mark.closes(plain));
-        if li == 0 && plain.trim() == "---" {
-            in_front = true;
-        } else if in_front {
-            if fence {
-                // the fences of the front matter are counted by one rule and skipped by another: no cuts at all
-                return vec![Cut { byte: 0, line: 0 }];
-            }
-            in_front = plain.trim() != "---";
-        } else if fence {
-            in_code = if in_code.is_some() { None } else { opens };
-        }
-        after_blank = plain.trim().is_empty();
         offset += line.len() + 1;
     }
     cuts
@@ -420,6 +400,83 @@ fn join(text: &str, parts: &[(usize, usize, Arc<Out>)], fonts: &EditorFonts) -> 
         job.sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: egui::text::ByteIndex(0)..egui::text::ByteIndex(text.len()), format: to_format(Fmt::default(), fonts) });
     }
     (job, marks)
+}
+
+/// The part of a link that is drawn strongly: the label of `[label](target)`, the alias or the target of a wiki link without the
+/// blanks around it (#1210).
+fn shown_part(text: &str, l: &LinkMark) -> Range<usize> {
+    if l.markdown_style {
+        // [label](target): colour the label
+        let start = l.range.start + if l.embed { 2 } else { 1 };
+        let label_end = text[start..l.range.end].find("](").map(|p| start + p).unwrap_or(l.range.end);
+        start..label_end
+    } else {
+        let inner_start = l.range.start + if l.embed { 3 } else { 2 };
+        let inner_end = l.range.end - 2;
+        let inner = &text[inner_start..inner_end];
+        let (from, shown) = match inner.find('|') {
+            Some(p) => (p + 1, &inner[p + 1..]),
+            None => (0, inner),
+        };
+        // the blanks around the shown text are markup too (#1210): `[[x | Link A ]]` draws `Link A` and nothing else
+        let lead = shown.len() - shown.trim_start().len();
+        inner_start + from + lead..inner_start + from + lead + shown.trim().len()
+    }
+}
+
+/// The lines of `text` (0 based) that are Shale's check line (OWN-003); one written in a code block is code.
+pub(super) fn check_lines(text: &str) -> Vec<usize> {
+    if !text.contains("<!-- shale: check") {
+        return Vec::new();
+    }
+    let fenced = markdown::fenced_code_lines(text);
+    let shaped = |(li, l): (usize, &str)| (!fenced.get(li).copied().unwrap_or(false) && crate::own::line::is_shaped(l.trim_end_matches('\r'))).then_some(li);
+    text.split('\n').enumerate().filter_map(shaped).collect()
+}
+
+/// The preview: hide the markup of the lines that are not raw; the flag goes either way. Shale's check line is dimmed, and hidden as a whole where it is not raw: it
+/// keeps one row, which the editor paints its label over (EDIT-466).
+fn hide_markup(fmts: &mut [Fmt], text: &str, raw_lines: Option<&Range<usize>>) {
+    let checks = check_lines(text);
+    for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
+        let raw = raw_lines.is_none_or(|r| r.contains(&li));
+        // the line break belongs to the line, so that it does not make the row taller
+        let end = (off + line.len() + 1).min(text.len());
+        let check = checks.contains(&li);
+        set(fmts, off..end, |f| {
+            f.hidden = (f.syn || check) && !raw;
+            f.dim |= check;
+            f.rendered = !raw;
+            f.syn = false
+        });
+    }
+}
+
+/// The tasks and bullets of the lines the preview draws: the marker is hidden, with room for the painted box or dot (EDIT-016).
+/// The tick boxes of an attendee list are quoted lines and have one too; a name that is not ticked is muted (EDIT-468).
+fn hide_list_markers(fmts: &mut [Fmt], text: &str, raw: &Range<usize>) {
+    let in_code = markdown::fenced_code_lines(text);
+    let front = markdown::front_matter_lines(text);
+    let presence = crate::callout::attendees::box_lines(text, &crate::callout::editor::find(text));
+    for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
+        if raw.contains(&li) || li < front || in_code.get(li).copied().unwrap_or(false) {
+            continue;
+        }
+        let here = presence.get(&li).copied().flatten();
+        let cut = here.map_or(0, |_| crate::quote_levels::split_marks(line).1);
+        if let Some(m) = crate::task_box::marker_range(&line[cut..]) {
+            set(fmts, off + cut + m.start..off + cut + m.end, |f| {
+                // (one format over the whole marker, so that it is one run: the room is before its second character)
+                f.marker = true;
+                f.painted = true;
+                f.hidden = true;
+                f.rendered = true
+            });
+            if here == Some(false) {
+                set(fmts, off + cut + m.end..off + line.len(), |f| f.absent = true);
+            }
+        }
+    }
 }
 
 /// The format of one block (EDIT-109): what [`highlight_with_math`] makes of a whole text, for the text of a block that starts where nothing is carried over.
@@ -572,21 +629,8 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         });
         let kind = if l.exists { 1 } else { 2 };
         // colour the shown part (target, or alias) strongly
-        let shown = if l.markdown_style {
-            // [label](target): colour the label
-            let start = l.range.start + if l.embed { 2 } else { 1 };
-            let label_end = text[start..l.range.end].find("](").map(|p| start + p).unwrap_or(l.range.end);
-            start..label_end
-        } else {
-            let inner_start = l.range.start + if l.embed { 3 } else { 2 };
-            let inner_end = l.range.end - 2;
-            let inner = &text[inner_start..inner_end];
-            match inner.find('|') {
-                Some(p) => inner_start + p + 1..inner_end,
-                None => inner_start..inner_end,
-            }
-        };
-        set(&mut fmts, l.range.clone(), |f| f.link = kind);
+        let shown = shown_part(text, l);
+        set(&mut fmts, l.range.clone(), |f| (f.link, f.person) = (kind, l.colour));
         set(&mut fmts, shown, |f| {
             f.dim = false;
             f.syn = false
@@ -596,7 +640,7 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
     for (r, ok) in &input.cites {
         set(&mut fmts, r.clone(), |f| f.link = if *ok { 1 } else { 2 });
     }
-    for w in crate::lists::find_web_links(text) {
+    for w in crate::link_preview::links_in(text) {
         if code_ranges.iter().any(|c| c.contains(&w.range.start)) {
             continue;
         }
@@ -632,35 +676,9 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
             f.highlight = false;
         });
     }
-    // the preview: hide the markup of the lines that are not raw; the flag goes either way
-    for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
-        let raw = raw_lines.as_ref().is_none_or(|r| r.contains(&li));
-        // the line break belongs to the line, so that it does not make the row taller
-        let end = (off + line.len() + 1).min(text.len());
-        set(&mut fmts, off..end, |f| {
-            f.hidden = f.syn && !raw;
-            f.rendered = !raw;
-            f.syn = false
-        });
-    }
-    // the tasks and bullets of the lines the preview draws: the marker is hidden, with room for the painted box or dot (EDIT-016)
+    hide_markup(&mut fmts, text, raw_lines.as_ref());
     if let Some(rl) = raw_lines.as_ref() {
-        let in_code = markdown::fenced_code_lines(text);
-        let front = markdown::front_matter_lines(text);
-        for (li, (off, line)) in markdown::lines_with_offsets(text).into_iter().enumerate() {
-            if rl.contains(&li) || li < front || in_code.get(li).copied().unwrap_or(false) {
-                continue;
-            }
-            if let Some(m) = crate::task_box::marker_range(line) {
-                set(&mut fmts, off + m.start..off + m.end, |f| {
-                    // (one format over the whole marker, so that it is one run: the room is before its second character)
-                    f.marker = true;
-                    f.painted = true;
-                    f.hidden = true;
-                    f.rendered = true
-                });
-            }
-        }
+        hide_list_markers(&mut fmts, text, rl);
     }
     // the code blocks the preview draws as boxes (EDIT-080): the lines have no background of their own;
     // the fences are hidden, the closing one with its row, unless the cursor is in the block
@@ -750,40 +768,39 @@ fn format_chunk(text: &str, input: &Input, defined: &HashSet<String>, fonts: &Ed
         if f != cur || i == text.len() {
             if let Some(&c) = cur {
                 if i > start {
+                    // the room that a head left goes to the section that comes next, whatever it is, and is not carried further (FRG-217)
+                    let carried = f32::from(std::mem::take(&mut room_due)) / 4.0;
                     let (leading_space, format) = match marks.get((c.math as usize).wrapping_sub(1)).map(|m| (m, &m.formula)) {
-                        Some((m, Ok(f))) if m.block => (0.0, crate::math::paint::block_format(f, m.em)),
+                        Some((m, Ok(f))) if m.block => (carried, crate::math::paint::block_format(f, m.em)),
                         Some((m, Ok(f))) => {
                             // the first character is a section of its own; the room is before the rest
                             let at = start + crate::math::paint::room_starts(&text[start..i]);
-                            sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: crate::math::paint::hidden_format(f, m.em) });
+                            sections.push(egui::text::LayoutSection { leading_space: carried, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: crate::math::paint::hidden_format(f, m.em) });
                             start = at;
                             (f.layout.width, crate::math::paint::hidden_format(f, m.em))
                         }
                         _ if c.pic_room > 0 => {
                             // the first character of a picture inside the line has no room; the next piece of its link text has it (EDIT-191)
-                            let leading = if c.pic_head {
+                            if c.pic_head {
                                 room_due = c.pic_room;
-                                0.0
-                            } else {
-                                std::mem::take(&mut room_due) as f32 / 4.0
-                            };
+                            }
                             // as small as the hidden TeX of a formula, which no task box or bullet is painted in (`task_box::gaps`)
                             let mut format = to_format(c, fonts);
                             format.font_id.size = crate::math::paint::HIDDEN_SIZE;
                             // a picture taller than the line makes its row taller
                             format.line_height = format.line_height.map(|h| h + c.math_extra as f32 / 4.0);
-                            (leading, format)
+                            (carried, format)
                         }
                         _ if c.painted => {
                             // the first character is a section of its own: the room is before the rest, as a section that begins a row loses it
                             let at = start + text[start..].chars().next().map_or(0, char::len_utf8);
                             let format = to_format(c, fonts);
-                            sections.push(egui::text::LayoutSection { leading_space: 0.0, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: format.clone() });
+                            sections.push(egui::text::LayoutSection { leading_space: carried, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(at), format: format.clone() });
                             start = at;
                             (crate::task_box::room(fonts.rendered.size), format)
                         }
-                        _ if c.math_rest => (0.0, TextFormat { font_id: FontId::proportional(crate::math::paint::HIDDEN_SIZE), color: Color32::TRANSPARENT, line_height: Some(1.0), ..Default::default() }),
-                        _ => (0.0, to_format(c, fonts)),
+                        _ if c.math_rest => (carried, TextFormat { font_id: FontId::proportional(crate::math::paint::HIDDEN_SIZE), color: Color32::TRANSPARENT, line_height: Some(1.0), ..Default::default() }),
+                        _ => (carried, to_format(c, fonts)),
                     };
                     sections.push(egui::text::LayoutSection { leading_space, byte_range: egui::text::ByteIndex(start)..egui::text::ByteIndex(i), format });
                 }
@@ -902,7 +919,7 @@ mod tests {
         }
     }
 
-    // spec: EDIT-156
+    // spec: EDIT-156, EDIT-230
     #[test]
     fn edit_156_a_comment_over_a_blank_line_is_never_cut_and_is_dimmed_as_one() {
         let text = "one\n\n%%\nfirst\n\nsecond\n\nthird\n%%\n\nlast\n";
@@ -919,7 +936,7 @@ mod tests {
         }
     }
 
-    // spec: EDIT-109
+    // spec: EDIT-109, EDIT-230
     #[test]
     fn edit_109_a_cut_is_never_made_where_something_is_carried_over() {
         // every cut of every text is at the start of a line after a blank one, outside fences, front matter, formulas and links
@@ -1087,5 +1104,168 @@ mod tests {
             let (whole, _) = FormatCache::with_min_block(usize::MAX).highlight(text, &[], &EditorFonts::uniform(20.0), &[], Some(0..0));
             assert!(job.sections == whole.sections);
         }
+    }
+
+    /// The format of the first byte of `word` in `text` of the job.
+    fn format_of(job: &LayoutJob, text: &str, word: &str) -> TextFormat {
+        job.format_at_byte(egui::text::ByteIndex(text.find(word).unwrap_or_else(|| panic!("{word} in the text")))).clone()
+    }
+
+    /// The links of `text`, each existing but `[[Nobody]]`.
+    fn existing_links(text: &str) -> Vec<(LinkSpan, bool)> {
+        markdown::find_links(text).into_iter().map(|l| (l.target != "Nobody", l)).map(|(e, l)| (l, e)).collect()
+    }
+
+    // spec: PPL-013
+    #[test]
+    fn ppl_013_a_link_to_a_person_is_drawn_in_the_colour_of_the_person_by_name_alias_or_path() {
+        use crate::people::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("editor-links", Mode::Auto);
+        let text = "See [[Anna Berg]], [[Annie|the alias]], [[Adressbuch/Anna Berg|the path]], [[Bob Berg]], [[Notes/Other]], [[Nobody]] and ![[Anna Berg]].\n";
+        let (links, p) = (existing_links(text), theme::palette());
+        let mut cache = FormatCache::default();
+        let (job, _) = cache.highlight(text, &links, &fonts(), &[], None);
+        let blue = testing::blue().text(&p).unwrap();
+        for word in ["Anna Berg]]", "the alias", "the path"] {
+            let f = format_of(&job, text, word);
+            assert_eq!((f.color, f.underline.color), (blue, blue.gamma_multiply(0.5)), "{word}");
+        }
+        // a person with no colour, a note that is no person and a link that is missing: as before
+        let same = |word: &str, colour: Color32| {
+            let f = format_of(&job, text, word);
+            assert_eq!((f.color, f.underline.color), (colour, colour.gamma_multiply(0.5)), "{word}");
+        };
+        same("Bob Berg", p.link);
+        same("Notes/Other", p.link);
+        same("Nobody", p.link_missing);
+        // the text of the note is the same: nothing is added to it
+        assert_eq!(job.text, text);
+    }
+
+    // spec: PPL-013, PPL-011
+    #[test]
+    fn ppl_013_with_the_setting_off_no_link_is_coloured_and_a_change_of_the_colours_formats_the_blocks_again() {
+        use crate::people::colour::{testing, Mode, State};
+        let (v, _d) = testing::people_vault("editor-off", Mode::Auto);
+        let text = "See [[Anna Berg]] here.\n";
+        let (links, p) = (existing_links(text), theme::palette());
+        let mut cache = FormatCache::default();
+        let run = |c: &mut FormatCache| {
+            let before = c.formatted;
+            let (job, _) = c.highlight(text, &links, &fonts(), &[], None);
+            (format_of(&job, text, "Anna Berg]]").color, c.formatted - before)
+        };
+        let blue = testing::blue().text(&p).unwrap();
+        assert_eq!(run(&mut cache), (blue, 1));
+        // the same colours: the block is found again
+        assert_eq!(run(&mut cache), (blue, 0));
+        // the setting is `off`: the colours are gone, the block is formatted again (and only it)
+        State::new().refresh(Some(&v), Mode::Off, &testing::books());
+        assert_eq!(run(&mut cache), (p.link, 1));
+        assert_eq!(run(&mut cache), (p.link, 0));
+    }
+
+    /// The text a preview line shows: what is not hidden (transparent) in the laid-out job.
+    fn shown_text(text: &str) -> String {
+        let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
+        let (job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
+        job.sections.iter().filter(|s| s.format.color != Color32::TRANSPARENT).map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0]).collect()
+    }
+
+    // spec: EDIT-476, CAL-056
+    #[test]
+    fn edit_476_the_preview_shows_no_angle_brackets_and_an_event_link_looks_like_a_link() {
+        assert_eq!(shown_text("a <https://a.org/x> b <ada@b.org> c"), "a https://a.org/x b ada@b.org c");
+        assert_eq!(shown_text("`<https://a.org>`"), "<https://a.org>", "code keeps its brackets");
+        assert_eq!(shown_text("**Join:** <https://a.org/x>"), "Join: https://a.org/x");
+        let event = "go [Open in calendar](shale://event/u1) now";
+        assert_eq!(shown_text(event), "go Open in calendar now");
+        let link = theme::palette().link;
+        for (text, word) in [("x <https://a.org> y", "https"), (event, "Open")] {
+            let (job, _) = FormatCache::default().highlight(text, &[], &fonts(), &[], Some(99..99));
+            let at = text.find(word).unwrap();
+            assert!(job.sections.iter().any(|s| s.byte_range.start.0 <= at && at < s.byte_range.end.0 && s.format.color == link), "{text:?}");
+        }
+        // on the line of the cursor the text is as written
+        let (job, _) = FormatCache::default().highlight("<https://a.org>", &[], &fonts(), &[], Some(0..1));
+        assert!(job.sections.iter().all(|s| s.format.color != Color32::TRANSPARENT));
+    }
+
+    // spec: EDIT-016, LINK-001, #1210
+    #[test]
+    fn edit_016_a_wiki_link_with_blanks_around_its_bar_shows_only_the_trimmed_alias() {
+        for spaced in ["a [[x | Link A]] b", "a [[x |Link A ]] b", "a [[ x |  Link A  ]] b", "a [[x#Head | Link A]] b", "a [[x\t|\tLink A]] b"] {
+            assert_eq!(shown_text(spaced), "a Link A b", "{spaced:?}");
+        }
+        assert_eq!(shown_text("a [[x|Link A]] b"), "a Link A b");
+        assert_eq!(shown_text("a [[ Target ]] b"), "a Target b", "no alias: the target without its blanks");
+        assert_eq!(shown_text("a  [[x | Link A]]  b"), "a  Link A  b", "the text around the link stays as typed");
+    }
+
+    /// The x of the cursor before the last `probe` in `text` (or at its end when `probe` is empty), in the real layout of the preview line.
+    fn x_of(text: &str, probe: &str) -> f32 {
+        let links: Vec<_> = markdown::find_links(text).into_iter().map(|l| (l, true)).collect();
+        let (mut job, _) = FormatCache::default().highlight(text, &links, &fonts(), &[], Some(99..99));
+        job.wrap.max_width = 100_000.0;
+        let at = if probe.is_empty() { text.len() } else { text.rfind(probe).unwrap() };
+        let chars = text[..at].chars().count();
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(900.0, 700.0))), ..Default::default() };
+        let mut x = None;
+        let mut out = ctx.run_ui(raw, |ui| {
+            let galley = ui.ctx().fonts_mut(|f| f.layout_job(job.clone()));
+            x = Some(galley.pos_from_cursor(egui::text::CCursor::new(chars)).min.x);
+        });
+        out.textures_delta.clear();
+        x.unwrap()
+    }
+
+    // spec: EDIT-016, LINK-001, #1210
+    #[test]
+    fn edit_016_hidden_markup_takes_no_width_so_the_text_after_it_sits_where_it_does_without_the_markup() {
+        // (marked line, the same line without the markup, where to look, whether the text after the markup is looked at too)
+        let cases: [(&str, &str, &str, bool); 9] = [
+            ("- [[261212_Sebastian Reisinger and more|Sebastian]] x", "- Sebastian x", "Sebastian", true),
+            ("- [[a long target name of thirty chars]] x", "- a long target name of thirty chars x", "target", true),
+            ("**bold** x", "bold x", "bold", false),
+            ("*it* x", "it x", "it", false),
+            ("~~s~~ x", "s x", "s", true),
+            ("==mark== x", "mark x", "mark", true),
+            ("`code` x", "code x", "code", false),
+            ("[label](https://a.very.long/url/of/forty/characters) x", "label x", " x", true),
+            ("## H x", "H x", "H", false),
+        ];
+        for (marked, plain, probe, tail) in cases {
+            let room = 1.0;
+            let (a, b) = (x_of(marked, probe), x_of(plain, probe));
+            assert!((a - b).abs() <= room, "{marked:?}: the text is at x {a}, without the markup at {b}");
+            if tail {
+                let (a, b) = (x_of(marked, ""), x_of(plain, ""));
+                assert!((a - b).abs() <= room, "{marked:?}: the line ends at x {a}, without the markup at {b}");
+            }
+        }
+    }
+    /// The sections of `text` in the preview (no raw line) with the room `marks` ask for, in blocks of at least `min` bytes.
+    fn rooms(text: &str, marks: &[(Range<usize>, f32)], min: usize) -> Vec<(usize, f32)> {
+        let (job, _) = FormatCache::with_min_block(min).highlight(text, &[], &fonts(), marks, Some(99..99));
+        job.sections.iter().map(|s| (s.byte_range.start.0, s.leading_space)).collect()
+    }
+
+    // spec: FRG-217
+    #[test]
+    fn frg_217_the_room_a_head_leaves_goes_to_the_section_that_comes_next_whatever_it_is_and_no_further() {
+        let room = inline_mark(20.0, 0.0);
+        // a lone head before plain words: the words have the room
+        assert_eq!(rooms("[x tail", &[(0..1, room)], usize::MAX), [(0, 0.0), (1, 20.0)]);
+        // a lone head at the end of the text: nothing to give it to, nothing leaks
+        assert_eq!(rooms("ab [", &[(3..4, room)], usize::MAX), [(0, 0.0), (3, 0.0)]);
+        // a lone head before an inline formula: the first piece of the formula has the room, nothing after it
+        let sections = rooms("[$x^2$] z", &[(0..1, room)], usize::MAX);
+        assert!(sections.contains(&(1, 20.0)), "{sections:?}");
+        assert!(sections.iter().filter(|(at, _)| *at >= 6).all(|(_, room)| *room == 0.0), "{sections:?}");
+        // a lone head at the end of a block: the next block has none of it
+        let sections = rooms("ab [\n\n# cd\nef\n", &[(3..4, room)], 5);
+        assert!(sections.contains(&(4, 20.0)), "{sections:?}");
+        assert!(sections.iter().filter(|(at, _)| *at >= 6).all(|(_, room)| *room == 0.0), "{sections:?}");
     }
 }

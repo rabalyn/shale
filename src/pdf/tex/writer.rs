@@ -114,6 +114,23 @@ pub fn prefill(title: &str, props: &[(String, Vec<String>)], kind: &KindManifest
     kind.fields.iter().map(|f| (f.key.clone(), front_value(props, f).unwrap_or_else(|| if f.key == "title" { title.to_string() } else { String::new() }))).collect()
 }
 
+/// [`prefill`] for a note that is a chapter of a book and is exported on its own (BOOK-031): the
+/// note's own property first, else the book note's property of the same key, and for `title` the book's
+/// title, so the PDF has the book's title page; the third value is whether it came from the book.
+/// Only keys that are fields of the kind are taken from the book.
+pub fn prefill_in_book(props: &[(String, Vec<String>)], book_title: &str, book_props: &[(String, Vec<String>)], kind: &KindManifest) -> Vec<(String, String, bool)> {
+    kind.fields
+        .iter()
+        .map(|f| match front_value(props, f) {
+            Some(own) => (f.key.clone(), own, false),
+            None => match front_value(book_props, f).or_else(|| (f.key == "title").then(|| book_title.to_string())) {
+                Some(inherited) => (f.key.clone(), inherited, true),
+                None => (f.key.clone(), String::new(), false),
+            },
+        })
+        .collect()
+}
+
 /// How a kind's headings are written.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Family {
@@ -165,9 +182,26 @@ fn rank_of(book: bool, level: usize) -> usize {
     level + usize::from(!book)
 }
 
+/// The nested levels of the headings of a note (LINK-014). It also tells the thesis syntax which headings have no number, so a reference to one prints
+/// its title (BOOK-032): that is known before the first reference is written.
+fn heading_levels(blocks: &[Block], thesis: &Thesis, numbered: bool) -> Vec<usize> {
+    let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
+    for b in blocks {
+        if let Block::Heading { text, .. } = b {
+            let (class, text) = labels::heading_class(text);
+            if !(numbered && class.is_none_or(|c| c == labels::Part::Appendix)) {
+                thesis.mark_unnumbered(&text);
+            }
+        }
+    }
+    nested_levels(&levels)
+}
+
 /// A heading of the article or book family at a rank of [`COMMANDS`]: numbered, or starred and
 /// (when the table of contents is there) put into it by hand so it is still listed (TEX-009);
-/// `mark` is its anchor (TEX-032, a book's BOOK-016).
+/// `mark` is its anchor (TEX-032, a book's BOOK-016). A starred `\chapter*` sets no running head
+/// of its own, so the page would keep the one before it ("Inhaltsverzeichnis"): it sets the title as the
+/// head by `\markboth` (BOOK-032).
 pub(super) fn heading(rank: usize, numbered: bool, listed: bool, plain: &str, mark: &str) -> String {
     let name = COMMANDS[rank.min(COMMANDS.len() - 1)];
     // paragraphs have no star: the class does not number them anyway
@@ -175,7 +209,8 @@ pub(super) fn heading(rank: usize, numbered: bool, listed: bool, plain: &str, ma
         return format!("\\{name}{{{plain}}}{mark}\n\n");
     }
     let add = if listed { format!("\\addcontentsline{{toc}}{{{name}}}{{{plain}}}\n") } else { String::new() };
-    format!("\\{name}*{{{plain}}}{mark}\n{add}\n")
+    let head = if name == "chapter" { format!("\\markboth{{{plain}}}{{{plain}}}\n") } else { String::new() };
+    format!("\\{name}*{{{plain}}}{mark}\n{add}{head}\n")
 }
 
 /// A heading as a bold line with its anchor (TEX-032), for the places a kind has no headings of its own.
@@ -195,7 +230,8 @@ fn helpers(long_tables: bool, columns: bool, emoji: bool, fonts: &[FontOverride]
     if columns {
         t.push_str("\\IfPackageLoadedTF{multicol}{}{\\usepackage{multicol}}\n");
     }
-    t.push_str("\\IfPackageLoadedTF{hyperref}{}{\\usepackage{hyperref}}\n\\hypersetup{bookmarksdepth=5}\n");
+    // (where the writer is the one that loads hyperref, the class has no look for links: no boxes round them, TEX-115)
+    t.push_str("\\IfPackageLoadedTF{hyperref}{}{\\usepackage{hyperref}\\hypersetup{hidelinks}}\n\\hypersetup{bookmarksdepth=5}\n");
     // the anchor of a heading (TEX-032): a named target where it is, raised to the line above as
     // `\phantomsection` does, the same in every class (a `\label` would name it by the class)
     t.push_str("\\makeatletter\\newcommand{\\shaleanchor}[1]{\\Hy@raisedlink{\\hyper@anchorstart{#1}\\hyper@anchorend}}\\makeatother\n");
@@ -323,24 +359,39 @@ pub(super) fn toc_depth(book: bool) -> usize {
 /// field has no value.
 pub fn write(req: &Request) -> Result<Document, String> {
     // the paper has Shale's colours, whatever the theme of the window (CFG-061)
-    tracing::info_span!("flow.tex_export.write", peer = "vault").in_scope(|| crate::theme::with_palette(crate::theme::Palette::shale(), || write_in_shale(req)))
+    tracing::info_span!("flow.tex_export.write", peer = "vault").in_scope(|| {
+        crate::theme::with_palette(crate::theme::Palette::shale(), || {
+            markdown::export_prep::begin();
+            write_in_shale(req)
+        })
+    })
+}
+
+/// A page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037), nor does an alignment wrapper, which could end in another frame
+/// than it began in (TEX-039).
+fn drop_page_breaks(blocks: &mut Vec<Block>, family: Family) {
+    if matches!(family, Family::Beamer | Family::Boxes) {
+        blocks.retain(|b| *b != Block::PageBreak);
+        blocks.retain(|b| !matches!(b, Block::AlignStart(_) | Block::AlignEnd(_)));
+    }
 }
 
 fn write_in_shale(req: &Request) -> Result<Document, String> {
     // the comments are gone, a carousel of images shows every image, with its caption (TEX-067, TEX-060)
     // the embedded notes are written out first (LINK-019, #766)
-    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text);
+    let embedded = markdown::export_embeds::expand(req.vault, req.rel, req.text, crate::markdown::export_scope::Scope::All);
     // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
     let web = crate::web_images::for_export(&embedded, req.opts.web_images, None);
     let embedded = web.text;
     let prepared = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let prepared = markdown::export_prep::raw_html_out(&prepared, &crate::vault::rel_to_string(req.rel), req.text);
     let text = &*prepared;
     let (vault, kind) = (req.vault, req.kind);
     let family = family_of(kind);
     let fm = markdown::front_matter_values(text);
     let title = note_title(vault, req.rel);
     let values = field_values(kind, &req.set.settings, &fm, &title, req.fields)?;
-    let get = |key: &str| values.iter().find(|(f, _)| f.key == key).and_then(|(_, v)| v.clone());
 
     // the blocks, without the heading that only says the title again (PDF-008)
     // the blocks that have an ID are places a link can go to (LINK-009): the IDs are read from the note as it is, its lines are those of the prepared text
@@ -350,11 +401,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut blocks = blocks::parse_anchored(text, &block_lines);
     drop_title_heading(&mut blocks, &title, false);
     // a page break means nothing in slides and boxes, where the frames and boxes are the pages (TEX-037)
-    if matches!(family, Family::Beamer | Family::Boxes) {
-        blocks.retain(|b| *b != Block::PageBreak);
-        // nor does an alignment wrapper, which could end in another frame than it began in (TEX-039)
-        blocks.retain(|b| !matches!(b, Block::AlignStart(_) | Block::AlignEnd(_)));
-    }
+    drop_page_breaks(&mut blocks, family);
     let numbered = markdown::headings_numbered(text, req.opts.numbered_headings);
     let has_headings = blocks.iter().any(|b| matches!(b, Block::Heading { .. }));
     let toc = req.opts.toc && matches!(family, Family::Article | Family::Book) && has_headings;
@@ -365,6 +412,8 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let markers = blocks.iter().filter_map(|b| if let Block::Marker(m) = b { Some(*m) } else { None }).collect();
     let (bib, bib_messages) = if text.contains('@') { crate::bibliography::load::load_bib(vault, Some((req.rel, text)), &req.opts.thesis.default_bibliography, false) } else { (None, Vec::new()) };
     let thesis = Thesis::new(Input { top: text, opts: req.opts, set: req.set, kind, book: false, labels: labels::of_note(text), glossary: crate::thesis::glossary::Glossary::of_texts(&[text]), bib, bib_messages, markers, seg: 0 });
+    // a footnote in a footnote is written into the outer one (EDIT-318)
+    let nested = markdown::footnote_nest::nested_texts(text);
     let look = Look {
         vault,
         rel: req.rel,
@@ -373,7 +422,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
         block_anchors: &block_anchors,
         embeds: req.opts.embeds,
         files: &files,
-        notes: blocks::footnote_texts(text),
+        notes: nested.texts,
         deferred: RefCell::new(None),
         targets: None,
         thesis: (!citations::is_foreign(text)).then_some(&thesis),
@@ -385,8 +434,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     let mut main = String::new();
     match family {
         Family::Article | Family::Book | Family::Poster => {
-            let levels: Vec<usize> = blocks.iter().filter_map(|b| if let Block::Heading { level, .. } = b { Some(*level) } else { None }).collect();
-            let mut nested = nested_levels(&levels).into_iter();
+            let mut nested = heading_levels(&blocks, &thesis, numbered).into_iter();
             main.push_str("\\maketitle\n");
             if toc {
                 main.push_str("\\tableofcontents\n");
@@ -451,23 +499,7 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
         }
         Family::Beamer => main.push_str(&beamer(&blocks, &body, &plain)),
         Family::Boxes => main.push_str(&boxes(&blocks, &body, &plain)),
-        Family::Letter => {
-            let recipient = get("recipient").unwrap_or_default();
-            main.push_str(&format!("\\begin{{letter}}{{{recipient}}}\n"));
-            for (f, v) in &values {
-                if let (Some(var), Some(v)) = (&f.komavar, v) {
-                    main.push_str(&format!("\\setkomavar{{{var}}}{{{v}}}\n"));
-                }
-            }
-            main.push_str(&format!("\\opening{{{}}}\n", get("opening").unwrap_or_default()));
-            for b in &blocks {
-                match b {
-                    Block::Heading { text, line, .. } => main.push_str(&bold_line(&plain(text), &anchor(*line))),
-                    b => main.push_str(&body.block(b)),
-                }
-            }
-            main.push_str(&format!("\\closing{{{}}}\n\\end{{letter}}\n", get("closing").unwrap_or_default()));
-        }
+        Family::Letter => main.push_str(&letter(&blocks, &body, &plain, &values)),
     }
 
     let head = class_and_preamble(kind, &req.set.settings, kind.shows_department_logo(req.set, req.opts.department_logo));
@@ -479,7 +511,30 @@ fn write_in_shale(req: &Request) -> Result<Document, String> {
     files.list.extend(thesis.bib_files());
     files.warnings.extend(thesis.warnings());
     files.warnings.extend(web.warnings);
+    files.warnings.extend(markdown::footnote_nest::warnings(&crate::vault::rel_to_string(req.rel), &nested.left));
+    files.warnings.extend(markdown::export_prep::take_footnote_notices());
+    markdown::export_prep::finish(&mut files.warnings)?;
     Ok(Document { max_pages: kind.max_pages, ..Document::new(tex, files, font_lines) })
+}
+
+/// A letter: the recipient, the KOMA variables of the fields, the opening, the text (a heading is a bold line) and the closing.
+fn letter(blocks: &[Block], body: &Body, plain: &dyn Fn(&str) -> String, values: &[(&Field, Option<String>)]) -> String {
+    let get = |key: &str| values.iter().find(|(f, _)| f.key == key).and_then(|(_, v)| v.clone()).unwrap_or_default();
+    let mut main = format!("\\begin{{letter}}{{{}}}\n", get("recipient"));
+    for (f, v) in values {
+        if let (Some(var), Some(v)) = (&f.komavar, v) {
+            main.push_str(&format!("\\setkomavar{{{var}}}{{{v}}}\n"));
+        }
+    }
+    main.push_str(&format!("\\opening{{{}}}\n", get("opening")));
+    for b in blocks {
+        match b {
+            Block::Heading { text, line, .. } => main.push_str(&bold_line(&plain(text), &anchor(*line))),
+            b => main.push_str(&body.block(b)),
+        }
+    }
+    main.push_str(&format!("\\closing{{{}}}\n\\end{{letter}}\n", get("closing")));
+    main
 }
 
 /// Slides: `#` is a section for the navigation and `##` a frame; deeper headings are bold lines

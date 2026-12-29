@@ -1454,7 +1454,7 @@ mod tests {
         }
         let (alice, a, bob, b) = pgp_pair();
         let mut d = draft("bob@example.org", "", "", "Schöne Grüße — 日本語");
-        d.attachments.push(crate::mail::compose::Att { name: "data.bin".into(), mime: "application/octet-stream".into(), data: std::sync::Arc::new((0..=255u8).cycle().take(5000).collect()), file: String::new() });
+        d.attachments.push(crate::mail::compose::Att { name: "data.bin".into(), mime: "application/octet-stream".into(), data: std::sync::Arc::new((0..=255u8).cycle().take(5000).collect()), file: String::new(), choice: None });
         for (sign, encrypt) in [(true, false), (false, true), (true, true)] {
             let plan = Plan { standard: CryptoStandard::OpenPgp, sign: sign.then(|| a.clone()), encrypt: encrypt.then(|| vec![recip("bob@example.org", &b, false), recip("(you)", &a, false)]) };
             let out = made(&alice.g, &plan, &d);
@@ -1666,7 +1666,7 @@ mod tests {
     }
 
     fn info(validity: char, can_encrypt: bool, fpr: &str) -> KeyInfo {
-        KeyInfo { fingerprint: fpr.into(), key_id: String::new(), uids: Vec::new(), emails: Vec::new(), validity, can_encrypt, can_sign: true, expires: None, secret: false }
+        KeyInfo { fingerprint: fpr.into(), key_id: String::new(), uids: Vec::new(), emails: Vec::new(), validity, can_encrypt, can_sign: true, expires: None, secret: false, rsa_bits: None }
     }
 
     // spec: MAIL-192, MAIL-193, SEC-043

@@ -4,8 +4,8 @@
 
 use crate::client::{Client, Error, Ticket};
 use crate::clock::iso_utc;
-use crate::host::Host;
 use serde::{Deserialize, Serialize};
+use shale_addon_sdk::host::Host;
 
 /// A named query of an account: a record of the `queries` list of the account form (EXT-104).
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

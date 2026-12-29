@@ -4,6 +4,8 @@
 //! how a policy is kept is [`crate::sandbox`]'s business. The rule of them all: the program reads the folders of the
 //! system, its own install folder and the files it is named, writes only where it is told to, and has no network.
 
+pub mod broker;
+pub mod etc;
 pub mod git;
 
 use super::{Budget, Env, Policy};
@@ -33,6 +35,12 @@ pub fn system_read() -> Vec<PathBuf> {
         read.extend(MACOS_READ.iter().map(PathBuf::from));
     }
     read
+}
+
+/// [`system_read`] without `/etc` (and without `/private/etc` on macOS): the base of the programs that read only the entries of
+/// `/etc` they use (`curl` and `git`, SEC-101). Made from [`system_read`] by filtering, so a folder added there reaches them too.
+pub fn system_read_without_etc() -> Vec<PathBuf> {
+    system_read().into_iter().filter(|p| !etc::is_etc(p)).collect()
 }
 
 fn clean_env() -> Env {
@@ -176,10 +184,33 @@ fn test_writes() -> Vec<PathBuf> {
 
 /// The base of every policy: the system folders and the install folders of `program`; `/dev/null` is writable.
 fn base(program: &Path) -> Policy {
-    let mut read = system_read();
+    base_from(program, system_read())
+}
+
+/// [`base`] with the system folders `system` given.
+fn base_from(program: &Path, system: Vec<PathBuf>) -> Policy {
+    let mut read = system;
     read.extend(install_dirs(program));
     let write = std::iter::once(PathBuf::from("/dev/null")).chain(test_writes()).collect();
     Policy { read, write, env: clean_env(), ..Policy::default() }
+}
+
+/// The base of the policies of `curl` and `git` (SEC-101): the system folders without `/etc`, the install folders of `program`,
+/// and the entries of `/etc` that a run with `need` uses (never the folder itself); `/dev/null` is writable.
+pub fn narrow_base(program: &Path, need: etc::Need) -> Policy {
+    let mut p = base_from(program, system_read_without_etc());
+    add_etc(&mut p.read, need);
+    p
+}
+
+/// Add to `read` the entries of `/etc` that a run with `need` uses and `read` does not hold yet (SEC-101): the listed entries and
+/// the files that links of the certificate folders and the `Include` chain of `ssh_config` lead to outside of what `read` covers.
+pub fn add_etc(read: &mut Vec<PathBuf>, need: etc::Need) {
+    for entry in etc::Etc::system().read(need, read) {
+        if !read.contains(&entry) {
+            read.push(entry);
+        }
+    }
 }
 
 /// Put the private folder `home` in the environment of `cmd` as the home and the temporary folder, so a program
@@ -193,7 +224,19 @@ pub fn private_home(cmd: &mut Command, home: &Path) {
 /// pandoc asked something that needs no file (`--version`, `--print-default-data-file`): it writes nothing.
 /// It gets no user data folder: `--print-default-data-file` prints pandoc's own file, never one from there (SEC-060, tested).
 pub fn pandoc_query(pandoc: &Path) -> Policy {
-    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(pandoc) }
+    version_query(pandoc)
+}
+
+/// A program asked only for its version (`curl --version`, `pandoc --version`): the system and its own folders, nothing written,
+/// no network, a short CPU budget.
+pub fn version_query(program: &Path) -> Policy {
+    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..base(program) }
+}
+
+/// `curl --version` or the probe of a git (SEC-101): the program's own folders and the entries of `/etc` that every run reads, nothing
+/// written, no network, a short CPU budget. [`version_query`] is the same for the programs that read `/etc`.
+pub fn narrow_version_query(program: &Path) -> Policy {
+    Policy { budget: Budget { cpu_secs: Some(QUERY_SECS), ..Budget::default() }, ..narrow_base(program, etc::Need::BASE) }
 }
 
 /// The Word import (IMP-035): pandoc reads the Word file `input` (the tagged copy is in `work`), the Lua filter and
@@ -219,10 +262,40 @@ pub fn pandoc_export(pandoc: &Path, vault: &Path, pictures: &[PathBuf], work: &P
     p
 }
 
-/// ffmpeg or ffprobe (MEDIA-009): reads the one file `input` and the system, writes nothing (its output is a pipe).
-pub fn media(program: &Path, input: &Path) -> Policy {
+/// What a run of ffmpeg or ffprobe is for, which decides its budget (MEDIA-032).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaRun {
+    /// ffprobe for the length and size, or for the sound of a file (MEDIA-026): ends by itself within seconds
+    Probe,
+    /// the first frame of a video (MEDIA-009): one picture, ends by itself within seconds
+    Thumbnail,
+    /// the frames or the sound of a player (MEDIA-009, MEDIA-026): runs as long as the file plays, so no CPU limit
+    Playback,
+}
+
+/// The CPU seconds of a probe or a thumbnail (MEDIA-032): they take a fraction of a second, even a 4K first frame with threads.
+const MEDIA_ONE_SHOT_CPU_SECS: u64 = 10;
+/// The address space of a probe or a thumbnail: glibc reserves 64 MiB of address space per thread for its heap, and a
+/// decoder runs a thread for each core, so a limit must leave room for a machine of many cores (MEDIA-032).
+const MEDIA_ONE_SHOT_ADDRESS_SPACE: u64 = 4 << 30;
+/// The address space of a playback: the same, and the frames of an 8K video in flight (MEDIA-032).
+const MEDIA_PLAYBACK_ADDRESS_SPACE: u64 = 8 << 30;
+
+/// The budget of a run of ffmpeg or ffprobe (MEDIA-032): CPU seconds for a run that must end by itself, address space for
+/// every run, no file that may be written (ffmpeg writes to pipes only).
+pub fn media_budget(run: MediaRun) -> Budget {
+    match run {
+        MediaRun::Probe | MediaRun::Thumbnail => Budget { cpu_secs: Some(MEDIA_ONE_SHOT_CPU_SECS), file_size: Some(0), address_space: Some(MEDIA_ONE_SHOT_ADDRESS_SPACE) },
+        MediaRun::Playback => Budget { cpu_secs: None, file_size: Some(0), address_space: Some(MEDIA_PLAYBACK_ADDRESS_SPACE) },
+    }
+}
+
+/// ffmpeg or ffprobe (MEDIA-009): reads the one file `input` and the system, writes nothing (its output is a pipe), within
+/// the budget of what `run` is for (MEDIA-032).
+pub fn media(program: &Path, input: &Path, run: MediaRun) -> Policy {
     let mut p = base(program);
     p.read.push(std::path::absolute(input).unwrap_or_else(|_| input.to_path_buf()));
+    p.budget = media_budget(run);
     p
 }
 

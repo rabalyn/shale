@@ -80,9 +80,6 @@ pub fn args(setup: &Setup, work: &Path) -> Vec<OsString> {
     a
 }
 
-/// What the export says when pandoc does not know `--citeproc` (it came with pandoc 2.11).
-pub const OLD_PANDOC: &str = "This pandoc cannot format citations (--citeproc needs pandoc 2.11 or newer): install a newer pandoc (Settings → Import)";
-
 pub const DATA_FILE: &str = "thesis.lua";
 pub const CSL_FILE: &str = "style.csl";
 

@@ -8,6 +8,7 @@
 use super::actions::{iso_now, prepare, ActionError, Draft, Reacted, Reaction, TempFile, BLUESKY_IMAGE_BYTES, BLUESKY_MAX_CHARS};
 use super::*;
 use crate::html_markdown::{md_link, md_url};
+use crate::social::actions::from_vault;
 use serde_json::json;
 use std::collections::{HashMap, HashSet};
 use std::sync::Mutex;
@@ -86,7 +87,7 @@ pub fn create_session(server: &str, handle: &str, app_password: &str) -> Result<
     let _step = tracing::info_span!("flow.social_bluesky.create_session", peer = "server").entered();
     let server = clean_server(server)?;
     let mut body = json!({"identifier": handle.trim().trim_start_matches('@'), "password": app_password});
-    let answer = api("POST", &format!("{server}/xrpc/com.atproto.server.createSession"), None, Some(&body));
+    let answer = api(&server, "POST", &format!("{server}/xrpc/com.atproto.server.createSession"), None, Some(&body));
     wipe_value(&mut body);
     let mut v = answer.map_err(|e| if e.status == 401 || e.status == 400 { "Bluesky refused the handle or app password".to_string() } else { e.message })?;
     let session = session_from(&v, &server);
@@ -96,7 +97,7 @@ pub fn create_session(server: &str, handle: &str, app_password: &str) -> Result<
 
 /// Get new tokens with the refresh token.
 pub fn refresh_session(s: &Session) -> Result<Session, String> {
-    let mut v = api("POST", &format!("{}/xrpc/com.atproto.server.refreshSession", s.pds), Some(s.refresh_jwt.expose()), None)?;
+    let mut v = api(&s.pds, "POST", &format!("{}/xrpc/com.atproto.server.refreshSession", s.pds), Some(s.refresh_jwt.expose()), None)?;
     let n = session_from(&v, &s.pds);
     wipe_value(&mut v);
     let mut n = n?;
@@ -146,12 +147,12 @@ impl Api {
 
     /// One XRPC call (see `authed`).
     pub fn call(&mut self, method: &str, nsid: &str, params: &[(&str, &str)], body: Option<&Value>) -> Result<Value, String> {
-        self.authed(|s| api(method, &format!("{}/xrpc/{nsid}{}", s.pds, query(params)), Some(s.access_jwt.expose()), body))
+        self.authed(|s| api(&s.pds, method, &format!("{}/xrpc/{nsid}{}", s.pds, query(params)), Some(s.access_jwt.expose()), body))
     }
 
     /// Upload a picture file as a blob (SOC-053): the answer holds the `blob` for the post's embed.
     pub fn upload_blob(&mut self, path: &std::path::Path, mime: &str) -> Result<Value, String> {
-        self.authed(|s| api_upload("POST", &format!("{}/xrpc/com.atproto.repo.uploadBlob", s.pds), s.access_jwt.expose(), Some(mime), http_curl::Upload::Raw { path }))
+        self.authed(|s| api_upload(&s.pds, "POST", &format!("{}/xrpc/com.atproto.repo.uploadBlob", s.pds), s.access_jwt.expose(), Some(mime), http_curl::Upload::Raw { path }))
     }
 
     /// The account's DID (signs in when that has not happened yet).
@@ -560,7 +561,7 @@ pub fn resolve_pds(did: &str) -> Result<String, String> {
         return Err("unknown kind of account id".into());
     };
     // the host of a did:web account is named by its owner: nothing on this computer or its network (SEC-050)
-    let doc = if did.starts_with("did:web:") { api_public(&url)? } else { api("GET", &url, None, None)? };
+    let doc = api_public(&url)?;
     let pds = pds_of_did_doc(&doc).ok_or("the account has no data server")?;
     check_url(&pds)?;
     let pds = pds.trim_end_matches('/').to_string();
@@ -727,7 +728,7 @@ pub fn send(api: &mut Api, d: &Draft) -> Result<Post, ActionError> {
     let did = api.did()?;
     let mut images = vec![];
     for p in &d.pictures {
-        let prepared = prepare(&p.path, Network::Bluesky, BLUESKY_IMAGE_BYTES)?;
+        let prepared = from_vault(d.vault.as_deref(), &p.path, || prepare(&p.path, Network::Bluesky, BLUESKY_IMAGE_BYTES))?;
         let file = TempFile::new(&prepared.bytes, prepared.ext)?;
         let v = api.upload_blob(&file.0, prepared.mime)?;
         if !v["blob"].is_object() {
@@ -750,7 +751,7 @@ pub fn send(api: &mut Api, d: &Draft) -> Result<Post, ActionError> {
         record["langs"] = json!([d.language]);
     }
     // a video goes through the video service first (SOC-067)
-    let video = d.video.as_ref().map(|v| super::video::bluesky_embed(api, v)).transpose()?;
+    let video = d.video.as_ref().map(|v| super::video::bluesky_embed(api, v, d.vault.as_deref())).transpose()?;
     let pictures = (!images.is_empty()).then(|| json!({"$type": "app.bsky.embed.images", "images": images})).or(video);
     let quote = d.quote.as_ref().map(|q| json!({"$type": "app.bsky.embed.record", "record": {"uri": q.id, "cid": q.cid}}));
     match (pictures, quote) {
@@ -880,7 +881,7 @@ mod tests {
     // spec: SOC-060
     #[test]
     fn a_quoted_record_keeps_its_uri_cid_counts_and_address_and_can_be_liked_and_reposted_by_them() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let mut v = post_view("1", "did:plc:ada", "ada.test", "2024-05-17T10:30:00Z", None, "look");
@@ -915,7 +916,7 @@ mod tests {
     // spec: SOC-060
     #[test]
     fn a_reaction_to_a_post_with_unknown_state_that_is_already_liked_makes_no_second_record_and_undo_deletes_the_known_one() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let like = "at://did:plc:ada/app.bsky.feed.like/3k1";
@@ -960,7 +961,7 @@ mod tests {
     // spec: SOC-060
     #[test]
     fn the_quoted_posts_of_a_page_get_their_state_in_one_request_and_a_missing_one_stays_unknown() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(2, |method, path, headers, _| {
@@ -991,7 +992,7 @@ mod tests {
     // spec: SOC-060
     #[test]
     fn many_quotes_are_read_in_batches_of_25_and_a_failed_read_leaves_the_state_unknown_quietly() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let batches = std::sync::Arc::new(std::sync::Mutex::new(vec![]));
@@ -1017,7 +1018,7 @@ mod tests {
     // spec: SOC-050
     #[test]
     fn like_and_repost_are_records_that_are_created_and_deleted_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = writing_server(3, |method, nsid, body| {
@@ -1069,6 +1070,7 @@ mod tests {
             video: None,
             pictures: vec![],
             info: InstanceInfo::defaults(Network::Bluesky),
+            vault: None,
             key: "keybsky00000a".into(),
         }
     }
@@ -1076,7 +1078,7 @@ mod tests {
     // spec: SOC-051, SOC-052, SOC-054
     #[test]
     fn a_post_is_a_record_with_facets_the_reply_references_and_the_quote_embed_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let seen = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
@@ -1140,7 +1142,7 @@ mod tests {
     // spec: SOC-057
     #[test]
     fn the_record_key_is_the_key_of_the_draft_and_a_taken_key_on_a_retry_counts_as_posted() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let taken = Arc::new(AtomicBool::new(false));
@@ -1236,7 +1238,7 @@ mod tests {
     // spec: SOC-065, SOC-067, SEC-027
     #[test]
     fn a_video_goes_through_the_video_service_with_service_tokens_and_the_post_embeds_its_blob_and_names_its_language() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let records = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
@@ -1288,7 +1290,7 @@ mod tests {
     // spec: SOC-067, SEC-027
     #[test]
     fn a_video_the_service_already_has_is_found_by_its_job_and_one_the_account_may_not_upload_says_why() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let clip = mp4_clip("bsky-clip2.mp4");
@@ -1322,14 +1324,14 @@ mod tests {
         let video = DraftVideo { path: clip.to_path_buf(), alt: String::new() };
         let mut api = Api::new("http://127.0.0.1:9", "a", "pw");
         api.probe = |_| Some(crate::media::ffmpeg::Info { duration: Some(601.0), width: 1920, height: 1080, fps: 30.0, has_audio: true });
-        let e = crate::social::video::bluesky_embed(&mut api, &video).unwrap_err().to_string();
+        let e = crate::social::video::bluesky_embed(&mut api, &video, None).unwrap_err().to_string();
         assert!(e.contains("bsky-long.mp4 is 10 minutes long; Bluesky takes videos up to 10 minutes."), "{e}");
         assert_eq!(crate::social::video::BLUESKY_MAX_SECONDS, 600.0, "VIDEO_MAX_DURATION_MS of the Bluesky app");
         // no ffmpeg: nothing is known, nothing is refused here (the service decides)
         assert!(crate::social::video::probe_with(None, &video.path).is_none());
         // an unknown length is no reason to refuse: the first request after the checks is the session
         api.probe = |_| Some(crate::media::ffmpeg::Info { duration: None, width: 1, height: 1, fps: 30.0, has_audio: false });
-        let e = crate::social::video::bluesky_embed(&mut api, &video).unwrap_err().to_string();
+        let e = crate::social::video::bluesky_embed(&mut api, &video, None).unwrap_err().to_string();
         assert!(!e.contains("minutes long"), "{e}");
     }
 
@@ -1377,7 +1379,7 @@ mod tests {
     // spec: SOC-053, SOC-054
     #[test]
     fn pictures_are_blobs_with_alt_text_in_an_images_embed_also_beside_a_quote_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let small = crate::social::actions::tests::file("bsky-small.png", &crate::social::actions::tests::png(30, 20, false));
@@ -1436,6 +1438,15 @@ mod tests {
         // too many pictures
         let five = vec![pictures[0].clone(); 5];
         assert!(send(&mut api, &Draft { pictures: five, ..draft("x") }).unwrap_err().to_string().contains("at most 4 pictures"));
+        // a picture of the vault is not read while the files are being changed (DATA-041)
+        // Call `prepare` in `send` without `from_vault` and the held picture is uploaded.
+        let folder = small.parent().expect("a folder").to_path_buf();
+        let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&folder));
+        tree.set_reader_wait(std::time::Duration::from_millis(20));
+        let held = tree.try_hold().expect("free");
+        let e = send(&mut api, &Draft { pictures: pictures[..1].to_vec(), vault: Some(folder), ..draft("x") }).unwrap_err();
+        assert_eq!(e.to_string(), crate::one_state::busy_words());
+        drop(held);
         assert_eq!(handle.join().unwrap().len(), 8, "the login, 3 uploads, 2 records and 2 reads");
     }
 
@@ -1553,7 +1564,7 @@ mod tests {
     // spec: SOC-002, SOC-039
     #[test]
     fn sign_in_expiry_feeds_paging_thread_and_media_against_a_mock_server() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let expired_once = Arc::new(AtomicBool::new(false));
@@ -1735,7 +1746,7 @@ mod tests {
     // spec: SOC-045, SOC-046
     #[test]
     fn the_conversation_of_a_post_is_asked_with_get_post_thread() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = mock_http(3, move |method, path, headers, _| {

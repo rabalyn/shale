@@ -4,10 +4,10 @@
 //! (`docs/zammad-api-findings.md`).
 
 use crate::clock::{iso_utc, parse_http_date};
-use crate::host::Host;
 use base64::Engine as _;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+use shale_addon_sdk::host::Host;
 use shale_source_protocol::{methods, Header, HttpChunk, HttpRead, HttpRequest, HttpResponse, LargeBody};
 use std::collections::HashSet;
 use std::time::Duration;
@@ -303,6 +303,9 @@ impl Client {
             body: None,
             follow: true,
             to_blob,
+            from_input: None,
+            from_output: None,
+            tail_bytes: None,
         }
     }
 
@@ -433,6 +436,11 @@ impl Client {
     pub fn ticket(&self, host: &mut dyn Host, id: u64) -> Result<Ticket, Error> {
         let (v, _) = Client::or_removed(self.get_json(host, &format!("/api/v1/tickets/{id}?expand=true")))?;
         Ticket::from_value(&v)
+    }
+
+    /// The states of the server with their type (`state_type_id`), for the type of a ticket's state (ZAM-059). Any agent token may read them.
+    pub fn ticket_states(&self, host: &mut dyn Host) -> Result<Value, Error> {
+        Ok(self.get_json(host, "/api/v1/ticket_states")?.0)
     }
 
     /// The tags of a ticket: not part of the ticket, one request each (findings §6).

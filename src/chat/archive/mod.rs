@@ -9,6 +9,7 @@
 //! - `save` (on request) and `auto` (by itself): what is written, through [`NoteIo`].
 //! - `follow`: the archive follows the server: messages that could not be read, edits and deletions of any age (CHAT-438…CHAT-441).
 //! - `purge`: what a deletion removes besides the block: the saved file, undo steps, trash copies, the clipboard, the history (CHAT-444…CHAT-449).
+//! - `open`: the deletions whose note could not be cleaned yet, kept outside the vault and tried again (CHAT-578).
 //! - `rules`: the archive's text rules in the core's redaction registry (EXT-092): what its notes are, how a deleted message is taken out.
 //! - `consent`: the typed consent of an account and the rooms it archives by itself.
 //! - `state`: what the window keeps between frames (selection, a save that waits for its files).
@@ -23,8 +24,14 @@ pub mod consent;
 pub mod files;
 pub mod follow;
 pub mod index;
+#[cfg(test)]
+mod left_tests;
 pub mod notes;
+pub mod open;
+pub mod owned;
 pub mod purge;
+pub mod questions;
+pub mod reach;
 pub mod render;
 pub mod rules;
 pub mod save;
@@ -55,13 +62,15 @@ pub struct AutoRoom {
 /// (CHAT-411). The window gives its own, the tests the vault itself.
 pub trait NoteIo {
     fn vault(&self) -> &Vault;
+    /// The lock on the vault's files that the writes of this are made under (SYNC-160); an error for one that only reads.
+    fn tree(&self) -> io::Result<&crate::git::TreeGuard>;
     /// The text of a note that is open in a tab, when it is (its buffer may hold more than the file).
     fn open_text(&self, rel: &Path) -> Option<&str>;
     /// Make a note; never replaces one.
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf>;
     /// Change a note: `f` gets its text as it is now and returns the new text, or None for no change.
     /// True when it changed.
-    fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool>;
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> io::Result<bool>;
     /// Save a file in the vault folder `dir`, the files folder of the note it belongs to (ADDON-014; a number is added
     /// when the name is taken). `dir` was checked by the caller (ADDON-006).
     fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf>;
@@ -79,17 +88,20 @@ impl NoteIo for Vault {
     fn vault(&self) -> &Vault {
         self
     }
+    fn tree(&self) -> io::Result<&crate::git::TreeGuard> {
+        Ok(crate::git::TreeGuard::shared_test())
+    }
     fn open_text(&self, _: &Path) -> Option<&str> {
         None
     }
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf> {
-        self.create_file_private(rel, text)
+        self.create_file_private(crate::git::TreeGuard::shared_test(), rel, text)
     }
-    fn edit(&mut self, rel: &Path, f: &dyn Fn(&str) -> Option<String>) -> io::Result<bool> {
-        self.edit_note(rel, f)
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> io::Result<bool> {
+        self.edit_note(crate::git::TreeGuard::shared_test(), rel, |t| f(crate::git::TreeGuard::shared_test(), t))
     }
     fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> io::Result<PathBuf> {
-        crate::media::in_folder::save_private(&self.root.clone(), dir, name, data, false).map(|r| r.0)
+        crate::media::in_folder::save_private(crate::git::TreeGuard::shared_test(), &self.root.clone(), dir, name, data, false).map(|r| r.0)
     }
     fn forget_undo(&mut self, rel: &Path) {
         crate::undo::forget_on_disk(&self.root, rel);

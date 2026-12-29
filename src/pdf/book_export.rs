@@ -127,19 +127,27 @@ impl Section {
 
 /// The sections of a plan in reading order, with the numbers of the headings worked out (BOOK-006).
 fn sections(vault: &Vault, plan: &Plan, numbered: bool, web_images: bool, warnings: &mut Vec<String>) -> Vec<Section> {
+    // the notes the book left out because they cannot be read are named, once each (#1488)
+    warnings.extend(plan.unreadable_warnings(vault));
     let web_warnings = std::cell::RefCell::new(Vec::<String>::new());
     // (a drawing is no note: a board's drawing card is printed as the picture it embeds, BOARD-030)
     let text_of = |rel: &Path| match vault.notes.get(rel) {
         // the comments are gone (BOOK-023), a carousel shows every image (PDF-040); the class of a heading (`{.abstract}`) is not text, a chapter of a book says what it is by `thesis-part:` (PDF-033)
         Some(n) => {
             // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #804)
-            let web = crate::web_images::for_export(&markdown::export_embeds::expand(vault, rel, &n.text), web_images, None);
+            let web = crate::web_images::for_export(&markdown::export_embeds::expand(vault, rel, &n.text, crate::markdown::export_scope::Scope::All), web_images, None);
             for w in web.warnings {
                 if !web_warnings.borrow().contains(&w) {
                     web_warnings.borrow_mut().push(w);
                 }
             }
-            markdown::labels::strip_heading_classes(&markdown::export_prep::prepare_for_export(&web.text)).0
+            let prepared = markdown::export_prep::prepare_for_export(&web.text);
+            // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+            let text = markdown::labels::strip_heading_classes(&markdown::export_prep::raw_html_out(&prepared, &rel.to_string_lossy(), &n.text)).0;
+            for w in markdown::export_prep::notices(&rel.to_string_lossy()) {
+                web_warnings.borrow_mut().push(w);
+            }
+            text
         }
         None if vault.file(rel).is_some_and(|f| f.kind == FileKind::Drawing) => format!("![[{}]]\n", rel.to_string_lossy()),
         None => String::new(),
@@ -291,7 +299,8 @@ fn thesis_views(vault: &Vault, plan: &Plan, secs: &[Section], opts: &ExportOptio
             let first = at[0];
             (secs[first].nested.as_ref().and_then(|(_, note)| note.as_deref()), secs[first].rel.as_ref().map(|_| 0))
         };
-        let top_text = top_rel.and_then(|rel| vault.notes.get(rel)).map(|n| n.text.as_str());
+        let top_cow = top_rel.map(|rel| markdown::export_prep::note_text_quiet(vault, rel));
+        let top_text = top_cow.as_deref();
         let sources: Vec<Source> = at
             .iter()
             .map(|&i| {
@@ -430,33 +439,29 @@ pub fn export_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Op
 /// [`export_book`] with the warnings about fonts (PDF-037, BOOK-022).
 pub fn export_book_made(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.book_export", peer = "export").entered();
+    markdown::export_prep::begin();
     // the engine Typst (TYP-005): its own writer and compile, in this process
     if opts.typst.is_some() {
-        return typst_book(vault, dir, opts, progress);
+        return crate::pdf::typst::book::export_book(vault, dir, opts, progress);
     }
-    let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan_with(vault, dir, opts.include_books))?;
+    let plan = tracing::info_span!("flow.book_export.plan", peer = "vault").in_scope(|| book::plan_ordered(vault, dir, opts.include_books, &opts.order))?;
     lay_out(vault, &plan, opts, progress, None)
 }
 
-/// The book of a folder through Typst (TYP-005); a build without the feature says so.
-#[cfg(feature = "typst")]
-fn typst_book(vault: &Vault, dir: &Path, opts: &ExportOptions, progress: Option<&Progress>) -> Result<Made, String> {
-    crate::pdf::typst::book::export_book(vault, dir, opts, progress)
-}
-
-#[cfg(not(feature = "typst"))]
-fn typst_book(_: &Vault, _: &Path, _: &ExportOptions, _: Option<&Progress>) -> Result<Made, String> {
-    Err("This build of Shale has no Typst engine".to_string())
+/// The blocks with an ID of the note `rel` as it is exported (its embeds written out); what the search of the blocks reads is no export of the person's versions, so
+/// it is not counted (OWN-020).
+fn note_block_ids(vault: &Vault, rel: &Path) -> Vec<markdown::blocks::BlockId> {
+    vault.notes.get(rel).map(|n| markdown::export_prep::quietly(|| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text, crate::markdown::export_scope::Scope::All)))).unwrap_or_default()
 }
 
 /// The PDF of `plan`, the book of a folder or of a board (BOARD-030): with a `board`, its landscape
 /// pages come after the title page and the contents and before the first note.
 pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress: Option<&Progress>, board: Option<&Resolved>) -> Result<Made, String> {
     // one font for the whole book: the top folder note's, else the vault's; a chapter's own is ignored (BOOK-022)
-    let note_of = |rel: &Path| vault.notes.get(rel).map(|n| n.text.as_str()).unwrap_or_default();
+    let note_of = |rel: &Path| markdown::export_prep::note_text_quiet(vault, rel).into_owned();
     let top = plan.note.as_deref().or(plan.intro.as_deref());
-    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(note_of(rel)))).collect();
-    let top = top.map(|rel| Values::of_note(note_of(rel))).unwrap_or_default();
+    let chapters: Vec<(String, Values)> = plan.notes().iter().filter(|rel| Some(rel.as_path()) != top).map(|rel| (rel.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), Values::of_note(&note_of(rel)))).collect();
+    let top = top.map(|rel| Values::of_note(&note_of(rel))).unwrap_or_default();
     let (opts, mut warnings) = crate::pdf::export_fonts::apply(opts, &vault.root, top, Some(chapters));
     let opts = &opts;
     let mut secs = tracing::info_span!("flow.book_export.read_notes", peer = "vault").in_scope(|| sections(vault, plan, opts.numbered_headings, opts.web_images, &mut warnings));
@@ -585,7 +590,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             starts[i] = Some(Dest { page: w.page, y: w.y });
         }
         w.set_thesis(theses.get_mut(i).and_then(Option::take));
-        w.block_lines = s.rel.as_ref().and_then(|rel| vault.notes.get(rel).map(|n| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text)).into_iter().map(|b| b.target).collect())).unwrap_or_default();
+        w.block_lines = s.rel.as_ref().map(|rel| note_block_ids(vault, rel).into_iter().map(|b| b.target).collect()).unwrap_or_default();
         let first_jump = w.jumps.len();
         let here = match &s.rel {
             Some(rel) => w.note_body(vault, rel, &s.text, &s.numbers, Some(&s.levels)),
@@ -678,7 +683,7 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
             });
             // the blocks that have an ID are places too (LINK-009)
             let mut heads = heads;
-            for b in vault.notes.get(rel).map(|n| markdown::blocks::find(&markdown::export_embeds::expand(vault, rel, &n.text))).unwrap_or_default() {
+            for b in note_block_ids(vault, rel) {
                 if let Some(d) = places[i].get(&b.target) {
                     heads.entry(format!("^{}", b.id.to_lowercase())).or_insert(*d);
                 }
@@ -706,32 +711,78 @@ pub(super) fn lay_out(vault: &Vault, plan: &Plan, opts: &ExportOptions, progress
     tracing::info_span!("flow.book_export.write_pdf", peer = "pdf").in_scope(|| finish_from(w.doc, opts, usize::from(opts.title), warnings))
 }
 
+/// [`export_folder_made`] and its file written, as the command line does it.
+#[cfg(test)]
+pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Vec<String>, String> {
+    let _flow = folder_flow();
+    let made = export_folder_made(root, dir, web_images, typst, engine)?;
+    write_folder_file(root, file, &made.bytes, true)?;
+    Ok(made.warnings)
+}
+
+/// The flow of a folder export (DEV-029): the caller of [`export_folder_made`] holds it until the file is written, so the write is a step of it.
+pub fn folder_flow() -> tracing::span::EnteredSpan {
+    tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered()
+}
+
+/// The file of a folder export, written ([`write_file_as`]) under the step of the flow that says so (DEV-029).
+pub fn write_folder_file(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file_as(root, file, bytes, replace))
+}
+
 /// `shale export pdf <folder> -o <file.pdf>` (BOOK-011, CLI-021): the folder `dir` of the vault at `root`
 /// as one PDF with the default options (A4, numbered headings, title page, contents, each note on a new
-/// page); the warnings about fonts and about web images that could not be had are returned. `web_images` is `--web-images`: the
-/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005).
-pub fn export_folder(root: &Path, dir: &Path, file: &Path, web_images: bool, typst: Option<&'static str>) -> Result<Vec<String>, String> {
-    let _flow = tracing::info_span!("flow.pdf_export_folder", peer = "cli").entered();
+/// page); the warnings about fonts and about web images that could not be had are with it. `web_images` is `--web-images`: the
+/// images from the web are downloaded and printed (EDIT-186, CLI-036, #804). `typst` is the id of the Typst template (`--engine typst`, TYP-005) and `engine` the add-on that compiles it (EXT-221).
+/// Nothing is written: the caller does that once what was read is proven (DATA-040).
+pub fn export_folder_made(root: &Path, dir: &Path, web_images: bool, typst: Option<&'static str>, engine: Option<crate::pdf::typst::compile::Slot>) -> Result<Made, String> {
     if !root.is_dir() || !root.join(dir).is_dir() {
         return Err(format!("{} is not a folder", root.join(dir).display()));
     }
     let vault = tracing::info_span!("flow.pdf_export_folder.open_vault", peer = "vault").in_scope(|| Vault::open(root)).map_err(|e| format!("could not open {}: {e}", root.display()))?;
-    let opts = ExportOptions { web_images, typst, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
-    let made = export_book_made(&vault, dir, &opts, None)?;
-    tracing::info_span!("flow.pdf_export_folder.write_file", peer = "file").in_scope(|| write_file(root, file, &made.bytes))?;
-    Ok(made.warnings)
+    let opts = ExportOptions { web_images, typst, engine, ..ExportOptions::for_note() }.with_include_books_property(&top_note_text(&vault, dir));
+    export_book_made(&vault, dir, &opts, None)
 }
 
 /// The text of the top folder note of the folder `dir` (BOOK-002): empty when there is none or the folder is no book. The command line
 /// reads the properties of the book from it as the dialog does (`print-include-books`, BOOK-029).
 pub fn top_note_text(vault: &Vault, dir: &Path) -> String {
     let Ok(plan) = book::plan(vault, dir) else { return String::new() };
-    plan.note.as_deref().and_then(|n| vault.notes.get(n)).map(|n| n.text.clone()).unwrap_or_default()
+    plan.note.as_deref().map(|n| markdown::export_prep::note_text_quiet(vault, n).into_owned()).unwrap_or_default()
 }
 
 /// Write `bytes` to `file`, with its folders, all or nothing; inside the vault at `root` no link is followed (SEC-047).
+///
+/// A file in the vault is written under the lock on the vault's files, which this waits for in steps (SYNC-149): it runs after the document is made, in a job or
+/// the command line; a file outside the vault asks for no lock.
 pub fn write_file(root: &Path, file: &Path, bytes: &[u8]) -> Result<(), String> {
-    crate::vault::write_export(root, file, bytes).map_err(|e| format!("could not write {}: {e}", file.display()))
+    with_place(root, file, |place| crate::vault::write_export(root, place, bytes)).map_err(|e| format!("could not write {}: {e}", file.display()))
+}
+
+/// Run `write` with the place of `file`: the lock of the vault taken in steps when the file is in it.
+fn with_place(root: &Path, file: &Path, write: impl FnOnce(crate::vault::ExportPlace) -> std::io::Result<()>) -> std::io::Result<()> {
+    let tree = if crate::vault::ExportPlace::lies_in(root, file) {
+        let never = std::sync::atomic::AtomicBool::new(false);
+        crate::git::TreeLock::for_vault(root).hold_in_steps(&never)
+    } else {
+        None
+    };
+    write(crate::vault::ExportPlace::of(root, file, tree.as_ref())?)
+}
+
+/// [`write_file`] that replaces a file that is there only with `replace`; without it the write is one step that refuses (`create_new`), so a file made since the check is
+/// not replaced either (DATA-016, CLI-042).
+pub fn write_file_as(root: &Path, file: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
+    if replace {
+        return write_file(root, file, bytes);
+    }
+    with_place(root, file, |place| crate::vault::write_export_new(root, place, bytes)).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::AlreadyExists {
+            format!("{} is there already; use --replace to replace it, or choose another file", file.display())
+        } else {
+            format!("could not write {}: {e}", file.display())
+        }
+    })
 }
 
 #[cfg(test)]
@@ -775,5 +826,18 @@ mod tests {
         let plain = sections(&v, &plan, false, false, &mut Vec::new());
         assert!(plain.iter().all(|s| s.number.is_none() && s.numbers.is_empty()));
         assert_eq!(plain.iter().find(|s| s.title == "x").unwrap().heads[0].label, "X");
+    }
+
+    // spec: CLI-042, DATA-016
+    #[test]
+    fn cli_042_the_write_of_an_export_without_replace_refuses_a_file_that_is_there_in_one_step() {
+        let d = test_dir::TestDir::new("write-file-as");
+        let file = d.join("out").join("a.pdf");
+        write_file_as(&d, &file, b"one", false).unwrap();
+        let e = write_file_as(&d, &file, b"two", false).unwrap_err();
+        assert!(e.contains("is there already") && e.contains("--replace"), "{e}");
+        assert_eq!(crate::fsutil::read(&file).unwrap(), b"one");
+        write_file_as(&d, &file, b"three", true).unwrap();
+        assert_eq!(crate::fsutil::read(&file).unwrap(), b"three");
     }
 }

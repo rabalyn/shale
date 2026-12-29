@@ -1,8 +1,9 @@
 ---
 features:
   - "Busy states: spinner, what is happening, Cancel"
+created: 2026-11-22T15:59:53+01:00
 ---
-![[busy-indicator.png]]
+![[busy-indicator.webp]]
 
 Back to [[Start here]]. Whatever Shale does that takes longer than a moment says what it is doing,
 and you cannot start it twice by accident.
@@ -11,6 +12,9 @@ and you cannot start it twice by accident.
 
 - **A spinner and a phrase** next to the button or in the dialog: "Syncing with git…", "Checking
   file names and links…", "Exporting “Handbook” to PDF…".
+- **The spinner** is a ring of dots that moves on in steps. It appears only when something takes longer
+  than a second, moves more slowly after ten seconds, and stands still while the Shale window is in the
+  background, so that waiting costs little power.
 - **A vault is opened in the background.** At start, or when you open or create a vault, the start screen
   shows a spinner and "Opening ‹folder›…" with **Cancel** while Shale reads the notes; the window with
   your notes appears when it is done. Cancel drops the load and you can pick another vault. A vault that
@@ -62,6 +66,8 @@ and you cannot start it twice by accident.
   the others stay as they were), a **file opened with another program** ("Opening ‹name›…", one task per
   file), the **Clear** and cleanup of a cache in [[Data usage and caches]] ("Clearing the social pictures…")
   and the look for pandoc and for TeX in Settings all show what they do the same way.
+- **Looking for files the vault already has** ("Looking for files the vault has already…"): an import reads the files of
+  the vault it may link before it starts; **Cancel** ends it with nothing imported ([[Import]]).
 - **Web pages saved from the browser** ([[Web clipper]]) are imported as one task, "Importing saved web pages…", one
   at a time, when Shale starts and whenever the extension hands over a page. It has no Cancel: a half-written note is
   worse than a late one, so the pages not reached yet wait and are imported next.

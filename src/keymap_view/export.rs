@@ -184,8 +184,8 @@ mod tests {
         for d in defs() {
             assert!(page.contains(&format!("\"id\":\"{}\"", d.id)), "{} is not on the page", d.id);
         }
-        // the keys of macOS are its own: the focus keys have Shift there (KEY-019)
-        assert!(page.contains(r#"{"cat":"Moving","id":"global.focus_sidebar","label":"Keyboard one place to the left (pane, then left sidebar)","lin":["Ctrl+H"],"mac":["Ctrl+Shift+H"],"scope":"Global","short":"Focus ← left"}"#));
+        // the keys of macOS are its own where the system keeps the key (KEY-019): the alternate view has Cmd+Opt+6
+        assert!(page.contains(r#""id":"global.alternate_view","label":"Alternate view: swap with the previous view of this tab (again: back)","lin":["Ctrl+Tab"],"mac":["Ctrl+Alt+6"]"#));
         assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"],"mac":["Ctrl+Shift+Y"]"#));
         assert_eq!(page.matches("{\"c\":\"").count(), tables::BUILTIN.len());
         let reserved = tables::RESERVED_LINUX.len() + tables::RESERVED_WINDOWS.len() + tables::RESERVED_MACOS.len();
@@ -238,6 +238,20 @@ mod tests {
         assert!(page.starts_with("<!doctype html>") && page.trim_end().ends_with("</html>"));
     }
 
+    // spec: KEY-088
+    #[test]
+    fn key_088_the_page_cuts_no_name_on_a_key_without_a_sign() {
+        let page = page();
+        // one chip has two lines and two have one each, every one ending in `…`; no line is squeezed out of the key
+        assert!(page.contains(".cmd { flex: none;") && page.contains("-webkit-line-clamp: 2;") && page.contains(".key .cmd.one, .key .oslbl.one { -webkit-line-clamp: 1;"));
+        assert!(page.contains(".oslbl { flex: none;"));
+        // one action is one chip, and a name of one line is set smaller before it is cut
+        assert!(page.contains("const chips = distinct(list)") && page.contains("fitChips();"));
+        // no word is broken in the middle: two lines break at words only, and a word too wide makes the name one line
+        assert!(page.contains("word-break: normal; overflow-wrap: normal;") && !page.contains("word-break: break-word"));
+        assert!(page.contains(r#"querySelectorAll(".cmd:not(.one), .oslbl")"#));
+    }
+
     // spec: KEY-067, KEY-070
     #[test]
     fn key_067_the_page_gets_every_layout_from_the_tables_of_the_program_and_has_none_of_its_own() {
@@ -269,12 +283,12 @@ mod tests {
         let keymap = std::fs::read_to_string(root().join("docs/KEYMAP.md")).unwrap();
         let guide = std::fs::read_to_string(root().join("docs/userguide/Keyboard shortcuts.md")).unwrap();
         let features = std::fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
-        for picture in ["keymap-layout-us-ansi.png", "keymap-layout-de-iso.png", "keymap-layout-fr-iso.png"] {
+        for picture in ["keymap-layout-us-ansi.webp", "keymap-layout-de-iso.webp", "keymap-layout-fr-iso.webp"] {
             assert!(keymap.contains(&format!("](userguide/z_media/screenshots/{picture})")), "KEYMAP.md lacks {picture}");
             assert!(guide.contains(&format!("![[{picture}|")), "the guide lacks {picture}");
             assert!(root().join("docs/userguide/z_media/screenshots").join(picture).is_file(), "{picture} does not exist");
         }
-        assert!(features.contains("keymap-layout-de-iso.png"));
+        assert!(features.contains("keymap-layout-de-iso.webp"));
         // the settings reference names the setting
         let reference = std::fs::read_to_string(root().join("docs/userguide/Settings reference.md")).unwrap();
         assert!(reference.contains("| `keyboard_layout` |"));
@@ -291,7 +305,7 @@ mod tests {
             ("macos", "macOS", ["none", "shift", "cmd", "option", "cmd-shift", "option-shift"]),
         ] {
             for layer in layers {
-                let picture = format!("keymap-{system}-{layer}.png");
+                let picture = format!("keymap-{system}-{layer}.webp");
                 assert!(keymap.contains(&format!("](userguide/z_media/screenshots/{picture})")), "KEYMAP.md lacks {picture}");
                 assert!(guide.contains(&format!("![[{picture}|")), "the guide lacks {picture}");
                 assert!(root().join("docs/userguide/z_media/screenshots").join(&picture).is_file(), "{picture} does not exist");

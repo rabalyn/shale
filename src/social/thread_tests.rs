@@ -399,3 +399,30 @@ fn soc_068_nav_062_the_new_feeds_and_a_search_hit_open_beside_a_pinned_feeds_tab
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (4, 3));
     assert_eq!(w.view(0), View::social(Some(home())));
 }
+
+// spec: TXT-011
+#[test]
+fn txt_011_select_all_of_the_opened_post_takes_that_post_and_no_other() {
+    let mut w = window("thread-select");
+    w.click("thread:0");
+    w.frames(4);
+    let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+    let opened = rect_of(&w, "h0");
+    let at = w.painted.iter().find(|(t, r)| t.contains("bob") && opened.contains(r.center())).unwrap_or_else(|| panic!("{:?}", w.painted)).1.center();
+    w.frame(vec![Event::PointerMoved(at)]);
+    w.frame(vec![button(at, PointerButton::Secondary, true)]);
+    w.frame(vec![button(at, PointerButton::Secondary, false)]);
+    w.frames(3);
+    let entry = w.painted.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+    w.click_at(entry);
+    w.frame(vec![Event::Copy]);
+    w.frames(1);
+    let copied = w.copied.clone().expect("copied");
+    let opened = rect_of(&w, "h0");
+    let drawn = ["Boost", "Favourite", "Save to vault", "Save", "Open in browser", "Copy link", "Reply", "Quote", "★", "↻"];
+    let missing = crate::text_select::ui_tests::not_copied(&w.painted, opened, &copied, &drawn);
+    assert!(missing.is_empty(), "painted in the post but not copied: {missing:?}\n{copied:?}");
+    for other in ["c0", "r3"] {
+        assert!(!copied.contains(&format!("post {other}")), "{copied:?}");
+    }
+}

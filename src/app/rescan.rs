@@ -5,11 +5,13 @@ use super::rescan_watch::{Watch, RESCAN_SLOW};
 use super::{DrawingDoc, ShaleApp, View};
 use crate::busy::{Key, Task};
 use crate::jobs;
+use crate::scheduler;
 use crate::vault::{rescan_interval, Scan, ScanInput, Stamp};
 use eframe::egui;
 use std::collections::HashSet;
 use std::path::PathBuf;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -44,6 +46,13 @@ pub(super) struct Outcome {
     drawings: Vec<DrawingRead>,
 }
 
+impl Outcome {
+    /// Whether the window has anything to take in: the scan found something new, or an open drawing has another file or can be read again.
+    fn is_news(&self) -> bool {
+        self.scan.is_news() || self.drawings.iter().any(|d| d.text.is_ok() || d.meta != d.probe.seen)
+    }
+}
+
 /// How a scan is made; a test replaces it with a slow or gated one.
 type Runner = Arc<dyn Fn(ScanInput, Vec<DrawingProbe>) -> Outcome + Send + Sync>;
 
@@ -52,12 +61,16 @@ struct Flight {
     uid: u64,
     // held while the scan runs: the task is gone when the flight is, also when the vault changes (VAULT-037)
     _task: Task,
+    /// A frame had the next scan to start and found this one running, so the end of this one wakes the window also when it brings nothing.
+    /// The frame sets it before it looks for the result, and the job reads it after it sent the result, both by a `fetch_or`: one of them sees the other.
+    awaited: Arc<AtomicBool>,
     rx: Receiver<Result<Outcome, String>>,
 }
 
 /// When the vault is scanned next, and the scan that is running.
 pub struct RescanState {
-    /// When the last scan started
+    /// When the last scan started, on the clock of the due times (`scheduler::now`), the one `next_due` is compared with: on another
+    /// clock a test that moves the due times would see a scan due that never runs, and the window would ask for a frame every 100 ms (#1364)
     last: Instant,
     /// How long the last scan took (NET-013)
     took: Duration,
@@ -67,17 +80,24 @@ pub struct RescanState {
     pub(super) watch: Watch,
     flight: Option<Flight>,
     runner: Runner,
+    /// [`LISTED_AFTER`], which a test changes so that no real time decides it (DEV-130)
+    listed_after: Duration,
 }
 
 impl RescanState {
     pub fn new() -> Self {
-        Self { last: Instant::now(), took: Duration::ZERO, failed: false, watch: Watch::new(), flight: None, runner: Arc::new(scan) }
+        Self { last: scheduler::now(), took: Duration::ZERO, failed: false, watch: Watch::new(), flight: None, runner: Arc::new(scan), listed_after: LISTED_AFTER }
+    }
+
+    /// The running scan is of no use: its result is never applied.
+    pub(super) fn drop_flight(&mut self) {
+        self.flight = None;
     }
 
     /// The vault changed (VAULT-037): the scan of the old one is dropped (its result is never
     /// applied) and the timer starts again. The way a scan is made stays.
     pub(super) fn reset(&mut self) {
-        self.last = Instant::now();
+        self.last = scheduler::now();
         self.took = Duration::ZERO;
         self.failed = false;
         self.watch.reset();
@@ -96,27 +116,53 @@ impl RescanState {
         }
     }
 
+    /// When the window must wake for the next scan (PERF-023): only where the poll is the one way
+    /// to see a change (no watcher: every 3 s, NET-021). Under a running watcher the scan is a net
+    /// that rides the safety frame (PERF-024). While a scan runs the next one has its time as well (a scan that finds
+    /// nothing does not wake the window), until a frame came at that time and waits for the end of the running one, which then wakes it.
+    pub(crate) fn next_due(&self) -> Option<Instant> {
+        let waits = self.flight.as_ref().is_some_and(|f| f.awaited.load(Ordering::Acquire));
+        (!waits && !self.watch.watching()).then(|| self.last + self.interval())
+    }
+
+    /// The time of the next scan has come, or the watcher has something to look at.
+    fn is_due(&self) -> bool {
+        scheduler::now().saturating_duration_since(self.last) >= self.interval() || self.watch.is_due()
+    }
+
     /// A scan is running.
     #[cfg(test)]
     pub(super) fn in_flight(&self) -> bool {
         self.flight.is_some()
     }
 
+    /// The job of the running scan is over, its wake included (it let go of what it shares with the flight).
+    #[cfg(test)]
+    pub(super) fn job_over(&self) -> bool {
+        self.flight.as_ref().is_some_and(|f| Arc::strong_count(&f.awaited) == 1)
+    }
+
     /// Make the next frame start a scan (the add-ons' writer ended a batch of notes, EXT-118; the tests).
     pub(super) fn due_now(&mut self) {
-        self.last = Instant::now() - self.interval() - Duration::from_millis(1);
+        self.last = scheduler::now() - self.interval() - Duration::from_millis(1);
     }
 
     /// The last scan began `ago` ago.
     #[cfg(test)]
     pub(super) fn age(&mut self, ago: Duration) {
-        self.last = Instant::now() - ago;
+        self.last = scheduler::now() - ago;
     }
 
     /// Make the next scan wait for its time again.
     #[cfg(test)]
     pub(super) fn postpone(&mut self) {
-        self.last = Instant::now();
+        self.last = scheduler::now();
+    }
+
+    /// List a scan in the busy indicator after this time.
+    #[cfg(test)]
+    pub(super) fn list_after(&mut self, time: Duration) {
+        self.listed_after = time;
     }
 
     #[cfg(test)]
@@ -144,6 +190,33 @@ pub(super) fn scan(input: ScanInput, probes: Vec<DrawingProbe>) -> Outcome {
     Outcome { scan, drawings }
 }
 
+/// Run a scan on a thread of its own. Its end wakes the window when it brings something, failed, or is `awaited`; a scan that takes so
+/// long that the busy indicator lists it (JOB-022) wakes the window at that time, so that it is drawn.
+fn start_scan(ctx: &egui::Context, awaited: Arc<AtomicBool>, listed_after: Duration, work: impl FnOnce() -> Outcome + Send + 'static) -> Receiver<Result<Outcome, String>> {
+    let (tx, rx) = channel();
+    let (running, over) = channel::<()>();
+    let (listed, ended) = (ctx.clone(), ctx.clone());
+    jobs::run(work, move |result| {
+        drop(running);
+        let news = !result.as_ref().is_ok_and(|o| !o.is_news());
+        let _ = tx.send(result);
+        // (the flag is read, not changed, by a write of its own value: that puts this look and the frame's in one order)
+        if awaited.fetch_or(false, Ordering::AcqRel) || news {
+            ended.request_repaint();
+        }
+    });
+    // nothing is ever sent: the wait ends with the scan, or with the time
+    jobs::run(
+        move || {
+            if over.recv_timeout(listed_after) == Err(std::sync::mpsc::RecvTimeoutError::Timeout) {
+                listed.request_repaint();
+            }
+        },
+        |_| {},
+    );
+    rx
+}
+
 impl ShaleApp {
     /// Whether the open vault is watched by the system or polled, and why (NET-022).
     pub fn vault_watch_state(&self) -> super::rescan_watch::WatchState {
@@ -151,12 +224,21 @@ impl ShaleApp {
     }
 
     /// Each frame: take in the result of a running scan, and start the next one when its time has
-    /// come. Only one runs at a time, and the wait grows with the time a scan took (NET-013).
+    /// come. Only one runs at a time, and the wait grows with the time a scan took (NET-013). A scan wakes the window only
+    /// when it brings something or when a frame waits for its end; a result that brings nothing is taken in by the next frame (PERF-024).
     pub(super) fn rescan_tick(&mut self, ctx: &egui::Context) {
+        self.tell_unread_notes();
+        // while a move holds the files the index is the one from before it: a scan would take its files for gone and new ones (VAULT-072)
+        if self.move_job.holds_tree() {
+            return;
+        }
         if let Some(v) = self.vault.as_ref() {
             self.rescan.watch.tick(v.uid, &v.root, ctx, |p| v.note_is_as_indexed(p));
         }
         if let Some(f) = &self.rescan.flight {
+            if self.rescan.is_due() {
+                f.awaited.fetch_or(true, Ordering::AcqRel);
+            }
             match f.rx.try_recv() {
                 Ok(result) => {
                     let uid = f.uid;
@@ -168,17 +250,19 @@ impl ShaleApp {
                 Err(_) => self.rescan.flight = None,
             }
         }
-        if self.rescan.flight.is_some() || (self.rescan.last.elapsed() <= self.rescan.interval() && !self.rescan.watch.is_due()) {
+        if self.rescan.flight.is_some() || !self.rescan.is_due() {
             return;
         }
         let Some(v) = self.vault.as_ref() else { return };
         let (uid, input, probes) = (v.uid, v.scan_input(), self.drawing_probes());
-        let Some(task) = self.busy.begin_listed_after(VAULT_RESCAN, "Reading the vault folder…", LISTED_AFTER) else { return };
+        let Some(task) = self.busy.begin_listed_after(VAULT_RESCAN, "Reading the vault folder…", self.rescan.listed_after) else { return };
+        task.wakes_when_listed();
         let runner = self.rescan.runner.clone();
-        let ctx = ctx.clone();
-        self.rescan.last = Instant::now();
+        self.rescan.last = scheduler::now();
         self.rescan.watch.scan_started();
-        self.rescan.flight = Some(Flight { uid, _task: task, rx: jobs::spawn(move || runner(input, probes), move || ctx.request_repaint()) });
+        let awaited = Arc::new(AtomicBool::new(false));
+        let rx = start_scan(ctx, awaited.clone(), self.rescan.listed_after, move || runner(input, probes));
+        self.rescan.flight = Some(Flight { uid, _task: task, awaited, rx });
     }
 
     fn scan_arrived(&mut self, uid: u64, result: Result<Outcome, String>) {
@@ -186,7 +270,8 @@ impl ShaleApp {
             Ok(outcome) => {
                 self.rescan.took = outcome.scan.took;
                 self.rescan.failed = false;
-                if self.vault.as_ref().is_some_and(|v| v.uid == uid) {
+                // (a result with nothing new may have waited for this frame: there is nothing in it to apply)
+                if outcome.is_news() && self.vault.as_ref().is_some_and(|v| v.uid == uid) {
                     self.apply_outcome(outcome);
                 }
             }
@@ -215,6 +300,7 @@ impl ShaleApp {
     /// it is saved (DATA-003). Everything is compared with the state of now: a result of a scan
     /// that started before a save or before the vault changed does not overwrite either.
     fn apply_outcome(&mut self, outcome: Outcome) {
+        self.release_unplaced();
         let Some(v) = self.vault.as_mut() else { return };
         let Some(changed) = v.apply_scan(outcome.scan) else { return };
         // the files the scan lists: the hash index drops what is gone and notes what other programs added or changed (IMP-100)
@@ -222,8 +308,9 @@ impl ShaleApp {
         for rel in changed {
             if let Some(doc) = self.notes.get_mut(&rel) {
                 if !doc.dirty {
-                    if let Some(n) = v.notes.get(&rel) {
-                        doc.reload(n.text.clone(), n.unreadable.clone());
+                    // (not for a buffer that holds the very text Shale's reading failed on: the entry has none, DATA-034)
+                    if let Some(n) = v.notes.get(&rel).filter(|n| !doc.holds_failed_text(n)) {
+                        doc.reload_dropping_edits(n.text.clone(), n.unreadable.clone());
                     }
                 }
             }
@@ -243,8 +330,43 @@ impl ShaleApp {
                 }
             }
         }
-        // tabs pointing at files that vanished
-        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).collect();
+        self.empty_vanished_tabs();
+    }
+
+    /// The mark that keeps a save from making a file (VAULT-072) goes once it protects nothing: no buffer has the path, or a file is
+    /// there again and the buffer holds nothing unsaved, so it is a note like any other from here on. Left set, it would refuse every
+    /// later save of a note that was deleted elsewhere.
+    fn release_unplaced(&mut self) {
+        self.hold_on_to_only_copies();
+        let Some(v) = self.vault.as_ref().filter(|v| !v.unplaced.is_empty()) else { return };
+        let buffers: HashSet<PathBuf> = self.buffer_paths().into_iter().collect();
+        let settled = |p: &&PathBuf| !buffers.contains(*p) || (!self.is_dirty_at(p) && v.abs(p).symlink_metadata().is_ok());
+        let free: Vec<PathBuf> = v.unplaced.iter().filter(settled).cloned().collect();
+        if let Some(v) = self.vault.as_mut().filter(|_| !free.is_empty()) {
+            v.unplaced.retain(|p| !free.contains(p));
+        }
+    }
+
+    /// The index was swapped or read during a move, so the next scan finds nothing new: every open buffer without unsaved edits takes
+    /// what the disk holds now (DATA-002), and a tab of a file that is gone is emptied.
+    pub(super) fn settle_after_swap(&mut self) {
+        self.hold_on_to_only_copies();
+        let Some(v) = self.vault.as_ref() else { return };
+        let differs = |rel: &PathBuf, d: &crate::app::NoteDoc| v.notes.get(rel).is_some_and(|n| !d.holds_failed_text(n) && (d.text.as_str() != n.text.as_str() || d.unreadable != n.unreadable));
+        let notes: Vec<PathBuf> = self.notes.iter().filter(|(rel, d)| !d.dirty && differs(rel, d)).map(|(rel, _)| rel.clone()).collect();
+        let changed_drawing = |rel: &PathBuf, d: &DrawingDoc| crate::fsutil::read_to_string(v.abs(rel)).is_ok_and(|t| Stamp::of(&t) != d.base);
+        let drawings: Vec<PathBuf> = self.drawings.iter().filter(|(rel, d)| !d.dirty && changed_drawing(rel, d)).map(|(rel, _)| rel.clone()).collect();
+        let texts: Vec<PathBuf> = self.text_tabs.keys().cloned().collect();
+        for rel in notes.iter().chain(&drawings).chain(&texts) {
+            self.reload_buffer(rel);
+        }
+        self.empty_vanished_tabs();
+    }
+
+    fn empty_vanished_tabs(&mut self) {
+        let Some(v) = self.vault.as_ref() else { return };
+        // (a buffer whose file nobody can place keeps its tab: the text in it has to stay in sight)
+        let files: HashSet<PathBuf> = v.files.iter().map(|f| f.rel.clone()).chain(v.unplaced.iter().cloned()).collect();
         for t in self.all_tabs_mut() {
             if let Some(p) = t.view.path() {
                 if !files.contains(p) {

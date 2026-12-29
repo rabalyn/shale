@@ -283,6 +283,7 @@ mod tests {
     }
 
     fn berlin(y: i32, m: u32, d: u32, h: i64, min: i64, len: i64) -> Option<Event> {
+        crate::calendar::ics::register_zones();
         t::zone_known("Europe/Berlin").then(|| {
             let start = t::zoned_to_utc("Europe/Berlin", day(y, m, d), h * H + min * 60);
             Event { uid: "e".into(), start, end: start + len, tzid: Some("Europe/Berlin".into()), ..Default::default() }

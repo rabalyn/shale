@@ -1,6 +1,7 @@
 ---
 title: Callouts
 language: en
+created: 2026-11-26T20:18:42+01:00
 ---
 A **callout** is a highlighted box in a note, as in Obsidian: a quote whose first line says what kind of box it is. Back to [[Start here]]; the editor is in [[Editor]], the rendered note in [[Reading view]]. This note is itself the demo: what you see below is written with the lines shown further down.
 
@@ -94,30 +95,54 @@ Each type has a colour and an icon of its own. A callout with no title shows the
 > [!quote]
 > Aliases: `cite`.
 
+Zammad tickets use four more words, `zammad-in`, `zammad-out`, `zammad-internal` and `zammad-system` ([[Zammad]]); they are drawn as info, success, warning and quote.
+
 `[!carousel]` is a type of its own, for a row of pictures with buttons to step through them (see [[Reading view]]); one with no picture line is a note.
 
 # Inserting a callout
 
-You do not have to type the marker. The **Callout** button of the formatting toolbar (after the quote button, see [[Editor]]) opens a menu of the 13 types, each with its icon and colour. Pick one:
+You do not have to type the marker. **Insert** → **Callout** in the formatting toolbar (see [[Editor]]) opens a menu of the 13 types, each with its icon and colour. Pick one:
 
 - With **nothing selected**, `> [!type] ` is written as a block of its own (a blank line before and after it, so it never joins the paragraph around it), and the cursor stands after `] `, ready for the title.
 - With **text selected**, the lines of the selection become the callout's body: each gets a `> ` in front, and the head `> [!type] ` is put above them. The cursor goes to the end of the body.
 
-Either way it is one undo step. The button is off in a table cell (the tooltip says so). It has no key until you bind `note.callout` ("Note: Callout button") in Settings → Keybindings; that key opens the menu. You can still type `[!` in a quote for the list of types, or `!` at the start of a line for the insert menu ([[Editor]]).
+Either way it is one undo step. The entry is off in a table cell (the tooltip says so). It has no key until you bind `note.callout` ("Note: Callout button") in Settings → Keybindings; that key opens the menu. You can still type `[!` in a quote for the list of types, or `!` at the start of a line for the insert menu ([[Editor]]).
 
-![[editor-callout-menu.png]]
+![[editor-callout-menu.webp]]
+
+# Attendee lists
+
+A list of the people of a meeting, where a tick means "present":
+
+```
+> [!attendees]
+> - [x] [[Ada Lovelace]]
+> - [ ] [[Bob Stone]]
+```
+
+The box shows "1 of 2 present" at the right of its title. A ticked person has a green tick; a person not ticked is written a little faint, and nobody is struck through. The count is only shown, never written into the note. These ticks are **no tasks**: they are in no task list, board or count. A tick box anywhere else, also under a heading "Attendees", is an ordinary task.
+
+- **Make one**: "Attendee list" in the Insert menu (formatting toolbar or right-click), in the command palette (no default key; bind `note.attendees`), or type `> [!att`.
+- **Add person**: the button in the title row asks for a person and adds a line at the end of the box.
+- **Add a group**: pick a contact group ([[Tags and people#Contact groups]]) from the same two lists, shown as `Team A (group, 4 people)`. Its people are written as a group block in the box, those who are there already are left out and named. A line that only links a group has **Put in its people** in the menu of the box.
+- **Or just type**: Enter behind the title of a box with no line writes `> - [ ] `, and Enter at the end of a line writes the next one (vim's `o` too). Type a few letters of a name and pick the person from the list; Enter writes the link in place of what you typed. On the empty line the list is already open, but nothing is chosen: arrow keys choose, and Enter on the empty line leaves the box. A name without a note can stay as plain text (Esc closes the list if it offers someone else).
+- **Nobody twice**: who stands in the box already is left out of both lists, also when written another way (another name of the note, or the path). When everyone who matches is in the box, the list says "Already in the list".
+- **An existing list**: right-click a tick list of people under an "Attendees" heading and choose **Turn into attendee list**. Nothing is turned by itself.
+- Shale writes into the box for you: the meeting examples, **Update from event** ([[Templates]]) and a group of people ([[Tags and people]]). A note that only has the older list under the heading keeps being updated there.
+
+Other programs show the box as an ordinary callout. If you prefer another word, such as `presence` or `anwesend`, add it under **Settings → Vault → Words for attendee lists** and pick which word Shale writes. `attendees` always works. Removing a word only changes how such boxes look; no note is rewritten.
 
 # Folding changes the file
 
 A callout with a fold mark can be folded in the [[Reading view]] and in the [[Editor]]. In the reading view click its title (or focus it and press Enter or Space); in the editor click the chevron at the start of its title line, or the dimmed `…` line that stands for a folded body.
 
-![[callouts-reading.png]]
+![[callouts-reading.webp]]
 
 **Folding writes into the note.** Unlike Obsidian, where the fold state is only remembered by the app, in Shale the fold state is the mark in the file: a click turns `[!tip]-` into `[!tip]+` or back. That is **one character on one line and nothing else**, saved like typing, and one undo step (Ctrl+Z in the editor brings the old mark back; two clicks are two steps). So a fold you made is still there when you reopen the note, on another computer after a sync, and in the other view. Nothing is written when a note is only opened, scrolled or closed.
 
 A callout with no mark cannot fold and has no chevron.
 
-![[callouts-editor.png]]
+![[callouts-editor.webp]]
 
 In the editor the lines of a folded callout are hidden: the title stays, with a dimmed `…` under it. The arrow keys jump over it, so you cannot type into a folded body; a selection across it takes the hidden lines along, and copy and cut include them. Find and go to line open a folded callout that holds the match or the line, which writes `+`, because the body has to show. While the cursor is in a title line the `[!type]` marker shows as written, so you can change the type or type the mark by hand.
 

@@ -40,7 +40,7 @@ impl W {
         app.cfg.date_prefix_new_notes = false;
         app.open(Path::new("Host.md"), false);
         app.focus_editor();
-        let mut w = W { app, hl: Headless::new(), _dir: dir };
+        let mut w = W { app, hl: Headless::new_held(), _dir: dir };
         w.hl.settle(&mut w.app);
         w
     }
@@ -164,9 +164,9 @@ fn query_034_the_block_follows_the_vault_without_a_click() {
     w.app.open(Path::new("Done Task.md"), true);
     w.hl.frames(&mut w.app, 3);
     let doc = w.app.notes.get_mut(Path::new("Done Task.md")).unwrap();
-    doc.text = "---\nstatus: doing\n---\nBack again\n".to_string();
+    doc.text = ("---\nstatus: doing\n---\nBack again\n".to_string()).into();
     doc.dirty = true;
-    w.app.save_note(Path::new("Done Task.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Done Task.md"));
     let tab = w.app.tabbar.tabs.iter().position(|t| matches!(&t.view, View::Note(r) if r == Path::new("Host.md"))).unwrap();
     w.app.tabbar.active = tab;
     w.shows("Done Task");
@@ -216,9 +216,9 @@ fn query_032_a_block_of_a_board_lane_follows_the_lane_and_a_missing_one_says_so(
     w.app.open(Path::new("Sprint.md"), true);
     w.hl.frames(&mut w.app, 3);
     let doc = w.app.notes.get_mut(Path::new("Sprint.md")).unwrap();
-    doc.text = doc.text.replace("query: status:doing", "query: status:done");
+    doc.text = (doc.text.replace("query: status:doing", "query: status:done")).into();
     doc.dirty = true;
-    w.app.save_note(Path::new("Sprint.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Sprint.md"));
     let tab = w.app.tabbar.tabs.iter().position(|t| matches!(&t.view, View::Note(r) if r == Path::new("Host.md"))).unwrap();
     w.app.tabbar.active = tab;
     w.shows("Done Task");

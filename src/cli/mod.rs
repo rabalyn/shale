@@ -31,6 +31,8 @@ pub fn run(args: &[String]) -> Option<i32> {
 /// [`run`] in a world of its own: `env` is made only when a command runs, `version` is the one that
 /// decides whether the old forms still work (CLI-005).
 pub fn run_in(args: &[String], env: impl FnOnce() -> Env, version: &str, out: &mut dyn Write, err: &mut dyn Write) -> Option<i32> {
+    // the zones and the clock of this computer for the iCalendar module, before a command reads or makes an event (EXT-190)
+    crate::calendar::ics::register_zones();
     let json = args.iter().any(|a| a == "--json");
     let rewritten;
     let args = match legacy::rewrite(args, version) {
@@ -167,9 +169,9 @@ mod tests {
         let (code, out, err) = cli(&["export", "site"], env(&d));
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.contains("shale: export site needs <out>") && err.contains("usage: shale export site <out> [--web-images] [--dry-run]"), "{err}");
-        let (code, _, err) = cli(&["export", "nonsense"], env(&d));
+        let (code, _, err) = cli(&["export", "nonsense", "out"], env(&d));
         assert_eq!(code, 2);
-        assert!(err.contains("unknown command export nonsense") && err.contains("usage: shale help"), "{err}");
+        assert!(err.contains("\"nonsense\" is neither a command nor the alias of a sink of an add-on"), "{err}");
         // with --json the error is a document on stdout too
         let (code, out, _) = cli(&["export", "pdf", "--json"], env(&d));
         assert_eq!(code, 2);

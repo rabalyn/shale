@@ -1,3 +1,6 @@
+---
+created: 2026-11-17T08:26:30+01:00
+---
 Play audio and video files inside your notes. Back to [[Start here]]; embeds in general are in
 [[Notes and links]].
 
@@ -7,7 +10,7 @@ Embed a sound like a picture, with `![[file.mp3]]`. Here is one:
 
 ![[sea-with-birds.mp3]]
 
-![[sound-player.png]]
+![[sound-player.webp]]
 
 - **Formats.** mp3, ogg, oga, flac, m4a, aac and wav play, including the A-law and µ-law WAV
   files that phone systems and answering machines write (call recordings of a FRITZ!Box). opus
@@ -64,7 +67,7 @@ with `apt install ffmpeg` (Linux), `brew install ffmpeg` (macOS) or `winget inst
 (Windows), or get them from https://ffmpeg.org/download.html. Shale finds them by itself; open
 the note again after installing.
 
-ffmpeg and ffprobe run confined where your system can (see Settings reference → Programs run confined): they can read the one file they play and nothing else of yours, write no file and use no network, so a crafted video cannot make them read another file.
+ffmpeg and ffprobe run confined where your system can (see Settings reference → Programs run confined): they can read the one file they play and nothing else of yours, write no file and use no network, so a crafted video cannot make them read another file. They also have a budget: a length check or a first-frame picture may use 10 seconds of CPU time, and no run may use more than a few gigabytes of memory (macOS does not enforce the memory limit), so a damaged or crafted video cannot use up your computer. A run that a limit stops says so ("ffmpeg was stopped: it used more than its CPU time budget") and the player shows that instead of the video.
 
 Sounds that Shale cannot decode itself (opus, ADPCM in a WAV file, other odd formats) are played
 through ffmpeg too when it is installed.
@@ -105,7 +108,7 @@ drive does not answer.
 Files outside the vault are not part of it: they are not synced with [[Git sync]] and not in
 the [[File history]], and a backup of the vault does not hold them. Shale says so where it matters:
 the caption of such a picture or player has the tooltip "Outside the vault: not synced", the reading
-view prints it under the player, and Settings → Sync tells how many files the vault links from outside.
+view prints it under the player, and Settings → Add-ons → Sync tells how many files the vault links from outside.
 
 ## Copy into the vault later
 
@@ -136,10 +139,11 @@ shows how many outside files the vault links and how big they are, and how many 
 ## Linking instead of copying
 
 **Settings → Import → Files from outside the vault** says what happens to a picture, PDF, sound or
-video that is not in the vault when you pick it with `[!`, paste it or import it:
+video that is not in the vault when you pick it with `[!` or import it (a paste never asks: it copies, unless the
+setting is **Link where they are**, [[Editor#Pasting files and pictures]]):
 
 - **Ask** (the start value): a small question each time, "Copy into the vault" or "Link where they
-  are". In the Import dialog every such file has the choice itself, starting at Copy.
+  are". Pasted files are copied (a pasted path asks, [[Editor]]). In the Import dialog every such file has the choice itself, starting at Copy.
 - **Copy into the vault**: a copy goes to `z_media/` as always, and is synced with the vault.
 - **Link where they are**: nothing is copied; the note gets a link to the file.
 
@@ -168,7 +172,7 @@ and then plays it. A picture embed does the same. This only works once the other
 synced, so that the file is on the server.
 
 To download every media file after each sync instead, tick "Download Git LFS files after every
-sync" in Settings → Sync (`sync.lfs_download`: `on_demand` or `always`, see
+sync" in Settings → Add-ons → Sync (`sync.lfs_download`: `on_demand` or `always`, see
 [[Settings reference]] and [[Vault settings]]). If a download fails, the player says why and
 **Download** asks again.
 

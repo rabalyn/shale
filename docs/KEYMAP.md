@@ -17,138 +17,138 @@ The layers can be opened one after the other below; the user guide has the same 
 
 <details><summary>Linux: No modifier layer</summary>
 
-![Linux, layer No modifier](userguide/z_media/screenshots/keymap-linux-none.png)
+![Linux, layer No modifier](userguide/z_media/screenshots/keymap-linux-none.webp)
 
 </details>
 
 <details><summary>Linux: Shift layer</summary>
 
-![Linux, layer Shift](userguide/z_media/screenshots/keymap-linux-shift.png)
+![Linux, layer Shift](userguide/z_media/screenshots/keymap-linux-shift.webp)
 
 </details>
 
 <details><summary>Linux: Ctrl layer</summary>
 
-![Linux, layer Ctrl](userguide/z_media/screenshots/keymap-linux-ctrl.png)
+![Linux, layer Ctrl](userguide/z_media/screenshots/keymap-linux-ctrl.webp)
 
 </details>
 
 <details><summary>Linux: Alt layer</summary>
 
-![Linux, layer Alt](userguide/z_media/screenshots/keymap-linux-alt.png)
+![Linux, layer Alt](userguide/z_media/screenshots/keymap-linux-alt.webp)
 
 </details>
 
 <details><summary>Linux: Ctrl+Shift layer</summary>
 
-![Linux, layer Ctrl+Shift](userguide/z_media/screenshots/keymap-linux-ctrl-shift.png)
+![Linux, layer Ctrl+Shift](userguide/z_media/screenshots/keymap-linux-ctrl-shift.webp)
 
 </details>
 
 <details><summary>Linux: Alt+Shift layer</summary>
 
-![Linux, layer Alt+Shift](userguide/z_media/screenshots/keymap-linux-alt-shift.png)
+![Linux, layer Alt+Shift](userguide/z_media/screenshots/keymap-linux-alt-shift.webp)
 
 </details>
 
 <details><summary>Windows: No modifier layer</summary>
 
-![Windows, layer No modifier](userguide/z_media/screenshots/keymap-windows-none.png)
+![Windows, layer No modifier](userguide/z_media/screenshots/keymap-windows-none.webp)
 
 </details>
 
 <details><summary>Windows: Shift layer</summary>
 
-![Windows, layer Shift](userguide/z_media/screenshots/keymap-windows-shift.png)
+![Windows, layer Shift](userguide/z_media/screenshots/keymap-windows-shift.webp)
 
 </details>
 
 <details><summary>Windows: Ctrl layer</summary>
 
-![Windows, layer Ctrl](userguide/z_media/screenshots/keymap-windows-ctrl.png)
+![Windows, layer Ctrl](userguide/z_media/screenshots/keymap-windows-ctrl.webp)
 
 </details>
 
 <details><summary>Windows: Alt layer</summary>
 
-![Windows, layer Alt](userguide/z_media/screenshots/keymap-windows-alt.png)
+![Windows, layer Alt](userguide/z_media/screenshots/keymap-windows-alt.webp)
 
 </details>
 
 <details><summary>Windows: Ctrl+Shift layer</summary>
 
-![Windows, layer Ctrl+Shift](userguide/z_media/screenshots/keymap-windows-ctrl-shift.png)
+![Windows, layer Ctrl+Shift](userguide/z_media/screenshots/keymap-windows-ctrl-shift.webp)
 
 </details>
 
 <details><summary>Windows: Alt+Shift layer</summary>
 
-![Windows, layer Alt+Shift](userguide/z_media/screenshots/keymap-windows-alt-shift.png)
+![Windows, layer Alt+Shift](userguide/z_media/screenshots/keymap-windows-alt-shift.webp)
 
 </details>
 
 <details><summary>macOS: No modifier layer</summary>
 
-![macOS, layer No modifier](userguide/z_media/screenshots/keymap-macos-none.png)
+![macOS, layer No modifier](userguide/z_media/screenshots/keymap-macos-none.webp)
 
 </details>
 
 <details><summary>macOS: Shift layer</summary>
 
-![macOS, layer Shift](userguide/z_media/screenshots/keymap-macos-shift.png)
+![macOS, layer Shift](userguide/z_media/screenshots/keymap-macos-shift.webp)
 
 </details>
 
 <details><summary>macOS: Cmd layer</summary>
 
-![macOS, layer Cmd](userguide/z_media/screenshots/keymap-macos-cmd.png)
+![macOS, layer Cmd](userguide/z_media/screenshots/keymap-macos-cmd.webp)
 
 </details>
 
 <details><summary>macOS: Option layer</summary>
 
-![macOS, layer Option](userguide/z_media/screenshots/keymap-macos-option.png)
+![macOS, layer Option](userguide/z_media/screenshots/keymap-macos-option.webp)
 
 </details>
 
 <details><summary>macOS: Cmd+Shift layer</summary>
 
-![macOS, layer Cmd+Shift](userguide/z_media/screenshots/keymap-macos-cmd-shift.png)
+![macOS, layer Cmd+Shift](userguide/z_media/screenshots/keymap-macos-cmd-shift.webp)
 
 </details>
 
 <details><summary>macOS: Option+Shift layer</summary>
 
-![macOS, layer Option+Shift](userguide/z_media/screenshots/keymap-macos-option-shift.png)
+![macOS, layer Option+Shift](userguide/z_media/screenshots/keymap-macos-option-shift.webp)
 
 </details>
 
 <details><summary>Layout: US QWERTY (ANSI), Ctrl layer</summary>
 
-![US QWERTY, Ctrl layer](userguide/z_media/screenshots/keymap-layout-us-ansi.png)
+![US QWERTY, Ctrl layer](userguide/z_media/screenshots/keymap-layout-us-ansi.webp)
 
 </details>
 
 <details><summary>Layout: German QWERTZ (ISO), Ctrl layer</summary>
 
-![German QWERTZ, Ctrl layer](userguide/z_media/screenshots/keymap-layout-de-iso.png)
+![German QWERTZ, Ctrl layer](userguide/z_media/screenshots/keymap-layout-de-iso.webp)
 
 </details>
 
 <details><summary>Layout: French AZERTY (ISO), Ctrl layer</summary>
 
-![French AZERTY, Ctrl layer](userguide/z_media/screenshots/keymap-layout-fr-iso.png)
+![French AZERTY, Ctrl layer](userguide/z_media/screenshots/keymap-layout-fr-iso.webp)
 
 </details>
 
 <details><summary>Light theme: Linux, no modifier</summary>
 
-![Linux, no modifier, light theme](userguide/z_media/screenshots/keymap-linux-none-light.png)
+![Linux, no modifier, light theme](userguide/z_media/screenshots/keymap-linux-none-light.webp)
 
 </details>
 
 <details><summary>Light theme: macOS, Cmd layer</summary>
 
-![macOS, Cmd layer, light theme](userguide/z_media/screenshots/keymap-macos-cmd-light.png)
+![macOS, Cmd layer, light theme](userguide/z_media/screenshots/keymap-macos-cmd-light.webp)
 
 </details>

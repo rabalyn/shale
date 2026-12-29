@@ -25,6 +25,19 @@ pub struct Timing {
     pub stop_grace: Duration,
 }
 
+/// How long an add-on with `[storage]` is given to close its databases before it is killed (EXT-491).
+pub const STORAGE_STOP_GRACE: Duration = Duration::from_secs(10);
+
+impl Timing {
+    /// These timings for an add-on that has a `[storage]` or not: with one, its stop gets at least [`STORAGE_STOP_GRACE`].
+    pub fn allowing_storage(mut self, storage: bool) -> Timing {
+        if storage {
+            self.stop_grace = self.stop_grace.max(STORAGE_STOP_GRACE);
+        }
+        self
+    }
+}
+
 impl Default for Timing {
     fn default() -> Timing {
         Timing {

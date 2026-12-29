@@ -93,6 +93,11 @@ pub fn cell(ctx: &eval::Ctx, key: &str) -> (String, Option<String>) {
             Err(why) => (String::new(), Some(why)),
         };
     }
+    // in the website the links of a note that name a note that is not published are not listed (SITE-106)
+    if ctx.scope.is_site() && key.trim() == "file.links" {
+        let links = ctx.vault.notes.get(ctx.file).map(|n| n.links.iter().zip(&n.resolved).filter(|(_, to)| to.as_deref().is_some_and(|r| ctx.scope.note(r))).map(|(l, _)| l.target.clone()).collect::<Vec<_>>().join(", "));
+        return (links.unwrap_or_default(), None);
+    }
     (value(ctx.vault, ctx.file, key), None)
 }
 

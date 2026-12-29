@@ -428,7 +428,7 @@ pub fn show(ui: &mut Ui, d: &mut SocialDialog, accounts: &[SocialAccountEntry], 
             if rec("use-token".into(), crate::clickable::pointer(ui.checkbox(&mut d.use_token, "I already have an access token"))).changed() {
                 d.error = None;
             }
-            crate::theme::prose(ui, muted("Shale only asks for permission to read. The code or token is not kept; the access token goes to your system keyring."));
+            crate::theme::prose(ui, muted(mastodon::SCOPE_NOTICE));
         }
         Network::Bluesky => {
             egui::Grid::new("social-bluesky").num_columns(2).spacing([10.0, 8.0]).show(ui, |ui| {
@@ -569,7 +569,7 @@ mod tests {
     }
 
     fn has_curl() -> bool {
-        std::process::Command::new("curl").arg("--version").output().is_ok()
+        crate::test_net::curl_usable()
     }
 
     // spec: SOC-001, SOC-004, SOC-010, SOC-056

@@ -31,7 +31,8 @@ fn numbered(name: &str, i: u32) -> String {
 /// Returns the vault-relative path, and true when it was there already. The file comes from a server, so
 /// its name gets the harmless suffix of a type that does not open at once and a new file is marked as
 /// downloaded (SEC-091).
-pub fn save_private(vault_root: &Path, dir: &Path, name: &str, data: &[u8], reuse: bool) -> io::Result<(PathBuf, bool)> {
+pub fn save_private(tree: &crate::git::TreeGuard, vault_root: &Path, dir: &Path, name: &str, data: &[u8], reuse: bool) -> io::Result<(PathBuf, bool)> {
+    tree.covers(vault_root)?;
     // the folder is never reached through a link (SEC-047)
     crate::vault::write_path(vault_root, &vault_root.join(dir))?;
     let name = crate::opener::remote_file_name(name);
@@ -67,14 +68,14 @@ mod tests {
     fn a_file_is_saved_in_the_folder_named_a_taken_name_gets_a_number_and_equal_bytes_are_reused() {
         let d = test_dir::TestDir::new("media-in-folder");
         let dir = Path::new("addons").join("Chat").join("data").join("2026").join("11").join("Dev 2026-11-27 files");
-        let (a, again) = save_private(&d, &dir, "a/b.png", b"one", false).unwrap();
+        let (a, again) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "a/b.png", b"one", false).unwrap();
         assert_eq!((a.as_path(), again), (dir.join("a_b.png").as_path(), false));
-        let (b, _) = save_private(&d, &dir, "a/b.png", b"two", true).unwrap();
+        let (b, _) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "a/b.png", b"two", true).unwrap();
         assert_eq!(b, dir.join("a_b 2.png"), "another content: another name, nothing overwritten");
         assert_eq!(fs::read(d.join(&a)).unwrap(), b"one");
-        let (c, again) = save_private(&d, &dir, "a/b.png", b"two", true).unwrap();
+        let (c, again) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "a/b.png", b"two", true).unwrap();
         assert_eq!((c, again), (b, true), "an interrupted save's file is reused");
-        let (n, _) = save_private(&d, &dir, "notes.md", b"x", false).unwrap();
+        let (n, _) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "notes.md", b"x", false).unwrap();
         assert_eq!(n, dir.join("notes.md.txt"), "a file from outside is never a note (SEC-041)");
     }
 
@@ -83,11 +84,11 @@ mod tests {
     fn sec_091_a_chat_file_of_a_type_that_does_not_open_at_once_gets_the_download_suffix_and_a_picture_keeps_its_name() {
         let d = test_dir::TestDir::new("media-in-folder-suffix");
         let dir = Path::new("addons").join("Chat").join("data").join("2026").join("11").join("Dev files");
-        let (a, _) = save_private(&d, &dir, "setup.pyz", b"x", false).unwrap();
+        let (a, _) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "setup.pyz", b"x", false).unwrap();
         assert_eq!(a, dir.join("setup.pyz.download"));
-        let (b, again) = save_private(&d, &dir, "setup.pyz", b"x", true).unwrap();
+        let (b, again) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "setup.pyz", b"x", true).unwrap();
         assert_eq!((b, again), (a.clone(), true), "an interrupted save's file is found under its suffixed name");
-        let (c, _) = save_private(&d, &dir, "scan.pdf", b"x", false).unwrap();
+        let (c, _) = save_private(crate::git::TreeGuard::shared_test(), &d, &dir, "scan.pdf", b"x", false).unwrap();
         assert_eq!(c, dir.join("scan.pdf"));
         // Windows: the file carries the Zone.Identifier stream of a download
         #[cfg(windows)]
@@ -104,7 +105,7 @@ mod tests {
     fn sec_048_a_chat_file_is_saved_readable_by_the_owner_only() {
         use std::os::unix::fs::PermissionsExt;
         let d = test_dir::TestDir::new("media-in-folder-private");
-        let (rel, _) = save_private(&d, Path::new("addons/Chat/data/2026/01/x files"), "pic.png", b"x", false).unwrap();
+        let (rel, _) = save_private(crate::git::TreeGuard::shared_test(), &d, Path::new("addons/Chat/data/2026/01/x files"), "pic.png", b"x", false).unwrap();
         assert_eq!(fs::metadata(d.join(rel)).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
@@ -119,7 +120,7 @@ mod tests {
             println!("sec_056: no link can be made here, skipped");
             return;
         }
-        let (rel, again) = save_private(&d, dir, "pic.png", b"x", true).unwrap();
+        let (rel, again) = save_private(crate::git::TreeGuard::shared_test(), &d, dir, "pic.png", b"x", true).unwrap();
         assert_eq!((rel.as_path(), again), (dir.join("pic 2.png").as_path(), false), "the link's name is taken");
         assert!(!gone.exists(), "nothing was written behind the link");
     }
@@ -132,7 +133,7 @@ mod tests {
         let out = test_dir::TestDir::new("media-in-folder-out");
         fs::create_dir_all(d.join("data")).unwrap();
         std::os::unix::fs::symlink(&*out, d.join("data").join("2026")).unwrap();
-        assert!(save_private(&d, Path::new("data/2026/11"), "a.png", b"x", false).is_err());
+        assert!(save_private(crate::git::TreeGuard::shared_test(), &d, Path::new("data/2026/11"), "a.png", b"x", false).is_err());
         assert_eq!(fs::read_dir(&*out).unwrap().count(), 0);
     }
 }

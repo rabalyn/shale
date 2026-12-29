@@ -207,6 +207,12 @@ impl Default for View {
     }
 }
 
+#[cfg(test)]
+thread_local! {
+    /// how many views this thread built (tests, PERF-034)
+    pub(crate) static BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl View {
     /// The view of a note, or of the book it is a note of: `texts` are the texts of its notes in
     /// reading order (the one note when it stands alone) and `index` the open one; `top` is the text
@@ -219,6 +225,8 @@ impl View {
     /// [`View::build`] with a citation style that takes the place of the property `citation-style:`
     /// (the export dialog, ADR-0039 §5).
     pub fn build_styled(book: Option<Arc<Book>>, texts: &[&str], index: usize, top: &str, bib: Effect, format: bool, style: Option<Style>) -> View {
+        #[cfg(test)]
+        BUILT.with(|b| b.set(b.get() + 1));
         let labels = match &book {
             Some(b) => {
                 // a chapter's title for BOOK-006's rule that a first `# Title` says it

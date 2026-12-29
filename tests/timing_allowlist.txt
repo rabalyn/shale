@@ -1,0 +1,8 @@
+# DEV-171 (tests/test_timing.rs): the assertions on an elapsed time that may stay.
+# One entry per line: path | text of the line (a part of it) | reason.
+# A time bound of 10 seconds or more is a guard against a hang and needs no entry. What is listed is
+# either a hang guard whose bound is a constant or a parameter (the check cannot read its value), or
+# a test that is still to be rewritten to count work (issue #1170, "to do #1170").
+src/fuzz_tests.rs | assert!(took < PER_INPUT | a hang guard: PER_INPUT is 30 s for one input of the fuzzer
+src/netshare_env_tests.rs | assert!(start.elapsed() < Duration::from_secs(secs) | a hang guard: the deadline is the argument of the wait helper, 60 s and more (podman suite)
+src/busy/tests.rs | assert!(start.elapsed() < WAIT | a hang guard: WAIT is 10 s

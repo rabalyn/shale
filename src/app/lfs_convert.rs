@@ -1,4 +1,4 @@
-//! "Move pictures and PDFs to Git LFS" in the window (SYNC-100, #936, ADR-0059). The button in Settings → Sync counts the
+//! "Move pictures and PDFs to Git LFS" in the window (SYNC-100, #936, ADR-0059). The button in Settings → Add-ons → Sync counts the
 //! pictures and PDFs that the repository holds as plain files (a job: it asks git), the person is asked with the count
 //! and the size, and one commit stores them in Git LFS (a second job, in the busy registry). History is never rewritten.
 
@@ -24,7 +24,7 @@ pub(crate) enum Converted {
 /// What the window keeps of the move.
 #[derive(Default)]
 pub struct ConvertState {
-    job: Option<(PathBuf, busy::Job<Result<Converted, String>>)>,
+    pub(super) job: Option<(PathBuf, busy::Job<Result<Converted, String>>)>,
     /// The count is in and the person is asked (SYNC-100).
     pub(crate) ask: Option<Plain>,
 }
@@ -53,7 +53,8 @@ impl ShaleApp {
             return;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        self.flush_all();
+        // (only counts the pictures and PDFs; the move itself stops when text is unsaved)
+        let _ = self.flush_all();
         let (git, ctx, job_root) = (self.sync.git.clone(), self.ctx.clone(), root.clone());
         let job = self.busy.spawn(
             LFS_CONVERT,
@@ -74,7 +75,9 @@ impl ShaleApp {
             return;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            return self.toast(unsaved.message());
+        }
         let (git, tree, opts, ctx, job_root) = (self.sync.git.clone(), self.sync.tree.clone(), self.sync_options(), self.ctx.clone(), root.clone());
         let job = self.busy.spawn(
             LFS_CONVERT,

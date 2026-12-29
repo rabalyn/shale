@@ -36,7 +36,7 @@ use crate::program::{self, Why};
 use std::ffi::{c_void, OsStr};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_SUCCESS, HANDLE};
+use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, ERROR_ALREADY_EXISTS, ERROR_SUCCESS, HANDLE};
 use windows_sys::Win32::Security::Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW, SetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT};
 use windows_sys::Win32::Security::{
     AdjustTokenPrivileges, GetLengthSid, GetSecurityDescriptorSacl, SetTokenInformation, TokenIntegrityLevel, ACL, LABEL_SECURITY_INFORMATION, SID_AND_ATTRIBUTES, TOKEN_ADJUST_DEFAULT, TOKEN_ADJUST_PRIVILEGES, TOKEN_MANDATORY_LABEL,
@@ -224,12 +224,16 @@ pub(super) fn last(what: &str) -> String {
     format!("{what}: {}", std::io::Error::last_os_error())
 }
 
-/// Run a trampoline start: confine this process, start the program, return its exit code.
+/// Run a trampoline start: confine this process, start the program, return its exit code. The mark of a brokered run (#1250) is the name of
+/// the job to make, which the connection broker reads the processes of; it is Shale's, not
+/// the program's, so it goes first (one thread runs here, which makes the change safe).
 pub fn run(inv: Invocation) -> i32 {
+    let job = std::env::var_os(program::BROKER_RUN_VAR);
+    std::env::remove_var(program::BROKER_RUN_VAR);
     if inv.spec.appcontainer {
-        return super::container::run(&inv);
+        return super::container::run(&inv, job.as_deref());
     }
-    match confine(&inv.spec) {
+    match confine(&inv.spec, job.as_deref()) {
         Ok(()) => start(&inv),
         Err(e) => {
             eprintln!("shale: cannot confine {}: {e}", Path::new(&inv.program).display());
@@ -252,11 +256,11 @@ fn start(inv: &Invocation) -> i32 {
 }
 
 /// Put this process in its job, label the write folders and lower the token.
-fn confine(spec: &Spec) -> Result<(), String> {
+fn confine(spec: &Spec, job: Option<&OsStr>) -> Result<(), String> {
     // the job holds this very process: closing its last handle would end the trampoline at once with the job's own exit code 0,
     // before it returned the program's code, or said what went wrong below. So the handle stays open from here on; the system
     // closes it when the process has ended, which kills the processes the program left behind
-    Job::new(spec, true)?.keep_until_exit();
+    Job::new(spec, true, job)?.keep_until_exit();
     if spec.job_only {
         return Ok(());
     }
@@ -269,13 +273,22 @@ fn confine(spec: &Spec) -> Result<(), String> {
 pub(super) struct Job(pub(super) HANDLE);
 
 impl Job {
-    pub(super) fn new(spec: &Spec, assign_self: bool) -> Result<Job, String> {
-        // SAFETY: no security attributes and no name; the handle is closed in `drop`
-        let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    /// A job with the limits of `spec`, holding this process when `assign_self`. A `name` is the one Shale drew for a brokered run: the
+    /// broker lets in the processes of the job of that name. A job of that name that is there already was not made by this run, so it is
+    /// an error: the program would run in a job someone else can see into.
+    pub(super) fn new(spec: &Spec, assign_self: bool, name: Option<&OsStr>) -> Result<Job, String> {
+        let name = name.map(wide).transpose()?;
+        // SAFETY: no security attributes (the default: the job is the person's, at the trampoline's level, which a lower process cannot
+        // write to), the name is none or NUL-terminated; the handle is closed in `drop`
+        let handle = unsafe { CreateJobObjectW(std::ptr::null(), name.as_ref().map_or(std::ptr::null(), |n| n.as_ptr())) };
         if handle.is_null() {
             return Err(last("CreateJobObject"));
         }
+        let existed = name.is_some() && std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ALREADY_EXISTS as i32);
         let job = Job(handle);
+        if existed {
+            return Err("the job of the connection broker's run is there already".into());
+        }
         // SAFETY: the struct is plain data for which all zero is "no limit"
         let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = unsafe { std::mem::zeroed() };
         info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;

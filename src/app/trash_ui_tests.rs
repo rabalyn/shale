@@ -37,6 +37,7 @@ fn open_tab(w: &mut W) {
 fn click(w: &mut W, name: &str) {
     let rect = w.app.trash_view.rects.iter().find(|r| r.0 == name).unwrap_or_else(|| panic!("no button {name}: {:?}", w.app.trash_view.rects.iter().map(|r| &r.0).collect::<Vec<_>>())).1;
     w.hl.click(&mut w.app, rect.center(), eframe::egui::PointerButton::Primary);
+    w.app.finish_move_job();
     w.frames(3);
 }
 
@@ -54,6 +55,7 @@ fn vault_056_the_trash_tab_lists_the_items_and_restore_puts_one_back() {
     assert!(w.hl.text.iter().any(|(t, _)| t.contains("Days older than 30 days are emptied for good")), "{:?}", w.hl.text);
     let button = w.app.trash_view.rects.iter().find(|r| r.0 == "restore-trash-1").expect("a Restore button for the second item").1;
     w.hl.click(&mut w.app, button.center(), eframe::egui::PointerButton::Primary);
+    w.app.finish_move_job();
     w.frames(3);
     assert_eq!(std::fs::read_to_string(root(&w).join("Sub").join("Recent note.md")).unwrap(), "# Recent\n", "back at its old path");
     assert_eq!(w.app.trash_view.items.len(), 1, "and gone from the list");
@@ -67,6 +69,7 @@ fn vault_057_restore_to_a_taken_path_says_so_in_the_view_and_changes_nothing() {
     open_tab(&mut w);
     let button = w.app.trash_view.rects.iter().find(|r| r.0 == "restore-trash-0").expect("a Restore button").1;
     w.hl.click(&mut w.app, button.center(), eframe::egui::PointerButton::Primary);
+    w.app.finish_move_job();
     w.frames(3);
     assert_eq!(std::fs::read_to_string(root(&w).join("Today note.md")).unwrap(), "# A new one\n", "the file in the way is not replaced");
     let e = w.app.trash_view.error.clone().expect("a message");
@@ -106,7 +109,7 @@ fn vault_056_the_trash_tab_is_reached_from_the_sidebar_and_reread_each_time_it_i
     // something is trashed while the tab is not shown: showing it again reads the trash again
     std::fs::write(root(&w).join("Late.md"), "x\n").unwrap();
     w.app.vault.as_mut().unwrap().rescan();
-    w.app.vault.as_mut().unwrap().trash(Path::new("Late.md")).unwrap();
+    w.app.vault.as_mut().unwrap().trash(crate::git::TreeGuard::shared_test(), Path::new("Late.md")).unwrap();
     w.app.show_view(View::Empty, false);
     w.frames(2);
     w.app.actions.push(super::Action::ShowView(View::Trash));
@@ -118,7 +121,7 @@ fn vault_056_the_trash_tab_is_reached_from_the_sidebar_and_reread_each_time_it_i
 #[test]
 fn vault_059_a_folder_trashed_whole_is_one_row_that_restores_whole() {
     let mut w = window("trash-whole", &[("Proj/one.md", "1\n"), ("Proj/deep/two.md", "2\n")]);
-    w.app.vault.as_mut().unwrap().trash(Path::new("Proj")).unwrap();
+    w.app.vault.as_mut().unwrap().trash(crate::git::TreeGuard::shared_test(), Path::new("Proj")).unwrap();
     open_tab(&mut w);
     let folder = w.app.trash_view.items.iter().find(|i| i.whole.is_some()).expect("the folder is one item");
     assert_eq!(folder.orig, Path::new("Proj"));

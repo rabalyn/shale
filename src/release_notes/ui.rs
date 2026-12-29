@@ -122,7 +122,7 @@ impl ShaleApp {
         self.release_notes.prepare();
         let fonts = self.fonts.editor();
         let base = fonts.rendered.size;
-        let (readable, dark) = (self.cfg.readable_width, self.cfg.dark_canvas);
+        let (readable, dark) = (self.cfg.readable_width, self.cfg.interface.dark_canvas);
         let mut action = None;
         egui::ScrollArea::vertical().id_salt("release-notes-text").auto_shrink([false, false]).show(ui, |ui| {
             let full = ui.available_width();
@@ -141,7 +141,8 @@ impl ShaleApp {
             });
         });
         // a web link opens as everywhere; nothing else in these notes leads anywhere
-        if let Some(ReaderAction::OpenUrl(url)) = action {
+        // (a chip is an address an add-on knows: these notes open it in the browser too)
+        if let Some(ReaderAction::OpenUrl(url) | ReaderAction::OpenChip(url)) = action {
             self.actions.push(Action::OpenUrl(url));
         }
     }

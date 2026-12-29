@@ -168,14 +168,13 @@ pub fn drawing(seed: u64, n: usize) -> String {
 // ---- mail ------------------------------------------------------------------------------------
 
 const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
-const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /// An RFC 2822 date of `secs` since 1970 (UTC).
 pub fn rfc2822(secs: i64) -> String {
     let days = secs.div_euclid(86_400);
     let rest = secs.rem_euclid(86_400);
     let (y, m, d) = crate::time::civil_from_days(days);
-    format!("{}, {d:02} {} {y} {:02}:{:02}:{:02} +0000", DAYS[days.rem_euclid(7) as usize], MONTHS[m as usize - 1], rest / 3600, rest % 3600 / 60, rest % 60)
+    format!("{}, {d:02} {} {y} {:02}:{:02}:{:02} +0000", DAYS[days.rem_euclid(7) as usize], crate::time::MONTHS_SHORT[m as usize - 1], rest / 3600, rest % 3600 / 60, rest % 60)
 }
 
 /// Message `i` of a mailbox: plain text, 1 in 20 with an attachment, 1 in 10 HTML.

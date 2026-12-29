@@ -15,6 +15,7 @@
 //! `shared` is a reserved name below the addons folder (ADDON-037, [`SHARED_DIR`]): no source folder is called so.
 
 use super::layout::{self, Month};
+use crate::git::TreeGuard;
 use crate::vault::{rel_to_string, Vault};
 use std::fs;
 use std::io::{self, Read as _};
@@ -71,7 +72,7 @@ fn size_and_hash(path: &Path) -> io::Result<(u64, String)> {
 /// folder already stays where it is. An error says why the file stayed or was left half moved; the original is removed
 /// last, so a rerun finishes the move and nothing is lost (a note that could not be rewritten, because another program
 /// changed it meanwhile, keeps the original in place).
-pub fn move_to_shared(vault: &mut Vault, rel: &Path, addons: &Path, month: Month) -> Result<PathBuf, String> {
+pub fn move_to_shared(tree: &TreeGuard, vault: &mut Vault, rel: &Path, addons: &Path, month: Month) -> Result<PathBuf, String> {
     if is_shared(addons, rel) {
         return Ok(rel.to_path_buf());
     }
@@ -109,7 +110,7 @@ pub fn move_to_shared(vault: &mut Vault, rel: &Path, addons: &Path, month: Month
         }
         crate::fsutil::rename_noreplace(&tmp_abs, &target_abs).map_err(|e| format!("could not name the copy of {name}: {e}"))?;
     }
-    vault.redirect_links(rel, &target).map_err(|e| format!("could not rewrite the links to {name}: {e}"))?;
+    vault.redirect_links(tree, rel, &target).map_err(|e| format!("could not rewrite the links to {name}: {e}"))?;
     if let Some((note, why)) = vault.failed_rewrites.first() {
         return Err(format!("the link in {} to {name} could not be rewritten ({why}), so {name} stays", note.display()));
     }

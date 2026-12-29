@@ -8,10 +8,12 @@
 
 use crate::busy::Cancel;
 use crate::drawing::{self, Element, Scene, View};
+use crate::i18n::tr;
 use crate::markdown;
 use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
 use crate::pdf::write::{restyle, Bookmark, Dest, Doc, FontKind, Image, Page, Rgba, TextStyle};
+use crate::property_doc::{Holds, Property};
 use crate::theme;
 use crate::vault::{FileKind, Vault};
 use eframe::egui::{self, Color32, Pos2, Shape, Vec2};
@@ -89,6 +91,8 @@ pub struct ExportOptions {
     pub web_images: bool,
     /// notes: make the PDF with Typst and the template of this id (`thesis`, `pub`, `beamer`) instead of the built-in writer (TYP-004, ADR-0053)
     pub typst: Option<&'static str>,
+    /// notes, Typst: the engine add-on that compiles it, made where the add-ons are and used once (EXT-221)
+    pub engine: Option<crate::pdf::typst::compile::Slot>,
     /// notes, LaTeX template: show the set's department logo (TEX-035)
     pub department_logo: bool,
     /// notes: print tables as plain text lines instead of a grid (EDIT-024)
@@ -139,6 +143,8 @@ pub struct ExportOptions {
     pub toc_break: bool,
     /// a book: a subfolder that is a book of its own (BOOK-026) is printed as a part instead of left out
     pub include_books: bool,
+    /// a book: the reading order of folders as the dialog has it, not saved yet (BOOK-037)
+    pub order: crate::pdf::book::Order,
     /// notes: print the list of figures, or of tables, after the contents when the note has no marker line for it (PDF-032)
     pub list_of_figures: bool,
     pub list_of_tables: bool,
@@ -172,6 +178,7 @@ impl ExportOptions {
             embeds: true,
             web_images: false,
             typst: None,
+            engine: None,
             department_logo: true,
             plain_tables: false,
             toc: true,
@@ -192,6 +199,7 @@ impl ExportOptions {
             break_before: 0,
             toc_break: true,
             include_books: false,
+            order: Default::default(),
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,
@@ -214,6 +222,7 @@ impl ExportOptions {
             embeds: true,
             web_images: false,
             typst: None,
+            engine: None,
             department_logo: false,
             plain_tables: false,
             toc: false,
@@ -234,6 +243,7 @@ impl ExportOptions {
             break_before: 0,
             toc_break: true,
             include_books: false,
+            order: Default::default(),
             list_of_figures: false,
             list_of_tables: false,
             citation_style: None,
@@ -803,6 +813,13 @@ pub(super) struct Writer<'a> {
     pub(super) warnings: Vec<String>,
 }
 
+/// What became of a PDF embed: drawn, the export was cancelled while drawing it, or nothing was drawn.
+enum PdfEmbed {
+    Shown,
+    Stopped,
+    NotShown,
+}
+
 impl<'a> Writer<'a> {
     pub(super) fn new(title: &str, opts: &'a ExportOptions) -> Self {
         let [w, h] = opts.page_size();
@@ -832,6 +849,55 @@ impl<'a> Writer<'a> {
             thesis: None,
             warnings: Vec::new(),
         }
+    }
+    /// A PDF embedded on its own line: its pages are drawn one at a time (PDF-045); the pages left when the time of the
+    /// document runs out are said in a warning (PDF-048).
+    fn pdf_embed(&mut self, rel: &Path, t: &Path, abs: &Path, ask: &markdown::EmbedAsk, ref_w: f32, caption: Option<&str>) -> PdfEmbed {
+        if let Ok(data) = crate::pdf::view::read_pdf(abs) {
+            // `#page=3` is that page alone, and `#height=400` its height (PDF-045); the pages are drawn
+            // one at a time, so only one is in memory
+            let (skip, take) = ask.page.map_or((0, 40), |p| (p.saturating_sub(1), 1));
+            // the caption below a labelled figure goes after its last page
+            let mut below = self.take_float_below();
+            let mut drawn = false;
+            let mut stopped = false;
+            let mut doc = crate::pdf::render_limits::DocBudget::exporting();
+            let mut given = 0;
+            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, &mut doc, |n, count, img| {
+                given += 1;
+                if self.stopped() {
+                    stopped = true;
+                    return false;
+                }
+                if let Some(rgba) = rgba_of(&img) {
+                    // the editor shows its pages rendered at 1.5; these are at 2.0
+                    let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
+                    let last = n + 1 == count;
+                    if last {
+                        self.put_float_below(below.take());
+                    }
+                    self.image(&rgba, size, caption.filter(|_| last));
+                    drawn = true;
+                }
+                true
+            });
+            if stopped {
+                return PdfEmbed::Stopped;
+            }
+            // the time of the document ran out: the pages left are said in a warning, not dropped without a word (PDF-048)
+            if let (Ok(total), Some(crate::pdf::render_limits::Stop::Time)) = (&shown, doc.stopped()) {
+                let planned = take.min(total - skip.min(total.saturating_sub(1)));
+                let left = planned - given;
+                self.warnings.push(format!("{}: {left} {} of {} were left out: the time budget for this PDF ran out", crate::vault::rel_to_string(rel), if left == 1 { "page" } else { "pages" }, t.display()));
+                if below.is_some() {
+                    self.put_float_below(below.take());
+                }
+            }
+            if shown.is_ok() || drawn {
+                return PdfEmbed::Shown;
+            }
+        }
+        PdfEmbed::NotShown
     }
     /// Whether Cancel was asked for: the layout stops before the next picture.
     fn stopped(&self) -> bool {
@@ -1142,6 +1208,7 @@ impl<'a> Writer<'a> {
         // the callouts (PDF-044): a box each; their bodies are laid out as the text they hold, with the quote marks taken off
         let callouts = crate::callout::model::find(text);
         let unquoted = crate::callout::export::unquoted(text, &callouts);
+        let (in_box, source) = (crate::callout::attendees::box_lines(text, &callouts), text);
         let text = unquoted.as_str();
         let lang = crate::thesis::Lang::property(text).unwrap_or_default();
         let heads: HashMap<usize, &crate::callout::model::Callout> = callouts.iter().map(|c| (c.lines.start, c)).collect();
@@ -1232,7 +1299,7 @@ impl<'a> Writer<'a> {
                 }
             }
             if let Some(c) = heads.get(&i) {
-                open.push(self.open_callout(vault, rel, c, lang));
+                open.push(self.open_callout(vault, rel, (source, c), lang));
                 i += 1;
                 continue;
             }
@@ -1340,23 +1407,12 @@ impl<'a> Writer<'a> {
                     if crate::media::is_image(&t) || crate::pdf::view::is_pdf(&t) {
                         self.warn_pointer(rel, &abs);
                     }
-                    if kind == FileKind::Drawing {
-                        if let Ok(scene) = Scene::read_file(&abs) {
-                            if let Some(b) = scene.bounds() {
-                                let b = b.expand(20.0);
-                                let size = self.page_size(crate::embed_size::drawing(Vec2::new(b.width(), b.height()), ref_w));
-                                self.need(size.y + 6.0 + self.caption_room(caption.as_deref()) + self.float_room());
-                                self.begin_float();
-                                let (x, y) = (x0, self.y);
-                                let pics = add_pictures(&mut self.doc, &crate::drawing::pictures::images(&scene, vault, &t));
-                                draw_scene(self.p(), &scene, [x, y, size.x, size.y], false, None, &pics);
-                                self.y += size.y;
-                                self.picture_end(caption.as_deref());
-                            }
-                        }
+                    // a drawing, or a diagram of an add-on's format, on its own line: drawn here (EXT-393)
+                    if self.drawn_embed(vault, (&t, &abs, kind), (&line_links[0], ref_w), caption.as_deref()) {
                         i += 1;
                         continue;
-                    } else if crate::media::is_image(&t) {
+                    }
+                    if crate::media::is_image(&t) {
                         if let Some(img) = crate::limits::open_image(&abs) {
                             let img = img.to_rgba8();
                             let size = self.page_size(crate::embed_size::picture_asked(natural_size(img.width(), img.height()), asked, ask.height, ref_w));
@@ -1369,38 +1425,13 @@ impl<'a> Writer<'a> {
                         i += 1;
                         continue;
                     } else if crate::pdf::view::is_pdf(&t) {
-                        if let Ok(data) = crate::pdf::view::read_pdf(&abs) {
-                            // `#page=3` is that page alone, and `#height=400` its height (PDF-045); the pages are drawn
-                            // one at a time, so only one is in memory
-                            let (skip, take) = ask.page.map_or((0, 40), |p| (p.saturating_sub(1), 1));
-                            // the caption below a labelled figure goes after its last page
-                            let mut below = self.take_float_below();
-                            let mut drawn = false;
-                            let mut stopped = false;
-                            let shown = crate::pdf::view::render_each(data, skip, take, 2.0, crate::limits::PDF_RENDER_BUDGET, |n, count, img| {
-                                if self.stopped() {
-                                    stopped = true;
-                                    return false;
-                                }
-                                if let Some(rgba) = rgba_of(&img) {
-                                    // the editor shows its pages rendered at 1.5; these are at 2.0
-                                    let size = self.page_size(crate::embed_size::pdf_page_asked(Vec2::new(img.size[0] as f32, img.size[1] as f32) * 0.75, ref_w, ask.height));
-                                    let last = n + 1 == count;
-                                    if last {
-                                        self.put_float_below(below.take());
-                                    }
-                                    self.image(&rgba, size, caption.as_deref().filter(|_| last));
-                                    drawn = true;
-                                }
-                                true
-                            });
-                            if stopped {
-                                return places;
-                            }
-                            if shown.is_ok() || drawn {
+                        match self.pdf_embed(rel, &t, &abs, &ask, ref_w, caption.as_deref()) {
+                            PdfEmbed::Shown => {
                                 i += 1;
                                 continue;
                             }
+                            PdfEmbed::Stopped => return places,
+                            PdfEmbed::NotShown => {}
                         }
                     }
                 }
@@ -1415,13 +1446,13 @@ impl<'a> Writer<'a> {
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition where it stands: its label raised, its text a little smaller
                 let links = Writer::links_of(vault, rel, line);
-                let ps = self.pieces_from(vault, rel, crate::reader::footnote_def_painted(line, &def.label, &def.marker, &links, base, ink), base);
+                let ps = self.pieces_from(vault, rel, crate::reader::footnote_def_painted(line, &def.label, &def.marker, &links, base, ink, false), base);
                 self.need(base * 1.45);
                 footnote_places.entry(def.label.clone()).or_insert(Dest { page: self.page, y: self.y });
                 self.paragraph(&ps, x0, cw);
             } else if notes.is_continuation(i) {
                 let links = Writer::links_of(vault, rel, line);
-                let ps = self.pieces_from(vault, rel, crate::reader::footnote_text_painted(line, &links, base, ink), base);
+                let ps = self.pieces_from(vault, rel, crate::reader::footnote_text_painted(line, &links, base, ink, false), base);
                 self.paragraph(&ps, x0 + base * 1.2, cw - base * 1.2);
             } else if let Some(level) = markdown::heading_level(line) {
                 // a heading of the level the note or the dialog asks for starts a page (PDF-021)
@@ -1469,23 +1500,10 @@ impl<'a> Writer<'a> {
                 places.insert(i, Dest { page: self.page, y: self.y });
                 self.paragraph_in(&ps, x0, cw, false, markdown::align_at(&wrappers, i));
                 self.y += base * 0.2;
-            } else if let Some((_, done, rest, indent)) = markdown::parse_task_line(line) {
-                let ind = indent as f32 * 4.0;
-                let size = base;
-                self.need(size * 1.45);
-                let y = self.y;
-                let bx = x0 + ind;
-                let box_s = size * 0.8;
-                let by = y + size * 0.35;
-                self.p().rect(bx, by, box_s, box_s, None, Some((Rgba(90, 90, 90, 255), 0.8)));
-                if done {
-                    let tick = if opts.paper_look { PAPER_INK } else { Rgba(105, 65, 198, 255) };
-                    self.p().path(&[[bx + box_s * 0.2, by + box_s * 0.55], [bx + box_s * 0.42, by + box_s * 0.78], [bx + box_s * 0.82, by + box_s * 0.22]], false, None, Some((tick, 1.2)));
-                }
+            } else if let Some((_, done, rest, indent)) = markdown::parse_task_line(line).filter(|_| in_box.get(&i) != Some(&None)) {
                 let (rest, n) = gather(i, rest, true);
                 extra = n;
-                let ps = self.pieces(vault, rel, &rest, size, ink, done);
-                self.paragraph_aligned(&ps, bx + box_s + size * 0.5, cw - ind - box_s - size * 0.5, true);
+                self.box_row(vault, rel, &rest, indent, (x0, cw), (done, in_box.contains_key(&i)));
             } else if let Some((marker, rest_off)) = list_marker(line) {
                 let ind = (line.len() - line.trim_start().len()) as f32 * 4.0;
                 self.need(base * 1.45);
@@ -1765,6 +1783,12 @@ impl<'a> Writer<'a> {
                 let target = vault.resolve(&l.target, Some(rel))?;
                 self.members.as_ref()?.contains(&target).then(|| Link::Book(target, l.heading.clone()))
             });
+            // a link to a person has the person's colour in its paper form, worked out from the vault here, not the reading view's (PPL-019, PPL-020)
+            let person = spans
+                .iter()
+                .find(|(sr, l, ok)| *ok && !l.embed && sr.start <= r.start && r.end <= sr.end && !crate::lists::is_web_url(&l.target))
+                .and_then(|(_, l, _)| crate::people::colour::export::paper_of_resolved(vault, &l.target, Some(rel)))
+                .map(|[r, g, b]| Rgba(r, g, b, 255));
             // inline code keeps its screen colours on the code background (PDF-007)
             let on_code = f.background == theme::Palette::shale().code_bg;
             // a bold or italic face of a chosen font has no imitation that says so (CFG-039)
@@ -1777,6 +1801,8 @@ impl<'a> Writer<'a> {
                     PAPER_INK
                 } else if paint.is_some() || on_code {
                     rgba(f.color)
+                } else if let Some(c) = person {
+                    c
                 } else {
                     print_color(f.color)
                 },
@@ -1933,6 +1959,46 @@ impl<'a> Writer<'a> {
         crate::embed_size::to_page(editor_size, self.opts.column(), self.cw(), (self.h - self.top - self.bottom) * 0.8)
     }
 
+    /// An embed alone on its line that is a drawing or a diagram of an add-on's format (EXT-393): a drawing is drawn as vector paths (a file that cannot be read leaves its line as it is), a
+    /// diagram is its page as a picture (the SVG of the display list with `Look::paper`, drawn by the rasterizer of the exports) at the size the editor gives it. A diagram that fails puts a sentence into
+    /// the report and leaves the line as the file would be without the add-on. True when the line is done.
+    fn drawn_embed(&mut self, vault: &Vault, (t, abs, kind): (&Path, &Path, FileKind), (link, ref_w): (&markdown::LinkSpan, f32), caption: Option<&str>) -> bool {
+        if kind == FileKind::Drawing {
+            let Ok(scene) = Scene::read_file(abs) else { return true };
+            let Some(b) = scene.bounds() else { return true };
+            let b = b.expand(20.0);
+            let size = self.page_size(crate::embed_size::drawing(Vec2::new(b.width(), b.height()), ref_w));
+            self.need(size.y + 6.0 + self.caption_room(caption) + self.float_room());
+            self.begin_float();
+            let (x, y) = (self.left, self.y);
+            let pics = add_pictures(&mut self.doc, &crate::drawing::pictures::images(&scene, vault, t));
+            draw_scene(self.p(), &scene, [x, y, size.x, size.y], false, None, &pics);
+            self.y += size.y;
+            self.picture_end(caption);
+            return true;
+        }
+        let ask = link.embed_ask();
+        let made = match crate::diagram_embed::for_export(t, abs, link.heading.as_deref(), crate::diagram_embed::Form::Pixels, &|| self.stopped()) {
+            crate::diagram_embed::Exported::Unclaimed => return false,
+            crate::diagram_embed::Exported::Failed(why) => Err(why),
+            crate::diagram_embed::Exported::Picture(p) => p.pixels(2.0, &|| self.stopped()).map(|img| (p.size_in(ask.width, ask.height, ref_w), img)),
+        };
+        match made {
+            Ok((natural, img)) => {
+                let size = self.page_size(natural);
+                self.image(&img, size, caption);
+                true
+            }
+            Err(why) => {
+                let warning = format!("{}: {why}", crate::vault::rel_to_string(t));
+                if !self.warnings.contains(&warning) {
+                    self.warnings.push(warning);
+                }
+                false
+            }
+        }
+    }
+
     /// A picture `size` big (PDF points) at the left margin, with its caption below it (PDF-004).
     fn image(&mut self, img: &image::RgbaImage, size: Vec2, caption: Option<&str>) {
         let idx = self.doc.add_image(pdf_image(img));
@@ -2074,57 +2140,54 @@ pub fn export_note(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions) 
 /// What an export that was stopped says (a book's export says the same).
 pub const CANCELLED: &str = "The export was cancelled";
 
-/// The note through Typst (TYP-004); a build without the feature says so.
-#[cfg(feature = "typst")]
-fn typst_export(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
-    crate::pdf::typst::export::export_note(vault, rel, text, opts, cancel)
-}
-
-#[cfg(not(feature = "typst"))]
-fn typst_export(_: &Vault, _: &Path, _: &str, _: &ExportOptions, _: Option<&Cancel>) -> Result<Made, String> {
-    Err("This build of Shale has no Typst engine".to_string())
-}
-
 /// [`export_note`] as a task: `cancel` is looked at before each picture, and a note that was stopped
 /// is an error, never a half-made PDF (JOB-017).
 pub fn export_note_until(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
     let _flow = tracing::info_span!("flow.pdf_export", peer = "export").entered();
-    // the engine Typst (TYP-004): its own writer and compile, in this process
+    // the engine Typst (TYP-004): its own writer, and the compile by the Typst add-on (ADR-0073)
     if opts.typst.is_some() {
-        return typst_export(vault, rel, text, opts, cancel);
+        return crate::pdf::typst::export::export_note(vault, rel, text, opts, cancel);
     }
     // the paper always has Shale's colours, whatever the theme of the window (CFG-061, PDF-007)
     theme::with_palette(theme::Palette::shale(), || export_note_in_shale(vault, rel, text, opts, cancel))
 }
 
-fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
-    // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
-    // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
-    let embedded = markdown::export_embeds::expand(vault, rel, text);
-    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
-    let web = crate::web_images::for_export(&embedded, opts.web_images, None);
-    let embedded = web.text;
-    let flat = markdown::export_prep::prepare_for_export(&embedded);
-    // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
-    let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
-    let text = stripped.as_str();
-    let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
-    warnings.extend(web.warnings);
-    let opts = &opts;
-    // the title line's text: no `.md`, no date prefix (VAULT-025)
-    let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());
-    // the thesis syntax (PDF-032): numbers, citations and the bibliography come from the same view the reading view has
-    let thesis = crate::thesis::export::Bibliographies::new(vault).view(vault, rel, text, opts.citation_style);
-    let blocks = thesis.as_ref().map(|v| v.blocks(text)).unwrap_or_default();
-    // the boxes of the dialog print a list after the contents, unless the note has a marker line for it (PDF-032)
-    let boxes: Vec<(thesis::Marker, usize)> = thesis.as_ref().map_or_else(Vec::new, |v| {
+/// The boxes of the dialog print a list after the contents, unless the note has a marker line for it (PDF-032): the marker of each list and the line it takes.
+fn list_boxes(thesis: Option<&crate::thesis::View>, opts: &ExportOptions, blocks: &[crate::thesis::view::Block]) -> Vec<(thesis::Marker, usize)> {
+    thesis.map_or_else(Vec::new, |v| {
         [(opts.list_of_figures, thesis::Marker::ListOfFigures, thesis::Kind::Figure), (opts.list_of_tables, thesis::Marker::ListOfTables, thesis::Kind::Table)]
             .into_iter()
             .filter(|(on, marker, kind)| *on && !blocks.iter().any(|b| b.what == *marker) && !v.floats(*kind).is_empty())
             .enumerate()
             .map(|(n, (_, marker, _))| (marker, usize::MAX - n))
             .collect()
-    });
+    })
+}
+
+fn export_note_in_shale(vault: &Vault, rel: &Path, text: &str, opts: &ExportOptions, cancel: Option<&Cancel>) -> Result<Made, String> {
+    markdown::export_prep::begin();
+    // the comments are gone, a carousel of images shows every image, with its caption (PDF-043, PDF-040)
+    // the embedded notes are written out first (LINK-019, #766), then the comments are gone, a carousel of images shows every image, with its caption
+    let embedded = markdown::export_embeds::expand(vault, rel, text, crate::markdown::export_scope::Scope::All);
+    // the images from the web are fetched into the cache and printed, or stay links (EDIT-186, #793)
+    let web = crate::web_images::for_export(&embedded, opts.web_images, None);
+    let embedded = web.text;
+    let flat = markdown::export_prep::prepare_for_export(&embedded);
+    // a raw HTML tag with an address is not printed as characters (PDF-051, #1504)
+    let flat = markdown::export_prep::raw_html_out(&flat, &crate::vault::rel_to_string(rel), text);
+    // the classes of the headings (`{.abstract}`, PDF-033) are not text: the headings that have one are numbered otherwise
+    let (stripped, classes) = markdown::labels::strip_heading_classes(&flat);
+    let text = stripped.as_str();
+    let (opts, mut warnings) = crate::pdf::export_fonts::apply(&opts.clone().with_note_text_properties(text), &vault.root, crate::fonts::resolve::Values::of_note(text), None);
+    warnings.extend(web.warnings);
+    markdown::export_prep::finish(&mut warnings)?;
+    let opts = &opts;
+    // the title line's text: no `.md`, no date prefix (VAULT-025)
+    let name = vault.file(rel).map(|f| f.title()).unwrap_or_else(|| crate::vault::title_of(&rel.to_string_lossy()).to_string());
+    // the thesis syntax (PDF-032): numbers, citations and the bibliography come from the same view the reading view has
+    let thesis = crate::thesis::export::Bibliographies::new(vault).view(vault, rel, text, opts.citation_style);
+    let blocks = thesis.as_ref().map(|v| v.blocks(text)).unwrap_or_default();
+    let boxes = list_boxes(thesis.as_deref(), opts, &blocks);
     let (thesis, text) = match thesis {
         Some(view) => {
             warnings.extend(view.warnings(text));
@@ -2283,7 +2346,7 @@ pub fn draw_scene(page: &mut Page, scene: &Scene, area: [f32; 4], dark: bool, bg
     let ctx = egui::Context::default();
     let painter = egui::Painter::new(ctx, egui::LayerId::background(), egui::Rect::EVERYTHING);
     let no_textures = crate::drawing::pictures::Pictures::new();
-    for e in scene.live() {
+    for e in scene.shown() {
         let picture = if e.kind == "image" { e.extra.get("fileId").and_then(|v| v.as_str()).and_then(|id| pictures.get(id)) } else { None };
         if let Some(&idx) = picture {
             let b = e.bounds();
@@ -2338,7 +2401,7 @@ fn draw_text_element(page: &mut Page, e: &Element, view: &View, dark: bool) {
         3 | 8 => FontKind::Mono,
         _ => FontKind::Hand,
     };
-    let size = e.font_size.unwrap_or(20.0) as f32 * view.zoom;
+    let size = e.letter_size() * view.zoom;
     let mut color = drawing::parse_color(&e.stroke_color).unwrap_or(Color32::BLACK);
     if dark {
         color = drawing::dark_variant(color);
@@ -2416,6 +2479,27 @@ pub fn export_drawing(scene: &Scene, title: &str, opts: &ExportOptions, pictures
     finish(doc, &ExportOptions { page_numbers: false, ..opts.clone() }, Vec::new()).map(|m| m.bytes)
 }
 
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("print-paper", || tr("property-print-paper")),
+    Property::new("print-margins", || tr("property-print-margins")),
+    Property::new("print-font", || tr("property-print-font")),
+    Property::new("print-font-sans", || tr("property-print-font-sans")),
+    Property::new("print-font-mono", || tr("property-print-font-mono")),
+    Property::new("print-font-size", || tr("property-print-font-size")),
+    Property::new("print-line-spacing", || tr("property-print-line-spacing")),
+    Property::new("print-paragraph-spacing", || tr("property-print-paragraph-spacing")),
+    Property::new("print-align", || tr("property-print-align")).words(&[("justify", None), ("left", None)]),
+    Property::new("print-heading-color", || tr("property-print-heading-color")),
+    Property::new("print-heading-weight", || tr("property-print-heading-weight")).words(&[("bold", None), ("normal", None)]),
+    Property::new("print-heading-sizes", || tr("property-print-heading-sizes")),
+    Property::new("print-title", || tr("property-print-title")).holds(Holds::Flag),
+    Property::new("print-toc", || tr("property-print-toc")).holds(Holds::Flag),
+    Property::new("print-toc-page-break", || tr("property-print-toc-page-break")).holds(Holds::Flag),
+    Property::new("print-break-before", || tr("property-print-break-before")).words(&[("1", None), ("2", None), ("3", None)]),
+    Property::new("print-include-books", || tr("property-print-include-books")).holds(Holds::Flag).fits(&["book"]),
+];
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -2489,6 +2573,23 @@ pub(crate) mod tests {
         assert_eq!(images("![[doc.pdf#page=2]]\n") * 3, all, "one page");
         assert_eq!(images("![[doc.pdf#page=3&height=60]]\n") * 3, all, "the height changes the size, not the page");
         assert_eq!(images("![[doc.pdf#page=9]]\n") * 3, all, "a page after the last is the last");
+    }
+
+    // spec: PDF-048
+    #[test]
+    fn pdf_048_an_export_that_runs_out_of_time_for_a_pdf_says_how_many_pages_it_left_out() {
+        let (v, _d) = vault();
+        let export = || export_note_until(&v, Path::new("Start here.md"), "![[doc.pdf]]\n", &ExportOptions::for_note(), None).unwrap();
+        let whole = export();
+        assert!(!whole.warnings.iter().any(|w| w.contains("left out")), "{:?}", whole.warnings);
+        // a document with no time: not one of its three pages starts
+        crate::pdf::render_limits::EXPORT_TIME.set(Some(std::time::Duration::ZERO));
+        let cut = export();
+        crate::pdf::render_limits::EXPORT_TIME.set(None);
+        let says: Vec<_> = cut.warnings.iter().filter(|w| w.contains("doc.pdf") && w.contains("time budget")).collect();
+        assert_eq!(says.len(), 1, "{:?}", cut.warnings);
+        assert!(says[0].contains("3 pages"), "{says:?}");
+        assert!(image_sizes(&cut.bytes).len() < image_sizes(&whole.bytes).len());
     }
 
     // spec: LINK-024
@@ -2824,6 +2925,79 @@ pub(crate) mod tests {
         }
     }
 
+    // spec: PDF-051
+    #[test]
+    fn pdf_051_a_raw_tag_with_an_address_is_not_printed_in_the_pdf_but_its_words_are_and_the_warning_names_the_line() {
+        use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+        let (v, _d) = vault();
+        // (taking `markdown::export_prep::raw_html_out` out of `export_note_in_shale` prints every address)
+        let made = export_note_until(&v, Path::new("Start here.md"), NOTE, &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        for bit in PRIVATE_BITS {
+            assert!(!c.contains(&hex(bit)), "{bit} is in the PDF");
+        }
+        for word in KEPT {
+            assert!(c.contains(&hex(word)), "{word} is not in the PDF");
+        }
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains("not a web address")).collect();
+        assert!(said.len() == 1 && said[0].contains("lines 3, 5, 7, 9"), "{:?}", made.warnings);
+        assert!(made.warnings.iter().all(|w| !w.contains("Private") && !w.contains("anna")), "{:?}", made.warnings);
+        // other tags print as they did
+        let (_, c) = export_text(&v, "A <mark>markedword</mark> and <span title=\"Private/Plan.md\">spanword</span>\n");
+        assert!(c.contains(&hex("markedword")) && c.contains(&hex("mark")), "an unknown tag is still shown");
+        // a word in angle brackets is no tag: it is printed, and nothing is said
+        let made = export_note_until(&v, Path::new("Start here.md"), "Type cp <source> <dest> here\n", &ExportOptions::for_note(), None).unwrap();
+        let c = contents(&made.bytes);
+        assert!(c.contains(&hex("source")) && c.contains(&hex("dest")), "the words in angle brackets are not in the PDF");
+        assert!(made.warnings.iter().all(|w| !w.contains("HTML tag")), "{:?}", made.warnings);
+    }
+
+    // spec: EDIT-317
+    #[test]
+    fn edit_317_the_built_in_pdf_says_the_doubtful_comments_of_a_note_and_of_an_embedded_note_once() {
+        let d = test_dir::TestDir::new("export317");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        std::fs::write(d.join("Emb.md"), "---\ntitle: Emb\n---\nEmbedded 50 %% PRIVATEEMB\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        // line 5 opens a comment that the `-->` of line 9 closes (it holds the other `<!--`); the embedded note is read twice
+        let note = "# Doc\n\nLine %%PRIVATEONE%% ok\n\na <!-- LOSTWORDS\n\nmore text\n\n<!-- other -->\n\n![[Emb]]\n\n![[Emb]]\n";
+        let made = export_note_until(&v, Path::new("Start here.md"), note, &ExportOptions::for_note(), None).unwrap();
+        let said: Vec<&String> = made.warnings.iter().filter(|w| w.contains(", line ")).collect();
+        assert_eq!(said.len(), 2, "{:?}", made.warnings);
+        assert!(said.iter().any(|w| w.starts_with("“Start here.md”, line 5") && w.contains("holds another")), "{said:?}");
+        assert!(said.iter().any(|w| w.starts_with("“Emb.md”, line 4") && w.contains("never closed")), "{said:?}");
+        assert!(made.warnings.iter().all(|w| !w.contains("PRIVATE") && !w.contains("LOSTWORDS")), "{:?}", made.warnings);
+        assert!(!contents(&made.bytes).contains(&hex("PRIVATEONE")), "the comment is out");
+    }
+
+    // spec: EDIT-172
+    #[test]
+    fn edit_172_a_persons_comment_with_a_marker_word_is_in_no_pdf_and_the_markers_still_work() {
+        let (v, _d) = vault();
+        let note = "Intro\n\n<!-- shale is too slow here, ask TOMWORDS -->\n\n<!-- shale-table TOMTABLE is slow -->\n\n<!-- shale-table cols=100,300 -->\n| A | B |\n|---|---|\n| 1 | 2 |\n\nEnd\n";
+        let (_, c) = export_text(&v, note);
+        for gone in ["TOMWORDS", "TOMTABLE", "shale-table"] {
+            assert!(!c.contains(&hex(gone)), "{gone} is in the PDF");
+        }
+        for kept in ["Intro", "End"] {
+            assert!(c.contains(&hex(kept)), "{kept} is not in the PDF");
+        }
+    }
+
+    // spec: EDIT-316
+    #[test]
+    fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_built_in_pdf() {
+        use crate::block_cuts_tests::cross_note::*;
+        let d = test_dir::TestDir::new("export316");
+        for (name, text) in [("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)] {
+            std::fs::write(d.join(name), text).unwrap();
+        }
+        let v = Vault::open(&d).unwrap();
+        let text_of = |rel: &str, text: &str| contents(&export_note_until(&v, Path::new(rel), text, &ExportOptions::for_note(), None).unwrap().bytes);
+        let (one, two) = (text_of("H1.md", HOST_ONE), text_of("H2.md", HOST_TWO));
+        check("the built-in PDF", &|w| one.contains(&hex(w)), &|w| two.contains(&hex(w)));
+    }
+
     /// The size (width, height) of every image drawn on the pages of `bytes`, in points.
     pub(crate) fn image_sizes(bytes: &[u8]) -> Vec<(f32, f32)> {
         let c = contents(bytes);
@@ -2871,12 +3045,16 @@ pub(crate) mod tests {
         // the width a link asks for, or the picture's own (400 points of the 720 of the editor's column)
         let address = crate::media::testdata::file_address(&lib.join("My Pics/wide.png"));
         let cases = [("![[@Media/My Pics/wide.png|360]]".to_string(), cw * 0.5), (format!("![](<{}>)", address.replace("%20", " ")), cw * 400.0 / col), (format!("![]({address})"), cw * 400.0 / col)];
+        let caption_size = crate::caption::size(ExportOptions::for_note().font_pt);
         for (link, width) in cases {
-            let got = sized(&v, &link);
+            let (bytes, text) = export_text(&v, &format!("{link}\n"));
+            let got = image_sizes(&bytes);
             assert_eq!(got.len(), 1, "{link}: the picture is in the PDF");
             near(got[0].0, width, &link);
-            let (_, text) = export_text(&v, &format!("{link}\n"));
-            assert!(text.contains(&hex(&crate::caption::text(&crate::markdown::find_links(&link)[0]))), "{link}: its caption is its link");
+            // A long temporary directory can make the file address too wide for a one-line caption.
+            let caption = crate::caption::text(&crate::markdown::find_links(&link)[0]);
+            let shown = crate::caption::fit(&caption, cw, |s| crate::pdf::write::text_width(FontKind::Sans, caption_size, s));
+            assert!(text.contains(&format!("<{}> Tj", hex(&shown))), "{link}: expected the fitted caption {shown:?}");
         }
         // the pages of a PDF, and the card of a sound
         assert!(!sized(&v, "![[@Media/doc.pdf]]").is_empty(), "the pages of the PDF");
@@ -3368,6 +3546,22 @@ pub(crate) mod tests {
         let end = head.rfind(" rg").expect("a fill colour before the text");
         let rgb: Vec<&str> = head[..end].rsplit(' ').take(3).collect();
         format!("{} {} {} rg", rgb[2], rgb[1], rgb[0])
+    }
+
+    // spec: PPL-019, PPL-020
+    #[test]
+    fn ppl_020_a_link_to_a_person_is_printed_in_the_paper_colour_and_any_other_link_in_the_link_colour() {
+        use crate::people::colour::{Hue, Mode, State};
+        let (_, d) = vault();
+        std::fs::write(d.join("Zorbaxx.md"), "---\ntype: person\ncolour: blue\n---\nZ\n").unwrap();
+        std::fs::write(d.join("Quuxling.md"), "---\ntype: person\n---\nQ\n").unwrap();
+        let v = Vault::open(&d).unwrap();
+        State::new().refresh(Some(&v), Mode::Auto, &[]);
+        let (_b, c) = export_text(&v, "Meet [[Zorbaxx]] and [[Quuxling]] and [[Nowhereland]].\n");
+        let [r, g, b] = Hue::parse("blue").unwrap().paper();
+        assert_eq!(colour_of(&c, "Zorbaxx"), rg(Color32::from_rgb(r, g, b)), "the paper colour of the person");
+        assert_eq!(colour_of(&c, "Quuxling"), rg(Color32::from_rgb(26, 95, 180)), "a person with no colour has the link colour");
+        assert_eq!(colour_of(&c, "Nowhereland"), rg(Color32::from_rgb(192, 28, 40)), "a missing note keeps the missing colour");
     }
 
     // spec: PDF-007, EDIT-032

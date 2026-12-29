@@ -73,11 +73,6 @@ impl MediaFolder {
         rel.starts_with(&self.dir) || rel.starts_with(DEFAULT_DIR)
     }
 
-    /// [`MediaFolder::holds`] for something strictly below a media folder: not that folder itself.
-    pub fn holds_below(&self, rel: &Path) -> bool {
-        self.holds(rel) && rel != Path::new(&self.dir) && rel != Path::new(DEFAULT_DIR)
-    }
-
     /// The vault path `target` (a link target, `/` between its parts) when it names a file below a media folder
     /// ([`MediaFolder::holds`]), with no `..` and no empty part.
     pub fn holds_link(&self, target: &str) -> bool {
@@ -264,7 +259,7 @@ mod tests {
     fn vault_053_holds_the_chosen_and_the_old_default_folder() {
         let m = MediaFolder { dir: "Pics".into(), dated: false };
         assert!(m.holds(Path::new("Pics/a.png")) && m.holds(Path::new("z_media/2026/11/a.png")));
-        assert!(m.holds(Path::new("Pics")) && !m.holds_below(Path::new("Pics")) && !m.holds_below(Path::new("z_media")) && m.holds_below(Path::new("Pics/a")));
+        assert!(m.holds(Path::new("Pics")) && m.holds(Path::new("z_media")));
         assert!(!m.holds(Path::new("Notes/a.png")) && !m.holds(Path::new("Pictures/a.png")), "a part is compared whole");
         assert!(m.holds_link("Pics/a.png") && m.holds_link("z_media/a.png"));
         assert!(!m.holds_link("Pics") && !m.holds_link("Pics/") && !m.holds_link("Pics/../x") && !m.holds_link("Pics//x") && !m.holds_link("Pictures/x"));

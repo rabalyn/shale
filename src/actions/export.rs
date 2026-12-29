@@ -5,6 +5,8 @@ use super::export_tex;
 use super::{Ctx, Failure, LineSink, Outcome};
 use crate::cli::exit::Exit;
 use crate::cli::parse::Invocation;
+use crate::extension::engine::catalog::Missing;
+use crate::extension::engine::run::EngineError;
 use crate::pdf::export::ExportOptions;
 use crate::pdf::export_dialog::TYPST_TEMPLATES;
 use crate::pdf::note_export::{self, What, Work};
@@ -15,21 +17,24 @@ use std::path::Path;
 /// `export site <out> [--dry-run] [--web-images]` (SITE-009, SITE-011, EDIT-186, CLI-036).
 pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = Args { vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
+    let args = Args { data_dir: ctx.own_data_dir(), vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &mut text, &mut sink)?;
+    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &ctx.cancel, &mut text, &mut sink)?;
     let data = json!({ "notes": counts.notes, "media": counts.media, "links": counts.links, "plainLinks": counts.plain, "out": args.out });
     Ok(Outcome { warnings: sink.warnings, ..Outcome::new(String::from_utf8_lossy(&text).trim_end(), data) })
 }
 
-/// `publish site [--take-over] [--confirm-target]` (SITE-066, SEC-030).
+/// `publish site [--take-over] [--confirm-target] [--personal-data-checked] [--dry-run]` (SITE-066, SEC-030, SITE-094, SITE-101).
 pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = PublishArgs { vault, take_over: inv.flag("take-over"), confirm_target: inv.flag("confirm-target"), personal_data_checked: inv.flag("personal-data-checked") };
+    let args = PublishArgs { data_dir: ctx.own_data_dir(), vault, take_over: inv.flag("take-over"), confirm_target: inv.flag("confirm-target"), personal_data_checked: inv.flag("personal-data-checked"), dry_run: ctx.global.dry_run };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &mut text, &mut sink)?;
+    site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &ctx.cancel, &mut text, &mut sink).map_err(|e| match e {
+        site::PublishError::Refused(m) => Failure::new(Exit::Refused, m),
+        site::PublishError::Failed(m) => Failure::failed(m),
+    })?;
     let text = String::from_utf8_lossy(&text).trim_end().to_string();
     let data = json!({ "summary": text.lines().last().unwrap_or_default() });
     Ok(Outcome { warnings: sink.warnings, ..Outcome::new(text, data) })
@@ -63,6 +68,31 @@ fn typst_template(name: Option<&str>) -> Result<&'static str, Failure> {
         .ok_or_else(|| Failure::usage(format!("There is no Typst template {name}: {}", TYPST_TEMPLATES.iter().map(|(id, label)| format!("{id} ({label})")).collect::<Vec<_>>().join(", "))))
 }
 
+/// The engine that compiles a Typst export: the add-on of the installed ones that is switched on. Without it the command ends with exit 1 and a hint on stderr that says what is
+/// missing and where to get it (EXT-227, EXT-187); no command installs an add-on yet, so the hint names Settings.
+fn typst_engine(ctx: &Ctx) -> Result<crate::pdf::typst::compile::Slot, Failure> {
+    let made = match &ctx.env.typst_engine {
+        Some(make) => make(),
+        None => crate::typst_engine::slot(&crate::extension::app::AddonsApp::real(ctx.env.data_dir.clone()), &ctx.env.config.enabled_addons),
+    };
+    made.map_err(|e| match e {
+        EngineError::Missing(Missing::NotInstalled) => Failure::failed("--engine typst needs the Typst add-on, which is not installed: install it in Shale (Settings → Add-ons → Typst), or use --engine builtin or latex"),
+        EngineError::Missing(Missing::Off { addon_name, .. }) => {
+            Failure::failed(format!("--engine typst needs the {addon_name} add-on, which is switched off: turn it on in Shale (Settings → Add-ons → {addon_name}), or use --engine builtin or latex"))
+        }
+        other => Failure::failed(format!("the Typst add-on could not be started: {other}")),
+    })
+}
+
+/// An export does not replace a file that is there unless `--replace` says so (DATA-016, #1387): `exports/Plan.pdf` of one note is not another's to overwrite.
+/// Checked before the export is made, so nothing is laid out for a file that is not to be written.
+fn refuse_existing(inv: &Invocation, file: &Path) -> Result<(), Failure> {
+    if !inv.flag("replace") && std::fs::symlink_metadata(file).is_ok() {
+        return Err(Failure::failed(format!("{} is there already; use --replace to replace it, or choose another file", file.display())));
+    }
+    Ok(())
+}
+
 /// `export pdf <note|folder> -o <file> [--engine builtin|latex|typst] [--template <name>]` (BOOK-011, PDF-001, CLI-037): a note, or a
 /// folder as one book.
 pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
@@ -80,41 +110,55 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if !from.exists() {
         return Err(Failure::failed(format!("{} is not a folder or a note", from.display())));
     }
+    refuse_existing(inv, &file)?;
+    let replace = inv.flag("replace");
     let typst = if engine == Engine::Typst { Some(typst_template(template)?) } else { None };
     // slides take a single note (TYP-005)
     if typst == Some("beamer") && from.is_dir() {
         return Err(Failure::usage(format!("--template beamer (Slides) takes a note, not a folder: {}", crate::pdf::export_dialog::TYPST_SLIDES_ONE_NOTE)));
     }
-    if typst.is_some() && !cfg!(feature = "typst") {
-        return Err(Failure::failed("This build of Shale has no Typst engine: use --engine builtin or latex"));
-    }
+    // the Typst add-on compiles it; without it there is a hint and exit 1, and nothing is written (EXT-227)
+    let slot = if typst.is_some() { Some(typst_engine(ctx)?) } else { None };
     let root = ctx.vault(Some(source))?;
+    let from = crate::cli::vault::rebased(&root, &from);
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let web_images = inv.flag("web-images");
-    let (kind, warnings) = if from.is_dir() {
-        if engine == Engine::Latex {
-            let made = export_tex::export(ctx, &root, &rel, None, web_images, template)?;
-            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
-            ("folder", made.warnings)
-        } else {
-            ("folder", crate::pdf::book_export::export_folder(&root, &rel, &file, web_images, typst)?)
-        }
-    } else if from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
-        let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
-        if engine == Engine::Latex {
-            let made = export_tex::export(ctx, &root, &rel, Some(&text), web_images, template)?;
-            crate::pdf::book_export::write_file(&root, &file, &made.pdf)?;
-            ("note", made.warnings)
-        } else {
-            let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let work = Work { root, rel, name, opts: ExportOptions { web_images, typst, ..ExportOptions::for_note() }, what: What::Note(text) };
-            let made = note_export::make(&work, &ctx.cancel)?;
-            crate::pdf::book_export::write_file(&work.root, &file, &made.bytes)?;
-            ("note", made.warnings)
-        }
-    } else {
+    // no window gives the colours of the people here (PPL-019); the LaTeX export sets them where it opens the vault
+    if engine != Engine::Latex {
+        crate::people::colour::export::use_root(&root).map_err(Failure::failed)?;
+    }
+    // the notes and their files are read as one state of the vault (DATA-040); the PDF is written after that is proven
+    let note = from.is_file() && from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md"));
+    if !from.is_dir() && !note {
         return Err(Failure::failed(format!("{} is not a folder or a note (.md)", from.display())));
-    };
+    }
+    let kind = if note { "note" } else { "folder" };
+    // (a folder through the LaTeX engine is no step of the folder export's flow)
+    let flow = (!note && engine != Engine::Latex).then(crate::pdf::book_export::folder_flow);
+    let (bytes, warnings) = ctx.one_state(&root, || {
+        // each try compiles with a ticket of its own (DATA-040, #1593)
+        if let Some(slot) = &slot {
+            slot.ready().map_err(|e| Failure::failed(format!("the Typst add-on could not be started: {e}")))?;
+        }
+        if engine == Engine::Latex {
+            let text = if note { Some(read_note(&from)?) } else { None };
+            let made = export_tex::export(ctx, &root, &rel, text.as_deref(), web_images, template)?;
+            Ok((made.pdf, made.warnings))
+        } else if note {
+            let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let work = Work { root: root.clone(), rel: rel.clone(), name, opts: ExportOptions { web_images, typst, engine: slot.clone(), ..ExportOptions::for_note() }, what: What::Note(read_note(&from)?) };
+            let made = note_export::make(&work, &ctx.cancel)?;
+            Ok((made.bytes, made.warnings))
+        } else {
+            let made = crate::pdf::book_export::export_folder_made(&root, &rel, web_images, typst, slot.clone())?;
+            Ok((made.bytes, made.warnings))
+        }
+    })?;
+    if flow.is_some() {
+        crate::pdf::book_export::write_folder_file(&root, &file, &bytes, replace)?;
+    } else {
+        crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
+    }
     if ctx.cancel.is_cancelled() {
         return Err(Failure::new(Exit::Interrupted, "interrupted"));
     }
@@ -124,6 +168,11 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         Engine::Typst => "typst",
     };
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": kind, "engine": engine })) })
+}
+
+/// The text of the note at `from`.
+fn read_note(from: &Path) -> Result<String, Failure> {
+    crate::vault::read_note_file(from).map(|(text, _)| text).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))
 }
 
 /// `export docx <note> -o <file>` (CLI-031, DOCX-001, DOCX-002): the Word file of a note as the export dialog makes it, from the
@@ -139,19 +188,28 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if !from.is_file() || !from.extension().is_some_and(|e| e.eq_ignore_ascii_case("md")) {
         return Err(Failure::failed(format!("{} is not a note (.md)", from.display())));
     }
+    refuse_existing(inv, &file)?;
+    let replace = inv.flag("replace");
     let root = ctx.vault(Some(source))?;
+    let from = crate::cli::vault::rebased(&root, &from);
     let rel = from.strip_prefix(&root).map_err(|_| Failure::failed(format!("{} is not in the vault {}", from.display(), root.display())))?.to_path_buf();
     let pandoc = crate::import::docx::locate(&ctx.env.config.pandoc_path).ok_or_else(|| Failure::failed(format!("{}. Word files are made by pandoc.", crate::import::docx::MISSING)))?;
-    let text = crate::fsutil::read_to_string(&from).map_err(|e| Failure::failed(format!("could not read {}: {e}", from.display())))?;
-    let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
-    vault.set_libraries(&ctx.env.config.media_libraries);
-    let original = crate::docx_export::original_of(&vault, &rel, &text);
-    let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
-    let mut job = crate::docx_export::Job::new(pandoc, &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
-    job.web_images = inv.flag("web-images");
-    (ctx.say)(&format!("writing {}", file.display()));
-    let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
-    crate::pdf::book_export::write_file(&root, &file, &bytes)?;
+    // the note and its pictures are read as one state of the vault (DATA-040); the file is written after that is proven
+    let (bytes, job) = ctx.one_state(&root, || {
+        let text = read_note(&from)?;
+        let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
+        vault.set_libraries(&ctx.env.config.media_libraries);
+        // no window gives the colours of the people here (PPL-019)
+        crate::people::colour::export::use_vault(&vault);
+        let original = crate::docx_export::original_of(&vault, &rel, &text);
+        let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
+        let mut job = crate::docx_export::Job::new(pandoc.clone(), &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
+        job.web_images = inv.flag("web-images");
+        (ctx.say)(&format!("writing {}", file.display()));
+        let bytes = crate::docx_export::export(&job, &ctx.cancel.flag()).map_err(|e| if ctx.cancel.is_cancelled() { Failure::new(Exit::Interrupted, "interrupted") } else { Failure::failed(e) })?;
+        Ok((bytes, job))
+    })?;
+    crate::pdf::book_export::write_file_as(&root, &file, &bytes, replace)?;
     let mut warnings = job.warnings.clone();
     warnings.extend(job.web_warnings.lock().unwrap_or_else(|e| e.into_inner()).iter().cloned());
     Ok(Outcome { warnings, ..Outcome::new(format!("Wrote {}.", file.display()), json!({ "file": file, "source": "note" })) })
@@ -170,6 +228,23 @@ mod tests {
         std::fs::write(d.join("v/B.md"), "b\n").unwrap();
         std::fs::write(d.join("v/Sub/C.md"), "# C\n\nText.\n").unwrap();
         d
+    }
+
+    // spec: PPL-019, CLI-021
+    #[test]
+    fn ppl_019_export_site_on_the_command_line_colours_the_links_to_people_from_the_vault_itself() {
+        let d = vault("cli-export-person");
+        // a person note is private and is published only with its kind ticked (SITE-056); a link to an unpublished one has no colour (PPL-019)
+        std::fs::write(d.join("v/.shale/settings.json"), r#"{"version": 1, "publish": {"enabled": true, "all_notes": true, "private_types": ["person"]}}"#).unwrap();
+        std::fs::write(d.join("v/A.md"), "see [[Alice]]\n").unwrap();
+        std::fs::write(d.join("v/Alice.md"), "---\ntype: person\ncolour: blue\n---\nAlice\n").unwrap();
+        let mut world = env(&d);
+        world.cwd = d.join("v");
+        let (code, _, err) = cli(&["export", "site", "../site", "-q"], world);
+        assert_eq!(code, 0, "{err}");
+        let page = std::fs::read_to_string(d.join("site/content/a.md")).unwrap();
+        let blue = crate::people::colour::Hue::parse("blue").unwrap();
+        assert!(page.contains(&format!("[Alice](/alice/ \"shale:person={},{}\")", blue.paper_hex(), blue.site_dark_hex())), "{page}");
     }
 
     // spec: CLI-021, SITE-009, SITE-015
@@ -199,6 +274,48 @@ mod tests {
         let (code, _, err) = cli(&["export", "site", "out"], world());
         assert_eq!(code, 1);
         assert!(err.contains("in the vault"), "{err}");
+    }
+
+    // spec: CLI-042, DATA-016
+    #[test]
+    fn cli_042_export_pdf_and_docx_refuse_a_file_that_is_there_unless_replace_is_given() {
+        let d = vault("cli-export-replace");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        std::fs::write(d.join("c.pdf"), b"annotated").unwrap();
+        // the line that undoes the fix: remove the `refuse_existing` calls of `pdf` and `docx`. The test still passes then: the write itself refuses without `--replace`
+        // (`write_file_as`, one step), so the early refusal is a second line of defence that this test cannot tell apart from the first (checked by taking both calls out)
+        let (code, out, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf"], world());
+        assert_eq!((code, out.as_str()), (1, ""));
+        assert!(err.contains("is there already") && err.contains("--replace"), "{err}");
+        assert_eq!(std::fs::read(d.join("c.pdf")).unwrap(), b"annotated", "nothing was written");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--replace"], world());
+        assert_eq!(code, 0, "{err}");
+        assert!(std::fs::read(d.join("c.pdf")).unwrap().starts_with(b"%PDF"));
+        std::fs::write(d.join("w.docx"), b"annotated word").unwrap();
+        let (code, _, err) = cli(&["export", "docx", "Sub/C.md", "-o", "../w.docx"], world());
+        assert_eq!(code, 1);
+        assert!(err.contains("is there already") && err.contains("--replace"), "{err}");
+        assert_eq!(std::fs::read(d.join("w.docx")).unwrap(), b"annotated word");
+    }
+
+    // spec: CLI-004, CLI-031, CLI-037 (unix: a link to a folder needs no right there; Windows asks for one)
+    #[cfg(unix)]
+    #[test]
+    fn cli_004_export_pdf_and_docx_take_a_note_reached_through_a_link_to_the_vault() {
+        let d = vault("cli-export-link");
+        std::os::unix::fs::symlink(d.join("v"), d.join("link")).unwrap();
+        let mut world = env(&d);
+        world.cwd = d.join("link");
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf"], world);
+        assert_eq!(code, 0, "{err}");
+        let mut world = env(&d);
+        world.cwd = d.join("link");
+        let (_, _, err) = cli(&["export", "docx", "Sub/C.md", "-o", "../c.docx"], world);
+        assert!(!err.contains("is not in the vault"), "{err}");
     }
 
     // spec: CLI-021, BOOK-011
@@ -374,8 +491,36 @@ mod tests {
         assert!(!d.join("book.pdf").exists());
     }
 
+    /// The environment of the vault `d` with the real Typst add-on served in process as its engine (the helper is a dev-dependency).
+    fn with_engine(d: &test_dir::TestDir) -> crate::actions::Env {
+        let mut e = at(d);
+        let data = d.join("engine-data");
+        e.typst_engine = Some(std::sync::Arc::new(move || Ok(crate::pdf::typst::test_engine::slot(&data))));
+        e
+    }
+
+    // spec: DATA-040, CLI-037, EXT-221
+    #[test]
+    fn data_040_a_typst_export_of_the_command_line_compiles_again_after_a_holder() {
+        let d = vault("cli-typst-one-state");
+        std::fs::write(d.join("v/Plain.md"), "# Plain\n").unwrap();
+        for (source, out) in [("Sub/C.md", "note.pdf"), ("Sub", "folder.pdf")] {
+            // (a file the export does not need: the holder ends the first try only when it is proven, so the engine was used)
+            let reads = crate::one_state::holder_in_the_middle(&d.join("v"), "Plain.md");
+            let file = format!("../{out}");
+            let mut env = at(&d);
+            let (slot, runs) = crate::pdf::typst::test_engine::recorded(&d.join("engine-data"));
+            env.typst_engine = Some(std::sync::Arc::new(move || Ok(slot.clone())));
+            let (code, _, err) = cli(&["export", "pdf", source, "-o", &file, "--engine", "typst"], env);
+            assert_eq!((code, reads.load(std::sync::atomic::Ordering::SeqCst)), (0, 2), "{source}: {err}");
+            // the file is what the second compile made
+            let runs = runs.lock().unwrap();
+            assert_eq!(runs.len(), 2, "{source}");
+            assert_eq!(std::fs::read(d.join(out)).unwrap(), runs[1].1, "{source}");
+        }
+    }
+
     // spec: CLI-037, TYP-005, BOOK-028
-    #[cfg(feature = "typst")]
     #[test]
     fn cli_037_the_engine_typst_makes_the_book_of_a_folder_with_its_chapters_in_order() {
         let d = vault("cli-engine-typst-book");
@@ -387,7 +532,7 @@ mod tests {
             if let Some(t) = template {
                 args.extend(["--template", t]);
             }
-            let (code, out, err) = cli(&args, at(&d));
+            let (code, out, err) = cli(&args, with_engine(&d));
             assert_eq!(code, 0, "{name}: {err}");
             let outcome = &json(&out)["result"]["outcome"];
             assert_eq!((outcome["engine"].as_str(), outcome["source"].as_str()), (Some("typst"), Some("folder")));
@@ -397,7 +542,6 @@ mod tests {
     }
 
     // spec: CLI-037, TYP-004
-    #[cfg(feature = "typst")]
     #[test]
     fn cli_037_the_engine_typst_makes_the_pdf_of_a_note_with_the_template_of_the_dialog() {
         let d = vault("cli-engine-typst");
@@ -409,7 +553,7 @@ mod tests {
             if let Some(t) = template {
                 args.extend(["--template", t]);
             }
-            let (code, out, err) = cli(&args, at(&d));
+            let (code, out, err) = cli(&args, with_engine(&d));
             assert_eq!(code, 0, "{name}: {err}");
             assert_eq!(json(&out)["result"]["outcome"]["engine"], "typst");
             let pdf = std::fs::read(d.join(format!("{name}.pdf"))).unwrap();
@@ -419,21 +563,35 @@ mod tests {
         assert_eq!(sizes[0], sizes[1], "the dialog's first template is the default");
         assert!(sizes[1] != sizes[3], "the template is the one that was named: {sizes:?}");
         // a template that does not exist is a usage error that lists the ones there are
-        let (code, _, err) = cli(&["export", "pdf", "T.md", "-o", "../no.pdf", "--engine", "typst", "--template", "fancy"], at(&d));
+        let (code, _, err) = cli(&["export", "pdf", "T.md", "-o", "../no.pdf", "--engine", "typst", "--template", "fancy"], with_engine(&d));
         assert_eq!(code, 2);
         assert!(err.contains("There is no Typst template fancy: thesis (Thesis), pub (Article), beamer (Slides)"), "{err}");
         assert!(!d.join("no.pdf").exists());
     }
 
-    // spec: CLI-037, TYP-004
-    #[cfg(not(feature = "typst"))]
+    // spec: EXT-227, CLI-037
     #[test]
-    fn cli_037_a_build_without_the_feature_typst_says_so_and_ends_with_exit_1() {
+    fn ext_227_export_pdf_engine_typst_without_the_add_on_prints_the_hint_exits_1_and_writes_nothing() {
         let d = vault("cli-engine-typst-off");
-        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"], at(&d));
+        use crate::extension::engine::{catalog::Missing, run::EngineError};
+        let missing = |m: Missing| {
+            let mut e = at(&d);
+            e.typst_engine = Some(std::sync::Arc::new(move || Err(EngineError::Missing(m.clone()))));
+            e
+        };
+        for (what, args) in [("a note", ["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"]), ("a folder", ["export", "pdf", "Sub", "-o", "../c.pdf", "--engine", "typst"])] {
+            let (code, out, err) = cli(&args, missing(Missing::NotInstalled));
+            assert_eq!((code, out.as_str()), (1, ""), "{what}: {err}");
+            assert!(err.contains("--engine typst needs the Typst add-on, which is not installed") && err.contains("Settings → Add-ons") && err.contains("--engine builtin or latex"), "{what}: {err}");
+            assert!(!d.join("c.pdf").exists(), "{what}: no file is left");
+        }
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "typst"], missing(Missing::Off { addon: "typst".into(), addon_name: "Typst".into() }));
         assert_eq!(code, 1);
-        assert!(err.contains("This build of Shale has no Typst engine"), "{err}");
+        assert!(err.contains("needs the Typst add-on, which is switched off") && err.contains("turn it on"), "{err}");
         assert!(!d.join("c.pdf").exists());
+        // the built-in engine does not look for the add-on
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../b.pdf"], at(&d));
+        assert_eq!(code, 0, "{err}");
     }
 
     /// A TeX that is a folder of fake programs (`lualatex` answers the probe and makes a PDF of the document it was given, which
@@ -468,7 +626,35 @@ mod tests {
     fn tex_at(d: &test_dir::TestDir, bin: &std::path::Path) -> crate::actions::Env {
         let mut e = at(d);
         e.tex_path = Some(bin.as_os_str().to_os_string());
+        // the LaTeX add-on in process compiles it, on the fake programs (EXT-267)
+        let data = d.join("addon-data");
+        e.latex_addon = Some(std::sync::Arc::new(move || Ok(crate::pdf::tex::test_addon::addon(&data))));
         e
+    }
+
+    // spec: EXT-275, CLI-037
+    #[cfg(unix)]
+    #[test]
+    fn ext_275_export_pdf_engine_latex_without_the_add_on_prints_the_hint_exits_1_and_writes_nothing() {
+        let (d, bin) = latex_vault("cli-engine-latex-missing");
+        std::fs::write(d.join("v/Plain.md"), "# Plain\n\nText.\n").unwrap();
+        let without = |note: crate::pdf::export_dialog::EngineNote| {
+            let mut e = tex_at(&d, &bin);
+            e.latex_addon = Some(std::sync::Arc::new(move || Err(note.clone())));
+            e
+        };
+        let missing = crate::latex_engine::note_of(&crate::extension::engine::catalog::Missing::NotInstalled);
+        let (code, _, err) = cli(&["export", "pdf", "Plain.md", "-o", "../m.pdf", "--engine", "latex"], without(missing));
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("--engine latex needs the LaTeX add-on, which is not installed") && err.contains("Settings → Add-ons") && err.contains("--engine builtin or typst"), "{err}");
+        let off = crate::latex_engine::note_of(&crate::extension::engine::catalog::Missing::Off { addon: "latex".into(), addon_name: "LaTeX".into() });
+        let (code, _, err) = cli(&["export", "pdf", "Sub", "-o", "../s.pdf", "--engine", "latex"], without(off));
+        assert_eq!(code, 1, "{err}");
+        assert!(err.contains("which is switched off") && err.contains("turn it on"), "{err}");
+        assert!(!d.join("m.pdf").exists() && !d.join("s.pdf").exists(), "nothing was written");
+        // the built-in engine does not look for the add-on
+        let (code, _, err) = cli(&["export", "pdf", "Plain.md", "-o", "../b.pdf"], without(crate::latex_engine::note_of(&crate::extension::engine::catalog::Missing::NotInstalled)));
+        assert_eq!(code, 0, "{err}");
     }
 
     /// The `\documentclass` line the fake LuaLaTeX was last given.
@@ -522,7 +708,11 @@ mod tests {
     #[test]
     fn cli_037_the_engine_latex_without_a_tex_fails_with_the_reason() {
         let d = vault("cli-engine-latex-missing");
-        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], at(&d));
+        // the add-on is there (in process), the TeX is not
+        let mut env = at(&d);
+        let data = d.join("addon-data");
+        env.latex_addon = Some(std::sync::Arc::new(move || Ok(crate::pdf::tex::test_addon::addon(&data))));
+        let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], env);
         assert_eq!(code, 1);
         assert!(err.contains("No TeX can be used for --engine latex") && err.contains("no lualatex in PATH"), "{err}");
         assert!(!d.join("c.pdf").exists());
@@ -537,5 +727,46 @@ mod tests {
         let (code, _, err) = cli(&["export", "pdf", "Sub/C.md", "-o", "../c.pdf", "--engine", "latex"], tex_at(&d, &bin));
         assert_eq!(code, 1);
         assert!(err.contains("no LaTeX template set"), "{err}");
+    }
+
+    // spec: DATA-040, CLI-021, CLI-031, CLI-037
+    #[test]
+    fn data_040_the_pdf_and_word_exports_of_the_command_line_read_again_after_a_holder() {
+        let d = vault("cli-export-one-state");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            // no pandoc: a file that cannot be run, so the Word export reads and then fails
+            std::fs::write(d.join("no-pandoc"), "").unwrap();
+            e.config.pandoc_path = d.join("no-pandoc").to_string_lossy().into_owned();
+            e
+        };
+        for (args, code) in [(["export", "pdf", "Sub/C.md", "--out", "../note.pdf"], 0), (["export", "pdf", "Sub", "--out", "../folder.pdf"], 0), (["export", "docx", "Sub/C.md", "--out", "../note.docx"], 1)] {
+            let reads = crate::one_state::holder_in_the_middle(&d.join("v"), "Sub/C.md");
+            let (got, _, err) = cli(&args, world());
+            assert_eq!((got, reads.load(std::sync::atomic::Ordering::SeqCst)), (code, 2), "{args:?} {err}");
+        }
+    }
+
+    // spec: DATA-040, SYNC-200
+    #[test]
+    fn data_040_an_export_of_the_command_line_is_refused_while_a_pull_is_not_finished() {
+        let d = vault("cli-export-pending-pull");
+        let world = || {
+            let mut e = env(&d);
+            e.cwd = d.join("v");
+            e
+        };
+        std::fs::create_dir_all(d.join("v").join(".git")).unwrap();
+        let note = d.join("v").join(".git").join(crate::git::MERGE_NOTE);
+        std::fs::write(&note, "{}").unwrap();
+        let args = ["export", "pdf", "Sub/C.md", "--out", "../note.pdf"];
+        let (code, _, err) = cli(&args, world());
+        assert!(code != 0 && err.contains(&crate::i18n::tr("pull-pending")), "{code} {err}");
+        assert!(!d.join("note.pdf").exists(), "nothing was written");
+        std::fs::remove_file(note).unwrap();
+        let (code, _, err) = cli(&args, world());
+        assert_eq!(code, 0, "{err}");
+        assert!(d.join("note.pdf").exists());
     }
 }

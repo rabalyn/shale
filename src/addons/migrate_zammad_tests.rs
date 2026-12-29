@@ -233,8 +233,27 @@ fn ext_108_existing_contact_notes_and_their_matching_keys_are_found_by_identity_
     for kept in ["own-contact: \"[[Adressbuch/Max M|Max M]]\"\nown-contact-match: email\n", "my-key: mine\n", "source: zammad\n"] {
         assert!(new.contains(kept), "{kept:?} stays byte for byte:\n{new}");
     }
-    assert!(new.ends_with("# Max Mustermann\n\n## My notes\nPrivate text.\n") && !new.contains("zammad-hash"), "{new}");
+    assert!(crate::own::line::without_line(&new).ends_with("# Max Mustermann\n\n## My notes\nPrivate text.\n") && !new.contains("zammad-hash"), "{new}");
     assert!(new.contains("m.mustermann@kunde.example"), "the new address is added:\n{new}");
     let files = crate::contacts::engine::family_notes(&dir, std::path::Path::new("addons"), &["zammad-account".to_string()]);
     assert_eq!(files.len(), 1, "no second note, no second folder: {files:?}");
+}
+
+// spec: SYNC-163
+#[test]
+fn sync_163_the_zammad_salt_file_stays_while_the_files_are_busy_and_goes_at_a_later_opening() {
+    let dir = TestDir::new("mig-zammad-busy");
+    std::fs::create_dir_all(dir.join(".shale")).unwrap();
+    let salt = dir.join(".shale").join("zammad-salt");
+    std::fs::write(&salt, "00ff00ff00ff\n").unwrap();
+    let held = crate::git::TreeLock::for_vault(&dir).try_hold().unwrap();
+    let (mut data, _) = VaultData::load(&dir);
+    // the settings are saved under a lock of their own here, so that only the removal meets the held one
+    data.tree = crate::vault_state::TreeHandle(Some(crate::git::TreeLock::default()));
+    run_vault(&dir, &mut data);
+    assert!(salt.is_file(), "not removed");
+    drop(held);
+    let (mut data, _) = VaultData::load(&dir);
+    run_vault(&dir, &mut data);
+    assert!(!salt.exists());
 }

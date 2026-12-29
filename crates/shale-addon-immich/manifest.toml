@@ -1,0 +1,82 @@
+# The manifest of the Immich add-on (IMM-001 to IMM-011, ADR-0085): what the host reads at install and draws. The add-on only reads
+# (`read_only`, EXT-442; the two POSTs are Immich's searches) and declares no network capability: it reaches Immich only through the
+# host's `http/request`, with the key that the host keeps in the keyring and adds for this account's server (EXT-443).
+id = "immich"
+name = "Immich"
+version = "0.9.0"
+# The letter after `[[` (`[[i `); a default only, the setting `link_prefix` changes it (EXT-446).
+link_assist = "i"
+read_only = true
+read_posts = ["/api/search/metadata", "/api/search/smart"]
+
+[protocol]
+min = "1.0"
+max = "1.3"
+
+[capabilities]
+
+# `x-api-key: <value>` (IMM-002).
+[credential]
+field = "api_key"
+scheme = "api-key"
+
+# The source of links (EXT-434): the list after `[[i ` and the card of these addresses (EXT-437, IMM-006, IMM-007).
+[link_source]
+name = "Immich"
+icon = "picture"
+card_paths = ["/photos/{id}"]
+
+# "Picture from Immich" among the things to insert (EXT-445).
+[link_source.insert]
+label = "Picture from Immich"
+icon = "picture"
+
+# "Check the account": the version of the Immich, what the key may do and whether search by content works (IMM-010).
+[[actions]]
+id = "check"
+label = "Check the account"
+account = true
+
+# The fields of an account besides the host's own (`id`, `name`, `url`, `folder`, ..., EXT-104). The address is the host's `url`: the address
+# of the Immich, with the path it is served below, if any (IMM-002).
+[account_schema]
+sync = false
+
+[[account_schema.fields]]
+id = "api_key"
+label = "API key"
+kind = "secret"
+required = true
+help = "A key with the permissions asset.read and asset.view, and asset.download to download originals; album.read is optional, for the albums on the card."
+
+[[account_schema.fields]]
+id = "search_content"
+label = "Search by what is in the picture"
+kind = "checkbox"
+default = true
+help = "Besides file names and descriptions, ask Immich's smart search. It works only where the server has it switched on."
+
+# The settings of the add-on that are not of an account (EXT-089), drawn on its own page below Settings, Add-ons (IMM-011).
+[settings_schema]
+type = "object"
+order = ["link_prefix", "picture_size", "picture_location"]
+
+[settings_schema.properties.link_prefix]
+type = "string"
+title = "Prefix after [["
+description = "What you type after [[ to link to a picture of Immich, for example {prefix} in [[{prefix} beach. Left empty, it is the add-on's own prefix. One to eight letters or digits; a prefix that Shale or another add-on has is not used."
+default = ""
+
+[settings_schema.properties.picture_size]
+type = "string"
+title = "Size of a downloaded picture"
+description = "The original, or a copy of at most this many pixels on the long side. It can be changed for one pick in the list."
+enum = ["original", "1024", "2048", "4096"]
+default = "2048"
+
+[settings_schema.properties.picture_location]
+type = "string"
+title = "Location of a downloaded picture"
+description = "Whether a downloaded picture keeps the place where it was taken (keep) or not (remove). It can be changed for one pick in the list."
+enum = ["keep", "remove"]
+default = "remove"

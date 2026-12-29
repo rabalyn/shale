@@ -82,7 +82,7 @@ fn import_file(tag: &str, path: PathBuf, keep: bool) -> Option<(TempVault, Impor
         assert!(std::time::Instant::now() < end, "pandoc did not finish");
         std::thread::sleep(Duration::from_millis(20));
     }
-    let done = import(&mut v, &d.items, &options(keep));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &d.items, &options(keep));
     Some((v, done))
 }
 
@@ -306,7 +306,7 @@ fn word_files_are_attachments_while_the_setting_is_off_items_with_pandoc_and_att
     assert_eq!(items[0].detail().split(" · ").next().unwrap(), "Plan.docx");
     // it is saved as an attachment
     let mut v = temp_vault("missing");
-    let done = import(&mut v, &items, &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &options(true));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     assert!(text.contains("type: files") && text.contains("- [[z_media/") && text.contains("Plan.docx]]"), "{text}");
@@ -410,7 +410,10 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     assert_eq!(p.original.as_deref(), Some(Path::new("z_media/2026/11/import_docx_My-Report/My Report.docx")));
     assert_eq!(p.text, "## Fake\n\n![[z_media/2026/11/import_docx_My-Report/media/image1.png]]\n", "the filter gets the vault path of the final folder");
     assert!(!root.join("z_media/2026/11/import_docx_My-Report").exists(), "nothing in its place before the commit");
-    p.commit(&root).unwrap();
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    let placed = p.commit(&tree, &root).unwrap();
+    drop(tree);
+    assert_eq!(placed.folder.as_deref(), p.folder.as_deref(), "the month folder is the same as it was worked out");
     assert_eq!(std::fs::read(root.join("z_media/2026/11/import_docx_My-Report/media/image1.png")).unwrap(), b"PNG");
     assert_eq!(std::fs::read(root.join("z_media/2026/11/import_docx_My-Report/My Report.docx")).unwrap(), b"PK fake docx");
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -425,6 +428,73 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     drop((p2, p3));
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(left, vec!["import_docx_My-Report"], "{left:?}");
+}
+
+/// The names directly below `dir`, sorted.
+#[cfg(unix)]
+fn names_below(dir: &Path) -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+    v.sort();
+    v
+}
+
+// spec: SYNC-151, IMP-038
+#[cfg(unix)]
+#[test]
+fn sync_151_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_folder_out_under_the_lock() {
+    let dir = temp_dir("fake-late");
+    let root = temp_dir("fake-late-vault");
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "My Report.docx");
+    let cancel = AtomicBool::new(false);
+    // the break: make the temporary folder below `month_abs` again in `prepare`
+    let p = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+    let p2 = docx::prepare(&convert(&pandoc, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+    assert_eq!(names_below(&root), Vec::<String>::new(), "no folder, not even a hidden one, in the vault while pandoc has run");
+    // the media folder is set to another place before the commit: the folder is worked out again under the lock and the paths follow
+    std::fs::create_dir_all(root.join(".shale")).unwrap();
+    std::fs::write(root.join(".shale/settings.json"), r#"{"media": {"folder": "Word", "dated": false}}"#).unwrap();
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    let placed = p.commit(&tree, &root).unwrap();
+    drop(tree);
+    assert_eq!(placed.folder.as_deref(), Some(Path::new("Word/import_docx_My-Report")));
+    assert_eq!(placed.original.as_deref(), Some(Path::new("Word/import_docx_My-Report/My Report.docx")));
+    assert!(placed.text.contains("![[Word/import_docx_My-Report/media/image1.png]]"), "{}", placed.text);
+    assert_eq!(std::fs::read(root.join("Word/import_docx_My-Report/media/image1.png")).unwrap(), b"PNG");
+    assert!(!root.join("z_media").exists(), "nothing was made at the old place");
+    // the second result was made for the same name: the folder of that name is there now, so it gets the next free name
+    let tree = crate::git::TreeLock::for_vault(&root).hold();
+    let placed2 = p2.commit(&tree, &root).unwrap();
+    assert_eq!(placed2.folder.as_deref(), Some(Path::new("Word/import_docx_My-Report-2")));
+    assert!(placed2.text.contains("![[Word/import_docx_My-Report-2/media/image1.png]]"), "{}", placed2.text);
+    // the guard of another vault is no proof for this one
+    let other = temp_dir("fake-late-other");
+    let p3 = docx::prepare(&convert(&pandoc, &docx, &root, false, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
+    let wrong = crate::git::TreeLock::for_vault(&other).hold();
+    assert!(p3.commit(&wrong, &root).is_err());
+    assert_eq!(names_below(&root.join("Word")), vec!["import_docx_My-Report", "import_docx_My-Report-2"]);
+}
+
+// spec: SYNC-151, IMP-035
+#[cfg(unix)]
+#[test]
+fn sync_151_a_word_import_places_nothing_under_the_guard_of_another_vault() {
+    let dir = temp_dir("fake-busy");
+    let root = temp_dir("fake-busy-vault");
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "My Report.docx");
+    let mut vault = Vault::open(&root).unwrap();
+    let before = names_below(&root);
+    let item = docx::docx_item(docx, Some(pandoc));
+    let other = temp_dir("fake-busy-other-vault");
+    let wrong = crate::git::TreeLock::for_vault(&other).hold();
+    // the break: take the `covers` out of `Prepared::commit` and the folder is made before the note is refused
+    assert!(docx::import_item(&wrong, &mut vault, &item, &Options::default()).is_err());
+    assert_eq!(names_below(&root), before, "no folder and no note");
+    drop(wrong);
+    let lock = crate::git::TreeLock::for_vault(&root);
+    docx::import_item(&lock.hold(), &mut vault, &item, &Options::default()).unwrap();
+    assert!(root.join("z_media").exists());
 }
 
 // spec: VAULT-053, IMP-038
@@ -442,7 +512,9 @@ fn vault_053_the_import_folder_of_a_word_file_is_in_the_media_folder_of_the_vaul
         let p = docx::prepare(&convert(&pandoc, &docx, &root, true, docx::TIMEOUT, &cancel), &mut HashSet::new()).unwrap();
         let folder = Path::new(want).join("import_docx_My-Report");
         assert_eq!(p.folder.as_deref(), Some(folder.as_path()), "{setting}");
-        p.commit(&root).unwrap();
+        let tree = crate::git::TreeLock::for_vault(&root).hold();
+        p.commit(&tree, &root).unwrap();
+        drop(tree);
         assert!(root.join(&folder).join("My Report.docx").is_file());
         std::fs::remove_dir_all(root.join("Word")).unwrap();
     }
@@ -458,9 +530,11 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     let pandoc = fake::script(&dir, "pandoc", r#"while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; esac; shift; done; printf '### Only text\n' > "$out""#);
     let docx = fake::word_file(&dir, "plain.docx");
     let mut it = docx::docx_item(docx.clone(), Some(pandoc.clone()));
-    let done = import(&mut v, std::slice::from_ref(&it), &options(false));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, std::slice::from_ref(&it), &options(false));
     assert!(done.errors.is_empty(), "{:?}", done.errors);
-    assert_eq!(std::fs::read_to_string(v.abs(&done.notes[0])).unwrap(), "# Only text\n", "the lift box is ticked: ### becomes #");
+    let note = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
+    assert!(note.starts_with("---\ncreated: ") && note.contains("\nmodified: "), "the note is new, so it has both dates (VAULT-070): {note}");
+    assert_eq!(crate::note_props::unstamped(&note), "# Only text\n", "the lift box is ticked: ### becomes #");
     assert!(!v.root.join("z_media").exists(), "no import folder and no empty folders of the media tree: {:?}", walk_names(&v.root));
     // with the original kept there is a folder, and the note names the original and the tags
     let mut o = options(true);
@@ -469,10 +543,11 @@ fn without_pictures_and_without_the_original_there_is_no_folder() {
     if let Source::Docx { lift, .. } = &mut it.source {
         *lift = false;
     }
-    let done = import(&mut v, &[it], &o);
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[it], &o);
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let folder = format!("{}/import_docx_plain", month_dir());
-    assert_eq!(text, format!("---\nsource: \"[[{folder}/plain.docx]]\"\ntags: [work]\n---\n\n### Only text\n"));
+    assert!(text.contains("\ncreated: ") && text.contains("\nmodified: "), "a new note has both dates (VAULT-070): {text}");
+    assert_eq!(crate::note_props::unstamped(&text), format!("---\nsource: \"[[{folder}/plain.docx]]\"\ntags: [work]\n---\n\n### Only text\n"));
     assert!(v.root.join(&folder).join("plain.docx").is_file());
 }
 
@@ -485,14 +560,14 @@ fn a_failure_leaves_nothing_in_the_vault_and_names_the_file_and_the_first_line_o
     let pandoc = fake::script(&dir, "pandoc", "mkdir -p media; echo x > media/a.png; echo 'Error: the file is damaged' >&2; echo 'second line' >&2; exit 64");
     let docx = fake::word_file(&dir, "Broken one.docx");
     let it = docx::docx_item(docx, Some(pandoc));
-    let done = import(&mut v, &[it], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[it], &options(true));
     assert!(done.notes.is_empty() && done.files.is_empty());
     assert_eq!(done.errors, vec!["pandoc could not read “Broken one.docx”: Error: the file is damaged"]);
     let all: Vec<_> = walk_names(&v.root);
     assert!(all.is_empty(), "nothing is left in the vault, not even a folder: {all:?}");
     // a program that cannot be started
     let gone = docx::docx_item(fake::word_file(&dir, "b.docx"), Some(dir.join("no-such-pandoc")));
-    let done = import(&mut v, &[gone], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[gone], &options(true));
     assert!(done.errors[0].starts_with("pandoc could not be started"), "{:?}", done.errors);
     assert!(walk_names(&v.root).is_empty());
 }
@@ -526,7 +601,7 @@ fn a_run_that_needs_more_than_the_memory_limit_has_the_limit_says_so_in_words_an
     );
     let pandoc = fake::script(&dir, "pandoc", &body);
     let it = docx::docx_item(fake::word_file(&dir, "Huge.docx"), Some(pandoc));
-    let done = import(&mut v, &[it], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[it], &options(true));
     assert!(done.notes.is_empty() && done.files.is_empty());
     assert_eq!(done.errors, vec!["pandoc needed more than 2 GB of memory for “Huge.docx” and was stopped"]);
     let recorded = std::fs::read_to_string(&seen).unwrap();
@@ -580,7 +655,7 @@ fn a_note_that_cannot_be_written_takes_the_import_folder_out_again() {
     let docx = fake::word_file(&dir, "a.docx");
     // the note's folder is a file: the note cannot be made
     crate::fsutil::create_new(&v.root.join("In"), b"in the way").unwrap();
-    let done = import(&mut v, &[docx::docx_item(docx, Some(pandoc))], &options(true));
+    let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[docx::docx_item(docx, Some(pandoc))], &options(true));
     assert!(done.notes.is_empty() && done.errors.len() == 1 && done.errors[0].starts_with("could not write the note for “a.docx”"), "{:?}", done.errors);
     assert!(!v.root.join(format!("{}/import_docx_a", month_dir())).exists(), "the folder was taken out again");
 }
@@ -596,8 +671,14 @@ fn a_styled_word_file_keeps_its_page_its_body_its_colours_and_its_title() {
         "---\nsource: \"[[{folder}/styled.docx]]\"\nprint-paper: Letter\nprint-margins: 20 25 20 30\nprint-font: serif\nprint-font-size: 12\nprint-line-spacing: 1.15\n\
 print-paragraph-spacing: 8\nprint-align: justify\nprint-heading-color: \"#2F5496\"\nprint-heading-weight: bold\nprint-heading-sizes: \"20 16 14 12 12 12\"\nprint-break-before: 1\nprint-title: false\nprint-toc: false\nnumbered-headings: false\n---\n\n"
     );
-    assert!(text.starts_with(&expected_props), "{text}");
-    let body = &text[expected_props.len()..];
+    // the note is new, so it has both dates when it is made (VAULT-070): `created:` and `modified:` close the properties, the body follows them
+    let head = expected_props.strip_suffix("---\n\n").unwrap();
+    assert!(text.starts_with(head), "{text}");
+    let after = &text[head.len()..];
+    let end = after.find("---\n\n").unwrap_or_else(|| panic!("{text}"));
+    let lines: Vec<&str> = after[..end].lines().collect();
+    assert!(matches!(&lines[..], [c, m] if c.starts_with("created: ") && m.starts_with("modified: ")), "the two dates, and nothing else, after the print properties: {lines:?}");
+    let body = &after[end + "---\n\n".len()..];
     // IMP-042: the title and the subtitle of Word's styles
     assert!(body.starts_with("<div align=\"center\">\n\n# Styled report\n\n*A look to keep*\n\n</div>\n\n# Heading one\n"), "Word centres Title and Subtitle (IMP-046): {body}");
     // IMP-041
@@ -678,7 +759,9 @@ fn a_file_made_by_pandoc_alone_has_its_properties_and_a_heading_for_its_title() 
     let text = std::fs::read_to_string(v.abs(&done.notes[0])).unwrap();
     let (props, body) = split_props(&text);
     assert!(!props.iter().any(|p| p.starts_with("source")), "the block is there although the original is not kept: {props:?}");
-    assert_eq!(props[props.len() - 3..], ["print-title: false", "print-toc: false", "numbered-headings: false"], "{props:?}");
+    let n = props.len();
+    assert_eq!(props[n - 5..n - 2], ["print-title: false", "print-toc: false", "numbered-headings: false"], "{props:?}");
+    assert!(props[n - 2].starts_with("created: ") && props[n - 1].starts_with("modified: "), "the note is new, so it has both dates after the properties (VAULT-070): {props:?}");
     // the body font is the theme font Aptos (minorHAnsi in the theme of the file), which is sans (#366)
     assert!(props.contains(&"print-font: sans"), "{props:?}");
     assert!(body.starts_with("<div align=\"center\">\n\n# Sample\n\n</div>\n\n# Heading one\n"), "the title of the file is a heading, centred as Word has it (IMP-046): {body}");

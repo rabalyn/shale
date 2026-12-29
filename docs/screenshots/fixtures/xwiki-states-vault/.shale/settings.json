@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "sinks": {
+    "xwiki": {
+      "push": {
+        "enabled": true,
+        "rules": {
+          "all_notes": true
+        },
+        "url": "https://wiki.example.org",
+        "wiki": "xwiki",
+        "space": "Handbook",
+        "home": "Handbook",
+        "login": "cookie"
+      }
+    }
+  }
+}

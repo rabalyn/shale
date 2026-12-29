@@ -1,5 +1,5 @@
 //! Rewrite Paperless links (DMS-060, DMS-061, ADR-0061, #972): after a server move the old address is kept as an alias of the new
-//! one (Settings → Paperless); this turns the links that use an alias into links on the base address. Only recognised links are
+//! one (Settings → Add-ons → Paperless); this turns the links that use an alias into links on the base address. Only recognised links are
 //! touched (DMS-061), nothing inside code spans or fenced blocks, and the dialog shows what will change before it does. The
 //! text work is here, tested without a window; the notes are written by the window (`app/dms.rs`, `edit_note_text`).
 
@@ -41,8 +41,8 @@ fn edits_of(text: &str, rec: &Recogniser) -> (Vec<Edit>, Vec<(String, String)>) 
     for w in crate::lists::find_web_links(text) {
         let Some(doc) = rec.recognise(&w.url).filter(|d| d.alias) else { continue };
         let new = rec.on_base(&w.url, &doc);
-        // `[label](address)`: the address stands after the label; a bare address is the whole link
-        let whole = w.label_range == w.range;
+        // `[label](address)`: the address stands after the label; a bare address and `<address>` are the whole link
+        let whole = w.label_range == w.range || text[w.range.clone()].starts_with('<');
         let from = if whole { w.range.start } else { w.label_range.end };
         let Some(at) = text.get(from..w.range.end).and_then(|t| t.find(&w.url)).map(|i| from + i) else { continue };
         if !whole && text.get(w.label_range.clone()) == Some(w.url.as_str()) {

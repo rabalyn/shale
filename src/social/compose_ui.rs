@@ -19,7 +19,9 @@ const WIDTH: f32 = 480.0;
 
 /// What the box is told about its surroundings.
 #[derive(Clone, Copy)]
-struct Env {
+struct Env<'a> {
+    /// the line "this post is not saved" (#1529), when the post cannot be kept
+    unsaved: Option<&'a str>,
     /// the file dialog is open
     picking: bool,
     /// the calendar's week starts on Monday (the date picker)
@@ -42,6 +44,10 @@ struct Out {
     pick: bool,
     /// "Scheduled posts…" was pressed
     scheduled_list: bool,
+    /// "Try again" of the post that could not be loaded
+    answer_retry: bool,
+    /// "Make this a new post"
+    answer_new: bool,
 }
 
 fn muted(t: impl Into<String>) -> RichText {
@@ -58,6 +64,8 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     let Some(mut c) = st.compose.take() else { return };
     let network = entry.account.network;
     let mut out = Out::default();
+    // (worked out once per frame from what the keeper knows; no disk is read)
+    let unsaved = st.keep.unsaved_line(&c);
     // keys first, so the text field does not take Ctrl+Enter as a new line
     if tab.keys || c.stage != Stage::Sending {
         ctx.input_mut(|i| {
@@ -73,9 +81,14 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
             }
         });
     }
+    // before the window: a pasted file's name must not go into the text
+    paste(ctx, st, &mut c, &info);
+    // (a post that is only a reference has no name yet)
     let title = match (&c.reply, &c.quote) {
-        (Some(r), _) => format!("Reply to {}", r.author.name()),
-        (_, Some(q)) => format!("Quote {}", q.author.name()),
+        (Some(r), _) if !r.author.name().is_empty() => format!("Reply to {}", r.author.name()),
+        (Some(_), _) => "Reply".to_string(),
+        (_, Some(q)) if !q.author.name().is_empty() => format!("Quote {}", q.author.name()),
+        (_, Some(_)) => "Quote".to_string(),
         _ => "New post".to_string(),
     };
     let width = (tab_rect.width() - 40.0).clamp(280.0, WIDTH);
@@ -86,14 +99,17 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
             ui.label(muted(format!("Posting as @{} on {}", entry.account.handle, network.label())));
             ui.add_space(4.0);
             match c.stage {
-                Stage::Confirm => confirm(ui, &c, entry, &info, &mut rects, &mut out),
-                _ => edit(ui, &mut c, entry, &info, Env { picking: st.intake.picking, monday: st.week_monday }, &mut rects, &mut out),
+                Stage::Confirm => confirm(ui, &c, entry, &info, unsaved.as_deref(), &mut rects, &mut out),
+                _ => edit(ui, &mut c, entry, &info, Env { picking: st.intake.picking, monday: st.week_monday, unsaved: unsaved.as_deref() }, &mut rects, &mut out),
             }
         });
     st.rects.extend(rects);
     pictures_in(ctx, st, &mut c, &info, shown.map(|r| r.response.rect));
     if out.pick {
         st.pick_pictures(ctx, info.max_pictures.saturating_sub(c.pictures.len()).max(1));
+    }
+    if out.answer_new {
+        c.make_new_post();
     }
     if out.scheduled_list {
         st.open_scheduled(ctx, entry, tab.id);
@@ -112,23 +128,39 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
         c.stage = Stage::Edit;
     }
     if out.close {
+        st.intake.queued.clear();
         c.forget_pasted();
+        // closed on purpose: the kept copy goes too (SOC-085)
+        st.keep_forget();
     } else {
         st.compose = Some(c);
+    }
+    if out.answer_retry {
+        st.retry_answer(ctx, entry);
     }
     if out.post {
         st.send_compose(ctx, entry);
     }
 }
 
-fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
-    let network = entry.account.network;
-    let sending = c.stage == Stage::Sending;
-    if let Some(r) = &c.reply {
+/// What stands above the box: that the post may be out, that it cannot be kept, and the post it answers or why that is not loaded.
+fn notes_above(ui: &mut Ui, c: &Compose, unsaved: Option<&str>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+    maybe_out_note(ui, c, rects);
+    unsaved_note(ui, unsaved, rects);
+    if c.unloaded {
+        answer_note(ui, c, rects, out);
+    }
+    if let Some(r) = c.reply.as_ref().filter(|_| !c.unloaded) {
         ui.add(egui::Label::new(muted(format!("Replying to @{}: {}", r.author.handle, short(&crate::html_markdown::plain_text(&r.text_markdown), 120)))).wrap());
         ui.add_space(4.0);
     }
-    if let Some(q) = &c.quote {
+}
+
+fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, env: Env<'_>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+    let network = entry.account.network;
+    let sending = c.stage == Stage::Sending;
+    notes_above(ui, c, env.unsaved, rects, out);
+    if let Some(q) = c.quote.as_ref().filter(|_| !c.unloaded) {
         inset(ui, |ui| {
             ui.label(muted(format!("Quoting {} @{}", q.author.name(), q.author.handle)));
             ui.add(egui::Label::new(RichText::new(short(&crate::html_markdown::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
@@ -194,7 +226,7 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
         ui.horizontal(|ui| {
             let name = p.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             ui.label(muted(short(&name, 24)));
-            let r = ui.add_enabled(!sending, egui::TextEdit::singleline(&mut p.alt).char_limit(1500).hint_text("Describe the picture (alt text)").desired_width(ui.available_width() - 80.0));
+            let r = ui.add_enabled(!sending, egui::TextEdit::singleline(&mut p.alt).char_limit(super::compose::ALT_CHARS).hint_text("Describe the picture (alt text)").desired_width(ui.available_width() - 80.0));
             rects.push((format!("compose:alt:{i}"), r.rect));
             let r = ui.add_enabled(!sending, egui::Button::new("Remove").small());
             rects.push((format!("compose:remove:{i}"), r.rect));
@@ -232,7 +264,7 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     ui.add_space(6.0);
     ui.horizontal(|ui| {
         if sending {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             ui.label(muted("Posting…"));
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -247,8 +279,47 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     });
 }
 
+/// A box kept from an earlier run answers a post that is only a reference: it is being loaded, or could not be loaded (Try again), and the person may turn the box into a new post.
+fn answer_note(ui: &mut Ui, c: &Compose, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+    let what = if c.quote.is_some() { "quoting" } else { "answering" };
+    if c.answer_loading {
+        let r = ui.add(egui::Label::new(muted(format!("Loading the post you are {what}…"))).wrap());
+        rects.push(("compose:answer-loading".into(), r.rect));
+    } else if let Some(e) = &c.answer_error {
+        let r = ui.add(egui::Label::new(RichText::new(e).color(theme::palette().link_missing)).wrap());
+        rects.push(("compose:answer-error".into(), r.rect));
+    }
+    ui.horizontal(|ui| {
+        let retry = ui.add_enabled(!c.answer_loading, egui::Button::new("Try again").small());
+        rects.push(("compose:answer-retry".into(), retry.rect));
+        out.answer_retry |= retry.clicked();
+        let new = ui.add_enabled(c.stage == Stage::Edit, egui::Button::new("Make this a new post").small()).on_hover_text("Send it without answering a post. Who may see it does not change.");
+        rects.push(("compose:answer-new".into(), new.rect));
+        out.answer_new |= new.clicked();
+    });
+    ui.add_space(4.0);
+}
+
+/// The line of a post that was kept from a send that had begun (SOC-085): it may be out already.
+fn maybe_out_note(ui: &mut Ui, c: &Compose, rects: &mut Vec<(String, Rect)>) {
+    if c.maybe_out {
+        let r = ui.add(egui::Label::new(RichText::new("This post may be out already. Look at your feed before you send it again.").color(theme::palette().link_missing)).wrap());
+        rects.push(("compose:maybe-out".into(), r.rect));
+        ui.add_space(4.0);
+    }
+}
+
+/// The line of a post that cannot be kept in its file (SOC-085, #1529): drawn in both steps, wrapped and selectable so the path can be copied.
+fn unsaved_note(ui: &mut Ui, line: Option<&str>, rects: &mut Vec<(String, Rect)>) {
+    if let Some(line) = line {
+        let r = ui.add(egui::Label::new(RichText::new(line).color(theme::palette().link_missing)).wrap().selectable(true));
+        rects.push(("compose:not-saved".into(), r.rect));
+        ui.add_space(4.0);
+    }
+}
+
 /// "Post this?": the account and who may see it, the text, Post and Cancel (SOC-055).
-fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
+fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, unsaved: Option<&str>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     let network = entry.account.network;
     ui.label(RichText::new("Post this?").strong().size(crate::fonts::px(16.0)).color(theme::palette().text_strong));
     let who = match network {
@@ -257,6 +328,8 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
     };
     let r = ui.label(muted(who));
     rects.push(("compose:confirm-who".into(), r.rect));
+    maybe_out_note(ui, c, rects);
+    unsaved_note(ui, unsaved, rects);
     inset(ui, |ui| {
         if c.cw_on && network == Network::Mastodon && !c.cw.trim().is_empty() {
             ui.label(muted(format!("Content warning: {}", c.cw.trim())));
@@ -294,6 +367,41 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
     });
 }
 
+/// Take what a paste offers (MEDIA-033): pictures and videos are copied into the vault and then join the post; without a vault a file is added
+/// from where it is and a picture becomes a temporary file (SOC-058).
+fn paste(ctx: &egui::Context, st: &mut SocialState, c: &mut Compose, info: &super::actions::InstanceInfo) {
+    use crate::media::clipboard::{claim, focus_in, submit, Claim};
+    use crate::media::paste_in::{Item, Request, To};
+    if c.stage != Stage::Edit || !st.intake.box_rect.is_none_or(|r| focus_in(ctx, r)) {
+        return;
+    }
+    let to = To::Social { tab: c.tab, account: c.account.clone() };
+    match claim(ctx, crate::media::clipboard_image) {
+        Some(Claim::Files(files)) => {
+            let is_medium = |f: &std::path::PathBuf| f.extension().and_then(|e| e.to_str()).is_some_and(|e| ["png", "jpg", "jpeg", "gif", "webp", "mp4", "mov", "webm", "mpg", "mpeg"].iter().any(|m| e.eq_ignore_ascii_case(m)));
+            if c.poll.is_some() {
+                c.error = Some("A poll and pictures or a video cannot be in one post. Remove the poll first.".into());
+            } else if !files.iter().all(is_medium) {
+                c.error = Some("A post takes JPEG, PNG, GIF or WebP pictures and MP4, QuickTime, WebM or MPEG videos: nothing was added.".into());
+            } else if st.vault.is_some() {
+                submit(ctx, Request { item: Item::Files(files), to });
+            } else {
+                c.error = c.attach_files(&files, info).err();
+            }
+        }
+        Some(Claim::Pictures(pictures)) => {
+            for picture in pictures {
+                match picture {
+                    Ok(img) if st.vault.is_some() => submit(ctx, Request { item: Item::Picture(img), to: to.clone() }),
+                    Ok(img) => c.error = c.attach_pasted(&img, info).err(),
+                    Err(e) => c.error = Some(format!("Could not paste the picture: {e}")),
+                }
+            }
+        }
+        None => {}
+    }
+}
+
 /// What reaches the box besides typing (SOC-058): the dialog's answer, pictures pasted from the
 /// clipboard, files dropped on the box (with a highlight while they hover over it). `rect` is where
 /// the box is; the app does not import a drop the box took.
@@ -313,9 +421,6 @@ fn pictures_in(ctx: &egui::Context, st: &mut SocialState, c: &mut Compose, info:
             st.intake.took_drop = true;
         }
         return;
-    }
-    for img in pictures::take_pasted(ctx, crate::media::clipboard_image) {
-        c.error = img.and_then(|img| c.attach_pasted(&img, info)).err();
     }
     let Some(r) = rect else { return };
     let mut dropped = std::mem::take(&mut st.intake.queued);

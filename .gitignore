@@ -3,15 +3,24 @@
 # the cargo home of the sandbox this was first made in
 /.cargo-home
 notes/
+!docs/screenshots/fixtures/*/templates/notes/
 /tests/mail-env/certs/
 /tests/caldav-env/certs/
+/tests/forgejo-env/certs/
+/tests/matrix-env/certs/
+/tests/matrix-env/.work/
 /tests/zammad-env/.work/
+/tests/netbox-env/.work/
+/tests/immich-env/.work/
+/tests/kitchenowl-env/.work/
+/tests/forge-env/.work/
 /tests/xwiki-env/.work/
 lcov.info
 
 # the user guide vault: what Shale writes when it is opened
 /docs/userguide/.shale/state.json
 /docs/userguide/.shale/tag-words.json
+/docs/userguide/.shale/state-private.json
 /docs/userguide/.trash/
 /tests/tex-env/cache/
 
@@ -24,3 +33,12 @@ lcov.info
 
 # build output of the standalone tool crates
 /tools/*/target
+
+# Python bytecode of the scripts (scripts/perf-window, scripts/perf-memory)
+__pycache__/
+*.pyc
+docs/screenshots/fixtures/video-meeting*-secrets
+docs/screenshots/fixtures/video-meeting*/vault/z_media/
+docs/screenshots/fixtures/video-servers/*.toml
+docs/screenshots/fixtures/video-servers/*-secrets
+docs/screenshots/fixtures/video-servers/sync-vault/

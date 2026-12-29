@@ -40,6 +40,12 @@ pub fn accept_within(listener: &TcpListener, limit: Duration) -> io::Result<(Tcp
     }
 }
 
+/// Whether a test that needs a confined `curl` to a pretend server can run here: `curl` is installed (every system has the connection
+/// broker, Windows since #1250).
+pub fn curl_usable() -> bool {
+    std::process::Command::new("curl").arg("--version").output().is_ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

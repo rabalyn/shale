@@ -234,11 +234,17 @@ fn soc_063_a_post_with_a_time_is_scheduled_the_confirm_names_it_and_nothing_goes
     let mut w = W::new("schedule");
     open_box(&mut w, InstanceInfo::defaults(Network::Mastodon));
     type_text(&mut w, "Later");
+    // a fixed clock, 5 minutes after a quarter of an hour: the answer depends on where in the quarter "now" is (#1170)
+    let now = 1_812_000_000;
+    let _clock = crate::time::pin_now(now);
     w.click("compose:schedule");
-    // an hour ahead, in the local time zone
-    let at = compose(&w).schedule.as_ref().unwrap().parse(crate::time::now()).unwrap();
-    let now = crate::time::now();
-    assert!(at > now + 3600 && at <= now + 3600 + 900, "{}", at - now);
+    // an hour ahead, rounded up to a quarter, in the local time zone
+    let at = compose(&w).schedule.as_ref().unwrap().parse(now).unwrap();
+    assert_eq!(at - now, 3600 + 600);
+    // on a quarter it is one hour exactly: nothing to round
+    let quarter = now + 600;
+    let _on_the_quarter = crate::time::pin_now(quarter);
+    assert_eq!(ScheduleInput::soon().parse(quarter), Ok(quarter + 3600));
     // too soon, and not a time at all: named, and Send waits
     let set = |w: &mut W, d: &str, t: &str| w.app.social.compose.as_mut().unwrap().schedule = Some(ScheduleInput { date: d.into(), time: t.into() });
     let d = ScheduleInput::at(now + 60);
@@ -468,4 +474,24 @@ fn soc_063_the_date_is_picked_in_the_calendars_month_grid_and_the_time_is_two_nu
     let typed = |d: &str, t: &str| ScheduleInput { date: d.into(), time: t.into() }.parse(now).unwrap();
     assert_eq!(typed("2099-01-01", "0930"), typed("2099-01-01", "9:30"));
     assert_eq!(typed("2099-01-01", "9"), typed("2099-01-01", "09:00"));
+}
+
+// spec: SEC-065
+#[test]
+fn sec_065_a_next_page_address_on_another_host_never_gets_the_token() {
+    use std::io::Write;
+    if !crate::http_curl::tests::has_curl() {
+        return;
+    }
+    // the account's configured server answers nothing here; the "next page" address a server handed out is another host
+    let (other, helper) = crate::http_curl::tests::mock_http_with(1, |_, _, _, _| (200, String::new(), "{}".into()));
+    let own = "http://127.0.0.1:1";
+    let next = format!("{other}/api/v1/timelines/home?max_id=9");
+    let e = super::api(own, "GET", &next, Some("SECRET-TOKEN"), None).unwrap_err();
+    assert!(e.message.contains("may not connect") && !e.message.contains("SECRET-TOKEN"), "{}", e.message);
+    let e = super::api_with(own, "GET", &next, Some("SECRET-TOKEN"), None, &[]).unwrap_err();
+    assert!(e.message.contains("may not connect"), "{}", e.message);
+    // nothing reached the other host: its first connection is the one made here by hand
+    let _ = std::net::TcpStream::connect(other.trim_start_matches("http://")).and_then(|mut s| s.write_all(b"GET /mine HTTP/1.1\r\nHost: x\r\n\r\n"));
+    assert_eq!(helper.join().unwrap(), vec!["GET /mine".to_string()], "no request with the token went to the other host");
 }

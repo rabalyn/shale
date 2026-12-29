@@ -1,0 +1,23 @@
+[package]
+# NOT dtolnay's crate. This is Shale's own adapter that takes the name and the version of `serde_yaml` 0.9.34, so that the
+# `[patch.crates-io]` of the root manifest can give it to `hayagriva` and `typst-library`, which call `serde_yaml::from_str`,
+# `from_slice`, `to_string` and `Error::location`. It reads with the pure-Rust `saphyr-parser` instead of the C translation
+# `unsafe-libyaml` (RUSTSEC-2024-0449, unmaintained; #682). See README.md.
+# The build metadata `+shale-adapter` is needed: cargo takes a patch only when it is not lower than the registry's `0.9.34+deprecated`
+# (the metadata takes part in the order), and it says in Cargo.lock and in `cargo tree` that this is not the original.
+name = "serde_yaml"
+version = "0.9.34+shale-adapter"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Shale's own adapter that stands in for the deprecated serde_yaml 0.9 (not dtolnay's crate): serde on top of saphyr-parser, safe Rust, with limits for hostile input"
+readme = "README.md"
+publish = false
+
+[dependencies]
+serde = "1"
+# the YAML 1.2 event parser (MIT OR Apache-2.0, pure Rust, no unsafe, no build script); pinned because it is 0.x
+saphyr-parser = "=0.4.1"
+
+[dev-dependencies]
+serde = { version = "1", features = ["derive"] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }

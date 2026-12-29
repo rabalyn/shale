@@ -16,6 +16,8 @@ use super::{unix_now, ShaleApp};
 use crate::busy::{self, Key};
 use crate::git::history::thin;
 use crate::git::history::{self, Deleted, HistoryConfig, Outcome, Reason, Repo, Request, Schedule, Version};
+use crate::git::seen::OpenNotes;
+use crate::git::TreeGuard;
 use crate::git::{Git, Options};
 use crate::history::compare::Loaded;
 use crate::history::state::{Changes, Data, DeletedList, Panel};
@@ -134,6 +136,8 @@ pub struct HistoryState {
     thin: Option<ThinJob>,
     /// No thinning before this time (unix seconds).
     thin_next: u64,
+    /// The last try of the thinning found the vault's files in use: the next one waits until they are free (SYNC-070).
+    thin_busy: bool,
     queries: VecDeque<Query>,
     query: Option<QueryJob>,
     /// The vault the first snapshot was asked for.
@@ -148,6 +152,11 @@ pub struct HistoryState {
     pub changes: Changes,
     /// The list of the deleted notes (SYNC-040).
     pub deleted: DeletedList,
+    /// The update of the group blocks after a save of a person or a group (PPL-044 to PPL-046): it follows saves like the history does and is
+    /// dropped with the vault.
+    pub(crate) groups: super::group_update::GroupWatch,
+    /// the values that wait for an answer (#1499), ticked beside the group lists
+    pub(crate) waiting: super::approve::Waiting,
     /// A screenshot run with a made-up history keeps it (HIST-018).
     pub(crate) demo: bool,
     /// Tests: the clock.
@@ -156,9 +165,18 @@ pub struct HistoryState {
     /// Tests: history runs in a window built without persistence.
     #[cfg(test)]
     pub(crate) on: bool,
+    /// Tests: each file whose first version was kept, and whether the tree lock was held by the caller at that moment (SYNC-013, EDIT-315).
+    #[cfg(test)]
+    pub(crate) kept_under_lock: Vec<(PathBuf, bool)>,
 }
 
 impl HistoryState {
+    /// How many snapshots wait (a test's look).
+    #[cfg(test)]
+    pub(super) fn queued(&self) -> usize {
+        self.queue.len()
+    }
+
     pub fn now(&self) -> u64 {
         #[cfg(test)]
         if let Some(t) = self.fake_now {
@@ -212,6 +230,29 @@ pub(super) fn when(ts: i64) -> String {
     format!("{y:04}-{m:02}-{d:02} {}", crate::time::hhmm(sod))
 }
 
+/// Whether the file on disk is in the history (`history_keep_original`, #1403).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Original {
+    /// The history holds these bytes (or is off by the person's choice).
+    Kept,
+    /// The history works but does not hold these bytes: the path is left out of it, or the bytes differ from `HEAD`.
+    NotHeld,
+    /// The history could not take the file now (busy, an error).
+    Failed,
+}
+
+/// Are the bytes of the file `abs` (the vault's `rel`) what `HEAD` holds for it? A missing file, a missing path in `HEAD` and an error are no.
+fn history_holds_disk(repo: &Repo, abs: &Path, rel: &Path) -> bool {
+    let Ok(disk) = crate::fsutil::read(abs) else { return false };
+    history::content_at(repo, "HEAD", rel).is_ok_and(|head| head == disk) || history::held::holds(repo, rel, &disk)
+}
+
+/// The snapshot before a file goes to the trash, to be made under the lock of the files.
+pub(crate) type BeforeTrash = Box<dyn FnOnce(&TreeGuard) -> Option<String> + Send>;
+
+/// Records a deletion on the thread that holds the files; false: it is not in the history yet.
+pub(crate) type RecordDelete = Box<dyn FnOnce(&TreeGuard) -> bool + Send>;
+
 impl ShaleApp {
     /// Does history run now (SYNC-032): it is on, a vault is open, there is a git and, as with the
     /// automatic sync, the window keeps its settings (a window built for a test does not).
@@ -241,6 +282,12 @@ impl ShaleApp {
         Some((self.sync.git.clone(), root, self.usage.places.history.clone(), self.sync_options()))
     }
 
+    /// The notes of the open vault, for the personal-data check of a snapshot (SYNC-246): the index entries are shared, nothing is read. Only a vault with its own `.git`
+    /// asks the check.
+    pub(crate) fn history_open_notes(&self) -> Option<OpenNotes> {
+        self.vault.as_ref().filter(|v| crate::git::is_repo(&v.root)).map(|v| OpenNotes::of(v, &self.vdata.settings))
+    }
+
     /// A tab closed: when no other tab shows the note, its saved changes are due (SYNC-033).
     pub(crate) fn history_tab_closed(&mut self, rel: &Path) {
         self.history.sched.closed(rel);
@@ -248,6 +295,9 @@ impl ShaleApp {
 
     /// Every frame: collect finished jobs, start the next snapshot or read.
     pub(crate) fn history_tick(&mut self, ctx: &egui::Context) {
+        // the group blocks follow the saves of the vault, as the history does: ticked here so that `run_frame`, a long function, stays as it is
+        self.groups_tick(ctx);
+        self.waiting_tick(ctx);
         let now = self.history.now();
         self.history_collect(ctx);
         if !self.history_active() {
@@ -262,6 +312,7 @@ impl ShaleApp {
             self.history.queue.clear();
             self.history.queries.clear();
             self.history.thin_next = now + THIN_DELAY;
+            self.history.thin_busy = false;
             // a new local history starts with the vault as it is (SYNC-044)
             self.history.queue.push_back(Queued { req: Request::new(Reason::Initial, vec![]), then: None, scheduled: false });
         }
@@ -271,8 +322,8 @@ impl ShaleApp {
         let sync_busy = self.sync.running() || self.sync.lfs_job_running() || self.sync.setup.joining.active();
         if self.history.job.is_none() && self.history.thin.is_none() && !sync_busy && now >= self.history.not_before {
             let cfg: HistoryConfig = self.cfg.history.clone();
-            let (notes, drawings) = (&self.notes, &self.drawings);
-            let editing = |p: &Path| notes.get(p).is_some_and(|d| d.dirty) || drawings.get(p).is_some_and(|d| d.dirty);
+            let dirty: std::collections::HashSet<PathBuf> = self.dirty_buffers().into_iter().collect();
+            let editing = |p: &Path| dirty.contains(p);
             let mut due: Vec<(Reason, Vec<PathBuf>)> = vec![];
             for (path, reason) in self.history.sched.due(now, &cfg, editing) {
                 match due.iter_mut().find(|(r, _)| *r == reason) {
@@ -287,7 +338,9 @@ impl ShaleApp {
                 self.history_start_snapshot(ctx, root.clone(), q);
             }
         }
-        if self.history.job.is_none() && self.history.thin.is_none() && self.history.queue.is_empty() && self.history.query.is_none() && !sync_busy && now >= self.history.thin_next {
+        // a try waits for the tree and wakes the window at its end: not again and again for as long as something holds the tree (PERF-027)
+        let tree_busy = self.history.thin_busy && self.sync.tree.is_held();
+        if self.history.job.is_none() && self.history.thin.is_none() && self.history.queue.is_empty() && self.history.query.is_none() && !sync_busy && !tree_busy && now >= self.history.thin_next {
             self.history_start_thin(ctx, root, now);
         }
         if let Some(secs) = self.history.sched.next_in(now, &self.cfg.history) {
@@ -297,7 +350,7 @@ impl ShaleApp {
 
     fn history_start_snapshot(&mut self, ctx: &egui::Context, vault: PathBuf, queued: Queued) {
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
-        let (tree, req, repaint) = (self.sync.tree.clone(), queued.req.clone(), ctx.clone());
+        let (tree, req, repaint) = (self.sync.tree.clone(), queued.req.clone().judged_by(self.history_open_notes()), ctx.clone());
         let job = self.busy.spawn_quiet(
             HISTORY_SNAPSHOT,
             "Saving a version of the changed notes…",
@@ -405,7 +458,7 @@ impl ShaleApp {
         }
     }
 
-    /// A thinning ended (SYNC-070): the next one is a day away, a busy one is tried again soon; the
+    /// A thinning ended (SYNC-070): the next one is a day away, a busy one is tried again soon after the tree is free; the
     /// versions the panel shows may have other commit ids now.
     fn history_thin_done(&mut self, job: ThinJob, r: Result<thin::Outcome, String>, now: u64) {
         let same_vault = self.vault.as_ref().map(|v| v.root.as_path()) == Some(job.vault.as_path());
@@ -413,6 +466,7 @@ impl ShaleApp {
             return;
         }
         self.history.thin_next = now + thin::INTERVAL_SECS;
+        self.history.thin_busy = matches!(r, Ok(thin::Outcome::Busy(_)));
         match r {
             Ok(thin::Outcome::Busy(why)) => {
                 tracing::info!("thinning later: {why}");
@@ -433,6 +487,11 @@ impl ShaleApp {
         match r {
             Ok(Outcome::Busy(why)) => {
                 tracing::info!("snapshot later: {why}");
+                // SYNC-124: a history that is blocked by something the person has to settle (a merge or a lock of git left over) is said, once
+                if let Some(notice) = waiting_notice(&why, self.history.last_error.as_deref()) {
+                    self.history.last_error = Some(why.clone());
+                    self.toast(notice);
+                }
                 self.history.not_before = now + RETRY_SECS;
                 if queued.scheduled {
                     self.history.sched.again(&queued.req.paths, now);
@@ -533,17 +592,31 @@ impl ShaleApp {
                     ch.open_folds.clear();
                 }
             }
-            (Query::Content { then, .. }, Answer::Text(bytes)) => self.history_use_text(then, bytes),
-            (Query::DeletedContent(d), Answer::Text(bytes)) => self.history_use_text(Use::RestoreDeleted(d), bytes),
+            (Query::Content { then, path, .. }, Answer::Text(bytes)) => self.history_use_text(then, bytes, &path),
+            (Query::DeletedContent(d), Answer::Text(bytes)) => {
+                let path = d.path.clone();
+                self.history_use_text(Use::RestoreDeleted(d), bytes, &path)
+            }
             _ => {}
         }
     }
 
+    /// [`ShaleApp::history_use_text`] for the tests.
+    #[cfg(test)]
+    fn history_use_text_for_test(&mut self, what: Use, bytes: Vec<u8>, path: &Path) {
+        self.history_use_text(what, bytes, path);
+    }
+
     /// A text read from the history arrived: copy it, show it or put it back.
-    fn history_use_text(&mut self, what: Use, bytes: Vec<u8>) {
-        let Ok(text) = String::from_utf8(bytes) else {
-            self.toast("That version is not text, so it can't be shown or restored");
-            return;
+    fn history_use_text(&mut self, what: Use, bytes: Vec<u8>, path: &Path) {
+        // a version is decoded as the vault reads the file: a note by `decode_note` (a version in Windows-1252 is text, damaged UTF-8 and NUL bytes are
+        // not, DATA-008), a text file as its tab reads it, in its encoding (EDIT-315)
+        let text = match crate::vault::decode_file_text(path, bytes.clone()) {
+            Ok(text) => text,
+            Err(why) => {
+                self.toast(format!("This version cannot be read ({why}), so it can't be shown or restored"));
+                return;
+            }
         };
         match what {
             Use::Copy => match self.ctx.clone() {
@@ -554,8 +627,10 @@ impl ShaleApp {
                 None => self.toast("Could not copy: there is no window"),
             },
             Use::View(title) => self.history.changes.alone = Some((title, text)),
+            // a text file is put back as the bytes of the version: its encoding, line ends and mark stay (EDIT-315)
+            Use::Restore { rel, commit } if crate::vault::kind_of(&rel) == crate::vault::FileKind::Text => self.history_apply_restore_text(&rel, &commit, &bytes),
             Use::Restore { rel, commit } => self.history_apply_restore(&rel, &commit, text),
-            Use::RestoreDeleted(d) => self.history_apply_restore_deleted(&d, text),
+            Use::RestoreDeleted(d) => self.history_apply_restore_deleted(&d, &bytes),
         }
     }
 
@@ -580,8 +655,11 @@ impl ShaleApp {
 
     /// Open the comparison of a version with the note as it is now (HIST-008).
     pub fn open_history_changes(&mut self, rel: &Path, v: &Version) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.history.changes = Changes { rel: rel.to_path_buf(), from: v.commit.clone(), ..Default::default() };
-        self.modal = Some(super::Modal::Changes);
+        self.open_modal(super::Modal::Changes);
         self.history_compare();
     }
 
@@ -597,7 +675,7 @@ impl ShaleApp {
         let labels = (format!("{name} ({})", crate::history::labels::day_time(from.time, now)), format!("{name} ({})", to.as_ref().map_or("now".to_string(), |t| crate::history::labels::day_time(t.time, now))));
         // the open buffer lacks the `created:` and `modified:` lines a save adds (VAULT-045), so "now" is the buffer as a save would write it
         let on_disk = self.vault.as_ref().and_then(|v| v.notes.get(&rel)).map(|n| n.text.as_str());
-        let live = if to.is_none() { self.notes.get(&rel).filter(|d| d.unreadable.is_none()).map(|d| crate::note_props::stamp(&d.text, on_disk, now).unwrap_or_else(|| d.text.clone())) } else { None };
+        let live = if to.is_none() { self.notes.get(&rel).filter(|d| d.unreadable.is_none()).map(|d| crate::note_props::stamp(&rel, &d.text, on_disk, now).unwrap_or_else(|| d.text.clone())) } else { None };
         self.history.changes.loading = true;
         self.history.changes.data = None;
         self.history.queries.push_back(Query::Compare(Box::new(Compared { rel, from, to, live, labels })));
@@ -605,6 +683,9 @@ impl ShaleApp {
 
     /// Open the list of the deleted notes (SYNC-040).
     pub fn open_history_deleted(&mut self) {
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.history.deleted = DeletedList::default();
         match self.history_unavailable() {
             Some(why) => self.history.deleted.error = Some(why),
@@ -613,7 +694,7 @@ impl ShaleApp {
                 self.history.queries.push_back(Query::Deleted);
             }
         }
-        self.modal = Some(super::Modal::History);
+        self.open_modal(super::Modal::History);
     }
 
     /// "Restore this version" (SYNC-038): the saved text is snapshotted first, then the old text becomes
@@ -624,7 +705,12 @@ impl ShaleApp {
             return;
         }
         // what is on the screen is saved first, so the pre-restore snapshot holds it
-        self.flush_all();
+        // (only the note to restore matters: the old version must not take the place of text that is not saved)
+        if let Err(unsaved) = self.flush_all() {
+            if self.is_dirty_at(rel) {
+                return self.toast(unsaved.message());
+            }
+        }
         let then = Then::Restore { rel: rel.to_path_buf(), commit: v.commit.clone(), path: v.path.clone() };
         self.history.queue.push_front(Queued { req: Request::new(Reason::Save, vec![rel.to_path_buf()]), then: Some(then), scheduled: false });
         self.history.not_before = 0;
@@ -654,21 +740,25 @@ impl ShaleApp {
     /// one undo step (EDIT-021), which is saved at once, or written like any save (DATA-003) when the
     /// note is not open; then a snapshot with reason `restore` names the version.
     fn history_apply_restore(&mut self, rel: &Path, commit: &str, text: String) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let name = rel_to_string(rel);
+        // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is, as for a text file (#1372, DATA-009)
+        if self.is_dirty_at(rel) {
+            return self.toast_note(format!("“{name}” has changes that are not saved, so it is not restored to the version"), rel.to_path_buf());
+        }
         let saved = if self.notes.contains_key(rel) {
             if let Some(doc) = self.notes.get_mut(rel) {
                 if doc.unreadable.is_some() {
-                    self.toast(format!("“{name}” could not be read, so it is not changed"));
+                    self.toast_note(format!("“{name}” could not be read, so it is not changed"), rel.to_path_buf());
                     return;
                 }
                 self.undo.of(rel).checkpoint(&doc.text);
-                doc.text = text;
+                doc.text = (text).into();
                 self.undo.of(rel).checkpoint(&doc.text);
                 doc.dirty = true;
-                doc.last_edit = std::time::Instant::now();
+                doc.last_edit = crate::scheduler::now();
             }
-            self.save_note(rel);
+            self.save_note(&tree, rel);
             self.notes.get(rel).is_some_and(|d| !d.dirty)
         } else if self.drawings.contains_key(rel) {
             let Some(old) = self.drawings.get(rel) else { return };
@@ -677,45 +767,147 @@ impl ShaleApp {
             doc.dirty = true;
             self.scenes.put(rel, doc.scene.clone());
             self.drawings.insert(rel.to_path_buf(), doc);
-            self.save_drawing(rel);
+            self.save_drawing(&tree, rel);
             self.drawings.get(rel).is_some_and(|d| !d.dirty)
         } else {
+            if self.restore_target_gone(rel) {
+                return;
+            }
+            // what is on disk now stays in the history first (or goes to the trash: a program may have written it after the last snapshot, or the history
+            // leaves the path out); when it cannot be kept, nothing is replaced (#1372)
+            if let Err(why) = self.keep_original(&tree, rel, false) {
+                return self.toast_note(format!("{why}, so it is not restored to the version"), rel.to_path_buf());
+            }
             let Some(v) = self.vault.as_mut() else { return };
-            let base = crate::fsutil::read(v.abs(rel)).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
-            match v.save_checked(rel, &text, base) {
+            // the stamp of a note is over its text, in whatever encoding the file is
+            let base = if crate::vault::kind_of(rel) == crate::vault::FileKind::Note {
+                crate::vault::read_note_file(&v.abs(rel)).map(|(t, _)| crate::vault::Stamp::of(&t)).unwrap_or_default()
+            } else {
+                crate::fsutil::read(v.abs(rel)).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default()
+            };
+            match v.save_checked(&tree, rel, &text, base) {
                 Ok(crate::vault::Saved::Written(_)) => true,
                 Ok(crate::vault::Saved::Conflict { .. }) => false,
                 Err(e) => {
-                    self.toast(format!("Could not restore “{name}”: {e}"));
+                    self.toast_note(format!("Could not restore “{name}”: {e}"), rel.to_path_buf());
                     return;
                 }
             }
         };
         if !saved {
-            self.toast(format!("“{name}” could not be saved yet; the old text stays in it until it is"));
+            self.toast_note(format!("“{name}” could not be saved yet; the old text stays in it until it is"), rel.to_path_buf());
             return;
         }
         let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
-        self.toast(format!("Restored “{name}” to the version{at}"));
+        self.say(crate::messages::Message::new(format!("Restored “{name}” to the version{at}")).open(crate::messages::Target::Note(rel.to_path_buf())));
         self.history.sched.forget(rel);
         let mut req = Request::new(Reason::Restore, vec![rel.to_path_buf()]);
         req.restored = Some(commit.to_string());
         self.history.queue.push_back(Queued { req, then: None, scheduled: false });
     }
 
+    /// Is there no file at `rel` any more, so that a restore would make it again? The restore was read in a job and is applied a frame later, and the file
+    /// may have been moved in between (the move of the source folders, followed by a frame); the caller holds the tree lock. Says so and writes
+    /// nothing (#1372, SYNC-038, DATA-003).
+    fn restore_target_gone(&mut self, rel: &Path) -> bool {
+        let gone = self.vault.as_ref().is_some_and(|v| v.abs(rel).symlink_metadata().is_err());
+        if gone {
+            self.toast(format!("“{}” is not at this place any more, so it is not restored to the version", rel_to_string(rel)));
+        }
+        gone
+    }
+
+    /// Put the bytes of an old version over the text file `rel` (SYNC-038, EDIT-315): written through the vault's safe write as they are, then the
+    /// open tab reads the file again; a snapshot with reason `restore` names the version. What was on the screen was saved before (`flush_all`).
+    fn history_apply_restore_text(&mut self, rel: &Path, commit: &str, bytes: &[u8]) {
+        let Some(tree) = self.hold_sync_tree() else { return };
+        let name = rel_to_string(rel);
+        // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is (DATA-009)
+        if self.is_dirty_at(rel) {
+            return self.toast_note(format!("“{name}” has changes that are not saved, so it is not restored to the version"), rel.to_path_buf());
+        }
+        if !self.text_tabs.contains_key(rel) && self.restore_target_gone(rel) {
+            return;
+        }
+        // what is on disk now stays in the history first, or goes to the trash when the history leaves the file out, so that the restore loses nothing
+        // (SYNC-038, #1403); when it cannot be kept, nothing is replaced
+        if let Err(why) = self.keep_original(&tree, rel, false) {
+            return self.toast_note(format!("{why}, so it is not restored to the version"), rel.to_path_buf());
+        }
+        let Some(v) = self.vault.as_mut() else { return };
+        let abs = v.abs(rel);
+        let base = crate::fsutil::read(&abs).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
+        match v.save_bytes_checked(&tree, rel, bytes, base) {
+            Ok(crate::vault::Saved::Written(_)) => {}
+            Ok(crate::vault::Saved::Conflict { .. }) => return self.toast_note(format!("“{name}” could not be saved yet; the old text stays in it until it is"), rel.to_path_buf()),
+            Err(e) => return self.toast_note(format!("Could not restore “{name}”: {e}"), rel.to_path_buf()),
+        }
+        if let Some(tab) = self.text_tabs.get_mut(rel) {
+            tab.take_disk(&abs);
+        }
+        let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
+        self.say(crate::messages::Message::new(format!("Restored “{name}” to the version{at}")).open(crate::messages::Target::Note(rel.to_path_buf())));
+        self.history.sched.forget(rel);
+        let mut req = Request::new(Reason::Restore, vec![rel.to_path_buf()]);
+        req.restored = Some(commit.to_string());
+        self.history.queue.push_back(Queued { req, then: None, scheduled: false });
+    }
+
+    /// The first save of a text file that Shale edits (EDIT-315), the caller holding the tree lock: the file as it is on disk, before this save writes
+    /// it, becomes its first version when the history does not hold it, so the first edit has something to go back to. It is made now, not
+    /// queued (a queued one could run after the write and keep the edited text), as the one before a trash is (SYNC-046). Viewing a file makes none.
+    /// The answer says whether the bytes on disk are in the history: [`Original::Kept`] when they were committed now or are what `HEAD` holds, or when the
+    /// history is off (the person's choice); [`Original::NotHeld`] when the snapshot found nothing to take but `HEAD` does not hold these bytes either (a file
+    /// in a hidden folder, a skipped name, a held-back chat file, #1403); [`Original::Failed`] when the history could not take it now (busy, an error). The caller
+    /// keeps the bytes some other way in the last two ([`ShaleApp::keep_original`]).
+    pub(crate) fn history_keep_original(&mut self, tree: &TreeGuard, rel: &Path) -> Original {
+        if !self.history_active() {
+            return Original::Kept;
+        }
+        // the end of a session runs no git (it may be gone, and it may take longer than the time there is): the caller keeps the bytes in the trash (DATA-028)
+        if self.program_end.runs_no_git() {
+            return Original::Failed;
+        }
+        #[cfg(test)]
+        {
+            let held_by_the_caller = self.sync.tree.try_hold().is_none();
+            self.history.kept_under_lock.push((rel.to_path_buf(), held_by_the_caller));
+        }
+        let Some((git, root, hist, opts)) = self.history_job_data() else { return Original::Failed };
+        let repo = match history::locate_held(tree, &git, &root, &hist) {
+            Ok(repo) => repo,
+            Err(e) => {
+                self.toast(format!("Could not keep the history: {e}"));
+                return Original::Failed;
+            }
+        };
+        let request = Request::new(Reason::Save, vec![rel.to_path_buf()]).judged_by(self.history_open_notes());
+        match history::snapshot_held(tree, &repo, &opts, &request) {
+            Ok(Outcome::Committed(_)) => Original::Kept,
+            // "unchanged" also answers for a path the history leaves out: only the very bytes in `HEAD` count as kept
+            Ok(Outcome::Unchanged) if history_holds_disk(&repo, &root.join(rel), rel) => Original::Kept,
+            Ok(Outcome::Unchanged) => Original::NotHeld,
+            Ok(Outcome::Busy(_)) => Original::Failed,
+            Err(e) => {
+                self.toast(format!("Could not keep the history: {e}"));
+                Original::Failed
+            }
+        }
+    }
+
     /// Write a deleted note back (SYNC-040): at its path, or at a free name when that is taken.
-    fn history_apply_restore_deleted(&mut self, d: &Deleted, text: String) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+    fn history_apply_restore_deleted(&mut self, d: &Deleted, original: &[u8]) {
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         let target = if v.abs(&d.path).symlink_metadata().is_ok() { history::restored_name(&d.path, |p| v.abs(p).symlink_metadata().is_ok()) } else { d.path.clone() };
         let abs = v.abs(&target);
-        let written = abs.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| crate::fsutil::create_new(&abs, text.as_bytes()));
+        let written = tree.covers(&v.root).and_then(|()| abs.parent().map_or(Ok(()), std::fs::create_dir_all)).and_then(|()| crate::fsutil::create_new(&abs, original));
         if let Err(e) = written {
             self.toast(format!("Could not restore “{}”: {e}", rel_to_string(&d.path)));
             return;
         }
         v.rescan();
-        self.toast(format!("Restored “{}”", rel_to_string(&target)));
+        self.say(crate::messages::Message::new(format!("Restored “{}”", rel_to_string(&target))).open(crate::messages::Target::Note(target.clone())));
         let mut req = Request::new(Reason::Restore, vec![target.clone()]);
         req.restored = Some(d.commit.clone());
         self.history.queue.push_back(Queued { req, then: None, scheduled: false });
@@ -743,22 +935,61 @@ impl ShaleApp {
 
     /// Before a note or folder goes to the trash, the caller holding the tree lock (SYNC-046): the saved
     /// text that no snapshot has yet is snapshotted, now.
-    pub(crate) fn history_before_trash(&mut self, rel: &Path) {
+    pub(crate) fn history_before_trash(&mut self, tree: &TreeGuard, rel: &Path) {
+        let Some((taken, keep)) = self.history_before_trash_later(rel) else { return };
+        if let Some(why) = keep(tree) {
+            // (no snapshot was made: they wait for one as before, DATA-043)
+            self.history_ask_again(&taken);
+            self.toast(why);
+        }
+    }
+
+    /// [`ShaleApp::history_before_trash`] for the thread that holds the files: what is to be snapshotted is taken now, the snapshot is made
+    /// when the answer is called, which says why when it could not be kept. With it the paths that were taken: a caller that cannot call
+    /// the answer gives them back ([`ShaleApp::history_ask_again`]). None: there is nothing to keep.
+    pub(crate) fn history_before_trash_later(&mut self, rel: &Path) -> Option<(Vec<PathBuf>, BeforeTrash)> {
         let pending = self.history.sched.take_under(rel);
         if pending.is_empty() || !self.history_active() {
-            return;
+            return None;
         }
-        let Some((git, root, hist, opts)) = self.history_job_data() else { return };
-        let result = history::locate(&git, &root, &hist).and_then(|repo| history::snapshot_held(&repo, &opts, &Request::new(Reason::Save, pending)));
-        if let Err(e) = result {
-            self.toast(format!("Could not keep the history: {e}"));
-        }
+        let (git, root, hist, opts) = self.history_job_data()?;
+        let request = Request::new(Reason::Save, pending.clone()).judged_by(self.history_open_notes());
+        let keep: BeforeTrash = Box::new(move |tree: &TreeGuard| {
+            let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
+            // busy is no snapshot either
+            let why = match result {
+                Ok(Outcome::Busy(why)) | Err(why) => why,
+                Ok(_) => return None,
+            };
+            Some(format!("Could not keep the history: {why}"))
+        });
+        Some((pending, keep))
+    }
+
+    /// The snapshot of `paths` was not made: they wait for one as before.
+    pub(crate) fn history_ask_again(&mut self, paths: &[PathBuf]) {
+        let now = self.history.now();
+        self.history.sched.again(paths, now);
     }
 
     /// Before an import replaces a note (ADDON-012), the caller holding the tree lock: the saved text
     /// that no snapshot has yet is snapshotted, now, so the replaced text stays in the history.
-    pub(crate) fn history_before_overwrite(&mut self, rel: &Path) {
-        self.history_before_trash(rel);
+    pub(crate) fn history_before_overwrite(&mut self, tree: &TreeGuard, rel: &Path) {
+        self.history_before_trash(tree, rel);
+    }
+
+    /// [`ShaleApp::history_trashed`] for the job of the trash, which makes the snapshot itself (SYNC-046): the end of the program does
+    /// not wait for the window. None: no history.
+    pub(crate) fn history_delete_later(&mut self, rel: &Path) -> Option<RecordDelete> {
+        if !self.history_active() {
+            return None;
+        }
+        let (git, root, hist, opts) = self.history_job_data()?;
+        let request = Request::new(Reason::Delete, vec![rel.to_path_buf()]).judged_by(self.history_open_notes());
+        Some(Box::new(move |tree: &TreeGuard| {
+            let result = history::locate_held(tree, &git, &root, &hist).and_then(|repo| history::snapshot_held(tree, &repo, &opts, &request));
+            matches!(result, Ok(Outcome::Committed(_) | Outcome::Unchanged))
+        }))
     }
 
     /// A note or folder went to the trash: record the deletion (SYNC-046).
@@ -789,7 +1020,9 @@ impl ShaleApp {
         }
         let Some((git, root, hist, opts)) = self.history_job_data() else { return };
         let Ok(repo) = history::locate(&git, &root, &hist) else { return };
+        let open = self.history_open_notes();
         for req in reqs {
+            let req = req.judged_by(open.clone());
             match history::snapshot(&repo, &opts, &req, &self.sync.tree, EXIT_WAIT) {
                 Ok(Outcome::Busy(_)) => return,
                 Ok(_) => {}
@@ -825,7 +1058,17 @@ fn run_query(repo: &Repo, q: &Query) -> Result<Answer, String> {
     })
 }
 
+#[cfg(all(test, target_os = "linux"))]
+mod history_non_utf8_tests;
 #[cfg(test)]
 mod history_tests;
 #[cfg(test)]
 mod history_ui_tests;
+#[cfg(test)]
+mod restore_failure_tests;
+
+/// The message when a snapshot waits for something the person has to settle (git is in the middle of an operation, an old lock file): said once
+/// for each reason, never for the passing "the vault's files are in use" (SYNC-124).
+pub(crate) fn waiting_notice(why: &str, already_said: Option<&str>) -> Option<String> {
+    (why.contains("sync paused") && already_said != Some(why)).then(|| format!("The file history waits: {why}"))
+}

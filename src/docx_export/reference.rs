@@ -7,8 +7,8 @@ use super::look::PrintLook;
 use super::package::Package;
 use super::xml::{self, Op};
 use crate::import::docx_look::{apply, child, is_w, val, Edit};
-use crate::pdf::tex::proc::{self, Ending};
 use crate::pdf::write::{FontKind, Rgba};
+use crate::proc_run::{self, Ending};
 use roxmltree::{Document, Node};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
@@ -26,7 +26,7 @@ pub fn default_reference(pandoc: &Path, dir: &Path, cancel: Option<&AtomicBool>)
     };
     let go = |cmd| {
         let out = crate::fsutil::open_private_log(&path, false)?;
-        proc::run_to_file(cmd, out, Duration::from_secs(20), cancel)
+        proc_run::run_to_file(cmd, out, Duration::from_secs(20), cancel)
     };
     let run = crate::pandoc_limit::run(pandoc, &crate::sandbox::policies::pandoc_query(pandoc), setup, go).map_err(|e| format!("pandoc could not be started: {e}"))?;
     match run.ending {

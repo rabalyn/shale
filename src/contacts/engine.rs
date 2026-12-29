@@ -12,12 +12,18 @@
 //! every run of an add-on that has an address-book family and when an own note changes, and knows no source.
 
 use super::matching::{link_to, MANUAL, NONE, OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE};
+use crate::git::TreeGuard;
+use crate::i18n::tr;
 use crate::import::people::{clean_name, emails_in};
 use crate::markdown;
 use crate::properties::{self, Value};
+use crate::property_doc::{Holds, Property};
 use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Component, Path, PathBuf};
+
+/// The bytes of a note, its text and its form, or nothing when the note is gone.
+type ReadNote = Option<(Vec<u8>, String, Option<crate::vault::NoteForm>)>;
 
 /// The most of an own note that is read: addresses are looked for in its text (as for a mail, `import::people`).
 const READ_BYTES: u64 = 256 * 1024;
@@ -246,7 +252,8 @@ pub(crate) fn read_own(root: &Path, books: &[OwnBook]) -> Own {
         }
         let mut files = Vec::new();
         notes_below(&root.join(folder), 0, &mut files);
-        for p in files {
+        // (a conflict copy of a note that is there is no second person, SYNC-133)
+        for p in files.into_iter().filter(|p| !is_conflict_copy(p)) {
             let Ok(mut file) = crate::fsutil::open_read(&p) else { continue };
             let mut buf = Vec::new();
             if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
@@ -254,7 +261,7 @@ pub(crate) fn read_own(root: &Path, books: &[OwnBook]) -> Own {
             }
             let Ok(rel) = p.strip_prefix(root) else { continue };
             let path = crate::vault::rel_to_string(&rel.with_extension(""));
-            notes.extend(OwnNote::from_text(&path, &String::from_utf8_lossy(&buf), &book.id_property));
+            notes.extend(OwnNote::from_text(&path, crate::vault::without_mark(&String::from_utf8_lossy(&buf)), &book.id_property));
         }
     }
     Own::new(notes)
@@ -272,52 +279,138 @@ pub(crate) fn own_books(settings: &crate::vault_state::VaultSettings) -> Vec<Own
 }
 
 /// The notes of a contact family on disk: the files below `folder` that have a value for every identity key of the family, so a note the person
-/// moved below the folder is found and a stray file is not (ADDON-012, EXT-115). In path order.
+/// moved below the folder is found and a stray file is not (ADDON-012, EXT-115). A copy of a note (a conflict copy of the sync or of a re-import, OWN-017, or the copy of an
+/// edited version, EXT-098) is no contact: it would count the name twice and the matching would write its keys into the safety copy. In path order.
 pub(crate) fn family_notes(root: &Path, folder: &Path, identity_keys: &[String]) -> Vec<PathBuf> {
     let mut files = Vec::new();
     notes_below(&root.join(folder), 0, &mut files);
     files
         .into_iter()
+        .filter(|p| !is_copy_of_a_note(p))
         .filter(|p| {
             let Ok(mut file) = crate::fsutil::open_read(p) else { return false };
             let mut buf = Vec::new();
             if (&mut file).take(READ_BYTES).read_to_end(&mut buf).is_err() {
                 return false;
             }
-            let values = markdown::front_matter_values(&String::from_utf8_lossy(&buf));
+            let values = markdown::front_matter_values(crate::vault::without_mark(&String::from_utf8_lossy(&buf)));
             identity_keys.iter().all(|k| values.iter().any(|(key, v)| key == k && v.iter().any(|x| !x.trim().is_empty())))
         })
         .collect()
 }
 
-/// Match the contact notes `contacts` (the files of the contacts book) with the own address book `own`, and write the result
-/// into them (ZAM-065). Only the Zammad notes are written, and only when their keys of the matching change; the own notes
-/// are not touched. Returns how many notes were changed.
-pub(crate) fn run(own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
-    let mut read: Vec<(&std::path::PathBuf, String)> = Vec::new();
-    for p in contacts {
-        match crate::fsutil::read_to_string(p) {
-            Ok(t) => read.push((p, t)),
-            Err(e) => return Err(format!("could not read {}: {e}", p.display())),
-        }
-    }
-    let wanted: Vec<Wanted> = read.iter().map(|(_, t)| Wanted::from_text(t)).collect();
-    let mut same: HashMap<String, usize> = HashMap::new();
-    for w in &wanted {
-        *same.entry(name_key(&w.name)).or_default() += 1;
-    }
-    let mut changed = 0;
-    for ((path, text), w) in read.iter().zip(&wanted) {
-        let found = own.find(w, same.get(&name_key(&w.name)).copied().unwrap_or(0));
-        let new = apply(text, &found);
-        if new != *text {
-            crate::fsutil::write_atomic(path, new.as_bytes()).map_err(|e| format!("could not write {}: {e}", path.display()))?;
-            changed += 1;
-        }
-    }
-    Ok(changed)
+/// Whether a file is a conflict copy (the names `crate::conflict` knows) of a note that is there.
+fn is_conflict_copy(p: &Path) -> bool {
+    p.file_name().and_then(|n| crate::conflict::original_of(&n.to_string_lossy())).is_some_and(|(_, original)| p.with_file_name(original).is_file())
 }
+
+/// Whether a file is a copy of a note by its name (the names `crate::conflict` knows, and `X (my edit …).md`, EXT-098).
+fn is_copy_of_a_note(p: &Path) -> bool {
+    p.file_name().is_some_and(|n| {
+        let name = n.to_string_lossy();
+        name.contains(" (my edit ") || crate::conflict::original_of(&name).is_some()
+    })
+}
+
+/// A contact note as it was read: its path, the bytes (what a checked write compares with the file), the text they are and the form of the file (a byte order mark or
+/// an encoding, #1479: the text has no mark, and a write puts the form back).
+struct Read<'a> {
+    path: &'a PathBuf,
+    bytes: Vec<u8>,
+    text: String,
+    form: Option<crate::vault::NoteForm>,
+}
+
+/// The note at `path` as it is now: None when it is gone. A text that cannot be read as a note is an error that names the file. The form is taken from these bytes, at every
+/// read.
+fn read_note(path: &PathBuf) -> Result<ReadNote, String> {
+    match crate::fsutil::read(path) {
+        Ok(bytes) => match crate::vault::decode_note(bytes.clone()) {
+            Ok((text, form)) => Ok(Some((bytes, text, form))),
+            Err(why) => Err(format!("could not read {}: {why}", path.display())),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("could not read {}: {e}", path.display())),
+    }
+}
+
+/// What came of one note ([`settle_note`]).
+enum Settled {
+    Changed,
+    Same,
+    /// every try found the note saved by another program again (the note is as that program left it)
+    Overtaken,
+}
+
+/// Match the contact note `note` and write it only if it still holds the bytes that were read (`vault::replace_file_bytes`, #1432). When another program
+/// saved it in between, its text stays, the note is read again and the matching is made from the **new** text (a name that changed counts as one more of
+/// that name in `same`), at most `NOTE_TRIES` times in all. A note that was deleted meanwhile is skipped, not made again.
+fn settle_note(tree: &TreeGuard, root: &Path, own: &Own, note: Read, same: &mut HashMap<String, usize>) -> Result<Settled, String> {
+    let Read { path, mut bytes, mut text, mut form } = note;
+    let rel = path.strip_prefix(root).map_err(|_| format!("{} is not in the vault", path.display()))?;
+    for _ in 0..crate::vault::NOTE_TRIES {
+        let w = Wanted::from_text(&text);
+        let new = apply(&text, &own.find(&w, same.get(&name_key(&w.name)).copied().unwrap_or(0)));
+        if new == text {
+            return Ok(Settled::Same);
+        }
+        let out = crate::vault::encode_note(&new, form).map_err(|e| format!("could not write {}: {e}", path.display()))?;
+        match crate::vault::replace_file_bytes(tree, root, rel, &bytes, &out) {
+            Ok(crate::vault::BytesWrite::Written) => return Ok(Settled::Changed),
+            Ok(crate::vault::BytesWrite::Changed { .. }) => {}
+            // deleted meanwhile: skipped
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Settled::Same),
+            Err(e) => return Err(format!("could not write {}: {e}", path.display())),
+        }
+        let Some((b, t, f)) = read_note(path)? else { return Ok(Settled::Same) };
+        (bytes, text, form) = (b, t, f);
+        let key = name_key(&Wanted::from_text(&text).name);
+        if key != name_key(&w.name) {
+            *same.entry(key).or_default() += 1;
+        }
+    }
+    Ok(Settled::Overtaken)
+}
+
+/// Match the contact notes `contacts` (the files of the contacts book, below the vault `root`) with the own address book `own`, and write the result
+/// into them (ZAM-065). Only the Zammad notes are written, and only when their keys of the matching change; the own notes are not touched. Every note is
+/// replaced only if it still holds the bytes that were read (#1432: the run reads all notes first, so another program may save one before its turn): see
+/// [`settle_note`]. A note that is gone is skipped. A note that stays overtaken after the tries does not stop the others; the run then ends with an error that names it. Returns how many
+/// notes were changed.
+pub(crate) fn run(tree: &crate::git::TreeGuard, root: &Path, own: &Own, contacts: &[std::path::PathBuf]) -> Result<u32, String> {
+    let mut read: Vec<Read> = Vec::new();
+    for p in contacts {
+        // (a note that was deleted after it was listed is skipped, like one that is deleted later: `settle_note`)
+        if let Some((bytes, text, form)) = read_note(p)? {
+            read.push(Read { path: p, bytes, text, form });
+        }
+    }
+    let mut same: HashMap<String, usize> = HashMap::new();
+    for n in &read {
+        *same.entry(name_key(&Wanted::from_text(&n.text).name)).or_default() += 1;
+    }
+    let (mut changed, mut overtaken) = (0, Vec::new());
+    for n in read {
+        let path = n.path;
+        match settle_note(tree, root, own, n, &mut same)? {
+            Settled::Changed => changed += 1,
+            Settled::Same => {}
+            Settled::Overtaken => overtaken.push(path.display().to_string()),
+        }
+    }
+    if overtaken.is_empty() {
+        return Ok(changed);
+    }
+    Err(format!("could not write {}: another program kept saving it, so it was left as that program saved it ({changed} other note(s) were changed)", overtaken.join(", ")))
+}
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] =
+    &[Property::new("name", || tr("property-name")), Property::new("id", || tr("property-id")), Property::new("org-user-id", || tr("property-org-user-id")), Property::new("own-contact", || tr("property-own-contact")).holds(Holds::Note)];
 
 #[cfg(test)]
 #[path = "matching_tests.rs"]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod race_tests;

@@ -12,6 +12,9 @@ use std::path::Path;
 /// How many findings of one note the dialog lists before it says how many more there are.
 const SHOWN: usize = 5;
 
+/// What the check does not do, said in the dialog (SITE-102): so that nobody relies on it.
+pub(crate) const NOT_LOOKED_INTO: &str = "This check helps, and it does not find everything. It reads notes and text files and looks at file names. It does not look into pictures, PDFs or other files.";
+
 /// What the person chose in one frame.
 enum Choice {
     Open(String),
@@ -40,11 +43,15 @@ impl ShaleApp {
         let mut choice = None;
         let resp = crate::dialog::Dialog::new("site-personal-data", "Check for personal data before publishing").width(640.0).show(ctx, |ui| {
             crate::theme::paragraph(ui, "These notes would be published, and they hold what looks like personal data. Check them, then allow: the site is public, and a published note cannot be taken back from copies.");
+            crate::theme::hint(ui, NOT_LOOKED_INTO);
             egui::ScrollArea::vertical().id_salt("personal-findings").max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (path, list) in grouped(&found) {
                     ui.separator();
                     ui.horizontal_wrapped(|ui| {
                         ui.label(egui::RichText::new(path).strong());
+                        if path == crate::personal_data::VAULT_WIDE {
+                            return;
+                        }
                         if ui.small_button("Open the note").clicked() {
                             choice = Some(Choice::Open(path.to_string()));
                         }
@@ -57,8 +64,10 @@ impl ShaleApp {
                             }
                         }
                     });
+                    // (the numbers the editor shows, EDIT-334; a file that is not a note has no front matter)
+                    let front = self.vault.as_ref().and_then(|v| v.notes.get(Path::new(path))).map_or(0, |n| crate::markdown::front_matter_lines(&n.text));
                     for f in list.iter().take(SHOWN) {
-                        let at = if f.line > 0 { format!(" (line {})", f.line) } else { String::new() };
+                        let at = if f.line > 0 { format!(" ({})", crate::markdown::line_numbers::label(front, f.line - 1)) } else { String::new() };
                         ui.label(format!("{}{at}", f.kind.label()));
                         ui.label(egui::RichText::new(&f.preview).small().color(crate::theme::palette().muted));
                     }
@@ -111,7 +120,7 @@ impl ShaleApp {
             found.retain(|f| !inside(&f.path));
             if found.is_empty() {
                 self.publishing.personal = None;
-                self.toast(format!("{what} is left out of publishing. Publish again."));
+                self.toast_note(format!("{what} is left out of publishing. Publish again."), std::path::PathBuf::from(&what));
             }
         }
     }
@@ -119,9 +128,16 @@ impl ShaleApp {
     /// "Publish anyway (I checked)": the findings are remembered until their notes change (SITE-093), and the publish starts again.
     fn publish_allow(&mut self, found: &[Finding]) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
+        // the list is a file of the vault: read, changed and written under one hold, tried once; busy, the findings stay to be allowed again (SYNC-160)
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.toast(crate::i18n::tr("templates-tree-busy"));
+            return;
+        };
         let mut memory = Memory::load(&root);
         memory.allow(SCOPE, found);
-        if let Err(e) = memory.save(&root) {
+        let saved = memory.save(&tree, &root);
+        drop(tree);
+        if let Err(e) = saved {
             self.toast(e);
             return;
         }

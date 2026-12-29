@@ -116,6 +116,9 @@ fn trailing_comment(rest: &str) -> &str {
 /// map over several lines, an anchor or a tag, and a value with a comment after it (the reader keeps the
 /// comment in the value) are shown as text and left alone. A key that is not there can be added.
 pub fn editable(text: &str, key: &str) -> bool {
+    if markdown::block_being_typed(text) {
+        return false;
+    }
     let n = markdown::front_matter_lines(text);
     let lines: Vec<&str> = text.split_inclusive('\n').collect();
     let Some(i) = (1..n.saturating_sub(1)).find(|&i| {
@@ -151,8 +154,12 @@ fn continues(line: &str) -> bool {
 /// `text` with the property `key` set to `value` (EDIT-179). The key keeps its spelling, its place and the line
 /// ends of the note; every other byte is the same, comments and blank lines too. A comment after a
 /// one-line value stays. A key that is not
-/// there is added at the end of the front matter, and a note without front matter gets one at its top.
+/// there is added at the end of the front matter, and a note without front matter gets one at its top; a note whose front matter is being typed (no closing
+/// line yet, [`markdown::block_being_typed`]) is left as it is.
 pub fn write(text: &str, key: &str, value: &Value) -> String {
+    if markdown::block_being_typed(text) {
+        return text.to_string();
+    }
     let n = markdown::front_matter_lines(text);
     let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
     let lines: Vec<&str> = text.split_inclusive('\n').collect();

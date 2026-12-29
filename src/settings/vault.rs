@@ -6,6 +6,9 @@ use crate::app::{Action, ShaleApp};
 use eframe::egui::{self, Ui};
 use std::path::PathBuf;
 
+/// How many notes with open links Settings → Vault names (the rest is counted).
+const OPEN_LINKS_SHOWN: usize = 20;
+
 impl ShaleApp {
     pub(super) fn vault_tab(&mut self, ui: &mut Ui, vault_path: &mut String, asks: &mut Asks) -> bool {
         let mut changed = false;
@@ -22,7 +25,7 @@ impl ShaleApp {
                         self.actions.push(Action::OpenVault(p));
                         asks.close = true;
                     } else {
-                        self.toasts.push(("That folder doesn't exist".into(), std::time::Instant::now()));
+                        self.toast("That folder doesn't exist");
                     }
                 }
             });
@@ -39,7 +42,7 @@ impl ShaleApp {
             if crate::clickable::pointer(r).on_hover_text(hover).changed() {
                 match crate::autostart::set(on) {
                     Ok(()) => self.autostart = Some(on),
-                    Err(e) => self.toasts.push((e, std::time::Instant::now())),
+                    Err(e) => self.toast(e),
                 }
             }
             if let Some(why) = unavailable {
@@ -61,14 +64,9 @@ impl ShaleApp {
         });
         crate::theme::section_break(ui);
         if anchor(ui, "vault.close", |ui| ui.button("Close this vault (back to the start screen)").clicked()) {
-            self.flush_all();
-            self.remember_open_files();
-            self.save_config();
-            self.vdata = crate::vault_state::VaultData::default();
-            self.media.stop();
-            self.vault = None;
-            self.tabbar.tabs.clear();
-            self.cfg.vault = None;
+            // (the window leaves the vault once the page no longer borrows it: `leave_open_vault`; the settings close only when the vault did or waits
+            // for the sync, an edit that could not be saved keeps them open, DATA-009)
+            asks.leave = true;
             asks.close = true;
         }
         changed |= self.addons_folder_ui(ui);
@@ -89,6 +87,8 @@ impl ShaleApp {
         self.bibliography_status_ui(ui);
         changed |= self.media_folder_ui(ui);
         changed |= self.callout_types_ui(ui);
+        changed |= self.attendee_words_ui(ui);
+        changed |= self.person_colours_ui(ui);
         changed |= self.export_fonts_ui(ui);
         self.watching_ui(ui);
         changed |= self.trash_setting_ui(ui);
@@ -152,7 +152,7 @@ impl ShaleApp {
                         )
                         .clicked()
                     {
-                        self.addons_move.now = true;
+                        self.addons_move_now();
                     }
                     if running {
                         ui.label("Moving…");
@@ -161,6 +161,23 @@ impl ShaleApp {
                     }
                 });
             });
+        }
+        // the notes whose links could not be rewritten, by path with the reason (ADDON-042); they block nothing
+        if !self.addons_move.open_links.is_empty() {
+            let mut notes: Vec<(&std::path::Path, &str)> = Vec::new();
+            for o in &self.addons_move.open_links {
+                if !notes.iter().any(|(n, _)| *n == o.note.as_path()) {
+                    notes.push((o.note.as_path(), o.why.as_str()));
+                }
+            }
+            crate::theme::problem(ui, crate::i18n::tr_count("addons-move-open-title", notes.len()));
+            for (note, why) in notes.iter().take(OPEN_LINKS_SHOWN) {
+                let (path, why): (String, &str) = (crate::vault::rel_to_string(note), why);
+                crate::theme::hint(ui, crate::i18n::tr_args("addons-move-open-item", &[("note", path.as_str()), ("why", why)]));
+            }
+            if notes.len() > OPEN_LINKS_SHOWN {
+                crate::theme::hint(ui, crate::i18n::tr_count("addons-move-open-more", notes.len() - OPEN_LINKS_SHOWN));
+            }
         }
         // the layout as an example: on the field's hover, and under it only while it is being edited or asked about (the first page stays short, SET-002)
         let source = std::path::Path::new(&self.vdata.settings.addons_folder).join(crate::source_folders::Source::MailImport.default_folder());

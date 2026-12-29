@@ -56,6 +56,11 @@ impl Default for FocusTimer {
 }
 
 impl FocusTimer {
+    /// [`FocusTimer::restore`] from where the state is kept, when this Shale keeps state; else a new timer.
+    pub fn restore_saved(persist: bool, now: i64) -> (FocusTimer, Option<String>) {
+        persist.then(state_path).flatten().map_or_else(Default::default, |path| FocusTimer::restore(path, now))
+    }
+
     /// The timer as the last run left it, found in `path`, brought to `now` (FOCUS-006): a
     /// phase that ended meanwhile is over, in silence. The second is a problem to tell the person.
     pub fn restore(path: PathBuf, now: i64) -> (FocusTimer, Option<String>) {

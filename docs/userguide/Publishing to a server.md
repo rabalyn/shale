@@ -1,3 +1,6 @@
+---
+created: 2026-11-24T15:27:23+01:00
+---
 Shale pushes the site to a repository, and a small job on your server builds it and puts it in the folder your web
 server serves. No Shale runs on the server, and the vault never goes there: the repository holds only the notes you
 chose to publish and the files they show, as a Hugo site that needs nothing but `hugo` and `pagefind`. Back to
@@ -75,7 +78,7 @@ jobs:
 What it does: it checks out the branch with its LFS files, stops when that commit is the one it built last, builds
 the site with Hugo and Pagefind (the build for the CPU of the runner, x86_64 or arm64, each checked against its published SHA-256 before it runs; when you change the versions, change the sums with them), copies it to a new folder below `/srv/www/notes-releases` and points the symbolic
 link `/srv/www/notes` at it with one rename, which is atomic. The web server's root is `/srv/www/notes`, and the three
-newest builds are kept. Change `me/site` and `site` to the repository and the branch of **Settings → Publishing**;
+newest builds are kept. Change `me/site` and `site` to the repository and the branch of **Settings → Add-ons → Publishing**;
 make a token of a user who may read that repository and keep it as the secret `SITE_READ_TOKEN` of the builder
 repository; and give the runner's label (`docker` here) the folder `/srv/www` as a volume. Where the runner may not
 write there, let the last steps `rsync` the folder to the web server instead. A press on *Run workflow* builds at once.
@@ -131,7 +134,7 @@ location / {
 }
 ```
 
-A site served below a path, such as `https://host.example/wiki/`, needs the **Address of the site** in Settings → Publishing
+A site served below a path, such as `https://host.example/wiki/`, needs the **Address of the site** in Settings → Add-ons → Publishing
 ([[Publishing a vault]]) set to that address, so that its links go below the path; the same address gives the site its
 `sitemap.xml`.
 
@@ -148,3 +151,5 @@ without the password of the site.
   server collects the files that nothing uses; Forgejo does it on its schedule (the *LFS garbage collection*
   of its administration page).
 - Pagefind's search index is made on the server, from the published notes only, and holds nothing else.
+
+A note that goes to a server (a sink, XWiki) is sent without its hidden check line and without your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`; the push says how many, and a change of the check line alone makes no new version of the page.

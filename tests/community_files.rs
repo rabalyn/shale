@@ -12,9 +12,39 @@ fn read(rel: &str) -> String {
     fs::read_to_string(root().join(rel)).unwrap_or_else(|e| panic!("{rel}: {e}"))
 }
 
-/// The relative targets of the markdown links `](target)` in `text`, without `#anchor`.
+/// Decode the `%XX` escapes of a markdown link target (a space is written `%20`); a `%` not
+/// followed by two hex digits stays as it is.
+fn percent_decode(target: &str) -> String {
+    let bytes = target.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = bytes.get(i + 1..i + 3).and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        match (bytes[i], hex) {
+            (b'%', Some(b)) => {
+                out.push(b);
+                i += 3;
+            }
+            (b, _) => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The relative targets of the markdown links `](target)` in `text`, without `#anchor`, with
+/// `%XX` escapes decoded to the path they name.
 fn relative_links(text: &str) -> Vec<String> {
-    text.split("](").skip(1).filter_map(|rest| rest.split(')').next()).filter(|t| !t.starts_with("http://") && !t.starts_with("https://") && !t.starts_with('#')).map(|t| t.split('#').next().unwrap_or(t).to_string()).collect()
+    text.split("](").skip(1).filter_map(|rest| rest.split(')').next()).filter(|t| !t.starts_with("http://") && !t.starts_with("https://") && !t.starts_with('#')).map(|t| percent_decode(t.split('#').next().unwrap_or(t))).collect()
+}
+
+#[test]
+fn forge_018_a_link_with_percent_20_resolves_to_the_file_with_a_space() {
+    let links = relative_links("see [guide](docs/userguide/Translating%20Shale.md#top) and [x](a%zzb.md)");
+    assert_eq!(links, vec!["docs/userguide/Translating Shale.md".to_string(), "a%zzb.md".to_string()]);
+    assert!(root().join(&links[0]).exists(), "the file with the space exists");
 }
 
 fn assert_links_resolve(file: &str) {

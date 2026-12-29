@@ -121,3 +121,23 @@ fn ext_048_the_file_describes_the_registered_sections_and_nothing_else() {
     assert_eq!((rank(&reg, &path("addons.mail-extra")), rank(&reg, &path("addons.mail-extra.mode")), rank(&reg, &path("addons.gone"))), (Some(0), Some(3), None));
     assert_eq!(sections().len(), 0, "Shale registers no section of its own");
 }
+
+// spec: EXT-087
+#[test]
+fn ext_087_an_add_on_is_shown_by_the_name_of_its_manifest_else_by_its_id_as_written() {
+    assert_eq!(addon_name(Some("Alpha Wiki"), "alpha"), "Alpha Wiki");
+    assert_eq!(addon_name(Some("  Beta "), "beta"), "Beta");
+    assert_eq!(addon_name(None, "git-sync"), "git-sync");
+    assert_eq!(addon_name(Some("   "), "paper"), "paper");
+}
+
+// spec: EXT-232
+#[test]
+fn ext_232_the_written_name_is_one_short_clean_line_of_the_manifest_or_the_one_made_from_the_id() {
+    assert_eq!(written_name(Some("Help DESK"), "help-desk"), "Help DESK");
+    assert_eq!(written_name(Some("Help\n\u{202E}desk\u{7}"), "help-desk"), "Help desk");
+    for none in [None, Some(""), Some("  \u{202E}\u{200B} ")] {
+        assert_eq!(written_name(none, "help-desk"), "Help desk");
+    }
+    assert_eq!(written_name(Some(&"x".repeat(500)), "help-desk").chars().count(), 40);
+}

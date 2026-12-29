@@ -3,7 +3,7 @@
 //! a git lock and stays with the core (`actions::sync`).
 
 use crate::actions::{Ctx, Failure, Outcome};
-use crate::git::{self, TreeLock};
+use crate::git;
 use serde_json::json;
 
 /// Sync the vault as the window's **Sync now** does, in this process. It takes the vault lock
@@ -18,10 +18,22 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
     let vdata = crate::vault_state::VaultData::load(&vault).0;
     let private_folders = git::ignore::Sources::of(&vdata, &ctx.env.config).folders();
     let settings = vdata.settings.sync.clone();
-    let opts =
-        git::Options { commit_prefix: settings.commit_prefix, commit_suffix: settings.commit_suffix, host: git::host_name(), stamp: git::stamp_now(), holding: git::holding::Holding::of_config(&vdata, &ctx.env.config), private_folders };
+    let opts = git::Options {
+        commit_prefix: settings.commit_prefix,
+        commit_suffix: settings.commit_suffix,
+        host: git::host_name(),
+        stamp: git::stamp_now(),
+        holding: git::holding::Holding::of_config(&vdata, &ctx.env.config),
+        private_folders,
+        failed: Default::default(),
+    };
     (ctx.say)(&format!("syncing {}", vault.display()));
-    let report = super::sync(&ctx.env.git, &vault, &opts, &TreeLock::default()).map_err(Failure::failed)?;
+    let report = super::sync(&ctx.env.git, &vault, &opts, &lock.tree_lock());
+    // SYNC-153: said also when the sync failed afterwards
+    for kept in git::staged::take_for(&vault) {
+        (ctx.say)(&kept.words());
+    }
+    let report = report.map_err(|e| Failure::failed(super::names::said(&e)))?;
     drop(lock);
     Ok(outcome_of_report(&vault, &report))
 }
@@ -29,15 +41,15 @@ pub fn now(ctx: &Ctx) -> Result<Outcome, Failure> {
 /// What a finished sync of `vault` says: the same for the command in this process and for the window's own sync that
 /// a command sent to the window waits for (CLI-035).
 pub fn outcome_of_report(vault: &std::path::Path, report: &super::Report) -> Outcome {
-    let updated = report.changed.len() - report.conflicts.len();
+    let updated = report.changed.len().saturating_sub(report.conflicts.len());
     let data = json!({ "vault": vault, "committed": report.committed, "updated": updated, "conflicts": report.conflicts.len(), "remote": report.remote, "pushed": report.pushed });
     Outcome::new(report.summary(), data)
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env, git, hermetic_git};
+    use crate::vault_lock::VaultLock;
 
     /// A vault with a bare remote, one commit pushed and one new file.
     fn vault_with_remote(d: &test_dir::TestDir) -> (std::path::PathBuf, std::path::PathBuf) {
@@ -81,6 +93,32 @@ mod tests {
         // it takes no dry run
         let (code, _, err) = cli(&["sync", "now", "--dry-run", "--vault", v.to_str().unwrap()], world(&d));
         assert_eq!(code, 2, "{err}");
+    }
+
+    // spec: SYNC-153, CLI-034
+    #[test]
+    fn sync_153_sync_now_says_what_it_kept_of_the_staging_area() {
+        let d = test_dir::TestDir::new("cli-sync-now-staged");
+        let (v, _remote) = vault_with_remote(&d);
+        std::fs::write(v.join("A.md"), "staged\n").unwrap();
+        git(&hermetic_git(), &v, &["add", "A.md"]);
+        std::fs::write(v.join("A.md"), "later\n").unwrap();
+        let (code, _, err) = cli(&["sync", "now", "--vault", v.to_str().unwrap()], world(&d));
+        assert_eq!(code, 0, "{err}");
+        assert!(err.contains("git show refs/shale/staged/"), "{err}");
+    }
+
+    // spec: CLI-004, SYNC-145 (unix: a link to a folder needs no right there; Windows asks for one)
+    #[cfg(unix)]
+    #[test]
+    fn cli_004_sync_now_works_for_a_vault_reached_through_a_link() {
+        let d = test_dir::TestDir::new("cli-sync-now-link");
+        let (v, _remote) = vault_with_remote(&d);
+        let link = d.join("link");
+        std::os::unix::fs::symlink(&v, &link).unwrap();
+        let (code, out, err) = cli(&["sync", "now", "--vault", link.to_str().unwrap()], world(&d));
+        assert_eq!(code, 0, "{out}{err}");
+        assert!(git(&hermetic_git(), &v, &["status", "--porcelain"]).is_empty(), "committed: {out}{err}");
     }
 
     // spec: CLI-014, CLI-034

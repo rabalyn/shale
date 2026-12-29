@@ -2,10 +2,10 @@
 
 use super::model::Item;
 use super::schema::AccountRecord;
-use crate::tzrule::Rule;
-use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ID, MAX_SMALL_LIST, MAX_TEXT};
+use crate::validate::{check_id, check_len, check_text, fail, Validate, ValidationError, MAX_ENTRIES, MAX_ID, MAX_SMALL_LIST, MAX_TEXT, MAX_TOKEN};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use shale_tzrule::Rule;
 
 open_enum! {
     /// How an ordered list (a timeline) changes.
@@ -46,6 +46,16 @@ pub struct Changes {
     pub list_diffs: Vec<ListDiff>,
 }
 
+/// A proposal the host accepted and has not written into the vault yet (feature `sync-pending`, EXT-289, #1390): the account is the one of
+/// the `sync` params, the family and the id are those of the `vault/propose` the host answered. Never a text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingProposal {
+    /// The family of the proposal (EXT-111); none: the add-on's main family.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub family: Option<String>,
+    pub id: String,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SyncParams {
     pub account: String,
@@ -63,6 +73,10 @@ pub struct SyncParams {
     /// Feature `sync-confirm` (EXT-105): the person said yes to the `needs_confirm` of the earlier answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub confirmed: bool,
+    /// Feature `sync-confirm` (ZAM-059): the run was started by hand ("Sync now"), not by the schedule. An add-on may ask again a
+    /// question that a scheduled run does not put twice. Not sent when false, so a 1.0 call is unchanged.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub manual: bool,
     /// Feature `account-schema` (EXT-104): the account's record, which the host owns: its `name`, `url` and `folder` and the
     /// values of the `account_schema` fields, never a secret. The `collection` is the add-on's own; the scheduler sends `"*"` for
     /// every collection of the account (a source with no collections of its own, such as Zammad, runs all its queries).
@@ -72,6 +86,11 @@ pub struct SyncParams {
     /// retention, as the host works it out; none is no limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub horizon_months: Option<u32>,
+    /// Feature `sync-pending` (EXT-289): the proposals of this account that the host accepted and has not written yet (it was refused, held, or
+    /// Shale ended first). The add-on proposes each of them again at this run, whatever its sync point says and also when the item is as
+    /// the note has it. An entry it does not propose again is the item that is gone. Not sent when empty, so a 1.0 call is unchanged.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<PendingProposal>,
 }
 
 /// The question a run puts to the person before it writes anything (EXT-105, ZAM-031): the host asks and calls `sync`
@@ -115,6 +134,10 @@ pub struct SyncCounts {
     /// What the token could not read (`users`, `tags`, ZAM-008).
     #[serde(default)]
     pub lacked: Vec<String>,
+    /// What the run says in words besides the counts, one line each (a repository that was not found, a limit that cut the list, EXT-313): the host shows them after the
+    /// counts. Nothing in them is a title or a name of a person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
 }
 
 /// The result of `sync`, sent after the extension's `changes` notifications for it.
@@ -139,7 +162,7 @@ impl Validate for SyncParams {
         check_id("sync.account", &self.account)?;
         check_id("sync.collection", &self.collection)?;
         if let Some(t) = &self.token {
-            check_text("sync.token", t, MAX_TEXT)?;
+            check_text("sync.token", t, MAX_TOKEN)?;
         }
         if let Some(v) = &self.vault {
             check_id("sync.vault", v)?;
@@ -156,6 +179,13 @@ impl Validate for SyncParams {
         if self.horizon_months.is_some_and(|m| !(1..=crate::v1::MAX_RETENTION_MONTHS).contains(&m)) {
             return Err(fail("sync.horizon_months", "is not between 1 and 120"));
         }
+        check_len("sync.pending", self.pending.len(), MAX_ENTRIES)?;
+        for p in &self.pending {
+            check_id("sync.pending.id", &p.id)?;
+            if let Some(f) = &p.family {
+                check_id("sync.pending.family", f)?;
+            }
+        }
         Ok(())
     }
 }
@@ -168,6 +198,8 @@ impl Validate for SyncResult {
         if let Some(c) = &self.counts {
             check_len("sync.counts.lacked", c.lacked.len(), MAX_SMALL_LIST)?;
             c.lacked.iter().try_for_each(|l| check_text("sync.counts.lacked", l, MAX_ID))?;
+            check_len("sync.counts.notes", c.notes.len(), MAX_SMALL_LIST)?;
+            c.notes.iter().try_for_each(|n| check_text("sync.counts.notes", n, MAX_ID))?;
         }
         Ok(())
     }
@@ -256,10 +288,21 @@ mod tests {
         round_trip(&SearchParams { account: "a".into(), query: "q".into(), limit: Some(5) });
     }
 
-    // spec: EXT-099, EXT-103, EXT-105
+    // spec: EXT-311, EXT-099, EXT-103, EXT-105
     #[test]
     fn ext_103_the_sync_params_carry_the_vault_id_the_zone_and_the_confirmation_and_a_1_0_call_is_unchanged() {
-        let p = SyncParams { account: "a".into(), collection: "c".into(), token: None, vault: Some("9f2c".into()), time_zone: Some("CET-1CEST,M3.5.0,M10.5.0/3".into()), confirmed: true, record: None, horizon_months: None };
+        let p = SyncParams {
+            account: "a".into(),
+            collection: "c".into(),
+            token: None,
+            vault: Some("9f2c".into()),
+            time_zone: Some("CET-1CEST,M3.5.0,M10.5.0/3".into()),
+            confirmed: true,
+            manual: true,
+            record: None,
+            horizon_months: None,
+            pending: vec![],
+        };
         round_trip(&p);
         p.validate().unwrap();
         let v = serde_json::to_value(&p).unwrap();
@@ -267,6 +310,10 @@ mod tests {
         let old = SyncParams { account: "a".into(), collection: "c".into(), ..SyncParams::default() };
         assert_eq!(serde_json::to_value(&old).unwrap(), json!({"account": "a", "collection": "c"}));
         assert!(!serde_json::from_value::<SyncParams>(json!({"account": "a", "collection": "c", "future": 1})).unwrap().confirmed);
+        // spec: ZAM-059: `manual` is not sent when false and is false when it is not there
+        assert_eq!(v["manual"], json!(true));
+        assert!(serde_json::to_value(&old).unwrap().get("manual").is_none());
+        assert!(!serde_json::from_value::<SyncParams>(json!({"account": "a", "collection": "c"})).unwrap().manual);
         // refusals: a zone that is not a rule, a vault id that is empty or a path-like blob of text
         for z in ["Europe/Berlin", "", "CET", &"A".repeat(MAX_TZ_RULE + 1)] {
             assert_eq!(SyncParams { time_zone: Some(z.into()), ..old.clone() }.validate().unwrap_err().field, "sync.time_zone", "{z:?}");
@@ -274,7 +321,7 @@ mod tests {
         assert!(SyncParams { vault: Some(String::new()), ..old.clone() }.validate().is_err());
         assert!(SyncParams { vault: Some("v".repeat(MAX_ID + 1)), ..old.clone() }.validate().is_err());
         assert!(SyncParams { account: String::new(), ..old.clone() }.validate().is_err());
-        assert!(SyncParams { token: Some("t".repeat(MAX_TEXT + 1)), ..old }.validate().is_err());
+        assert!(SyncParams { token: Some("t".repeat(MAX_TOKEN + 1)), ..old }.validate().is_err());
     }
 
     // spec: EXT-105
@@ -311,10 +358,35 @@ mod tests {
         assert!(serde_json::to_value(InvokeParams { account: "a".into(), action: "x".into(), items: vec![], params: json!(null), record: None }).unwrap().get("record").is_none());
     }
 
-    // spec: ZAM-035, EXT-105
+    // spec: EXT-289
+    #[test]
+    fn ext_289_the_sync_params_name_the_pending_proposals_and_a_call_without_any_is_unchanged() {
+        let old = SyncParams { account: "a".into(), collection: "c".into(), ..SyncParams::default() };
+        assert!(serde_json::to_value(&old).unwrap().get("pending").is_none(), "not sent when empty");
+        assert!(serde_json::from_value::<SyncParams>(json!({"account": "a", "collection": "c"})).unwrap().pending.is_empty());
+        let p = SyncParams { pending: vec![PendingProposal { family: None, id: "42".into() }, PendingProposal { family: Some("contact".into()), id: "7".into() }], ..old.clone() };
+        round_trip(&p);
+        p.validate().unwrap();
+        let v = serde_json::to_value(&p).unwrap();
+        assert_eq!(v["pending"], json!([{"id": "42"}, {"family": "contact", "id": "7"}]), "no text, and no family for the main one");
+        // an add-on of a later version that sends more fields in an entry is read as well
+        let later: SyncParams = serde_json::from_value(json!({"account": "a", "collection": "c", "pending": [{"id": "1", "future": true}]})).unwrap();
+        assert_eq!(later.pending, vec![PendingProposal { family: None, id: "1".into() }]);
+        for bad in [
+            PendingProposal { family: None, id: String::new() },
+            PendingProposal { family: Some(String::new()), id: "1".into() },
+            PendingProposal { family: None, id: "i".repeat(MAX_ID + 1) },
+            PendingProposal { family: None, id: "a\nb".into() },
+        ] {
+            assert!(SyncParams { pending: vec![bad.clone()], ..old.clone() }.validate().is_err(), "{bad:?}");
+        }
+        assert!(SyncParams { pending: vec![PendingProposal { family: None, id: "1".into() }; MAX_ENTRIES + 1], ..old }.validate().is_err());
+    }
+
+    // spec: EXT-313, ZAM-035, EXT-105
     #[test]
     fn zam_035_a_result_carries_the_counts_of_the_run_and_the_rights_it_lacked() {
-        let counts = SyncCounts { new: 3, changed: 2, unchanged: 5, gone: 1, failed: 0, files: 4, too_big: 1, skipped: 2, conflicts: 1, lacked: vec!["tags".into(), "users".into()] };
+        let counts = SyncCounts { new: 3, changed: 2, unchanged: 5, gone: 1, failed: 0, files: 4, too_big: 1, skipped: 2, conflicts: 1, lacked: vec!["tags".into(), "users".into()], notes: vec![] };
         let r = SyncResult { more: false, needs_confirm: None, counts: Some(counts.clone()) };
         round_trip(&r);
         r.validate().unwrap();

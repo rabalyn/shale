@@ -17,6 +17,7 @@ pub mod addon;
 mod addon_tests;
 #[cfg(test)]
 mod dataflow_tests;
+mod diagrams;
 pub mod dialog;
 pub mod docx;
 pub(crate) mod docx_look;
@@ -34,7 +35,12 @@ mod mail_segments_tests;
 pub mod mail_text;
 #[cfg(test)]
 mod mail_text_tests;
+pub mod own_text;
+#[cfg(test)]
+mod own_text_tests;
 pub mod people;
+pub mod reuse;
+pub mod save_again;
 #[cfg(test)]
 mod signature_tests;
 pub mod summary;
@@ -46,6 +52,7 @@ mod tb_fixture_tests;
 pub mod tb_store;
 #[cfg(target_os = "linux")]
 pub mod wl_drop;
+pub use diagrams::diagram_items;
 #[cfg(target_os = "linux")]
 pub use from_programs::{file_uri, items_from_parts};
 #[cfg(all(target_os = "linux", test))]
@@ -68,7 +75,7 @@ pub enum Source {
     /// `name`: its file name as it came; `how`: for a file from outside the vault, a copy in the
     /// media folder or a link to the file where it is (MEDIA-019)
     Media {
-        kind: media::Kind,
+        what: What,
         name: String,
         data: MediaData,
         how: media::intake::Choice,
@@ -335,7 +342,8 @@ impl Item {
             Source::Markdown { .. } => "Markdown note".into(),
             Source::Docx { pandoc: Some(_), .. } => "Word document".into(),
             Source::Docx { pandoc: None, .. } => "Files".into(),
-            Source::Media { kind, .. } => kind.label().into(),
+            Source::Media { what: What::Media(kind), .. } => kind.label().into(),
+            Source::Media { what: What::Diagram(_), .. } => "Diagram".into(),
             #[cfg(target_os = "linux")]
             Source::Text(_) => "Text".into(),
             Source::Clip { .. } => "Web page".into(),
@@ -567,6 +575,14 @@ pub fn word_items(items: &mut Vec<Item>, word: &Word) {
     *items = out;
 }
 
+/// What a [`Source::Media`] item is.
+#[derive(Clone, Debug)]
+pub enum What {
+    Media(media::Kind),
+    /// a file a diagram format claims, with the suffix it is claimed by (EXT-519)
+    Diagram(String),
+}
+
 /// An item for a Markdown file (IMP-033): a note named like the file, its text unchanged unless
 /// the headings are lifted (IMP-034), which is ticked when the text has headings but no `#`.
 pub fn markdown_item(name: String, text: String) -> Item {
@@ -583,7 +599,7 @@ pub fn clip_item(file: PathBuf, clip: crate::clip::Clip, place: crate::clip::imp
 
 /// An item for a picture, PDF or audio file; its title is the file name the file is saved under.
 pub fn media_item(kind: media::Kind, name: String, data: MediaData) -> Item {
-    Item { source: Source::Media { kind, name: name.clone(), data, how: Default::default() }, include: true, title: name, att_on: vec![], already: None, people: vec![], continues: None }
+    Item { source: Source::Media { what: What::Media(kind), name: name.clone(), data, how: Default::default() }, include: true, title: name, att_on: vec![], already: None, people: vec![], continues: None }
 }
 
 fn calendar_items(ics: &[u8], calendar: &str, file_name: &str) -> Vec<Item> {
@@ -647,7 +663,25 @@ pub fn items_from_paths(paths: &[PathBuf]) -> (Vec<Item>, Vec<String>) {
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             "md" | "markdown" => match crate::fsutil::read_to_string(p) {
-                Ok(text) => items.push(markdown_item(name, text)),
+                Ok(mut text) => {
+                    // it becomes a new note: its properties would be put above a byte order mark (#1479)
+                    crate::vault::strip_mark(&mut text);
+                    // UTF-16 without a mark is no text of a note: refused with the reason of the vault, not read with a replacement after every letter
+                    if let Some(why) = crate::vault::utf16_reason(text.as_bytes()) {
+                        notes.push(format!("Could not read “{name}”: {why}"));
+                        continue;
+                    }
+                    // a NUL becomes U+FFFD (nothing is lost, #1487), and the person is told
+                    let fixed = match crate::remote_text::replace_nul(&text) {
+                        std::borrow::Cow::Owned(fixed) => Some(fixed),
+                        std::borrow::Cow::Borrowed(_) => None,
+                    };
+                    if let Some(fixed) = fixed {
+                        notes.push(format!("A NUL character in “{name}” was replaced by \u{fffd}."));
+                        text = fixed;
+                    }
+                    items.push(markdown_item(name, text));
+                }
                 Err(e) => notes.push(format!("Could not read “{name}”: {e}")),
             },
             _ if p.is_file() => match media::media_kind(p) {
@@ -682,14 +716,7 @@ pub fn find_people(vault: &Vault, dirs: &[String], items: &mut [Item]) {
 pub fn mark_duplicates(vault: &Vault, items: &mut [Item]) {
     for it in items.iter_mut() {
         // the same note every time (first path in order), whatever order the index has
-        let found = if let Source::Social { saved, .. } = &it.source {
-            // any post of the thread, also when it was saved as part of another thread
-            vault.notes.iter().filter(|(_, n)| saved.thread.iter().any(|p| crate::social::note::note_has_post(&n.text, &p.id))).map(|(p, _)| p.clone()).min()
-        } else {
-            let Some(m) = it.marker() else { continue };
-            vault.notes.iter().filter(|(_, n)| n.text.lines().take(40).any(|l| l.trim() == m)).map(|(p, _)| p.clone()).min()
-        };
-        if let Some(p) = found {
+        if let Some(p) = own_text::found(vault, it) {
             it.already = Some(p);
             it.include = false;
         }
@@ -716,7 +743,15 @@ pub fn clean_folder(s: &str) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn yaml(s: &str) -> String {
-    let one_line: String = s.chars().map(|c| if c == '\n' || c == '\r' { ' ' } else { c }).collect();
+    // a NUL becomes U+FFFD: a note that holds one is not read (#1487)
+    let one_line: String = s
+        .chars()
+        .map(|c| match c {
+            '\n' | '\r' => ' ',
+            '\0' => '\u{fffd}',
+            c => c,
+        })
+        .collect();
     format!("\"{}\"", one_line.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
@@ -773,6 +808,10 @@ pub struct Options {
     pub header_list: bool,
     /// what is cut out of the text of an e-mail: signatures, quoted mails (IMP-065, IMP-066)
     pub cut: mail_segments::TextCut,
+    /// how a file whose bytes the vault holds already is looked for (IMP-101, IMP-102): never by default, so that
+    /// a caller on the window's thread reads no candidate; the Import dialog sets what its job proved
+    /// (`Reuse::Held`), the command line `Reuse::Read`
+    pub reuse: media::dedup::Reuse,
 }
 
 fn link_line(rel: &Path) -> String {
@@ -1019,6 +1058,8 @@ fn disguised(name: &str, head: &[u8]) -> Option<(String, String)> {
 #[derive(Debug)]
 pub struct Reused {
     pub link: String,
+    /// the file that was held already, when it is a diagram: the import opens it (EXT-519)
+    pub open: Option<PathBuf>,
 }
 
 /// What an import made.
@@ -1039,11 +1080,14 @@ pub struct Imported {
     pub touched: Vec<PathBuf>,
 }
 
-/// The file name a media item is saved under: the title, with the extension of the original name.
-fn media_file_name(title: &str, name: &str) -> String {
+/// The file name a media item is saved under: the title, with the extension of the original name, for a diagram its whole claimed suffix (EXT-519).
+fn media_file_name(title: &str, name: &str, what: &What) -> String {
     let title = title.trim();
     if title.is_empty() {
         return name.to_string();
+    }
+    if let What::Diagram(suffix) = what {
+        return if title.to_ascii_lowercase().ends_with(suffix.as_str()) { title.to_string() } else { format!("{title}{suffix}") };
     }
     let ext = Path::new(name).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
     let has = Path::new(title).extension().is_some_and(|e| e.to_string_lossy().eq_ignore_ascii_case(&ext));
@@ -1055,7 +1099,7 @@ fn media_file_name(title: &str, name: &str) -> String {
 }
 
 /// The note for files that are saved as attachments, with a link to each.
-fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], notices: &mut Vec<String>) -> Result<String, String> {
+fn files_note(tree: &crate::git::TreeGuard, root: &Path, paths: &[PathBuf], title: &str, tags: &[String], notices: &mut Vec<String>, reuse: &media::dedup::Reuse) -> Result<String, String> {
     let date = today_ymd();
     let mut s = front(&[("type", "files".into()), ("date", ymd_text(date))], tags);
     s.push_str(&format!("\n# {title}\n\n"));
@@ -1068,9 +1112,9 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
         let stored = match disguised(&name, &file_head(p)) {
             Some((safe, message)) => {
                 notices.push(message);
-                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(root, &safe, &b, date))
+                crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(tree, root, &safe, &b, date, reuse))
             }
-            None => media::import_file_deduped(root, p, date),
+            None => media::import_file_deduped(tree, root, p, date, reuse),
         }
         .map_err(|e| format!("could not copy “{}”: {e}", p.display()))?;
         s.push_str(&stored_line(root, &stored, &name));
@@ -1081,7 +1125,7 @@ fn files_note(root: &Path, paths: &[PathBuf], title: &str, tags: &[String], noti
 
 /// Make the notes (and copy attachments / files into the media folder); pictures, PDFs and audio
 /// files become files there and no note.
-pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
+pub fn import(tree: &crate::git::TreeGuard, vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     let mut made = Vec::new();
     let mut files = Vec::new();
     let mut linked = Vec::new();
@@ -1092,8 +1136,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     let batch = BatchChain::plan(vault, items);
     let mut new_paths: Vec<Option<PathBuf>> = vec![None; items.len()];
     for (item_no, it) in items.iter().enumerate().filter(|(_, i)| i.include) {
-        if let Source::Media { name, data, how, .. } = &it.source {
-            let mut file = media_file_name(&it.title, name);
+        if let Source::Media { what, name, data, how } = &it.source {
+            let mut file = media_file_name(&it.title, name, what);
             let date = today_ymd();
             // typed by its bytes: a program called like a picture or document gets a harmless name (SEC-058); a linked file stays the person's own
             if *how != media::intake::Choice::Link {
@@ -1121,15 +1165,15 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             };
             // a linked file keeps its name: the title does not rename it
             let saved = match data {
-                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring_deduped(&root, vault.libraries(), p, *how, date),
-                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(&root, &file, &b, date)).map(taken),
+                MediaData::Path(p) if file == *name || *how == media::intake::Choice::Link => media::intake::bring_deduped(Some(tree), &root, vault.libraries(), p, *how, date, &o.reuse),
+                MediaData::Path(p) => crate::limits::read_capped(p, crate::limits::MAX_PDF_FILE_BYTES).and_then(|b| media::save_bytes_deduped(tree, &root, &file, &b, date, &o.reuse)).map(taken),
                 #[cfg(any(target_os = "linux", test))]
-                MediaData::Bytes(b) => media::save_bytes_deduped(&root, &file, b, date).map(taken),
+                MediaData::Bytes(b) => media::save_bytes_deduped(tree, &root, &file, b, date, &o.reuse).map(taken),
             };
             match saved {
                 Ok(media::intake::Taken::Reused { rel, name }) => {
                     let link = media::dedup::LinkStyle::of(&root).link(&rel, &name, media::is_image(&rel) || media::is_media(&rel), None);
-                    reused.push(Reused { link });
+                    reused.push(Reused { link, open: matches!(what, What::Diagram(_)).then_some(rel) });
                 }
                 Ok(media::intake::Taken::Linked { link, path }) => linked.push(Linked { link, path }),
                 Ok(media::intake::Taken::InVault(rel) | media::intake::Taken::Copied(rel)) => files.push(rel),
@@ -1138,7 +1182,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
             continue;
         }
         if let Source::Docx { pandoc: Some(_), .. } = &it.source {
-            match docx::import_item(vault, it, o) {
+            match docx::import_item(tree, vault, it, o) {
                 Ok(rel) => made.push(rel),
                 Err(e) => errors.push(e),
             }
@@ -1149,46 +1193,43 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         let title = if safe_title(&it.title).is_empty() { "Imported".to_string() } else { safe_title(&it.title) };
         // a mail, an event or a post goes below its source folder, by its own date, its files to `data/` (ADDON-009 to ADDON-011);
         // the paths are checked now, each time they are used, and a refusal writes nothing (ADDON-006)
-        let target = match addon::of_source(&it.source) {
-            Some(kind) => {
-                let names: Vec<&str> = match &it.source {
-                    Source::Email { mail, original } => mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| a.name.as_str()).chain(o.keep_original.then_some(original.0.as_str())).collect(),
-                    Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, _)| n.as_str()).collect(),
-                    Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| m.file_name.as_str()).collect(),
-                    _ => vec![],
-                };
-                // imported before and ticked again: the same note is written again (ADDON-012)
-                let existing = it.already.as_ref().filter(|p| vault.abs(p).is_file());
-                let placed = match existing {
-                    Some(p) => addon::target_over(vault, o, kind, addon::month_of_item(&it.source), p),
-                    None => addon::target(vault, o, kind, addon::month_of_item(&it.source), &title, addon::longest(names)),
-                };
-                match placed {
-                    Ok(t) => Some(t),
-                    Err(e) => {
-                        errors.push(format!("“{title}”: {e}"));
-                        continue;
-                    }
-                }
+        let (target, existing) = match placed_below_source(vault, o, it, &title) {
+            Ok(placed) => placed,
+            Err(e) => {
+                errors.push(e);
+                continue;
             }
-            None => None,
         };
         // only a mail, an event and a post save files this way, and each has a target
-        let replacing = it.already.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
-        let put = |name: &str, data: &[u8]| addon::save(&root, &target.as_ref().expect("a mail, event or post has a target").files, name, data, replacing);
-        // contact notes (made when needed) and links to them
-        let mut people: Vec<String> = Vec::new();
-        for p in it.people.iter().filter(|p| p.on) {
-            match crate::import::people::ensure_note(vault, &o.people_dir, &o.other_books, p) {
-                Ok(rel) => {
-                    let link = crate::import::people::link_to(vault, &rel);
-                    if !people.contains(&link) {
-                        people.push(link);
-                    }
-                }
-                Err(e) => errors.push(e),
+        let replacing = existing.as_ref().is_some_and(|p| target.as_ref().is_some_and(|t| t.note == *p));
+        // the names this item used in this run: two files of one item with one name are numbered, the same way every run (ADDON-012)
+        let used = std::cell::RefCell::new(Vec::<String>::new());
+        let put = |name: &str, data: &[u8]| {
+            let files = &target.as_ref().expect("a mail, event or post has a target").files;
+            if replacing {
+                save_again::save(tree, &root, files, name, data, &mut used.borrow_mut())
+            } else {
+                addon::save(tree, &root, files, name, data)
+            }
+        };
+        // a note that must not be written (a line of a newer Shale, unreadable, a longer thread than the import) is refused before any file of the item is saved
+        if let Some(t) = target.as_ref().filter(|_| replacing) {
+            if let Some(why) = own_text::refuse(vault, &t.note, it) {
+                errors.push(format!("“{title}”: {why}"));
+                continue;
             }
         }
+        // before anything of the item is replaced, a copy of the note and of every file that differs is kept in the trash; when one cannot be kept, nothing is replaced (#1376)
+        if replacing {
+            if let Some(t) = &target {
+                if let Err(e) = addon::keep_before_replacing(tree, &root, &t.note, &t.files, &files_to_put(it, o)) {
+                    errors.push(format!("“{title}”: {e}"));
+                    continue;
+                }
+            }
+        }
+        // contact notes (made when needed) and links to them
+        let people = people_links(tree, vault, o, it, &mut errors);
         // the notes next to a new mail in its thread: (note, property to set to the new note's link)
         let mut neighbours: Vec<(PathBuf, &'static str)> = Vec::new();
         let result: Result<String, String> = (|| {
@@ -1208,10 +1249,15 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                             };
                             // the same bytes anywhere in the vault are linked, not saved again (IMP-102, ADDON-031)
                             let stored = tracing::info_span!("flow.import_mail_text.save_attachment", peer = "vault")
-                                .in_scope(|| media::dedup::store(&root, &a.data, || put(&name, &a.data)))
+                                .in_scope(|| media::dedup::store(&root, &a.data, &o.reuse, || put(&name, &a.data)))
                                 .map_err(|e| format!("could not save “{}”: {e}", a.name))?;
                             if let media::dedup::Stored::Reused(rel) = &stored {
                                 aliases.push((rel.clone(), a.name.clone()));
+                                // a file of the item's own folder that is reused keeps its name taken: no other file of the item may replace it (ADDON-012)
+                                let own = target.as_ref().map(|t| t.files.as_path());
+                                if own.is_some() && rel.parent() == own {
+                                    used.borrow_mut().push(rel.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+                                }
                             }
                             atts.push(stored.rel().to_path_buf());
                         }
@@ -1233,8 +1279,8 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                     };
                     event_note(event, calendar, &o.tags, orig.as_deref(), &people, o.header_list)
                 }
-                Source::Files(paths) => files_note(&root, paths, &title, &o.tags, &mut errors)?,
-                Source::Docx { path, .. } => files_note(&root, std::slice::from_ref(path), &title, &o.tags, &mut errors)?,
+                Source::Files(paths) => files_note(tree, &root, paths, &title, &o.tags, &mut errors, &o.reuse)?,
+                Source::Docx { path, .. } => files_note(tree, &root, std::slice::from_ref(path), &title, &o.tags, &mut errors, &o.reuse)?,
                 Source::Markdown { text, lift, .. } => match crate::markdown::lift_headings(text).filter(|_| *lift) {
                     Some(lifted) => lifted,
                     None => text.clone(),
@@ -1250,7 +1296,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 // the pictures go to the note's own files folder below the clip folder (ADDON-018), checked again now (ADDON-006)
                 Source::Clip { clip, place, .. } => {
                     let files = place.files_rel(&root, &format!("{title}.md")).map_err(|e| e.to_string())?;
-                    crate::clip::import::prepare(&root, clip, crate::time::now(), &o.tags, &files).map_err(|e| e.to_string())?.0
+                    crate::clip::import::prepare(tree, &root, clip, crate::time::now(), &o.tags, &files, &o.reuse).map_err(|e| e.to_string())?.0
                 }
                 Source::Social { saved, replies, .. } => {
                     // only the ticked files are saved; the others stay links to their web address
@@ -1276,7 +1322,9 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 };
                 // the note of an item imported before is replaced through the vault's own write (ADDON-012);
                 // the caller saved unsaved edits of an open buffer first and reloads it from `touched`
-                let write = |vault: &mut Vault| if replacing { vault.edit_note(&rel, |_| Some(text.clone())).map(|_| rel.clone()) } else { vault.create_file(&rel, &text) };
+                // (a mail, an event and a post carry the check line of the rule of the person's own text, OWN-003)
+                let owned = addon::of_source(&it.source).is_some();
+                let write = |vault: &mut Vault| own_text::write(tree, vault, &rel, &text, replacing, owned);
                 let written = match &flow {
                     Some(_) => tracing::info_span!("flow.import_mail_text.write_note", peer = "vault").in_scope(|| write(vault)),
                     None => write(vault),
@@ -1286,15 +1334,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
                 }
                 match written {
                     Ok(r) => {
-                        // the neighbours get the link to the new note, and only that line (IMP-070)
-                        let link = yaml(&people::link_to(vault, &r));
-                        for (n, key) in neighbours {
-                            match vault.edit_note(&n, |t| thread::set_property(t, key, &link)) {
-                                Ok(true) => touched.push(n),
-                                Ok(false) => {}
-                                Err(e) => errors.push(format!("“{}”: could not change its {key} link: {e}", rel_to_string(&n))),
-                            }
-                        }
+                        own_text::link_neighbours(tree, vault, &r, neighbours, &mut errors, &mut touched);
                         new_paths[item_no] = Some(r.clone());
                         made.push(r)
                     }
@@ -1309,7 +1349,7 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
         let (Some(a), Some(b)) = (&new_paths[*a], &new_paths[*b]) else { continue };
         for (note, key, other) in [(a, "next", b), (b, "previous", a)] {
             let link = yaml(&people::link_to(vault, other));
-            if let Err(e) = vault.edit_note(note, |t| thread::set_property(t, key, &link)) {
+            if let Err(e) = vault.edit_note(tree, note, |t| own_text::set_link(t, key, &link)) {
                 errors.push(format!("“{}”: could not set its {key} link: {e}", rel_to_string(note)));
             }
         }
@@ -1319,6 +1359,64 @@ pub fn import(vault: &mut Vault, items: &[Item], o: &Options) -> Imported {
     Imported { notes: made, files, linked, reused, errors, touched }
 }
 
+/// The contact notes of the people of an item that are ticked (made when needed) and the links to them, each once.
+fn people_links(tree: &crate::git::TreeGuard, vault: &mut Vault, o: &Options, it: &Item, errors: &mut Vec<String>) -> Vec<String> {
+    let mut people: Vec<String> = Vec::new();
+    for p in it.people.iter().filter(|p| p.on) {
+        match crate::import::people::ensure_note(tree, vault, &o.people_dir, &o.other_books, p) {
+            Ok(rel) => {
+                let link = crate::import::people::link_to(vault, &rel);
+                if !people.contains(&link) {
+                    people.push(link);
+                }
+            }
+            Err(e) => errors.push(e),
+        }
+    }
+    people
+}
+
+/// Where an item goes below its source folder, and the note it was made into before (ADDON-012): `(None, None)` for an item that is no mail, event or post. The paths are checked
+/// now, each time they are used (ADDON-006); the note found again is the one that says it is the item, wherever the person moved it since the dialog.
+fn placed_below_source(vault: &Vault, o: &Options, it: &Item, title: &str) -> Result<(Option<addon::Target>, Option<PathBuf>), String> {
+    let Some(kind) = addon::of_source(&it.source) else { return Ok((None, None)) };
+    let names: Vec<&str> = match &it.source {
+        Source::Email { mail, original } => mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| a.name.as_str()).chain(o.keep_original.then_some(original.0.as_str())).collect(),
+        Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, _)| n.as_str()).collect(),
+        Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| m.file_name.as_str()).collect(),
+        _ => vec![],
+    };
+    // imported before and ticked again: the same note is written again (ADDON-012)
+    let existing = it.already.as_ref().filter(|p| vault.abs(p).is_file()).and_then(|_| own_text::found(vault, it));
+    let placed = match &existing {
+        Some(p) => addon::target_over(vault, o, kind, addon::month_of_item(&it.source), p),
+        None => addon::target(vault, o, kind, addon::month_of_item(&it.source), title, addon::longest(names)),
+    };
+    placed.map(|t| (Some(t), existing)).map_err(|e| format!("“{title}”: {e}"))
+}
+
+/// The files an item saves with `put`, by the name `put` is given and with their bytes (a mail's ticked attachments and its original, an event's original, a post's ticked
+/// files): what a re-import replaces of them is kept in the trash first (#1376).
+fn files_to_put<'a>(it: &'a Item, o: &Options) -> Vec<(String, &'a [u8])> {
+    match &it.source {
+        Source::Email { mail, original } => {
+            let mut v: Vec<(String, &[u8])> =
+                mail.attachments.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(a, _)| (disguised(&a.name, &a.data[..a.data.len().min(512)]).map_or_else(|| a.name.clone(), |(safe, _)| safe), a.data.as_slice())).collect();
+            if o.keep_original {
+                v.push((original.0.clone(), original.1.as_slice()));
+            }
+            v
+        }
+        Source::Event { original, .. } => original.iter().filter(|_| o.keep_original).map(|(n, d)| (n.clone(), d.as_slice())).collect(),
+        Source::Social { saved, .. } => saved.media.iter().zip(&it.att_on).filter(|(_, on)| **on).map(|(m, _)| (m.file_name.clone(), &m.data[..])).collect(),
+        // no target below a source folder, so no re-import replaces anything (`addon::of_source` is None for each of them): the match names them all, so a new kind of
+        // item cannot be forgotten here (#1376)
+        Source::Files(_) | Source::Media { .. } | Source::Markdown { .. } | Source::Docx { .. } | Source::Clip { .. } => vec![],
+        #[cfg(target_os = "linux")]
+        Source::Text(_) => vec![],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1326,6 +1424,15 @@ mod tests {
     fn temp_vault(tag: &str) -> (Vault, test_dir::TestDir) {
         let d = test_dir::TestDir::new(&format!("import-{tag}"));
         (Vault::open(&d).unwrap(), d)
+    }
+
+    // spec: EXT-519
+    #[test]
+    fn ext_519_a_renamed_diagram_keeps_the_whole_suffix_of_its_format() {
+        let what = What::Diagram(".drawio.xml".into());
+        for (title, file) in [("Other", "Other.drawio.xml"), ("Other.DrawIO.xml", "Other.DrawIO.xml"), ("Other.xml", "Other.xml.drawio.xml"), ("", "Plan.drawio.xml")] {
+            assert_eq!(media_file_name(title, "Plan.drawio.xml", &what), file, "{title:?}");
+        }
     }
 
     // spec: IMP-006, VAULT-018
@@ -1363,7 +1470,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors, .. } = import(&mut v, &items, &o);
+        let Imported { notes: made, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         let imported: Vec<bool> = made.iter().map(|m| crate::source_folders::is_imported(&std::fs::read_to_string(v.abs(m)).unwrap())).collect();
         assert_eq!(imported.len(), items.len(), "every item made a note: {made:?}");
@@ -1397,7 +1504,7 @@ mod tests {
             mail_free: "Neubau B".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
+        let Imported { notes: made, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made, vec![PathBuf::from("addons/Mail/Neubau B/2026/11/2026-11-13 Neubau Hörsaal B – Pläne Stand 3.md")]);
         let text = std::fs::read_to_string(v.abs(&made[0])).unwrap();
@@ -1422,7 +1529,7 @@ mod tests {
         again[0].title = "second".into();
         find_people(&v, &["Adressbuch".to_string()], &mut again);
         assert_eq!(again[0].people.iter().map(|p| (p.name.as_str(), p.on)).collect::<Vec<_>>(), vec![("Hans Müller", true), ("Medientechnik", false), ("Bauamt", false)]);
-        let Imported { notes: made2, errors: errs, .. } = import(&mut v, &again, &o);
+        let Imported { notes: made2, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &again, &o);
         assert!(errs.is_empty(), "{errs:?}");
         let text2 = std::fs::read_to_string(v.abs(&made2[0])).unwrap();
         assert!(text2.contains("people:\n  - \"[[Hans Müller]]\"\n"), "{text2}");
@@ -1477,7 +1584,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
+        let Imported { notes: made, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 2);
         let ev = std::fs::read_to_string(v.abs(&made[0])).unwrap();
@@ -1485,7 +1592,9 @@ mod tests {
         assert!(ev.contains("location: \"Raum 1.12\"\n") && ev.contains("attendees:\n  - \"A\"\n  - \"B\"\n"), "{ev}");
         assert!(ev.contains("original: \"[[addons/Mail/data/2026/12/2026-12-02 Baubesprechung files/x.ics]]\"\n"), "{ev}");
         assert_eq!(made[0], PathBuf::from("addons/Mail/2026/12/2026-12-02 Baubesprechung.md"), "an event goes by its start (ADDON-010)");
-        assert!(ev.ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik\n"), "properties, title, notes: {ev}");
+        // (a mail, an event and a post carry the check line of the rule of the person's own text last, OWN-003: without it the note is the properties, the title and the notes)
+        let (plain_ev, _) = (crate::own::line::take(&ev, &own_text::is_start).text, ());
+        assert!(plain_ev.trim_end().ends_with("---\n\n# Baubesprechung\n\nAgenda: Medientechnik") && ev.trim_end().lines().last().is_some_and(|l| l.starts_with("<!-- shale: check 1 ")), "properties, title, notes, line: {ev}");
         assert!(!ev.contains("**Where:**") && !ev.contains("## Notes") && !ev.contains("Calendar file:"), "{ev}");
         let f = std::fs::read_to_string(v.abs(&made[1])).unwrap();
         assert!(f.contains("type: files") && f.contains(".txt]]"), "{f}");
@@ -1511,7 +1620,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors, .. } = import(&mut v, std::slice::from_ref(&first), &o);
+        let Imported { notes: made, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, std::slice::from_ref(&first), &o);
         assert!(errors.is_empty(), "{errors:?}");
         v.rescan();
         let mut items = vec![event_item(mk(None), "Work".into(), None), event_item(mk(Some(day * 86400)), "Work".into(), None)];
@@ -1615,7 +1724,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let done = import(&mut v, &items, &o);
+        let done = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         let all: Vec<String> = done.files.iter().map(|f| f.display().to_string()).chain(done.notes.iter().map(|n| std::fs::read_to_string(v.abs(n)).unwrap())).collect();
         let all = all.join("\n");
         for bad in ["report.pdf]]", "photo.png]]", "invoice.pdf]]"] {
@@ -1728,7 +1837,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors: errs, .. } = import(&mut v, &items, &o);
+        let Imported { notes: made, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errs.is_empty(), "{errs:?}");
         assert_eq!(made.len(), 2);
         let thread = std::fs::read_to_string(v.abs(&made[0])).unwrap();
@@ -1756,7 +1865,7 @@ mod tests {
             *replies = true;
         }
         with.title = "with replies".into();
-        let Imported { notes: m3, errors: errs, .. } = import(&mut v, &[with], &o);
+        let Imported { notes: m3, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[with], &o);
         assert!(errs.is_empty(), "{errs:?}");
         let t3 = std::fs::read_to_string(v.abs(&m3[0])).unwrap();
         assert!(t3.contains("replies: 3\n") && t3.contains("## Replies") && t3.contains("Plain files, yes") && t3.contains(">> **[Grace Hopper"), "{t3}");
@@ -1781,7 +1890,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: m_l, errors: errs, .. } = import(&mut v, &[social_item(demo::saved(&posts[4]), "Mastodon", false)], &listed);
+        let Imported { notes: m_l, errors: errs, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[social_item(demo::saved(&posts[4]), "Mastodon", false)], &listed);
         assert!(errs.is_empty(), "{errs:?}");
         let t_l = std::fs::read_to_string(v.abs(&m_l[0])).unwrap();
         assert!(t_l.contains("- **Thread:** 3 posts by @grace@fosstodon.org\n") && t_l.contains("- **Source:** [https://demo.social/@grace/demo-thread-1](https://demo.social/@grace/demo-thread-1)\n"), "{t_l}");
@@ -1818,19 +1927,36 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes: made, errors, .. } = import(&mut v, &items[..3], &o);
+        let Imported { notes: made, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items[..3], &o);
         assert!(errors.is_empty(), "{errors:?}");
         let read = |i: usize| std::fs::read_to_string(v.abs(&made[i])).unwrap();
         assert_eq!(made.iter().map(|m| rel_to_string(m)).collect::<Vec<_>>(), vec!["In/Deep.md", "In/Top notes.md", "In/Plain.md"], "named like the file, no date prefix");
-        assert_eq!(read(0), "---\ntitle: x\n---\n# Intro\ntext\n```\n### code\n```\n## Part\n", "ticked: lifted, code and front matter untouched");
-        assert_eq!((read(1).as_str(), read(2).as_str()), ("# Top\n## Sub\n", "no headings\n"), "the text as it is");
+        assert_eq!(crate::note_props::unstamped(&read(0)), "---\ntitle: x\n---\n# Intro\ntext\n```\n### code\n```\n## Part\n", "ticked: lifted, code and front matter untouched");
+        assert_eq!((crate::note_props::unstamped(&read(1)).as_str(), crate::note_props::unstamped(&read(2)).as_str()), ("# Top\n## Sub\n", "no headings\n"), "the text as it is");
         // unticked: the text unchanged
         if let Source::Markdown { lift, .. } = &mut items[0].source {
             *lift = false;
         }
         items[0].title = "Deep again".into();
-        let Imported { notes: made, .. } = import(&mut v, &items[..1], &o);
-        assert_eq!(std::fs::read_to_string(v.abs(&made[0])).unwrap(), deep);
+        let Imported { notes: made, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items[..1], &o);
+        assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(v.abs(&made[0])).unwrap()), deep);
+    }
+
+    // spec: IMP-034, BOARD-002
+    #[test]
+    fn imp_034_board_002_an_imported_board_keeps_its_lanes() {
+        let (mut v, _d) = temp_vault("markdown-board");
+        let board = "---\ntype: board\n---\n## Doing\nquery: status:doing\n";
+        let mut item = markdown_item("Sprint.md".into(), board.into());
+        assert!(matches!(item.source, Source::Markdown { lift: false, .. }), "no box");
+        // even a ticked box changes nothing
+        if let Source::Markdown { lift, .. } = &mut item.source {
+            *lift = true;
+        }
+        let o = Options { folder: PathBuf::from("In"), ..Default::default() };
+        let Imported { notes: made, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[item], &o);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(v.abs(&made[0])).unwrap()), board);
     }
 
     // spec: SYNC-099
@@ -1856,8 +1982,9 @@ mod tests {
             addons_folder: "addons".into(),
             mail_free: String::new(),
             social_free: String::new(),
+            ..Default::default()
         };
-        let Imported { files, errors, notes, .. } = import(&mut v, &items, &o);
+        let Imported { files, errors, notes, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert_eq!(files.len(), 1, "only the real picture is copied: {files:?}");
         assert!(rel_to_string(&files[0]).ends_with("real.png") && notes.is_empty(), "{files:?} {notes:?}");
         for name in ["photo.png", "plan.pdf", "more.dat"] {
@@ -1896,7 +2023,7 @@ mod tests {
             ..Default::default()
         };
         items.truncate(5);
-        let Imported { notes, files, errors, .. } = import(&mut v, &items, &o);
+        let Imported { notes, files, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errors.is_empty() && notes.is_empty(), "no note for media: {errors:?} {notes:?}");
         let names: Vec<String> = files.iter().map(|f| rel_to_string(f)).collect();
         let (y, m, d) = media::local_date();
@@ -1908,18 +2035,18 @@ mod tests {
         let mut bytes = media_item(media::Kind::Image, "web.jpg".into(), MediaData::Bytes(b"jpg".to_vec()));
         let mut off = media_item(media::Kind::Audio, "off.mp3".into(), MediaData::Bytes(b"x".to_vec()));
         off.include = false;
-        let Imported { files, .. } = import(&mut v, &[bytes.clone(), off], &o);
+        let Imported { files, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[bytes.clone(), off], &o);
         assert_eq!(files.len(), 1);
         assert_eq!(std::fs::read(v.abs(&files[0])).unwrap(), b"jpg");
         assert_eq!(bytes.kind(), "Image");
         assert!(bytes.detail().contains("web.jpg") && bytes.detail().contains("KB"));
         // a name typed without the extension gets it
         bytes.title = "holiday".into();
-        let Imported { files, .. } = import(&mut v, &[bytes], &o);
+        let Imported { files, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &[bytes], &o);
         assert!(rel_to_string(&files[0]).ends_with("_holiday.jpg"), "{files:?}");
         // media next to a note item: the note is made, the file saved
         let mixed = vec![event_item(Event { uid: "u".into(), summary: "Termin".into(), start: 0, end: 3600, ..Default::default() }, "Work".into(), None), media_item(media::Kind::Pdf, "a.pdf".into(), MediaData::Bytes(b"%PDF".to_vec()))];
-        let r = import(&mut v, &mixed, &o);
+        let r = import(crate::git::TreeGuard::shared_test(), &mut v, &mixed, &o);
         assert_eq!((r.notes.len(), r.files.len()), (1, 1));
     }
 
@@ -1954,7 +2081,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes, files, errors, .. } = import(&mut v, &items, &o);
+        let Imported { notes, files, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         assert_eq!(notes.len(), 4, "{notes:?}");
         for n in notes.iter().chain(&files) {
@@ -2015,7 +2142,7 @@ mod tests {
         ];
         items[0].title = "A cat".into();
         let before = std::fs::read_dir(v.root.join("z_media")).map(|d| d.count()).unwrap_or(0);
-        let Imported { notes, files, linked, errors, .. } = import(&mut v, &items, &o);
+        let Imported { notes, files, linked, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(notes.is_empty() && errors.is_empty(), "{notes:?} {errors:?}");
         // a linked file keeps its name (no "A cat"), a library link where there is a library
         assert_eq!(linked, vec![Linked { link: format!("![](<{}>)", media::intake::file_uri(&abs.join("cat.png"))), path: abs.join("cat.png") }, Linked { link: "![[@Lib/song.mp3]]".into(), path: abs.join("Lib/song.mp3") }]);
@@ -2027,11 +2154,11 @@ mod tests {
         // a title renames a copy, as before
         let mut renamed = vec![item(media::Kind::Pdf, "Plan.pdf", src.join("Plan.pdf"), Choice::Copy)];
         renamed[0].title = "Quarter plan".into();
-        let Imported { files, .. } = import(&mut v, &renamed, &o);
+        let Imported { files, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &renamed, &o);
         assert!(rel_to_string(&files[0]).ends_with("_Quarter plan.pdf"), "{files:?}");
         // a file that is not there is an error, linked or not
         let gone = vec![item(media::Kind::Video, "gone.mp4", src.join("gone.mp4"), Choice::Link)];
-        let Imported { linked, errors, .. } = import(&mut v, &gone, &o);
+        let Imported { linked, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &gone, &o);
         assert!(linked.is_empty() && errors.len() == 1 && errors[0].starts_with("could not save “gone.mp4”"), "{errors:?}");
         // the start of the dialog's choice
         let mut again = vec![item(media::Kind::Video, "x.mp4", src.join("cat.png"), Choice::Copy), media_item(media::Kind::Image, "b.png".into(), MediaData::Bytes(vec![1]))];
@@ -2064,7 +2191,7 @@ mod tests {
             addons_folder: "addons".into(),
             ..Default::default()
         };
-        let Imported { notes, errors, .. } = import(&mut v, &items, &o);
+        let Imported { notes, errors, .. } = import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
         assert!(errors.is_empty(), "{errors:?}");
         let text = std::fs::read_to_string(v.abs(&notes[0])).unwrap();
         assert!(text.contains("source: email\n"), "{text}");
@@ -2077,5 +2204,18 @@ mod tests {
         assert!(text.contains(".md.txt]]"), "{text}");
         v.rescan();
         assert!(v.files.iter().all(|f| !f.rel.to_string_lossy().contains("z_media") || f.kind == crate::vault::FileKind::Other), "no attachment is a note");
+    }
+
+    // spec: IMP-033, DATA-026
+    #[test]
+    fn data_026_a_markdown_file_with_a_byte_order_mark_is_imported_without_it() {
+        let d = test_dir::TestDir::new("import-md-mark");
+        let file = d.join("Idea.md");
+        std::fs::write(&file, "\u{feff}---\ntitle: T\n---\n# Idea\n").unwrap();
+        // the break: in `items_from_paths` take out the `strip_mark` of the text of a Markdown file (the only guard: `markdown_item` keeps the text as it is)
+        let (items, notes) = items_from_paths(std::slice::from_ref(&file));
+        assert!(notes.is_empty(), "{notes:?}");
+        let Source::Markdown { text, .. } = &items[0].source else { panic!("a Markdown item") };
+        assert_eq!(text, "---\ntitle: T\n---\n# Idea\n");
     }
 }

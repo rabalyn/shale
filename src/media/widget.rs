@@ -167,7 +167,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
         if v.download.as_ref().is_some_and(|d| !d.running) {
             download_link = Some(paint_download_link(ui, &painter, Pos2::new(end + 6.0, top + 29.0), x1, id));
         } else if v.busy && v.download.is_some() {
-            egui::Spinner::new().size(12.0).paint_at(ui, Rect::from_min_size(Pos2::new(end + 6.0, top + 30.0), Vec2::splat(12.0)));
+            crate::spinner::Spinner::new().size(12.0).paint_at(ui, Rect::from_min_size(Pos2::new(end + 6.0, top + 30.0), Vec2::splat(12.0)));
         }
     }
     if download_link.is_some_and(|l| l.clicked()) {
@@ -301,9 +301,9 @@ pub fn show_not_downloaded(ui: &mut Ui, media: &MediaPlayer, abs: &Path) -> Opti
     let mut clicked = false;
     let r = ui
         .horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("{name}: {}", n.line())).color(if failed { theme::palette().link_missing } else { theme::palette().muted }));
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{name}: {}", n.line())).color(if failed { theme::palette().link_missing } else { theme::palette().muted })));
             if n.running {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
             } else {
                 clicked = ui.link("Download").clicked();
             }
@@ -321,13 +321,13 @@ pub fn show_not_downloaded(ui: &mut Ui, media: &MediaPlayer, abs: &Path) -> Opti
 /// What stands in place of an embed while its file is looked up or its picture decoded on a worker
 /// (MEDIA-024): quiet, one line, cut to the width it has. The file's name is the text.
 pub fn show_loading(ui: &mut Ui, name: &str) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(format!("Loading {name}…")).color(theme::palette().muted)).truncate())
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("Loading {name}…")).color(theme::palette().muted)).truncate())
 }
 
 /// What stands in place of an outside file that cannot be shown (MEDIA-016): where it should be, or
 /// that its library is not set up here. Cut to the width it has; the whole text is in the tooltip.
 pub fn show_notice(ui: &mut Ui, text: &str) -> Response {
-    ui.add(egui::Label::new(egui::RichText::new(text).color(theme::palette().link_missing)).truncate()).on_hover_text(text)
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(text).color(theme::palette().link_missing)).truncate()).on_hover_text(text)
 }
 
 fn paint_art(painter: &Painter, art: Rect, v: &View) {

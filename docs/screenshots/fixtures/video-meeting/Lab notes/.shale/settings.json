@@ -1,0 +1,7 @@
+{
+  "addons": {
+    "zammad": {
+      "sync-device": "shale-ui"
+    }
+  }
+}

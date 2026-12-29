@@ -77,6 +77,8 @@ pub struct Picker {
     /// the text the notes in `found` were found for
     shown_for: Option<String>,
     found: Vec<PathBuf>,
+    /// the search for `shown_for` failed because of an error in Shale: the field says so and does not say "No other note to offer" (CRASH-012, #1463)
+    failed: bool,
     sel: usize,
     /// the field takes the keyboard when it first shows
     fresh: bool,
@@ -84,7 +86,7 @@ pub struct Picker {
 
 impl Picker {
     pub fn new(worker: &SearchWorker, blocked: bool) -> Picker {
-        Picker { blocked, text: String::new(), lease: worker.lease(), snapshot: None, asked: None, shown_for: None, found: Vec::new(), sel: 0, fresh: true }
+        Picker { blocked, text: String::new(), lease: worker.lease(), snapshot: None, asked: None, shown_for: None, found: Vec::new(), failed: false, sel: 0, fresh: true }
     }
 
     /// Ask the worker about what is typed when that is new, and take in its answer when it is there.
@@ -109,6 +111,7 @@ impl Picker {
         }
         let Some((id, text)) = self.asked.clone() else { return };
         if let Some(found) = worker.take(queue, id) {
+            self.failed = found.failed;
             (self.found, self.shown_for, self.asked) = (found.lane, Some(text), None);
         } else if worker.gave_up(queue, id) {
             (self.shown_for, self.asked) = (Some(text), None);
@@ -153,7 +156,9 @@ impl Picker {
                 chosen = Some(p.clone());
             }
         }
-        if offered.is_empty() {
+        if offered.is_empty() && self.failed {
+            theme::hint(ui, crate::i18n::tr("search-failed-list"));
+        } else if offered.is_empty() {
             theme::hint(ui, if query_of(&self.text).is_none() || self.asked.is_none() { "No other note to offer" } else { "Searching…" });
         }
         chosen

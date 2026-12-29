@@ -9,8 +9,13 @@ use super::ShaleApp;
 impl ShaleApp {
     /// What runs in the background (or is about to start with the next frame), by name.
     pub(crate) fn busy_jobs(&self) -> Vec<&'static str> {
+        // after the end of a session no frame looks at any job (DATA-038): a result that was not taken in by then never is, so there is nothing to wait for
+        if self.program_end.ended_by_system() {
+            return vec![];
+        }
         let jobs = [
             ("the tag learner", self.tag_learner.pending(self.vault.as_ref())),
+            ("the count of the person colours", self.person_colours.pending(self.vault.as_ref(), self.vdata.settings.person_colours)),
             ("the bibliography reader", self.bib.running()),
             ("the font scan", self.font_scan.running()),
             ("the loading of a vault", self.vault_load.is_loading()),
@@ -20,6 +25,7 @@ impl ShaleApp {
             ("the vault check", self.vault_check.running()),
             ("the data usage jobs", self.usage.any_running()),
             ("the file history", self.history.busy()),
+            ("the update of the group lists", self.history.groups.busy()),
             ("the file history read", self.history.read_running()),
             ("a close or switch waiting for the sync", self.pending_leave.is_some()),
             ("the look for git, an install or an update of it", self.sync.managed.busy()),
@@ -27,7 +33,7 @@ impl ShaleApp {
             ("the look at the .gitignore rules", self.sync.ignore.running()),
             ("the purge of deleted chat messages from the history", self.sync.purge.running()),
             ("the publish of the site", self.publishing.running()),
-            ("the push to the XWiki", self.xwiki.running()),
+            ("a push or check of an add-on's sink", self.addons_app.sinks.running()),
             ("the pandoc look-up", self.word.running()),
             ("the update check", self.update.busy()),
             ("the copy of outside files", self.outside_copy.is_some()),
@@ -35,6 +41,7 @@ impl ShaleApp {
             ("the import of saved web pages", self.clip_import.running()),
             ("the opening of outside files", !self.outside_opens.is_empty()),
             ("the search", self.search_worker.busy()),
+            ("the mention search", self.vault_cache.searching()),
             ("the opening of the mail index", matches!(self.mail.store, crate::mail::ui::StoreState::Opening)),
             ("the loading of the calendars", self.calendar.is_loading()),
             ("a move or save of a calendar event", !self.cal.jobs.is_empty()),
@@ -42,7 +49,11 @@ impl ShaleApp {
             ("the reading of Paperless documents for previews", self.dms.previews.busy()),
             (
                 "the Paperless transfers",
-                !self.dms.downloads.is_empty() || !self.dms.uploads.is_empty() || matches!(&self.modal, Some(super::Modal::PaperlessUpload(d)) if matches!(&d.stage, crate::dms::upload_ui::Stage::Details(f) if f.loading())),
+                !self.dms.downloads.is_empty()
+                    || !self.dms.uploads.is_empty()
+                    || !self.dms.arrived.is_empty()
+                    || !self.dms.uploaded.is_empty()
+                    || matches!(&self.modal, Some(super::Modal::PaperlessUpload(d)) if matches!(&d.stage, crate::dms::upload_ui::Stage::Details(f) if f.loading())),
             ),
             ("the accounts of the add-ons", self.addons_app.busy()),
             ("the loading of the feeds", self.social.feeds.values().any(|f| matches!(f, crate::social::state::FeedsState::Loading)) || self.social.timelines.values().any(|t| t.loading || t.checking || t.filling)),
@@ -64,7 +75,7 @@ mod tests {
     #[test]
     fn dev_041_settle_waits_until_the_tag_words_are_written() {
         let (mut app, d) = test_app("settle-tag-words");
-        assert_eq!(app.busy_jobs(), ["the tag learner"], "learning is due with the first frame");
+        assert_eq!(app.busy_jobs(), ["the tag learner", "the count of the person colours"], "learning and counting are due with the first frame");
         let mut hl = Headless::new();
         hl.settle(&mut app);
         assert!(app.busy_jobs().is_empty());

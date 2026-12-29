@@ -11,7 +11,7 @@ impl ShaleApp {
     pub fn chat_view(&mut self, ui: &mut Ui, chat: Option<ChatRef>) {
         let entries = self.cfg.chat_accounts.clone();
         let font = self.fonts.area(crate::fonts::Area::Social);
-        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments };
+        let tab = TabCtx { chat, vault: self.vault.as_ref(), account_attachments: self.cfg.chat_archive_attachments, links: self.addon_links(shale_source_protocol::Place::ViewChat) };
         for a in crate::fonts::with_area(ui, &font, |ui| view::show(ui, &mut self.chat, &entries, &tab)) {
             self.chat_ask(a);
         }
@@ -20,7 +20,7 @@ impl ShaleApp {
     /// Do what the chat view or the sidebar's chat pane asked for.
     pub fn chat_ask(&mut self, a: Ask) {
         match a {
-            Ask::Accounts => self.open_settings(super::SettingsTab::Chat),
+            Ask::Accounts => self.open_addon_page(crate::extension::chat::MATRIX, Some("accounts")),
             Ask::Open { chat, new_tab } => self.open_chat(chat, new_tab),
             Ask::Archive(req) => self.archive_request(req),
             Ask::Auto { chat, on } => self.archive_auto(&chat, on),
@@ -35,8 +35,21 @@ impl ShaleApp {
             Ask::OpenFolder(rel) => self.actions.push(super::Action::RevealInFileBrowser(rel)),
             Ask::Consent { account, typed, then } => self.archive_consent(&account, &typed, then),
             Ask::OpenNote(rel) => self.actions.push(super::Action::Open { rel, new_tab: false }),
-            Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line }),
+            Ask::AddonLink(click) => self.actions.push(super::Action::AddonLink(click)),
+            Ask::GotoNote { path, line } => self.actions.push(super::Action::GotoHeading { rel: path, line, entry: None }),
         }
+    }
+
+    /// Do what a click of Settings → Add-ons → Matrix asked for, or the answer of the question before an act that ends an account (`confirmed`, CHAT-575): the one place for both, so
+    /// the list of accounts, the deleting of what could not be sent and the Chat icon of the ribbon are not done twice. True when the list of accounts changed (the caller saves).
+    pub(crate) fn chat_account_action(&mut self, action: crate::chat::accounts_ui::Action, confirmed: bool) -> bool {
+        let added = action == crate::chat::accounts_ui::Action::AddDemo;
+        let did = crate::chat::accounts_ui::act(&mut self.cfg.chat_accounts, &mut self.chat, action, confirmed);
+        // the first account brings the Chat icon to the ribbon (CHAT-109)
+        if added && did && self.side.layout.restore(crate::sidebar::Item::CHAT) {
+            self.side.layout.store(&mut self.cfg);
+        }
+        did
     }
 
     /// Show a room: in this tab (a step in its history) or in a new tab.
@@ -82,12 +95,13 @@ impl ShaleApp {
         // what the Matrix client said about the accounts (CHAT-151): the list in the settings follows it
         let mut changed = false;
         for change in self.chat.pump_accounts() {
-            #[cfg(feature = "matrix")]
             if let crate::chat::signin_ui::Change::MediaCleared { account, result } = change {
                 self.usage_matrix_cleared(&account, result);
                 continue;
             }
-            let (did, notice) = crate::chat::accounts_ui::apply_change(&mut self.cfg.chat_accounts, change);
+            // a sign-out or a forget that the person asked for and the client did deletes the messages of the account that could not be sent (CHAT-565, CHAT-575).
+            // "Sign in again" and an end that nobody asked for delete nothing: the messages wait for the account.
+            let (did, notice) = crate::chat::accounts_ui::take_change(&mut self.cfg.chat_accounts, &mut self.chat, change);
             changed |= did;
             if let Some(n) = notice {
                 self.toast(n);
@@ -134,17 +148,39 @@ impl ShaleApp {
         if !self.chat.hold.is_empty() || !self.chat.files.idle() {
             ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
+        // the messages and files that wait for the add-on's answer about their ID (EXT-414): asked now and then, and settled at the limit; the frame wakes for the next
+        // question or the limit and never repaints all the time
+        self.chat.tick_unconfirmed();
+        if let Some(after) = self.chat.unconfirmed_wake_in() {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(after.max(0.1)));
+        }
         // the dialog of the file that is first in line; a note that the person wants to look at opens in a tab (CHAT-526)
         if let Some(rel) = crate::chat::composer::confirm_ui::dialog(ctx, &mut self.chat) {
             self.actions.push(super::Action::Open { rel: std::path::PathBuf::from(rel), new_tab: true });
         }
         crate::chat::composer::ui::identity_dialog(ctx, &mut self.chat);
         crate::chat::composer::edit::delete_dialog(ctx, &mut self.chat);
-        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not
-        if ctx.input(|i| i.viewport().close_requested()) && !self.chat.close_requested() {
+        // closing the window while messages are held asks first (CHAT-509); the answer closes it, or not. Texts come first (DATA-037): a close that the check of the texts
+        // held in `logic` of this pass asks nothing about the messages yet; it asks when the texts are settled and the close comes again
+        if ctx.input(|i| i.viewport().close_requested()) && !self.close_hold.held_now() && !self.chat.close_requested() {
             ctx.send_viewport_cmd(eframe::egui::ViewportCommand::CancelClose);
         }
+        let asked = self.chat.quit == crate::chat::composer::hold::Quit::Asking;
         crate::chat::composer::ui::quit_dialog(ctx, &mut self.chat);
+        if asked && self.chat.quit == crate::chat::composer::hold::Quit::No {
+            // Cancel: the close that "Restart now" began is over, and a later close starts no new Shale
+            self.quit_called_off();
+        }
+        // the windows of messages that wait for their account, and the question before an act that ends an account deletes them (CHAT-575)
+        if let Some(removal) = crate::chat::waiting_ui::dialogs(ctx, &mut self.chat) {
+            if self.chat_account_action(crate::chat::accounts_ui::action_of(&removal), true) {
+                self.save_config();
+            }
+        }
+        // the question about messages that waited more than a day (CHAT-583)
+        if let Some(room) = crate::chat::held_ui::dialogs(ctx, &mut self.chat) {
+            self.open_chat_room(room, false);
+        }
         if matches!(self.chat.quit, crate::chat::composer::hold::Quit::Leaving(_)) {
             // the window closes when the client said that the messages are in its stored send queue, or at the latest at the deadline
             if self.chat.may_close() {
@@ -172,20 +208,24 @@ impl ShaleApp {
             Some(Ok(p)) => crate::vault::rel_to_string(p.as_path()),
             _ => String::new(),
         };
-        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder } };
+        self.chat.files.env = crate::chat::state::files::Env { busy: self.busy.clone(), root: self.vault.as_ref().map(|v| v.root.clone()), check: attach::CheckEnv { private_folders, archive_folder }, unsaved: self.dirty_buffers() };
         let vault = self.vault.as_ref();
-        self.chat.composer.refresh_links(&|text| match vault {
-            Some(v) => attach::resolve(v, text),
-            None => attach::Links::all_refused(text, "No vault is open, so a link is only text."),
-        });
+        // the notes that the check of a file looks for contacts in: taken only on the frame a check is about to start (CHAT-526)
+        let settings = &self.vdata.settings;
+        self.chat.files.offer_contacts(|| vault.map(|v| crate::personal_data::KnownSource::of_vault(v, settings)));
+        self.chat.composer.refresh_links(&|text| attach::resolve_or_refuse(vault, text));
     }
 
-    /// `--view chat-settings`: Settings → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
+    /// `--view chat-settings`: Settings → Add-ons → Matrix with the made-up client (`chat::fake::DemoBackend`, CHAT-151): three
     /// accounts that come back at start (one fine, one that cannot be restored, one whose session the server ended)
     /// and a sign-in that can be tried.
     pub(crate) fn show_chat_settings_demo(&mut self) {
         self.chat = crate::chat::state::ChatState::new().with_demo_client();
-        self.open_settings(super::SettingsTab::Chat);
+        // the page of a switched-off add-on is read-only (EXT-233): the made-up client stands for one that is on
+        if !self.cfg.enabled_addons.iter().any(|a| a == crate::extension::chat::MATRIX) {
+            self.cfg.enabled_addons.push(crate::extension::chat::MATRIX.to_string());
+        }
+        self.open_addon_page(crate::extension::chat::MATRIX, None);
     }
 
     /// `--view chat…`: the made-up account, its rooms (`chat-rooms`), a room (`chat`), or a room
@@ -268,7 +308,7 @@ impl ShaleApp {
             draft.text = text.into();
             draft.links = Links { text: text.into(), items: vec![Resolved { range: start..text.len(), link: Link::Attach(cand.clone()) }] };
             let finding = crate::personal_data::Finding { path: cand.rel.clone(), kind: crate::personal_data::Kind::Email, line: 12, preview: "Questions to anna.beispiel@example.org".into(), id: "email:demo".into(), stamp: 0 };
-            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true });
+            self.chat.files.demo(&chat, cand, Prepared { size: 4300, hash: 0, findings: vec![finding], guarded: None, scanned: true, private: Default::default() });
             self.show_view(View::chat(Some(chat)), false);
             return;
         }

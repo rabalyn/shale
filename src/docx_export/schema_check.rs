@@ -4,7 +4,7 @@
 //! skip with a printed note when it, or xmllint, is missing (like pandoc, BUILD-018).
 
 use super::package::Package;
-use crate::pdf::tex::compile::WorkDir;
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 use std::sync::Once;
 

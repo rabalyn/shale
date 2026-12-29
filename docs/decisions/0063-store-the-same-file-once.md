@@ -49,9 +49,13 @@ always self-contained (see the open questions).
 - **Kept current**: every write Shale does of a media file updates it, and the vault watcher's events
   (a file added, changed, renamed or deleted by another program) update it too.
 - **Checked before every reuse**: Shale looks that the indexed file **still exists and still has the
-  hash**: size and modification time first (cheap), a new hash when either differs or on any doubt. A
-  **stale entry is dropped** and the new bytes are written as a new file. An entry is never trusted
-  over the disk (ADR-0003).
+  hash**. *Amended by #1531 (IMP-101): size and modification time are no proof. Other bytes of the same
+  size and time (a restore, a sync client) were linked and the imported file was never written, so a
+  candidate is **read** in pieces and linked only when its bytes give the hash; only the build of the
+  index skips a file whose size and time it listed. The read costs time, so it never runs on the
+  window's thread: the Import dialog reads in a job (a task with Cancel) before it imports, and a
+  caller that cannot read writes its own file.* A **stale entry is dropped** and the new bytes are
+  written as a new file. An entry is never trusted over the disk (ADR-0003).
 
 ### 3. On import: hash while streaming, link what exists
 

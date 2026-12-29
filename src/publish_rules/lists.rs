@@ -14,6 +14,18 @@ pub struct Lists {
     pub exclude_tags: String,
 }
 
+/// Add `line` (a vault folder the picker chose, PICK-015) as a new last line of the list `text`; false when a line of it is there already.
+pub fn add_line(text: &mut String, line: &str) -> bool {
+    if text.lines().any(|l| l.trim() == line) {
+        return false;
+    }
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    text.push_str(line);
+    true
+}
+
 impl Lists {
     pub fn of(vault: u64, s: &PublishSettings) -> Lists {
         let text = |v: &[String]| v.join("\n");
@@ -38,5 +50,23 @@ impl Lists {
         }
         (s.include_folders, s.include_tags, s.exclude_folders, s.exclude_tags) = new;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::add_line;
+
+    // spec: PICK-015
+    #[test]
+    fn pick_015_a_chosen_folder_is_a_new_last_line_and_a_line_that_is_there_is_not_added_again() {
+        let mut text = String::new();
+        assert!(add_line(&mut text, "Garden"));
+        assert!(add_line(&mut text, "Blog/Posts"));
+        assert_eq!(text, "Garden\nBlog/Posts");
+        assert!(!add_line(&mut text, "Garden"));
+        let mut ended = "Garden\n".to_string();
+        assert!(add_line(&mut ended, "Blog"));
+        assert_eq!(ended, "Garden\nBlog");
     }
 }

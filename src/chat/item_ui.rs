@@ -4,9 +4,11 @@
 
 use super::media::{MediaCache, MediaState};
 use super::*;
+use crate::fonts::BoldText;
+use crate::people::colour::{paint, views, Surface};
 use crate::theme;
 use crate::time as t;
-use crate::ui_text::{open_web, rich_text};
+use crate::ui_text::{open_web, rich_text, rich_text_cell};
 use eframe::egui::{self, Color32, CornerRadius, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The widest a picture is drawn, and the highest.
@@ -167,6 +169,17 @@ fn hue(user: &str) -> Color32 {
     egui::ecolor::Hsva::new(h as f32 / 360.0, 0.45, 0.62, 1.0).into()
 }
 
+/// The colour of a sender's name (PPL-016): the colour of the person the Matrix id (else the name) belongs to, else the hue of the user.
+pub(crate) fn name_colour(s: &Sender) -> Color32 {
+    views::text(&views::of_sender(&s.user_id, &s.name)).unwrap_or_else(|| hue(&s.user_id))
+}
+
+/// The circle of a sender's avatar when there is no picture (PPL-016): the surface colour of the person (a split for two colours), else
+/// the hue of the user.
+pub(crate) fn circle_colour(s: &Sender) -> Surface {
+    views::surface(&views::of_sender(&s.user_id, &s.name)).unwrap_or_else(|| Surface::One(hue(&s.user_id)))
+}
+
 fn avatar(ui: &mut Ui, cx: &mut Cx, s: &Sender) {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
     let tex = s.avatar.as_ref().and_then(|k| match cx.media(k) {
@@ -176,7 +189,7 @@ fn avatar(ui: &mut Ui, cx: &mut Cx, s: &Sender) {
     match tex {
         Some(t) => egui::Image::from_texture(egui::load::SizedTexture::from_handle(&t)).fit_to_exact_size(rect.size()).corner_radius(CornerRadius::same(15)).paint_at(ui, rect),
         None => {
-            ui.painter().circle_filled(rect.center(), 15.0, hue(&s.user_id));
+            paint::dot(ui.painter(), rect.center(), 15.0, circle_colour(s));
             let initial = s.name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
             ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, initial, crate::fonts::font(14.0), Color32::WHITE);
         }
@@ -187,6 +200,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     let pal = theme::palette();
     let top = ui.cursor().min.y;
     let selected = cx.selected.contains(&e.event_id) || cx.start == Some(e.event_id.as_str());
+    let text_region = egui::Id::unique(("chat-message", &e.event_id, cx.in_thread));
     // anywhere on the message, also on its text and its buttons: a Shift-click selects, a right click opens its menu
     let row = ui.scope(|ui| {
         egui::Frame::new().fill(if selected { pal.highlight_bg } else { Color32::TRANSPARENT }).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(2, 1)).show(ui, |ui| {
@@ -196,8 +210,8 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                 ui.vertical(|ui| {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new(&e.sender.name).strong().color(if e.own { pal.accent } else { hue(&e.sender.user_id) }));
-                        ui.label(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint)).on_hover_text(full_time(e.ts));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(&e.sender.name).bold().color(if e.own { pal.accent } else { name_colour(&e.sender) })));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint))).on_hover_text(full_time(e.ts));
                         // a message that cannot be vouched for says so (SEC-052)
                         if let (Some(badge), Some(why)) = (e.shield.badge(), e.shield.words()) {
                             let r =
@@ -206,10 +220,13 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                             r.response.on_hover_text(why);
                         }
                     });
-                    if let Some(r) = &e.in_reply_to {
-                        reply_quote(ui, r);
-                    }
-                    body(ui, e, cx);
+                    // the message's own text, with what it quotes, is what Select all covers (TXT-003, TXT-009)
+                    crate::text_select::scope(ui, text_region, |ui| {
+                        if let Some(r) = &e.in_reply_to {
+                            reply_quote(ui, r);
+                        }
+                        body(ui, e, cx);
+                    });
                     if cx.deleting.contains_key(&e.event_id) && !matches!(e.content, Content::Redacted) {
                         let l = ui.label(RichText::new("Deleting…").size(12.0).color(pal.faint));
                         cx.out.rects.push((format!("deleting:{}", e.event_id), l.rect));
@@ -260,9 +277,14 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
         hover_bar(ui, e, resp.rect, cx);
     }
     resp.container_context_menu(|ui| {
+        // Copy and Select all for the text of the message (TXT-003, TXT-009)
+        if crate::text_select::entries(ui, text_region) {
+            ui.close();
+        }
         if e.send.is_some() {
             return;
         }
+        ui.separator();
         // Reply, Reply in thread and React… (CHAT-535, CHAT-536, CHAT-537)
         if super::composer::reply::menu(ui, e, cx.timeline, &mut cx.out.asked, &mut cx.out.rects) {
             if reactable(e) {
@@ -459,7 +481,7 @@ fn reply_quote(ui: &mut Ui, r: &ReplyTo) {
     };
     egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
         let bar = ui.cursor().min;
-        ui.add(egui::Label::new(RichText::new(format!("↩ {text}")).size(12.5).color(pal.muted)).wrap());
+        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("↩ {text}")).size(12.5).color(pal.muted)).wrap());
         let h = ui.min_rect().max.y - bar.y;
         ui.painter().line_segment([egui::pos2(bar.x - 4.0, bar.y), egui::pos2(bar.x - 4.0, bar.y + h)], Stroke::new(2.0, pal.border));
     });
@@ -469,10 +491,10 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     let pal = theme::palette();
     match &e.content {
         Content::Redacted => {
-            ui.label(RichText::new("Message deleted").italics().color(pal.faint));
+            crate::text_select::label(ui, egui::Label::new(RichText::new("Message deleted").italics().color(pal.faint)));
         }
         Content::Undecryptable(reason) => {
-            ui.add(egui::Label::new(RichText::new(reason.text()).italics().color(pal.warn)).wrap());
+            crate::text_select::label(ui, egui::Label::new(RichText::new(reason.text()).italics().color(pal.warn)).wrap());
             if let Some(help) = reason.help(cx.trust) {
                 let label = match help {
                     UtdHelp::RecoveryKey => "Enter recovery key…",
@@ -486,7 +508,7 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
             }
         }
         Content::State(text) => {
-            ui.label(RichText::new(text).color(pal.faint));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(pal.faint)));
         }
         Content::Message(m) => {
             match (&m.attachment, m.kind) {
@@ -498,17 +520,17 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     file_controls(ui, cx, a, &e.event_id);
                 }
                 (Some(a), _) => {
-                    ui.label(RichText::new(format!("📄 {}", a.name)).color(pal.text_strong));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("📄 {}", a.name)).color(pal.text_strong)));
                     file_controls(ui, cx, a, &e.event_id);
                 }
                 (None, MsgKind::Emote) => {
-                    ui.add(egui::Label::new(RichText::new(format!("* {} {}", e.sender.name, m.body)).italics().color(pal.text)).wrap());
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("* {} {}", e.sender.name, m.body)).italics().color(pal.text)).wrap());
                 }
                 (None, MsgKind::Notice) => text(ui, m, pal.muted),
                 (None, _) => text(ui, m, pal.text),
             }
             if m.edited {
-                ui.label(RichText::new("(edited)").size(11.5).color(pal.faint));
+                crate::text_select::label(ui, egui::Label::new(RichText::new("(edited)").size(11.5).color(pal.faint)));
             }
         }
     }
@@ -633,10 +655,10 @@ fn table(ui: &mut Ui, rows: &[Vec<Cell>], size: f32, color: Color32) -> Option<S
     let mut clicked = None;
     egui::Grid::new(ui.next_auto_id()).striped(true).spacing([14.0, 4.0]).show(ui, |ui| {
         for row in rows {
-            for cell in row {
+            for (at, cell) in row.iter().enumerate() {
                 let md = crate::html_markdown::html_to_markdown_blocks(cell.html);
                 let md = if cell.header && !md.trim().is_empty() { format!("**{}**", md.trim()) } else { md };
-                let hit = rich_text(ui, &md, size, color);
+                let hit = if at + 1 < row.len() { rich_text_cell(ui, &md, size, color) } else { rich_text(ui, &md, size, color) };
                 clicked = clicked.take().or(hit);
             }
             ui.end_row();
@@ -659,15 +681,15 @@ fn picture(ui: &mut Ui, cx: &mut Cx, a: &Attachment) {
                 let r = ui.add(egui::Image::from_texture(egui::load::SizedTexture::from_handle(&tex)).fit_to_exact_size(size).corner_radius(CornerRadius::same(6)));
                 cx.out.rects.push((format!("picture:{}", a.source.0), r.rect));
             }
-            None => drop(placeholder(ui, Vec2::new(size.x, size.y.min(60.0)), |ui| drop(ui.label(RichText::new(format!("{} is not a picture", a.name)).color(pal.muted))))),
+            None => drop(placeholder(ui, Vec2::new(size.x, size.y.min(60.0)), |ui| drop(crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} is not a picture", a.name)).color(pal.muted)))))),
         },
         MediaState::Loading => {
-            let r = placeholder(ui, size, |ui| drop(ui.add(egui::Spinner::new())));
+            let r = placeholder(ui, size, |ui| drop(ui.add(crate::spinner::Spinner::new())));
             cx.out.rects.push((format!("picture-loading:{}", a.source.0), r));
         }
         MediaState::Failed(why) => {
             let r = placeholder(ui, Vec2::new(size.x, size.y.min(90.0)), |ui| {
-                ui.add(egui::Label::new(RichText::new(format!("Could not load {}: {why}", a.name)).color(pal.link_missing)).wrap());
+                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Could not load {}: {why}", a.name)).color(pal.link_missing)).wrap());
                 if crate::clickable::pointer(ui.button("Retry")).clicked() {
                     cx.out.download.push(key.clone());
                 }
@@ -690,7 +712,7 @@ fn file_controls(ui: &mut Ui, cx: &mut Cx, a: &Attachment, event_id: &str) {
     let large = a.size >= LARGE_FILE;
     let size = crate::media::download::size_text(a.size);
     ui.horizontal(|ui| {
-        ui.label(RichText::new(if large { format!("Large file, {size}") } else { size }).size(12.0).color(if large { pal.warn } else { pal.muted }));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(if large { format!("Large file, {size}") } else { size }).size(12.0).color(if large { pal.warn } else { pal.muted })));
         match cx.media.peek(cx.account, &a.source) {
             Some(MediaState::Ready) => {
                 let r = crate::clickable::pointer(ui.small_button("Save to…"));
@@ -700,11 +722,11 @@ fn file_controls(ui: &mut Ui, cx: &mut Cx, a: &Attachment, event_id: &str) {
                 }
             }
             Some(MediaState::Loading) => {
-                ui.add(egui::Spinner::new().size(12.0));
-                ui.label(RichText::new("Downloading…").size(12.0).color(pal.muted));
+                ui.add(crate::spinner::Spinner::new().size(12.0));
+                crate::text_select::label(ui, egui::Label::new(RichText::new("Downloading…").size(12.0).color(pal.muted)));
             }
             Some(MediaState::Failed(why)) => {
-                ui.label(RichText::new(format!("Download failed: {why}")).size(12.0).color(pal.link_missing));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Download failed: {why}")).size(12.0).color(pal.link_missing)));
                 let r = crate::clickable::pointer(ui.small_button("Retry"));
                 cx.out.rects.push((format!("download:{event_id}"), r.rect));
                 if r.clicked() {
@@ -738,6 +760,29 @@ mod tests {
         assert_eq!((c.len(), c.as_bytes()[2]), (5, b':'), "{c}");
         assert_eq!(hue("@a:x"), hue("@a:x"));
         assert_ne!(hue("@a:x"), hue("@b:x"));
+    }
+
+    // spec: PPL-016
+    #[test]
+    fn ppl_016_a_sender_known_as_a_person_shows_the_colour_of_the_person_and_others_keep_the_hash_colour() {
+        use crate::people::colour::views_tests::{vault, ANNA_MATRIX};
+        use crate::people::colour::{Hue, Mode};
+        let sender = |user_id: &str, name: &str| Sender { user_id: user_id.into(), name: name.into(), avatar: None };
+        let (_v, _d) = vault("chat", Mode::Auto);
+        let p = theme::palette();
+        let blue = Hue::parse("blue").unwrap();
+        // by the Matrix id, whatever the display name; else by the name
+        for s in [sender(ANNA_MATRIX, "someone"), sender("@x:example.org", "Anna")] {
+            assert_eq!(name_colour(&s), blue.text(&p), "{s:?}");
+            assert_eq!(circle_colour(&s), Surface::One(blue.surface(&p)), "{s:?}");
+        }
+        // everyone else keeps today's colour of the user
+        let other = sender("@frank:example.org", "Frank");
+        assert_eq!(name_colour(&other), hue("@frank:example.org"));
+        assert_eq!(circle_colour(&other), Surface::One(hue("@frank:example.org")));
+        // with the colours off nobody has one
+        let (_v, _d) = vault("chat-off", Mode::Off);
+        assert_eq!(name_colour(&sender(ANNA_MATRIX, "Anna")), hue(ANNA_MATRIX));
     }
 
     /// The texts a drawing paints, one per label.

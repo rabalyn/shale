@@ -33,7 +33,7 @@ fn dev_030_an_imported_email_is_a_dataflow_diagram() {
         ..Default::default()
     };
     let mut done = None;
-    let flow = crate::dataflow::record(|| done = Some(import(&mut vault, &items, &o)));
+    let flow = crate::dataflow::record(|| done = Some(import(crate::git::TreeGuard::shared_test(), &mut vault, &items, &o)));
     let done = done.expect("the import ran");
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(done.notes.len(), 1);
@@ -72,7 +72,7 @@ fn dev_030_a_word_import_is_a_dataflow_diagram() {
         ..Default::default()
     };
     let mut done = None;
-    let flow = crate::dataflow::record(|| done = Some(import(&mut vault, &items, &o)));
+    let flow = crate::dataflow::record(|| done = Some(import(crate::git::TreeGuard::shared_test(), &mut vault, &items, &o)));
     let done = done.expect("the import ran");
     assert!(done.errors.is_empty(), "{:?}", done.errors);
     assert_eq!(done.notes.len(), 1);

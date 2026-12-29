@@ -79,8 +79,25 @@ pub fn held(vault: &Path, h: &Holding) -> Vec<PathBuf> {
 
 /// The Markdown files below `dir` (not the hidden ones), as paths below `rel`.
 pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut entries: Vec<_> = entries.flatten().collect();
+    notes_below_checked(dir, rel, out, &mut vec![]);
+}
+
+/// [`notes_below`] that also says which folders could not be listed (a folder that is not there is none): `unlisted` gets their paths below the folder `rel` was taken from, the folder
+/// of an entry that cannot be read too. The same notes are found as by [`notes_below`] (CHAT-578).
+pub(crate) fn notes_below_checked(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>, unlisted: &mut Vec<PathBuf>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(_) => return unlisted.push(rel.to_path_buf()),
+    };
+    let mut entries: Vec<_> = entries
+        .filter_map(|e| {
+            if e.is_err() {
+                unlisted.push(rel.to_path_buf());
+            }
+            e.ok()
+        })
+        .collect();
     entries.sort_by_key(|e| e.file_name());
     for e in entries {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -88,9 +105,10 @@ pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
         if name.starts_with('.') || kind.is_symlink() {
             continue;
         }
-        let child = rel.join(&name);
+        // (the name as the file system has it: one that is not UTF-8 is a real file, #1483)
+        let child = rel.join(e.file_name());
         if kind.is_dir() {
-            notes_below(&e.path(), &child, out);
+            notes_below_checked(&e.path(), &child, out, unlisted);
         } else if name.to_lowercase().ends_with(".md") {
             out.push(child);
         }
@@ -106,7 +124,7 @@ pub fn media_links(text: &str, media: &MediaFolder, addons: &str) -> Vec<PathBuf
     while let Some(i) = rest.find("[[") {
         let after = &rest[i + 2..];
         let Some(end) = after.find("]]") else { break };
-        let target = after[..end].split(['|', '#']).next().unwrap_or("").trim();
+        let target = crate::markdown::wiki_split(&after[..end]).0.split('#').next().unwrap_or("").trim();
         let plain = !target.split('/').any(|p| p == ".." || p.is_empty());
         let in_data = !addons.is_empty() && target.strip_prefix(addons).is_some_and(|r| r.starts_with('/') && r.split('/').skip(2).any(|p| p == "data"));
         if media.holds_link(target) || (plain && in_data) {
@@ -167,6 +185,16 @@ mod tests {
         let (v, _d) = vault("hold-young");
         let held = held(&v, &holding(24, Duration::ZERO));
         assert_eq!(held, vec![PathBuf::from("z_media/2026/11/a.png"), note()], "the note's own link first; the note of a person and the other file stay");
+    }
+
+    // spec: CHAT-443, DATA-026
+    #[test]
+    fn data_026_a_young_archive_note_that_starts_with_a_byte_order_mark_and_its_media_file_are_held() {
+        let (v, _d) = vault("hold-mark");
+        fs::write(v.join(note()), format!("\u{feff}{ARCHIVE}")).unwrap();
+        // the break: in `note_types::type_value` take out `crate::vault::without_mark`: `chat::archive::notes::kind_of` then finds no type behind the mark, `is_note` is false and the marked note is committed and synced (the only guard on this path)
+        let held = held(&v, &holding(24, Duration::ZERO));
+        assert_eq!(held, vec![PathBuf::from("z_media/2026/11/a.png"), note()]);
     }
 
     // spec: CHAT-443

@@ -45,6 +45,9 @@ pub enum Status {
     Failed(String),
 }
 
+/// What the write of a file answers when a folder of the vault was moved between the working out of the file's folder and the write: nothing was written.
+pub const FOLDER_MOVED: &str = "a folder of the vault was moved meanwhile";
+
 /// A file the archive wants.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Want {
@@ -163,6 +166,11 @@ impl Files {
         self.writing.is_none() && self.items.iter().any(|i| i.status == Status::Fetched)
     }
 
+    /// A write runs, or has ended and was not taken in yet.
+    pub fn is_writing(&self) -> bool {
+        self.writing.is_some()
+    }
+
     /// The next fetched file when no write runs, its bytes taken out (they are moved on, not copied).
     pub fn next_write(&mut self) -> Option<(Want, Vec<u8>)> {
         if self.writing.is_some() {
@@ -194,6 +202,15 @@ impl Files {
     /// The file is saved and linked, or was not needed: it is not in the queue any more.
     pub fn done(&mut self, w: &Want) {
         self.items.retain(|i| !(i.want.chat == w.chat && i.want.event_id == w.event_id));
+    }
+
+    /// The write found that a folder of the vault was moved after the folder of the file was worked out: nothing was written, and the file goes back to the queue,
+    /// to be asked for again and its folder worked out again (SYNC-145).
+    pub fn requeue(&mut self, w: &Want) {
+        for i in self.items.iter_mut().filter(|i| i.want.chat == w.chat && i.want.event_id == w.event_id) {
+            i.status = Status::Queued;
+            i.bytes = None;
+        }
     }
 
     /// The file could not be saved, in words.
@@ -282,7 +299,7 @@ pub fn link(io: &mut dyn NoteIo, entry: &ChatAccountEntry, e: &EventItem, file: 
     let line = crate::media::link_for(file);
     let link_of = |id: &str| index.find(user, id).map(|f| notes::link_target(&f.0, id));
     let Some(new) = render::message(e, Some(&line), &render::Cx { link_of: &link_of }) else { return Ok(false) };
-    io.edit(&path, &|text| notes::replace_message(text, &new)).map_err(|err| format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(&path)))
+    super::owned::edit(io, &path, &|text| notes::replace_message_owned(text, &new)).map(super::owned::Edited::changed).map_err(|err| format!("Could not add the file to {}: {err}", crate::vault::rel_to_string(&path)))
 }
 
 #[cfg(test)]
@@ -487,5 +504,22 @@ mod tests {
         assert!(!f.is_idle());
         f.retain(|w| w.size > 10);
         assert!(f.is_idle());
+    }
+
+    // spec: SYNC-145, CHAT-420
+    #[test]
+    fn sync_145_a_file_whose_write_found_a_moved_folder_goes_back_to_the_queue_and_is_asked_for_again() {
+        let mut files = Files::default();
+        let w = want(1);
+        files.enqueue(vec![w.clone()]);
+        assert_eq!(files.next_fetches().len(), 1);
+        files.arrived(&w.chat.account, &w.key, Ok(b"0123456789".to_vec()));
+        let (taken, bytes) = files.next_write().unwrap();
+        assert_eq!((taken.event_id.as_str(), bytes.len()), ("$e1", 10));
+        assert!(files.next_fetches().is_empty(), "it is being written: not asked for");
+        // the break: leave out the line of `requeue` that sets the status to `Queued`
+        files.requeue(&w);
+        assert_eq!(files.status_of(&w.chat, "$e1"), Some(&Status::Queued));
+        assert_eq!(files.next_fetches().len(), 1, "asked for again, so that its folder is worked out again");
     }
 }

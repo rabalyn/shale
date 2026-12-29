@@ -6,10 +6,13 @@ Format: [ADR-0001](../decisions/0001-spec-driven-development.md). Issue: #397.
 The rules are JOB-003 to JOB-040 in [engineering.md](engineering.md#background-jobs-job): every action that
 loads or runs longer than a moment is a task of the busy registry (`busy::Busy`), shows a spinner and
 what happens, cannot be started twice, offers Cancel where the work can stop (or Close for a dialog
-whose work goes on), and shows in the indicator at the top right of the editor pane while it runs.
+whose work goes on), and shows in the indicator at the top right of the editor pane, below its tab bar (JOB-042), while it runs.
 This page lists every such action as of 2026-11-22: where it runs today, whether the work can stop,
 what the window shows today, and where it stands on the registry. Rows marked *planned* are the
 work of the follow-up issues of #397 (JOB-009); JOB-010 says which dialogs show Close and which Cancel.
+
+"Spinner" below is the one spinner of the window (JOB-043): a ring of 8 dots that steps on a few times a second (PERF-082), shown only when the
+work has run for a second (PERF-083).
 
 "Thread" means `jobs::spawn` / `jobs::run` (JOB-001, JOB-002): a worker thread whose result always
 arrives. "UI thread" means the window itself waits, the worst case this page is about. "Stop" is
@@ -21,9 +24,10 @@ would leave a mess (JOB-006).
 | Action | Runs today | Stop | Shows today | Registry |
 |---|---|---|---|---|
 | Open a vault (`ShaleApp::open_vault_in_background`, `Vault::open`: read and index every note, NET-019) | thread (`app/vault_load.rs`); headless paths (screenshots, tests) read on the calling thread | yes: the result is ignored when it ends | the start screen: spinner, "Opening ‹folder›…" and Cancel | **IS NOW** (NET-019): task `vault-open` |
-| A close or switch of the vault that waits for a running sync (VAULT-036, VAULT-037) | none: a pending action that `vault_leave_tick` carries on each frame once the sync has ended (30 s at most, counted over frames) | yes: Cancel drops it and keeps the vault open | "Waiting for the sync to finish…" with Cancel in the indicator | **IS NOW**: task `vault-leave-wait` |
+| A close or switch of the vault that waits for a running sync or a chat save (VAULT-036, VAULT-037, CHAT-581) | none: a pending action that `vault_leave_tick` carries on each frame once the sync has ended and no save waits (30 s at most, counted over frames) | yes: Cancel drops it and keeps the vault open | "Waiting for the sync to finish…" (or "…for a chat save to finish…", CHAT-581) with Cancel in the indicator | **IS NOW**: task `vault-leave-wait` |
 | Rescan of the vault folder (when the file watcher reports a change, else every 30 s, or 3 s without a watcher, or longer, NET-013, NET-020, NET-021) | thread (`app/rescan.rs`) | no (the next scan is skipped while one runs) | nothing | **IS NOW** (JOB-022): task `vault-rescan`, "Reading the vault folder…", listed only when a scan takes longer than 2 s (a slow network share); no Cancel |
 | Hash index of the vault's media (when it is missing or a scan saw a new or changed file, IMP-100, #999) | thread (`app/media_index.rs`) | yes (Cancel; no new read for that vault until it is reopened) | progress "(N files)" in the text | **IS NOW** (JOB-022): task `media-hash-index`, "Reading the media of the vault…", listed only when a read takes longer than 2 s, the first read too |
+| Count of who is linked most, for the automatic person colours (after a vault change, at most every 10 minutes, PPL-007, PPL-008, #1184) | thread (`people/colour/auto.rs`) | yes (Cancel; counted again after the next change of the vault) | none | **IS NOW** (JOB-022): task `person-colours`, "Counting who is linked most…", listed only when a count takes longer than 2 s |
 | Vault check (names and outside links, VAULT-028, MEDIA-022) | thread | yes, between two folders | spinner and "Checking file names and links…" with Cancel, button off | **IS NOW** (JOB-012) |
 | Search in all notes (sidebar and picker, NAV-024, QUERY-014) | thread (`search_all/worker.rs`, one per window); a numbered query per queue, a newer one gives up the older (QUERY-017) | yes: Cancel in the indicator gives the running query up (the same flag the next keystroke sets); the last list stays | the last list stays, with a small spinner next to the source buttons (the list's own, QUERY-018) | **IS NOW** (JOB-038): task `search` per queue (picker, sidebar), "Searching…", listed only when a query runs longer than 2 s, with Cancel; the lanes of a board have none |
 | Reading dropped files, looking a mail up in Thunderbird's folders (`app/drops.rs`) | thread | no | the hint at the bottom of the window | **IS NOW** (JOB-023): one task per read, "Reading the dropped files…"; no Cancel |
@@ -35,7 +39,7 @@ would leave a mess (JOB-006).
 | Data usage: counting, Clear, Prune (USE) | thread (`data_usage`) | no | the task's spinner and text at the cache, "counting…" in the dialog | **IS NOW** (JOB-023): one task per cache ("Clearing the social pictures…", "Cleaning up …"); the two counts and a prune are listed after 2 s; no Cancel |
 | Forgetting the messages of idle Matrix rooms (CHAT-454) | Matrix thread | yes, after the room in hand | a toast when something was forgotten | **SHOULD BE** (#839): task "Forgetting old messages of @user…", one per account, with Cancel; not together with a clear or a backfill of that account |
 | Clear message cache of a Matrix account (CHAT-456) | Matrix thread | no | the task's spinner and text at the cache row, a toast when done | **SHOULD BE** (#839): task "Clearing the message cache of @user…", one per account; no Cancel |
-| Archive backfill of a Matrix room (CHAT-459, CHAT-460) | Matrix thread (pages) and the window's way of writing a note | yes, after the page in hand (what was written stays; resumes at the next start or on Continue) | the date reached in the task's text, the messages written in the room's header and Settings → Matrix | **SHOULD BE** (#839): task "Archiving older messages of ‹room›… (‹date›)", one room at a time per account, with Cancel |
+| Archive backfill of a Matrix room (CHAT-459, CHAT-460) | Matrix thread (pages) and the window's way of writing a note | yes, after the page in hand (what was written stays; resumes at the next start or on Continue) | the date reached in the task's text, the messages written in the room's header and Settings → Add-ons → Matrix | **SHOULD BE** (#839): task "Archiving older messages of ‹room›… (‹date›)", one room at a time per account, with Cancel |
 | Link preview download (`link_preview.rs`) | thread, one at a time | no (a timeout ends it) | spinner in the preview card | not a task: it belongs to its card |
 | PDF page rendering of the reader (`pdf/view.rs`) | thread | no | spinner in the page | not a task: it belongs to its page |
 | Picture and video loading (`media/widget.rs`) | thread / player | no | spinner in the widget | not a task: it belongs to its widget |
@@ -47,9 +51,9 @@ would leave a mess (JOB-006).
 | Git sync (`gitsync::sync`, every interval and "Sync now", SYNC-002) | thread | unsafe (between commit and push) | spinner and the text, "Sync now" off | **IS NOW** (JOB-011): "Syncing with git…" |
 | Store pictures, PDFs and media with Git LFS (SYNC-017) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Setting up Git LFS…" |
 | Move existing pictures and PDFs to Git LFS: the count, then the one commit (SYNC-100) | thread | unsafe | spinner and the text, button off | **IS NOW** (JOB-011): "Counting the pictures and PDFs stored as plain files…", "Moving pictures and PDFs to Git LFS…" |
-| LFS download of a file or of the vault (SYNC-020) | thread, one at a time, a queue behind it | no (`git lfs pull` writes the files itself) | the player's busy card; spinner and text in Settings → Sync | **IS NOW** (JOB-026): "Downloading ‹file› from Git LFS…" |
+| LFS download of a file or of the vault (SYNC-020) | thread, one at a time, a queue behind it | no (`git lfs pull` writes the files itself) | the player's busy card; spinner and text in Settings → Add-ons → Sync | **IS NOW** (JOB-026): "Downloading ‹file› from Git LFS…" |
 | File history: snapshot, thinning and queries (HIST) | thread (`app/history.rs`) | no (a snapshot waits for the tree lock) | the panel's "Reading the history…" with a spinner | **IS NOW** (JOB-025), listed in the indicator after 2 s (JOB-024) |
-| Turn-on wizard: detect, test sync, provider calls, move out, Advanced connect (SYNC-047…) | thread (`git/wizard`) | dialog calls: yes, at the next safe point (before the token is kept, the key or repository made); the move out and Advanced connect: no | spinner and text on the wizard page and in Settings → Sync, Next off | **IS NOW** (JOB-027): closing the dialog stops its call (JOB-010) |
+| Turn-on wizard: detect, test sync, provider calls, move out, Advanced connect (SYNC-047…) | thread (`git/wizard`) | dialog calls: yes, at the next safe point (before the token is kept, the key or repository made); the move out and Advanced connect: no | spinner and text on the wizard page and in Settings → Add-ons → Sync, Next off | **IS NOW** (JOB-027): closing the dialog stops its call (JOB-010) |
 | Managed git: detect, install, check for a newer one, remove (SYNC-023…) | thread (`git/install_ui.rs`) | install, update and the check: yes (flag, what was downloaded is removed); removal: no | spinner, text, a progress bar and Cancel | **IS NOW** (JOB-028) |
 
 ## Export
@@ -62,9 +66,9 @@ would leave a mess (JOB-006).
 | Export to Word (DOCX-002) | thread (pandoc) | yes (flag ends the process) | spinner and "Exporting to Word… Cancel stops it." | **IS NOW** (JOB-019): "Exporting “Notes” to Word…"; the dialog keeps Cancel (JOB-010) |
 | `shale export pdf` (BOOK-011) | the main thread, no window | no | the terminal | out of scope (no window) |
 | Publish the vault as a site (`site_export/publish.rs`, SITE-065) | thread (`site_export/job.rs`), git as child processes | yes: Cancel kills the running git; the remote's branch is changed only by the last push | spinner, "Publishing the site…", the step ("Writing the site…", "Uploading the media files…") and Cancel; the button is off | **IS NOW**: task `site-publish` |
-| Look at who published the target last (SITE-072) | thread | yes | spinner and "Looking at the publish target…" in Settings → Publishing; listed in the indicator after 2 s | **IS NOW** (JOB-022): task `site-publish-look` |
-| Push the vault to an XWiki (`xwiki_export/job.rs`, XWIKI-046) | thread, HTTP through `http_curl.rs` (curl) | yes: Cancel stops it between two pages; a page under way is done | spinner, "Pushing to the XWiki…" and the page that is under way in Settings → Publishing, with Cancel; listed in the indicator | **IS NOW** (JOB-003): task `xwiki-push` |
-| Check the connection to the XWiki (XWIKI-045) | thread | yes | spinner and "Checking the XWiki…" in Settings → Publishing, with Cancel | **IS NOW** (JOB-003): task `xwiki-check` |
+| Look at who published the target last (SITE-072) | thread | yes | spinner and "Looking at the publish target…" in Settings → Add-ons → Publishing; listed in the indicator after 2 s | **IS NOW** (JOB-022): task `site-publish-look` |
+| Push the vault to an XWiki (`app/sinks.rs`, XWIKI-046, EXT-133) | thread, HTTP through `http_curl.rs` (curl) | yes: Cancel stops it between two pages; a page under way is done | spinner, "Pushing to the XWiki…" and the page that is under way in Settings → Add-ons → Publishing, with Cancel; listed in the indicator | **IS NOW** (JOB-003): task `xwiki/push-push` |
+| Check the connection to the XWiki (XWIKI-045) | thread | yes | spinner and "Checking the XWiki…" in Settings → Add-ons → Publishing, with Cancel | **IS NOW** (JOB-003): task `xwiki-check` |
 | `shale publish site` (SITE-066) | the main thread, no window | no | the terminal: the steps on stderr | out of scope (no window) |
 
 ## Import
@@ -72,6 +76,7 @@ would leave a mess (JOB-006).
 | Action | Runs today | Stop | Shows today | Registry |
 |---|---|---|---|---|
 | Import dialog: converting Word files with pandoc (IMP-035) | thread | yes (flag) | spinner and "Converting the Word files with pandoc… Cancel stops it.", Import off | **IS NOW** (JOB-020); the dialog keeps Cancel (JOB-010) |
+| Import dialog: looking for the files of the vault the import may link (IMP-101, #1531) | thread (`import/dialog.rs`, `check_held`) | yes (flag; the dialog's Cancel and the list's Cancel: nothing is imported) | spinner and "Looking for files the vault has already… Cancel stops it.", Import off; progress "3 of 5" in the task's text; skipped when the index lists no file of a size the import writes | **IS NOW** (JOB-020): task `import-prove` |
 | Import of mails, events, files into notes (`import_action`) | UI thread | no | nothing (usually quick) | not moved: it needs the vault and the sync tree held, and writes one history snapshot (IMP-070…IMP-074, JOB-020); planned as a thread only when it proves slow |
 | Mail import from the mail view (MAIL-070) | thread (`app/mail.rs`) | no | nothing until the dialog opens | **IS NOW** (JOB-023): "Reading the mails…" (the same read as a drop) |
 | Import of saved web pages from the spool of the browser extension (CLIP-009, CLIP-067, #427) | thread (`app/clip_import.rs`), started by the ping of the native host (DATA-015 hand-over) and looked at every 3 s | no (a half-written clip is worse than a late one; the rest waits in the spool) | a toast per import, a refused file and a waiting clip | task `clip-import`, "Importing saved web pages…" (CLIP-067 stays SHOULD BE until the watch on the folder and the Import dialog of CLIP-073 are there) |

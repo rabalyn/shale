@@ -1,13 +1,19 @@
-# GitHub checks macOS and Windows on `main` (ADR-0025, BUILD-039, amends ADR-0017): every push of
-# `main` to GitHub builds and tests the commit on macOS and Windows, and builds it on Linux. `main`
-# reaches GitHub only from Forgejo's `mirror` job after a green check tag or release (BUILD-016), so
-# this runs once per check tag, never per landing. Two reasons:
+# GitHub tests macOS and Windows here (ADR-0025, BUILD-039, BUILD-081, amends ADR-0017). Two ways in:
+# - a push of `main`: `main` reaches GitHub only from Forgejo's `mirror` job after a green check tag or release
+#   (BUILD-016), so this runs once per check tag, never per landing;
+# - by hand, on the trial branch `trial/batch-0.9.0` (the daily test run of the working state, #1597) or on any ref.
+# Reasons:
 # 1. A macOS- or Windows-only failure shows at the check tag, before a release is made (#453);
-#    scripts/make-release.sh refuses while the latest run here is red (FORGE-020).
-# 2. The Rust cache of these jobs makes the next check quick. The release build (build.yml) restores
-#    no cache any more (FORGE-026): what a push to `main` saved must not become part of a release.
-# Nothing is published, only `contents: read`. A release pushes its tag to GitHub before `main` (the
-# mirror job), and the job `gate` then skips the tests here: the release build runs them again.
+#    scripts/make-release.sh refuses while the latest run of `main` here is red (FORGE-020; a run on the trial
+#    branch does not count there).
+# 2. The compiled dependencies are kept between runs (Rust cache). `main` saves for every ref; a run by hand on the
+#    trial branch saves into the trial branch's own scope. The release build (build.yml) restores no cache
+#    (FORGE-026): what is saved here must not become part of a release.
+# The tests run in tests.yml (compiled once, split over several runners, every failure reported, a test that hangs
+# is ended after 30 minutes). No `dist` build happens here: build.yml, started by hand, is the rehearsal of one, and
+# the owner's scheduler starts it weekly (BUILD-083). Nothing is published, only `contents: read`. A release pushes
+# its tag to GitHub before `main` (the mirror job), and the job `gate` then skips the tests here: the release build
+# runs them.
 name: main-check
 
 on:
@@ -15,9 +21,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
-# a newer push of main replaces a running check
+# a newer run of the same ref replaces a running one; a run on the trial branch never cancels one of `main`
 concurrency:
-  group: main-check
+  group: main-check-${{ github.ref }}
   cancel-in-progress: true
 
 permissions: {}
@@ -58,7 +64,8 @@ jobs:
   # the tests of a later run reuse.
   linux:
     needs: gate
-    if: needs.gate.outputs.skip != 'true'
+    # only `main` saves this cache for other refs, and nothing else needs it
+    if: needs.gate.outputs.skip != 'true' && github.ref == 'refs/heads/main'
     permissions:
       contents: read
     env:
@@ -96,115 +103,21 @@ jobs:
     if: needs.gate.outputs.skip != 'true'
     permissions:
       contents: read
-    env:
-      RUSTFLAGS: -D warnings
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # the sync tests of Git LFS need it (SYNC-017); the runner image usually has it already
-      - name: Git LFS
-        run: command -v git-lfs >/dev/null || brew install git-lfs
-
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Build
-        run: cargo build --release --locked
-
-      # ffmpeg: the video tests run with it (MEDIA-009); they skip with a note without it (BUILD-018)
-      - name: ffmpeg
-        run: brew install ffmpeg
-
-      # GnuPG for the mail crypto tests (BUILD-018, #73); without it they skip with a note
-      - name: GnuPG
-        continue-on-error: true
-        run: brew install gnupg
-
-      # Hugo and Pagefind: the tests of the site export build and index a site with them (SITE-070,
-      # SITE-048); the same pinned, checksum-checked releases as Forgejo's (the scripts pick the asset
-      # of the system, #666). Without them those tests skip with a note (BUILD-018). The folder goes on
-      # the path of the steps after this one.
-      - name: Hugo and Pagefind
-        shell: bash
-        run: |
-          bin="$RUNNER_TEMP/site-tools"
-          if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi
-          sh scripts/install-hugo.sh "$bin"
-          sh scripts/install-pagefind.sh "$bin"
-          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
-
-      - name: Test
-        run: cargo test --release --locked
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: macos-latest
+      shards: '[1, 2, 3]'
+      total: 3
+      cache: true
 
   windows:
     needs: gate
     if: needs.gate.outputs.skip != 'true'
     permissions:
       contents: read
-    env:
-      RUSTFLAGS: -D warnings
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
-        with:
-          toolchain: 1.100.0
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          shared-key: release-${{ runner.os }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-          cache-on-failure: true
-
-      - name: Build
-        run: cargo build --release --locked
-
-      # ffmpeg for the video tests (MEDIA-009); if Chocolatey cannot get it the tests skip with a note
-      - name: ffmpeg
-        continue-on-error: true
-        run: choco install ffmpeg -y --no-progress
-
-      # a native GnuPG for the mail crypto tests (BUILD-018, #73): the gpg of Git for Windows is an MSYS build
-      # that cannot take a Windows GNUPGHOME, so the tests skip with it. The installers (GnuPG's and Gpg4win's)
-      # hang on a runner until Chocolatey's limit of 45 minutes, so the package is fetched without running
-      # its installer, which is then unpacked. Its folder goes first on the path of the later steps; if
-      # Chocolatey cannot get it the tests skip with a note.
-      - name: GnuPG
-        continue-on-error: true
-        timeout-minutes: 5
-        shell: pwsh
-        run: |
-          choco install gnupg --version 2.5.21 -y --no-progress --skip-powershell
-          $setup = (Get-ChildItem "$env:ProgramData\chocolatey\lib\gnupg\tools\gnupg-w32-*.exe")[0].FullName
-          7z x $setup "-o$env:RUNNER_TEMP\gnupg" -y | Select-Object -Last 4
-          $d = "$env:RUNNER_TEMP\gnupg\bin"
-          if (Test-Path "$d\gpg.exe") { $d | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
-
-      # Hugo and Pagefind: the tests of the site export build and index a site with them (SITE-070,
-      # SITE-048); the same pinned, checksum-checked releases as Forgejo's (the scripts pick the asset
-      # of the system, #666). Without them those tests skip with a note (BUILD-018). The folder goes on
-      # the path of the steps after this one.
-      - name: Hugo and Pagefind
-        shell: bash
-        run: |
-          bin="$RUNNER_TEMP/site-tools"
-          if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi
-          sh scripts/install-hugo.sh "$bin"
-          sh scripts/install-pagefind.sh "$bin"
-          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
-
-      - name: Test
-        run: cargo test --release --locked
+    uses: ./.github/workflows/tests.yml
+    with:
+      runner: windows-latest
+      shards: '[1, 2, 3, 4]'
+      total: 4
+      cache: true

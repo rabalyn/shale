@@ -1,6 +1,6 @@
 # Binary size report
 
-What occupies the Linux x86-64 release binary of Shale **0.9.0** (2026-12-08): **214.86 MiB** loaded (`225 293 003` bytes). This is the build of the profile `size-report`, which keeps the symbols and has no LTO, so that every byte can be attributed to a crate (see [how it is made](#how-it-is-made-and-what-to-keep-in-mind)). The file is 282.08 MiB, 214.83 MiB stripped. The binary that is shipped (profile `dist`: fat LTO, stripped) is smaller than this.
+What occupies the Linux x86-64 release binary of Shale **0.9.0** (2026-12-08): **214.86 MiB** loaded (`225 293 003` bytes). This is the build of the profile `size-report`, which keeps the symbols and has no LTO, so that every byte can be attributed to a crate (see [how it is made](#how-it-is-made-and-what-to-keep-in-mind)). The file is 282.08 MiB, 214.83 MiB stripped. The program that is shipped (profile `dist`: fat LTO, stripped) is **181.31 MB (172.92 MiB)** unpacked and 95.73 MB (91.30 MiB) gzip-compressed: 81.31 MB above the goal of 100.00 MB (see [the shipped program](#the-shipped-program)).
 
 [![Size by group of crates](size-pie.svg)](size-pie.svg)
 
@@ -78,20 +78,32 @@ Names in brackets are no crates: what the linker makes (`[linker tables]`, `[mer
 | `.rela.plt` | 1.9 KiB | 0.0% |
 | `.plt` | 1.2 KiB | 0.0% |
 
+## The shipped program
+
+What people download is the profile `dist` (fat LTO, one codegen unit, stripped), built as `.github/workflows/build.yml` does. The goal is a Linux x86-64 program of less than 100 MB (100 000 000 bytes) unpacked. The report only informs; it stops no tag.
+
+| | Bytes | MB | MiB |
+|---|---:|---:|---:|
+| Unpacked (`target/dist/shale`) | 181 314 832 | 181.31 MB | 172.92 MiB |
+| Compressed (gzip, estimate) | 95 729 871 | 95.73 MB | 91.30 MiB |
+| Goal | 100 000 000 | 100.00 MB | 95.37 MiB |
+
+Verdict: **81.31 MB above the goal of 100.00 MB**. The compressed size is the deflate stream of miniz_oxide at level 9 plus the 18 bytes of the gzip framing, so it can differ from `gzip -9` by a fraction of a percent.
+
 ## History
 
 [![Size per version](size-history.svg)](size-history.svg)
 
-One column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group; the numbers are in `size-history.tsv`. A version is measured when its tag is made, so the report of a tag is in the tag's own commit.
+One column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group (the chart is of the `size-report` build; `Shipped` and `Shipped, compressed` are the `dist` program, – where it was not measured); the numbers are in `size-history.tsv`. A version is measured when its tag is made, so the report of a tag is in the tag's own commit.
 
 <details>
 <summary>Numbers per version</summary>
 
-| Version | Date | Total | Shale | Rust std | UI | GPU | Text and fonts | PDF | Citations and Unicode data | SQLite | TLS and crypto | D-Bus | Syntax highlighting | Images, audio and regex | Embedded files | Strings and unwind data | Other |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.9.0 | 2026-12-08 | 214.86 MiB | 19.98 MiB | 13.62 MiB | 8.40 MiB | 4.10 MiB | 5.41 MiB | 6.33 MiB | 7.69 MiB | 1.87 MiB | 3.29 MiB | 1.81 MiB | 2.21 MiB | 3.82 MiB | 36.94 MiB | 22.05 MiB | 77.35 MiB |
-| 0.9.0-rc.1 | 2026-11-28 | 131.69 MiB | 14.20 MiB | 6.82 MiB | 8.28 MiB | 4.10 MiB | 5.35 MiB | 6.31 MiB | 7.68 MiB | 1.85 MiB | 3.06 MiB | 1.63 MiB | 2.21 MiB | 3.74 MiB | 31.00 MiB | 11.47 MiB | 23.98 MiB |
-| 0.8.0-rc.5 | 2026-11-25 | 75.27 MiB | 10.16 MiB | 5.44 MiB | 8.09 MiB | 4.10 MiB | 4.06 MiB | 3.38 MiB | 5.19 MiB | 1.86 MiB | 1.21 MiB | 1.23 MiB | 1.15 MiB | 3.49 MiB | 13.17 MiB | 7.08 MiB | 5.66 MiB |
+| Version | Date | Total | Shipped | Shipped, compressed | Shale | Rust std | UI | GPU | Text and fonts | PDF | Citations and Unicode data | SQLite | TLS and crypto | D-Bus | Syntax highlighting | Images, audio and regex | Embedded files | Strings and unwind data | Other |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.9.0 | 2026-12-08 | 214.86 MiB | 172.92 MiB | 91.30 MiB | 19.98 MiB | 13.62 MiB | 8.40 MiB | 4.10 MiB | 5.41 MiB | 6.33 MiB | 7.69 MiB | 1.87 MiB | 3.29 MiB | 1.81 MiB | 2.21 MiB | 3.82 MiB | 36.94 MiB | 22.05 MiB | 77.35 MiB |
+| 0.9.0-rc.1 | 2026-11-28 | 131.69 MiB | – | – | 14.20 MiB | 6.82 MiB | 8.28 MiB | 4.10 MiB | 5.35 MiB | 6.31 MiB | 7.68 MiB | 1.85 MiB | 3.06 MiB | 1.63 MiB | 2.21 MiB | 3.74 MiB | 31.00 MiB | 11.47 MiB | 23.98 MiB |
+| 0.8.0-rc.5 | 2026-11-25 | 75.27 MiB | – | – | 10.16 MiB | 5.44 MiB | 8.09 MiB | 4.10 MiB | 4.06 MiB | 3.38 MiB | 5.19 MiB | 1.86 MiB | 1.21 MiB | 1.23 MiB | 1.15 MiB | 3.49 MiB | 13.17 MiB | 7.08 MiB | 5.66 MiB |
 
 </details>
 

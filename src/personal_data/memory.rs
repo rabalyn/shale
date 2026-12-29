@@ -40,7 +40,8 @@ impl Memory {
         crate::fsutil::read(Self::path(root)).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 
-    pub fn save(&self, root: &Path) -> Result<(), String> {
+    pub fn save(&self, tree: &crate::git::TreeGuard, root: &Path) -> Result<(), String> {
+        tree.covers(root).map_err(|e| e.to_string())?;
         let path = Self::path(root);
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
@@ -67,7 +68,9 @@ impl Memory {
             self.salt = super::digest(&format!("{now}{:p}", &self.entries));
         }
         for f in findings {
-            self.entries.retain(|e| !(e.scope == scope && e.path == f.path && e.stamp != f.stamp));
+            // (the findings about the whole check share one path and have stamps of their own: a new decision about one must not drop the other, #1544)
+            let own = (f.path == super::VAULT_WIDE).then(|| self.key(f));
+            self.entries.retain(|e| !(e.scope == scope && e.path == f.path && e.stamp != f.stamp && own.as_ref().is_none_or(|k| *k == e.finding)));
         }
         for f in findings {
             if !self.allowed(scope, f) {

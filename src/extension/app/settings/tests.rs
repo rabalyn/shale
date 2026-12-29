@@ -63,3 +63,14 @@ fn ext_089_loading_the_add_on_state_publishes_nothing() {
     assert!(std::sync::Arc::ptr_eq(&before, &addon_settings::sections()), "the published registry is the one it was");
     assert_eq!(addon_settings::sections().len(), 0);
 }
+
+// spec: EXT-232
+#[test]
+fn ext_232_a_schema_without_a_description_is_described_with_the_name_of_the_add_on() {
+    let mut bare = serde_json::json!({"type": "object"});
+    super::describe(&mut bare, "PaperBox");
+    assert_eq!(bare["description"], "The settings of the PaperBox add-on.");
+    let mut own = serde_json::json!({"description": "What paper does."});
+    super::describe(&mut own, "PaperBox");
+    assert_eq!(own["description"], "What paper does.");
+}

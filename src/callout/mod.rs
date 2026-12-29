@@ -7,6 +7,9 @@
 //! draws in `editor/callout_ui.rs`. The exports
 //! (PDF-044, TEX-068, SITE-086, DOCX-021) come with the next phases of #730.
 
+pub mod attendees;
+#[cfg(test)]
+mod attendees_tests;
 pub mod custom;
 #[cfg(test)]
 mod custom_tests;
@@ -25,7 +28,7 @@ mod tests;
 mod ui_tests;
 pub mod view;
 
-/// The type of a callout. `Carousel` is the special one of EDIT-142; an unknown word is `Note`.
+/// The type of a callout. `Carousel` is the special one of EDIT-142, `Attendees` the one of EDIT-467; an unknown word is `Note`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     Note,
@@ -42,6 +45,11 @@ pub enum Kind {
     Example,
     Quote,
     Carousel,
+    /// the attendee list ([`attendees`]): ticks say who is present
+    Attendees,
+    /// `[!group]`, the block of a contact group's people (PPL-042), drawn as the attendee list is; no type of the pickers, and a
+    /// type `group` of the vault wins (EDIT-483)
+    Group,
     /// a type of the vault's table (EDIT-162): the index in the list of `custom`
     Custom(u8),
 }
@@ -69,14 +77,27 @@ pub const WORDS: &[(Kind, &[&str])] = &[
     (Kind::Example, &["example"]),
     (Kind::Quote, &["quote", "cite"]),
     (Kind::Carousel, &["carousel"]),
+    (Kind::Attendees, &[attendees::WORD]),
 ];
 
 impl Kind {
+    /// Whether `word` (lower case) is a word of a type Shale has of its own.
+    fn built_in_word(word: &str) -> bool {
+        WORDS.iter().flat_map(|(_, words)| words.iter()).chain(ARTICLE_WORDS.iter().map(|(_, w)| w)).any(|w| w.eq_ignore_ascii_case(word))
+    }
+
     /// The type a word (the `info` of `[!Info]`) names, in any case; a built-in word first, then the vault's custom types (EDIT-162); an unknown word is `Note`.
     pub fn from_word(word: &str) -> Kind {
-        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or_else(|| custom::from_word(word).unwrap_or(Kind::Note), |(k, _)| *k)
+        WORDS.iter().find(|(_, words)| words.iter().any(|w| w.eq_ignore_ascii_case(word))).map_or_else(
+            || attendees::is_word(word).then_some(Kind::Attendees).or_else(|| custom::from_word(word)).or_else(|| ARTICLE_WORDS.iter().find(|(_, w)| w.eq_ignore_ascii_case(word)).map(|(k, _)| *k)).unwrap_or(Kind::Note),
+            |(k, _)| *k,
+        )
     }
 }
+
+/// The words that come after the vault's custom types: that of a group block (EDIT-483) and the four kinds of a Zammad article (ZAM-134). The vault's custom types come first, so a vault can give
+/// these words its own colour and icon (EDIT-162).
+const ARTICLE_WORDS: &[(Kind, &str)] = &[(Kind::Group, "group"), (Kind::Info, "zammad-in"), (Kind::Success, "zammad-out"), (Kind::Warning, "zammad-internal"), (Kind::Quote, "zammad-system")];
 
 /// The head of a callout from the text of a quote line after its `>` marks (`[!info]- A title`):
 /// the type, the fold mark and the title (empty for none). `None` for a line that is no head: no

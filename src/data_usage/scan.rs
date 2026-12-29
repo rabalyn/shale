@@ -47,8 +47,7 @@ pub struct Saved {
     /// above, shown apart; only the folders that hold files
     pub addons: Vec<Line>,
     /// the stores of the Matrix accounts (CHAT-427)
-    #[cfg(feature = "matrix")]
-    pub matrix: Vec<crate::matrix::usage::StoreUsage>,
+    pub matrix: Vec<crate::extension::chat::usage::StoreUsage>,
 }
 
 /// The kinds of the vault, in the order they are listed.
@@ -139,7 +138,7 @@ fn chat_archive(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, 
         // a look at the first bytes only: the whole note is read when it is an archive note
         let mut head = Vec::new();
         let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 600), &mut head));
-        if looked.is_err() || !crate::chat::archive::index::looks_like_archive(&String::from_utf8_lossy(&head)) {
+        if looked.is_err() || !crate::chat::archive::index::looks_like_archive(crate::vault::without_mark(&String::from_utf8_lossy(&head))) {
             continue;
         }
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
@@ -157,7 +156,7 @@ fn count_linked_media(text: &str, media: &crate::media::MediaFolder, sizes: &Has
     while let Some(start) = rest.find("[[") {
         let after = &rest[start + 2..];
         let Some(end) = after.find("]]") else { break };
-        let target = after[..end].split(['|', '#']).next().unwrap_or_default().trim();
+        let target = crate::markdown::wiki_split(&after[..end]).0.split('#').next().unwrap_or_default().trim();
         let target = Path::new(target);
         // the files of the media folder, and those of an addon's `data/` folder (ADDON-009, the pictures and files of a source)
         if (media.holds(target) || sizes.contains_key(target)) && linked.insert(target.to_path_buf()) {
@@ -197,7 +196,7 @@ fn typed_notes(root: &Path, notes: &[(PathBuf, u64)], sizes: &HashMap<PathBuf, u
     for (rel, len) in notes {
         let mut head = Vec::new();
         let looked = crate::fsutil::open_read(root.join(rel)).and_then(|f| std::io::Read::read_to_end(&mut std::io::Read::take(f, 1200), &mut head));
-        if looked.is_err() || !has_type(&String::from_utf8_lossy(&head), ty) {
+        if looked.is_err() || !has_type(crate::vault::without_mark(&String::from_utf8_lossy(&head)), ty) {
             continue;
         }
         let Ok(text) = crate::fsutil::read_to_string(root.join(rel)) else { continue };
@@ -228,7 +227,7 @@ fn zammad_tickets(root: &Path, notes: &[(PathBuf, u64)], all: &[(PathBuf, u64)])
         if looked.is_err() {
             continue;
         }
-        let head = String::from_utf8_lossy(&head).into_owned();
+        let head = crate::vault::without_mark(&String::from_utf8_lossy(&head)).to_string();
         let values = crate::markdown::front_matter_values(&format!("{head}\n---\n"));
         let get = |k: &str| values.iter().find(|(key, _)| key == k).and_then(|(_, v)| v.first().cloned());
         if get("type").as_deref() != Some("zammad-ticket") {
@@ -341,6 +340,18 @@ fn folder_line(label: &str, dir: &Path, mine: impl Fn(&Path) -> bool) -> Line {
     Line { label: label.to_string(), path: Some(dir.to_path_buf()), files: n, bytes, problem }
 }
 
+/// The label of the line of the plain file of chat messages that could not leave (CHAT-565).
+pub const CHAT_HELD_LABEL: &str = "Chat messages that could not be sent";
+
+/// The line of that file: one file, or none.
+fn chat_held_line(path: &Path) -> Line {
+    match std::fs::symlink_metadata(path) {
+        Ok(m) => Line { label: CHAT_HELD_LABEL.to_string(), path: Some(path.to_path_buf()), files: 1, bytes: m.len(), problem: None },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Line { label: CHAT_HELD_LABEL.to_string(), path: Some(path.to_path_buf()), ..Default::default() },
+        Err(e) => Line { label: CHAT_HELD_LABEL.to_string(), path: Some(path.to_path_buf()), problem: Some(e.to_string()), ..Default::default() },
+    }
+}
+
 /// The person's data outside the vault (USE-004).
 pub fn outside(p: &Places) -> Vec<Line> {
     let mut lines = vec![];
@@ -357,6 +368,8 @@ pub fn outside(p: &Places) -> Vec<Line> {
     lines.push(folder_line("Local calendars", &p.calendars, |rel| !rel.starts_with(".calendar-trash")));
     lines.push(folder_line("Calendar trash", &p.calendar_trash, |_| true));
     lines.push(folder_line("Recovered notes", &p.recovery, |_| true));
+    lines.push(chat_held_line(&p.chat_held));
+    lines.push(folder_line("Unsent post", &p.post_draft, |_| true));
     // a vault with `.git` keeps its history there, which is counted with the vault (USE-002)
     if let Some(v) = p.vault.as_ref().filter(|v| !crate::git::uses_repo(v)) {
         lines.push(match crate::git::history::vault_id(v) {
@@ -364,8 +377,16 @@ pub fn outside(p: &Places) -> Vec<Line> {
             None => Line { label: "File history of this vault".into(), path: Some(p.history.clone()), ..Default::default() },
         });
     }
+    // the versions of held-back files of a vault with its own `.git` (SYNC-245): beside the histories, never pushed
+    let held = p.vault.as_ref().and_then(|v| crate::git::history::held::folder(v));
+    if let Some(dir) = held.filter(|d| d.is_dir()) {
+        lines.push(folder_line(HELD_LABEL, &dir, |_| true));
+    }
     lines
 }
+
+/// The label of the line of the history of held-back files (USE-025).
+pub const HELD_LABEL: &str = "History of held-back files";
 
 /// The media that the vault's notes link from outside it: the files that are there, each once, with
 /// their size, and how many are not (USE-026). None when the vault has no outside links.
@@ -388,37 +409,20 @@ pub fn saved(p: &Places) -> Saved {
         Some(v) => count(v, &p.addons),
         None => Counted { lines: vec![], files: vec![], folders: vec![], archive: None, tickets: None, social: None, clips: None, addons: vec![] },
     };
-    // (only a build with the Matrix client adds its stores)
-    #[cfg(feature = "matrix")]
+    // (the stores of the Matrix add-on's accounts are lines outside the vault)
     let (elsewhere, matrix) = {
         let mut lines = outside(p);
         let stores = matrix_stores(p, &mut lines);
         (lines, stores)
     };
-    #[cfg(not(feature = "matrix"))]
-    let elsewhere = outside(p);
-    Saved {
-        vault,
-        largest_files,
-        largest_folders,
-        outside: elsewhere,
-        linked: linked(p),
-        chat_archive,
-        zammad,
-        social,
-        clips,
-        addons,
-        #[cfg(feature = "matrix")]
-        matrix,
-    }
+    Saved { vault, largest_files, largest_folders, outside: elsewhere, linked: linked(p), chat_archive, zammad, social, clips, addons, matrix }
 }
 
 /// The stores of the Matrix accounts (CHAT-427): each is a line outside the vault, with its folder (the SDK's
 /// encrypted SQLite store: room state, the cache of events, the end-to-end keys and the cache of media); the
 /// usage itself is kept for the lines of the caches. A damaged list of accounts is the problem of a line of its own.
-#[cfg(feature = "matrix")]
-fn matrix_stores(p: &Places, lines: &mut Vec<Line>) -> Vec<crate::matrix::usage::StoreUsage> {
-    match crate::matrix::usage::measure(&p.matrix_root) {
+fn matrix_stores(p: &Places, lines: &mut Vec<Line>) -> Vec<crate::extension::chat::usage::StoreUsage> {
+    match crate::extension::chat::usage::measure(&p.matrix_root) {
         Ok(stores) => {
             lines.extend(stores.iter().map(|s| Line { label: format!("Matrix store of {}", s.user_id), path: Some(s.dir.clone()), files: s.files, bytes: s.bytes, problem: s.problem.clone() }));
             stores

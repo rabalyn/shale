@@ -6,8 +6,8 @@ use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
 // The POSIX TZ rule and the calendar arithmetic it needs live in the protocol crate (EXT-099): one copy.
-use shale_source_protocol::tzrule::Rule;
-pub use shale_source_protocol::tzrule::{civil_from_days, days_from_civil, days_in_month, weekday};
+use shale_tzrule::Rule;
+pub use shale_tzrule::{civil_from_days, days_from_civil, days_in_month, weekday};
 
 /// The day number of `2026-11-12` (a valid civil date), else none.
 pub fn parse_ymd(s: &str) -> Option<i64> {
@@ -18,12 +18,39 @@ pub fn parse_ymd(s: &str) -> Option<i64> {
     ((1..=12).contains(&m) && d >= 1 && d <= days_in_month(y, m)).then(|| days_from_civil(y, m, d))
 }
 
+/// The first day of the week that holds `day`: a Monday, or a Sunday when weeks do not start on Monday.
+pub fn week_start(day: i64, monday: bool) -> i64 {
+    day - if monday { weekday(day) as i64 } else { (weekday(day) as i64 + 1) % 7 }
+}
+
+/// The ISO 8601 week number (1 to 53, Monday first) of a day number: the week of the Thursday of its week, counted from the
+/// Thursday's own year, so 1 January can be in week 52 or 53 and 31 December in week 1 (LINK-038).
+pub fn iso_week(day: i64) -> u32 {
+    let thursday = day - weekday(day) as i64 + 3;
+    let year = civil_from_days(thursday).0;
+    ((thursday - days_from_civil(year, 1, 1)) / 7 + 1) as u32
+}
+
+/// The number of the week of a day for weeks that start on Monday (ISO 8601, `iso_week`) or on Sunday: then week 1 of a year is the
+/// week, Sunday to Saturday, that holds 1 January (so a week that begins in December and holds 1 January is week 1 of the new
+/// year, and a year has 53 or 54 weeks at most) (LINK-038).
+pub fn week_number(day: i64, monday: bool) -> u32 {
+    if monday {
+        return iso_week(day);
+    }
+    let start = week_start(day, false);
+    let year = civil_from_days(start + 6).0;
+    ((start - week_start(days_from_civil(year, 1, 1), false)) / 7 + 1) as u32
+}
+
 pub fn add_months(y: i32, m: u32, n: i32) -> (i32, u32) {
     let t = y * 12 + (m as i32 - 1) + n;
     (t.div_euclid(12), (t.rem_euclid(12) + 1) as u32)
 }
 
 pub const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+/// The three-letter English month names, also the ones RFC 2822 dates and IMAP `SINCE` use (the protocols need English, whatever the language of the window).
+pub const MONTHS_SHORT: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 pub const WEEKDAYS: [&str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 
 /// Seconds east of UTC of the computer's local time zone at the UTC instant `utc`.

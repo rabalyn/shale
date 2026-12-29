@@ -1,0 +1,68 @@
+[
+ {
+  "id": 7704381053,
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "body": "Comment 1 on 33. Index sandbox folder comment note sidebar protocol sandbox commit tree layout editor note folder comment sandbox label sandbox commit token layout render sidebar image image image table protocol sidebar pane layout helper vault sandbox note folder commit editor.",
+  "created_at": "2026-12-14T15:34:35Z",
+  "updated_at": "2026-12-14T15:34:35Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/33#issuecomment-7704381053",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  }
+ },
+ {
+  "id": 7704381839,
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "body": "Comment 2 on 33. Token markdown cache image tree image index label layout tree render keyring graph link helper vault folder sync tree editor link token index commit vault layout protocol search markdown issue commit.",
+  "created_at": "2026-12-14T15:34:37Z",
+  "updated_at": "2026-12-14T15:34:37Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/33#issuecomment-7704381839",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  }
+ },
+ {
+  "id": 7704382750,
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "body": "Comment 3 on 33. Label image helper cache protocol protocol.",
+  "created_at": "2026-12-14T15:34:38Z",
+  "updated_at": "2026-12-14T15:34:38Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/33#issuecomment-7704382750",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  }
+ }
+]

@@ -14,11 +14,13 @@ fn day(secs: i64) -> String {
 
 impl ShaleApp {
     pub fn unlinked_view(&mut self, ui: &mut Ui) {
-        let Some(v) = &self.vault else { return };
-        let list = self.unlinked.list(v);
-        let st = &mut self.unlinked;
-        st.rects.clear();
+        let Some(v) = self.vault.as_ref() else { return };
+        let approving = self.unlinked.mode == Mode::ToApprove;
+        let list = if approving { Default::default() } else { self.unlinked.list(v) };
+        self.unlinked.rects.clear();
+        self.waiting_keys(ui);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+            let waiting = self.unlinked.approve.entries.len();
             let full = ui.available_width();
             let col = (full - 32.0).clamp(200.0, 860.0);
             let pad = ((full - col) / 2.0).max(16.0);
@@ -28,15 +30,23 @@ impl ShaleApp {
                     ui.set_width(col - 16.0);
                     ui.add_space(14.0);
                     ui.label(egui::RichText::new("Unlinked notes").size(28.0).color(theme::palette().text_strong));
-                    ui.label(muted(format!("{} · {}", st.mode.hint(), if list.len() == 1 { "1 file".to_string() } else { format!("{} files", list.len()) })));
+                    let st = &mut self.unlinked;
+                    let count = if approving {
+                        format!("{waiting} open")
+                    } else if list.len() == 1 {
+                        "1 file".to_string()
+                    } else {
+                        format!("{} files", list.len())
+                    };
+                    ui.label(muted(format!("{} · {count}", st.mode.hint())));
                     let left_out = st.left_out();
                     if left_out > 0 {
                         ui.label(muted(left_out_line(left_out)).size(12.0));
                     }
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         for m in Mode::ALL {
-                            let r = crate::clickable::pointer(ui.selectable_label(st.mode == m, m.label()));
+                            let r = crate::clickable::pointer(ui.selectable_label(st.mode == m, if m == Mode::ToApprove { format!("{} ({waiting})", m.label()) } else { m.label().to_string() }));
                             st.rects.push((format!("mode:{}", m.name()), r.rect));
                             if r.clicked() {
                                 st.mode = m;
@@ -54,9 +64,15 @@ impl ShaleApp {
                                 }
                             }
                         });
-                        ui.label(muted(st.sort.label()).size(12.0));
+                        ui.add(egui::Label::new(muted(st.sort.label()).size(12.0)).extend());
                     });
                     ui.add_space(10.0);
+                    if approving {
+                        self.approve_view(ui, col);
+                        ui.add_space(40.0);
+                        return;
+                    }
+                    let st = &mut self.unlinked;
                     if list.is_empty() {
                         ui.add_space(10.0);
                         ui.label(muted(st.mode.empty()));

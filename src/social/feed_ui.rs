@@ -7,6 +7,7 @@ use super::state::{post_key, FeedsState, SocialState};
 use super::viewer::{self, Viewer};
 use super::{thread_ui, FeedRef, MediaKind, Network, Post, SocialAccountEntry};
 use crate::clickable::ComboBoxPointer;
+use crate::fonts::BoldText;
 use crate::image_cache::ImageCache;
 use crate::media;
 use crate::theme;
@@ -94,7 +95,7 @@ pub(super) fn spinner_button(ui: &mut Ui, text: impl Into<egui::WidgetText>, fil
     let r = ui.add_enabled(enabled && !busy, button);
     let spinner = busy.then(|| {
         let at = Rect::from_center_size(egui::pos2(r.rect.left() + pad + BUTTON_SPINNER / 2.0, r.rect.center().y), egui::Vec2::splat(BUTTON_SPINNER));
-        egui::Spinner::new().size(BUTTON_SPINNER).paint_at(ui, at);
+        crate::spinner::Spinner::new().size(BUTTON_SPINNER).paint_at(ui, at);
         at
     });
     (r, spinner)
@@ -373,6 +374,75 @@ fn quote_actions(ui: &mut Ui, cx: &mut Cx, q: &Post, idx: usize, show_thread: bo
     (hit.act.is_some() || hit.save || hit.thread.is_some()).then_some(hit)
 }
 
+/// The two texts of the counts of a post: the replies, and the boosts and favourites.
+fn count_texts(p: &Post) -> [RichText; 2] {
+    let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
+    [format!("{} replies", p.reply_count), format!("· {} {a} · {} {b}", p.boost_count, p.like_count)].map(|t| RichText::new(t).size(crate::fonts::px(11.5)))
+}
+
+/// The room the counts of a post need on a row.
+fn counts_width(ui: &Ui, p: &Post) -> f32 {
+    let wide = |t: RichText| egui::WidgetText::from(t).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body).size().x;
+    count_texts(p).into_iter().map(wide).sum::<f32>() + 2.0 * ui.spacing().item_spacing.x
+}
+
+/// The counts of a post, at the right of `width`. The reply count opens the conversation (SOC-045); in the thread view the opened post
+/// is the one shown.
+fn counts(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool, width: f32) -> Option<bool> {
+    let [replies, others] = count_texts(p);
+    let size = Vec2::new(width, ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        crate::text_select::label(ui, egui::Label::new(others.color(theme::palette().faint)));
+        if highlight {
+            crate::text_select::label(ui, egui::Label::new(replies.color(theme::palette().faint)));
+            return None;
+        }
+        let r = cx.rec(format!("replies:{idx}"), crate::clickable::clickable(ui, egui::Label::new(replies.color(theme::palette().link)))).on_hover_text("Show the conversation (Shift+click: in a new tab)");
+        opens(ui, &r)
+    })
+    .inner
+}
+
+/// The last row of a post: save, open, copy, the conversation, and the counts. Returns whether to save, and whether to open the
+/// conversation (in a new tab).
+fn links_row(ui: &mut Ui, cx: &mut Cx, p: &Post, idx: usize, highlight: bool, show_thread: bool) -> (bool, Option<bool>) {
+    let key = post_key(p);
+    let (mut save, mut thread) = (false, None);
+    // the buttons, and the counts beside them, or on a row of their own where they do not fit, so that neither is drawn over the other (SOC-087)
+    let beside = ui.horizontal_wrapped(|ui| {
+        let busy = cx.saving.contains(&key);
+        let fill = theme::palette().accent.gamma_multiply(0.55);
+        let (b, spinner) = spinner_button(ui, RichText::new("Save to vault").strong().color(theme::palette().text_strong), Some(fill), true, busy);
+        if let Some(at) = spinner {
+            cx.rects.push((format!("save-spinner:{idx}"), at));
+        }
+        if cx.rec(format!("save:{idx}"), b).on_hover_text("Copy this post (the whole thread of its author, with pictures and a link back) into your vault").clicked() {
+            save = true;
+        }
+        if cx.rec(format!("open:{idx}"), ui.button("Open in browser")).clicked() {
+            open_web(&p.url);
+        }
+        if cx.rec(format!("copy:{idx}"), ui.button("Copy link")).clicked() {
+            ui.ctx().copy_text(p.url.clone());
+        }
+        if show_thread && (p.reply_count > 0 || p.reply_to.is_some()) {
+            let b = cx.rec(format!("thread:{idx}"), ui.button("Show thread")).on_hover_text("Read what this post replies to and the replies to it (Shift+click: in a new tab)");
+            thread = thread.or(opens(ui, &b));
+        }
+        let room = ui.available_size_before_wrap().x;
+        let fits = room >= counts_width(ui, p);
+        if fits {
+            thread = thread.or(counts(ui, cx, p, idx, highlight, room));
+        }
+        fits
+    });
+    if !beside.inner {
+        let width = ui.available_width();
+        thread = thread.or(counts(ui, cx, p, idx, highlight, width));
+    }
+    (save, thread)
+}
+
 /// One post. Returns what was clicked, and where the card is.
 pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardOut {
     let Look { idx, width, highlight, show_thread, .. } = look;
@@ -391,7 +461,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
         }
         if let Some(b) = &p.reposted_by {
             let word = if p.network == Network::Mastodon { "boosted" } else { "reposted" };
-            ui.label(RichText::new(format!("🔁 {} {word}", b.name())).size(crate::fonts::px(12.0)).color(theme::palette().muted));
+            crate::text_select::label(ui, egui::Label::new(RichText::new(format!("🔁 {} {word}", b.name())).size(crate::fonts::px(12.0)).color(theme::palette().muted)));
             ui.add_space(2.0);
         }
         ui.horizontal(|ui| {
@@ -399,18 +469,18 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             ui.vertical(|ui| {
                 ui.spacing_mut().item_spacing.y = 1.0;
                 ui.horizontal(|ui| {
-                    if crate::clickable::clickable(ui, egui::Label::new(RichText::new(p.author.name()).strong().size(crate::fonts::px(14.5)).color(theme::palette().text_strong))).on_hover_text("Open the profile").clicked() {
+                    if crate::text_select::link(ui, egui::Label::new(RichText::new(p.author.name()).bold().size(crate::fonts::px(14.5)).color(theme::palette().text_strong))).on_hover_text("Open the profile").clicked() {
                         open_web(&p.author.profile_url);
                     }
                     let age = age_text(p.created_at, cx.now);
                     if !age.is_empty() {
-                        ui.label(RichText::new(format!("· {age}")).size(crate::fonts::px(12.5)).color(theme::palette().muted)).on_hover_text(crate::import::local_stamp(p.created_at, false));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("· {age}")).size(crate::fonts::px(12.5)).color(theme::palette().muted))).on_hover_text(crate::import::local_stamp(p.created_at, false));
                     }
                     if p.reply_to.is_some() {
-                        ui.label(RichText::new("· reply").size(crate::fonts::px(12.5)).color(theme::palette().faint));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("· reply").size(crate::fonts::px(12.5)).color(theme::palette().faint)));
                     }
                 });
-                ui.label(RichText::new(format!("@{}", p.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("@{}", p.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted)));
             });
         });
         // a notification about a person: nothing but the person (SOC-078)
@@ -425,7 +495,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             open_body = shown;
             inset(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Label::new(RichText::new(format!("Content warning: {cw}")).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Content warning: {cw}")).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
                 });
                 if cx.rec(format!("cw:{idx}"), ui.small_button(if shown { "Hide" } else { "Show" })).clicked() {
                     if shown {
@@ -456,13 +526,13 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
             if let Some(q) = &p.quote {
                 inset(ui, |ui| {
-                    ui.label(RichText::new(format!("{} @{}", q.author.name(), q.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} @{}", q.author.name(), q.author.handle)).size(crate::fonts::px(12.5)).color(theme::palette().muted)));
                     let text = crate::html_markdown::plain_text(&q.text_markdown);
                     if !text.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(short(&text, 280)).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(short(&text, 280)).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
                     }
                     if !q.media.is_empty() {
-                        ui.label(RichText::new(format!("{} attachment{}", q.media.len(), if q.media.len() == 1 { "" } else { "s" })).size(crate::fonts::px(12.0)).color(theme::palette().faint));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("{} attachment{}", q.media.len(), if q.media.len() == 1 { "" } else { "s" })).size(crate::fonts::px(12.0)).color(theme::palette().faint)));
                     }
                     if let Some(h) = quote_actions(ui, cx, q, idx, show_thread) {
                         on_quote = true;
@@ -473,11 +543,11 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
             if let Some(c) = &p.link_card {
                 let r = inset(ui, |ui| {
-                    ui.add(egui::Label::new(RichText::new(short(if c.title.trim().is_empty() { &c.url } else { &c.title }, 120)).strong().size(crate::fonts::px(13.5)).color(theme::palette().text_strong)).wrap());
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(short(if c.title.trim().is_empty() { &c.url } else { &c.title }, 120)).strong().size(crate::fonts::px(13.5)).color(theme::palette().text_strong)).wrap());
                     if !c.description.trim().is_empty() {
-                        ui.add(egui::Label::new(RichText::new(short(&c.description, 200)).size(crate::fonts::px(12.5)).color(theme::palette().muted)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(short(&c.description, 200)).size(crate::fonts::px(12.5)).color(theme::palette().muted)).wrap());
                     }
-                    ui.label(RichText::new(crate::http_curl::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new(crate::http_curl::host_of(&c.url)).size(crate::fonts::px(11.5)).color(theme::palette().faint)));
                 });
                 if r.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&c.url).clicked() {
                     open_web(&c.url);
@@ -486,7 +556,7 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         }
         // reply, boost, like, quote (SOC-050, SOC-051): one size whatever the state, so nothing moves
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if cx.rec(format!("reply:{idx}"), ui.button("Reply")).on_hover_text("Write a reply to this post").clicked() {
                 act = Some(CardAct::Reply);
             }
@@ -500,40 +570,9 @@ pub(super) fn post_card(ui: &mut Ui, cx: &mut Cx, p: &Post, look: Look) -> CardO
             }
         });
         ui.add_space(2.0);
-        // counts and buttons
-        ui.horizontal(|ui| {
-            let busy = cx.saving.contains(&key);
-            let fill = theme::palette().accent.gamma_multiply(0.55);
-            let (b, spinner) = spinner_button(ui, RichText::new("Save to vault").strong().color(theme::palette().text_strong), Some(fill), true, busy);
-            if let Some(at) = spinner {
-                cx.rects.push((format!("save-spinner:{idx}"), at));
-            }
-            if cx.rec(format!("save:{idx}"), b).on_hover_text("Copy this post (the whole thread of its author, with pictures and a link back) into your vault").clicked() {
-                save = true;
-            }
-            if cx.rec(format!("open:{idx}"), ui.button("Open in browser")).clicked() {
-                open_web(&p.url);
-            }
-            if cx.rec(format!("copy:{idx}"), ui.button("Copy link")).clicked() {
-                ui.ctx().copy_text(p.url.clone());
-            }
-            if show_thread && (p.reply_count > 0 || p.reply_to.is_some()) {
-                let b = cx.rec(format!("thread:{idx}"), ui.button("Show thread")).on_hover_text("Read what this post replies to and the replies to it (Shift+click: in a new tab)");
-                thread = thread.or(opens(ui, &b));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let (a, b) = if p.network == Network::Mastodon { ("boosts", "favourites") } else { ("reposts", "likes") };
-                ui.label(RichText::new(format!("· {} {a} · {} {b}", p.boost_count, p.like_count)).size(crate::fonts::px(11.5)).color(theme::palette().faint));
-                // the reply count opens the conversation (SOC-045); in the thread view the opened post is the one shown
-                let count = RichText::new(format!("{} replies", p.reply_count)).size(crate::fonts::px(11.5)).color(if highlight { theme::palette().faint } else { theme::palette().link });
-                if highlight {
-                    ui.label(count);
-                } else {
-                    let r = cx.rec(format!("replies:{idx}"), crate::clickable::clickable(ui, egui::Label::new(count))).on_hover_text("Show the conversation (Shift+click: in a new tab)");
-                    thread = thread.or(opens(ui, &r));
-                }
-            });
-        });
+        let (save_it, open_it) = links_row(ui, cx, p, idx, highlight, show_thread);
+        save |= save_it;
+        thread = thread.or(open_it);
     });
     CardOut { save, thread, act, on_quote, rect: card.response.rect }
 }
@@ -559,7 +598,8 @@ pub(super) fn list_card(ui: &mut Ui, cx: &mut Cx, heights: &mut Heights, p: &Pos
     let (width, indent) = (look.width, look.indent);
     let bits = width.to_bits();
     let before = heights.get(k).filter(|h| h.width == bits);
-    let kept = before.filter(|h| h.steady).map(|h| h.height).filter(|h| at.y + h < near.0 || at.y > near.1);
+    // (a post is drawn while a selection is made in the list, so that a copy lacks nothing, TXT-005)
+    let kept = before.filter(|h| h.steady).map(|h| h.height).filter(|h| at.y + h < near.0 || at.y > near.1).filter(|_| !look.highlight && !crate::text_select::keeps_all(ui));
     if let Some(h) = kept {
         // (`add_space` adds no spacing after itself; a drawn card is followed by `gap`)
         ui.add_space(h);
@@ -568,11 +608,11 @@ pub(super) fn list_card(ui: &mut Ui, cx: &mut Cx, heights: &mut Heights, p: &Pos
     let out = if indent > 0.0 {
         ui.horizontal_top(|ui| {
             ui.add_space(indent);
-            ui.vertical(|ui| post_card(ui, cx, p, look)).inner
+            ui.vertical(|ui| opened_or_listed(ui, cx, p, k, look)).inner
         })
         .inner
     } else {
-        post_card(ui, cx, p, look)
+        opened_or_listed(ui, cx, p, k, look)
     };
     // only a height that came out the same twice is trusted: the first frames lay text out differently
     let height = ui.cursor().min.y - at.y;
@@ -585,6 +625,15 @@ pub(super) fn list_card(ui: &mut Ui, cx: &mut Cx, heights: &mut Heights, p: &Pos
         }
     }
     out
+}
+
+/// A post card; the opened post of a conversation (highlighted) is a thing of its own that Select all and the menu are
+/// about (TXT-011), the posts of a list are not.
+fn opened_or_listed(ui: &mut Ui, cx: &mut Cx, p: &Post, k: &str, look: Look) -> CardOut {
+    if !look.highlight {
+        return post_card(ui, cx, p, look);
+    }
+    crate::text_select::region(ui, egui::Id::unique(("social-post-text", k)), |ui| post_card(ui, cx, p, look))
 }
 
 /// Keep the view still (SOC-028): when the posts above the anchor's post changed in height, the
@@ -654,6 +703,38 @@ pub(super) fn account_label(e: &SocialAccountEntry) -> String {
     format!("{} · @{}", e.account.network.label(), e.account.handle)
 }
 
+/// "New post" and "Accounts…" of the toolbar, at the right end of its row when both fit there, else in the next free places of the
+/// wrapping row (SOC-086). Returns whether "New post" was clicked.
+fn end_buttons(ui: &mut Ui, rects: &mut Vec<(String, Rect)>, asks: &mut Vec<Ask>) -> bool {
+    let wide = |ui: &Ui, text: &str| egui::WidgetText::from(text).into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Button).size().x + 2.0 * ui.spacing().button_padding.x;
+    let need = wide(ui, "New post") + wide(ui, "Accounts…") + ui.spacing().item_spacing.x;
+    let room = ui.available_size_before_wrap().x;
+    let mut accounts = |ui: &mut Ui, rects: &mut Vec<(String, Rect)>| {
+        let r = ui.button("Accounts…");
+        rects.push(("accounts".into(), r.rect));
+        if r.clicked() {
+            asks.push(Ask::Accounts);
+        }
+    };
+    let new_post = |ui: &mut Ui, rects: &mut Vec<(String, Rect)>| {
+        let r = ui.button("New post").on_hover_text("Write a new post");
+        rects.push(("new-post".into(), r.rect));
+        r.clicked()
+    };
+    if room >= need {
+        let size = Vec2::new(room, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            accounts(ui, rects);
+            new_post(ui, rects)
+        })
+        .inner
+    } else {
+        let clicked = new_post(ui, rects);
+        accounts(ui, rects);
+        clicked
+    }
+}
+
 /// The whole view of one tab.
 pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], tab: &TabCtx) -> Vec<Ask> {
     let mut asks = vec![];
@@ -710,7 +791,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
     let mut scheduled = false;
     let mut pick: Option<(FeedRef, bool)> = None;
     column(ui, width, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             let c = egui::ComboBox::from_id_salt(("social-account", tab.id)).selected_text(account_label(&entry)).width(130.0).show_pointer(ui, |ui| {
                 for e in accounts {
                     if ui.selectable_label(e.account.id == aid, account_label(e)).clicked() {
@@ -749,7 +830,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
                     retry_feeds = r.clicked();
                 }
                 _ => {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                 }
             }
             let checking = feed.as_ref().and_then(|f| st.timelines.get(&(aid.clone(), f.id.clone()))).map(|t| t.checking).unwrap_or(false);
@@ -775,16 +856,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, accounts: &[SocialAccountEntry], 
             });
             seen_rects.push(("feed-menu".into(), menu.response.rect));
             st.rects.extend(seen_rects);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let r = ui.button("Accounts…");
-                st.rects.push(("accounts".into(), r.rect));
-                if r.clicked() {
-                    asks.push(Ask::Accounts);
-                }
-                let r = ui.button("New post").on_hover_text("Write a new post");
-                st.rects.push(("new-post".into(), r.rect));
-                new_post = r.clicked();
-            });
+            new_post = end_buttons(ui, &mut st.rects, &mut asks);
         });
         if let Some(FeedsState::Failed(e)) = st.feeds.get(&aid) {
             ui.add(egui::Label::new(RichText::new(format!("Could not load the feeds: {e}")).color(theme::palette().link_missing)).wrap());

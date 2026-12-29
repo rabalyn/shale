@@ -1,14 +1,15 @@
-//! The seam between the window and the Matrix client of `src/matrix/` (CHAT-150, CHAT-151, #761, #759).
+//! The seam between the window and the Matrix client (CHAT-150, CHAT-151, #761, #759, ADR-0072).
 //!
-//! `src/chat/` has no SDK types and is always compiled; the client is behind the cargo feature `matrix`. What the
-//! window needs of the client is here as plain types: the accounts on this computer ([`AccountRow`]), the commands of
-//! the settings' sign-in ([`AccountCmd`]) and its answers ([`AccountEvent`]), and a [`RealBackend`] that hands out the
-//! [`ChatSource`] of an account. A build with the feature starts the real one ([`start_real`]: one Matrix thread for
-//! all accounts); a build without it says so. The settings' sign-in is driven through this trait, so its tests use a
-//! backend of their own (`signin_ui::tests`).
+//! `src/chat/` has no SDK types and is always compiled; the client is the Matrix add-on, a helper program that the window talks to through the protocol
+//! (`extension::chat`, EXT-170). What the window needs of the client is here as plain types: the accounts on this computer ([`AccountRow`]), the commands of
+//! the settings' sign-in ([`AccountCmd`]) and its answers ([`AccountEvent`]), and a [`RealBackend`] that hands out the [`ChatSource`] of an account.
+//! The real one is made by `extension::chat::start`. The settings' sign-in is driven through this trait, so its tests use a backend of their own
+//! (`signin_ui::tests`).
 
-use super::{ChatAccountEntry, ChatSource, Waker};
-use std::sync::Arc;
+use super::{ChatAccountEntry, ChatSource};
+
+/// The name of a command of the accounts: one value for the add-on, this backend and the settings (#1464).
+pub use shale_source_protocol::AccountCommand;
 
 /// An account as the Matrix client knows it (no secret in it).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,7 +76,6 @@ pub enum AccountCmd {
         account: String,
     },
     /// empty the SDK's cache of media of the account, and only that (CHAT-426): Data usage asks for it
-    #[cfg(feature = "matrix")]
     ClearMediaCache {
         account: String,
     },
@@ -95,6 +95,10 @@ pub enum AccountEvent {
         account: AccountRow,
         message: String,
     },
+    /// a part of `Restore`: the system keyring did not answer, so it is not known whether the account is signed in. It stays (CHAT-231)
+    KeyringSilent {
+        account: AccountRow,
+    },
     /// the accounts on this computer (the end of `Restore`)
     Accounts(Vec<AccountRow>),
     SignedOut(AccountRow),
@@ -105,15 +109,20 @@ pub enum AccountEvent {
         message: String,
     },
     /// the answer to `ClearMediaCache`: the bytes given back, or why the cache could not be emptied
-    #[cfg(feature = "matrix")]
     MediaCacheCleared {
         account: String,
         result: Result<u64, String>,
     },
-    /// a command did not work (`command` names it), in words
+    /// a command did not work (`command` names it), in words. Every command ends with its result or with this, also when it panicked (#1464).
     Failed {
-        command: String,
+        command: AccountCommand,
         message: String,
+    },
+    /// a command panicked, which is an error in Shale: it ends with this answer, and the window says it in its own language (a thread of the backend has none). For the clear of
+    /// a media cache `account` names the account, whose answer it is (#1464)
+    Panicked {
+        command: AccountCommand,
+        account: Option<String>,
     },
 }
 
@@ -127,22 +136,6 @@ pub trait RealBackend: Send + Sync {
     fn connect(&self, entry: &ChatAccountEntry) -> Box<dyn ChatSource>;
 }
 
-/// Start the client of this build. A build without the cargo feature `matrix` has none.
-pub fn start_real(wake: Waker) -> Result<Arc<dyn RealBackend>, String> {
-    #[cfg(feature = "matrix")]
-    {
-        Ok(crate::matrix::backend::Backend::start(wake)? as Arc<dyn RealBackend>)
-    }
-    #[cfg(not(feature = "matrix"))]
-    {
-        let _ = wake;
-        Err(NO_SUPPORT.into())
-    }
-}
-
-/// What a build without the Matrix client says.
-pub const NO_SUPPORT: &str = "This build has no Matrix support";
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,12 +148,5 @@ mod tests {
         assert_eq!((e.id.as_str(), e.user_id.as_str(), e.display_name.as_str(), e.demo), ("m1", "@ada:example.org", "ada", false));
         let odd = AccountRow { user_id: "@:x".into(), ..row };
         assert_eq!(odd.entry().display_name, "@:x", "no name: the whole user ID");
-    }
-
-    // spec: CHAT-151, CHAT-150, CHAT-104
-    #[cfg(not(feature = "matrix"))]
-    #[test]
-    fn a_build_without_the_feature_has_no_client() {
-        assert_eq!(start_real(Arc::new(|| {})).err().as_deref(), Some(NO_SUPPORT));
     }
 }

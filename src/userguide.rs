@@ -19,7 +19,7 @@ pub static EMBEDDED: Files = include!(concat!(env!("OUT_DIR"), "/userguide_files
 /// What of the guide is never bundled: what Shale writes into a vault it opens (`build.rs` leaves
 /// the same names out of the table, and `scripts/userguide-dist.sh` out of the zip of the
 /// release; tests check the three agree). Paths are relative to the guide, with `/`.
-pub const NOT_COPIED: [&str; 3] = [".shale/state.json", ".shale/tag-words.json", ".trash"];
+pub const NOT_COPIED: [&str; 4] = [".shale/state.json", ".shale/state-private.json", ".shale/tag-words.json", ".trash"];
 
 /// Which guide to unpack and where its copy goes.
 #[derive(Clone, Debug, PartialEq)]
@@ -275,6 +275,15 @@ pub mod tests {
         }
         let start = EMBEDDED.iter().find(|(n, _)| *n == "Start here.md").unwrap().1;
         assert_eq!(start, fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide/Start here.md")).unwrap(), "the embedded note is the one of the source tree");
+    }
+
+    // spec: DEV-018, NOTIF-071
+    #[test]
+    fn dev_018_no_open_task_of_the_guide_comes_due_so_a_vault_with_the_guide_posts_nothing_of_its_own() {
+        let tasks: Vec<_> = EMBEDDED.iter().filter(|(name, _)| name.ends_with(".md")).flat_map(|(name, bytes)| crate::markdown::find_tasks(std::str::from_utf8(bytes).unwrap()).into_iter().map(move |t| (PathBuf::from(name), t))).collect();
+        assert!(tasks.iter().any(|(_, t)| t.open() && t.due.is_some()), "the guide shows a task with a due date");
+        let items = crate::notify::tasks::items(&tasks, "2090-01-01", |_| true);
+        assert!(items.is_none(), "give the task a date that never comes near: {:?}", items.map(|i| (i.place.name, i.title)));
     }
 
     // spec: DEV-018, DEV-020, VAULT-021

@@ -9,7 +9,7 @@ use crate::client::{Article, Ticket};
 use crate::clock::{iso_seconds, Zone};
 use crate::people::ContactLinks;
 use serde_json::Value;
-use shale_source_protocol::{BodyKind, FileRequest, KeyValue, LayoutKey, LayoutProposal, LayoutSection, SectionBody, TooBigFile, MAX_BLOCK_LINES, MAX_FILES, MAX_SECTION_TEXT};
+use shale_source_protocol::{BodyKind, FileRequest, KeyValue, LayoutKey, LayoutProposal, LayoutSection, SectionBody, SectionCallout, TooBigFile, MAX_BLOCK_LINES, MAX_FILES, MAX_SECTION_TEXT};
 use std::collections::BTreeSet;
 
 /// The prefix of a Zammad tag in `tags` (ZAM-055).
@@ -56,6 +56,9 @@ pub struct TicketIn<'a> {
     pub extra: &'a [String],
     pub owner: PersonName,
     pub customer: PersonName,
+    /// the type of the ticket's state, `open`, `pending` or `closed` (ZAM-059); None: the states could not be read or the type is not
+    /// known, and the note keeps what it has
+    pub state_type: Option<&'a str>,
     /// the Zammad users of the owner and of the customer
     pub owner_id: Option<u64>,
     pub customer_id: Option<u64>,
@@ -232,8 +235,25 @@ fn body_text(body: &str) -> String {
     body[..end].to_string()
 }
 
+/// The callout of an article's kind (ZAM-134): internal first, then the sender.
+pub fn callout_of(a: &Article) -> SectionCallout {
+    let (word, title) = match a.sender.trim() {
+        _ if a.internal => ("zammad-internal", "Internal"),
+        "Customer" => ("zammad-in", "From the customer"),
+        "Agent" => ("zammad-out", "To the customer"),
+        _ => ("zammad-system", "System"),
+    };
+    SectionCallout { word: word.into(), title: title.into() }
+}
+
 fn section(a: &ArticleIn, zone: &Zone) -> LayoutSection {
-    LayoutSection { id: a.article.id.to_string(), heading: heading(&a.article, zone), block: block_lines(&a.article), body: SectionBody { kind: body_kind(&a.article.content_type), text: body_text(&a.article.body) } }
+    LayoutSection {
+        callout: Some(callout_of(&a.article)),
+        id: a.article.id.to_string(),
+        heading: heading(&a.article, zone),
+        block: block_lines(&a.article),
+        body: SectionBody { kind: body_kind(&a.article.content_type), text: body_text(&a.article.body) },
+    }
 }
 
 // ---------------------------------------------------------------- the keys
@@ -354,9 +374,9 @@ fn keys(t: &TicketIn, authors: Option<&[(String, Option<u64>)]>) -> Vec<LayoutKe
         key("number", KeyValue::Quoted(tk.number.replace('"', ""))),
         text("title", &tk.title),
         text("state", &tk.state),
-        text("priority", &text_of(&tk.raw, "priority")),
-        text("group", &text_of(&tk.raw, "group")),
     ];
+    out.extend(t.state_type.map(|s| text("zammad-state-type", s)));
+    out.extend([text("priority", &text_of(&tk.raw, "priority")), text("group", &text_of(&tk.raw, "group"))]);
     out.extend(person("owner", &t.owner, t.owner_id, t));
     out.extend(person("customer", &t.customer, t.customer_id, t));
     if let Some(authors) = authors {
@@ -435,7 +455,7 @@ pub fn proposal(t: &TicketIn) -> LayoutProposal {
     // (a ticket with more files than a proposal may list keeps the first ones; the others are not lost from Zammad)
     files.truncate(MAX_FILES);
     too_big.truncate(MAX_FILES - files.len());
-    LayoutProposal { keys, late_keys, title: cut(&one_line(&tk.title), 1000).to_string(), sections, files, too_big, name: name_hint(tk), month: t.zone.month_of_created(tk.raw["created_at"].as_str().unwrap_or("")) }
+    LayoutProposal { keys, late_keys, title: cut(&one_line(&tk.title), 1000).to_string(), sections, files, too_big, name: name_hint(tk), month: t.zone.month_of_created(tk.raw["created_at"].as_str().unwrap_or("")), update_only: false }
 }
 
 /// The size of a value as JSON, in bytes.

@@ -94,8 +94,8 @@ impl Cache {
                 return marks.clone();
             }
         }
-        // a text with no `@` and no label has none of them
-        let found = if text.contains('@') || text.contains("{#") { marks(text, view) } else { Vec::new() };
+        // a text the scan can find nothing in has no marks (PERF-054); the mail addresses and `@mentions` of a ticket are none
+        let found = if citations::may_hold_tokens(text, view.bib.in_effect()) { marks(text, view) } else { Vec::new() };
         let found = Arc::new(found);
         self.last = Some((text.to_string(), view.clone(), found.clone()));
         found
@@ -115,6 +115,23 @@ pub(crate) fn with_label(text: &str, range: Range<usize>) -> Range<usize> {
     match citations::parse_label(&rest[space..]) {
         Some((Kind::Figure, _, len)) => range.start..range.end + space + len,
         _ => range,
+    }
+}
+
+/// Where the embed `range` ends for the cursor: behind the figure label after it, also one that is still being written (`{`,
+/// `{#fi`, `{#fig:pla`), so that the line stays text while it is typed (EDIT-473): a picture would take the label into its row.
+pub(crate) fn caret_end(text: &str, range: Range<usize>) -> usize {
+    let labelled = with_label(text, range.clone()).end;
+    if labelled > range.end {
+        return labelled;
+    }
+    let Some(rest) = text.get(range.end..).and_then(|rest| rest.split('\n').next()) else { return range.end };
+    let typed = rest.strip_prefix(' ').unwrap_or(rest);
+    let id = |id: &str| id.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
+    if "{#fig:".starts_with(typed) || typed.strip_prefix("{#fig:").is_some_and(id) {
+        range.end + rest.len()
+    } else {
+        range.end
     }
 }
 

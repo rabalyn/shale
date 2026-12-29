@@ -145,10 +145,18 @@ pub fn hidden_roots() -> Vec<PathBuf> {
     collapse(candidates.into_iter().filter_map(|c| std::fs::canonicalize(c).ok()).filter(|c| c.is_dir()).collect())
 }
 
-/// One file or folder to make on the tmpfs before something is bound onto it.
+/// What a [`Step`] makes.
+enum Kind {
+    Dir,
+    File,
+    /// a symbolic link with this text, as it is on the real system
+    Link(CString),
+}
+
+/// One file, folder or link to make on the tmpfs before something is bound onto it.
 struct Step {
     path: CString,
-    dir: bool,
+    kind: Kind,
     /// the permissions of the real folder: a program may check them (gpg takes `/run/user/<uid>` for the folder of its
     /// sockets only when it is the user's and private)
     mode: libc::mode_t,
@@ -204,6 +212,54 @@ fn open_place(path: &Path, write: bool) -> Option<Place> {
     Some(Place { real, dir, write })
 }
 
+/// What must be made on the tmpfs so that `path`, **as the policy wrote it**, resolves again: each link of it that lies
+/// below a root (the tmpfs covers it, but the places are bound back at their resolved names, so the link would be gone and
+/// the path would end in nothing), followed through the links it leads to; each as the link's path and its text. A person whose `TMPDIR`, or any folder of a policy, goes through a link in
+/// their home would else hand the confined program a name that does not exist inside (SEC-060).
+fn links_on_the_way(path: &Path, roots: &[PathBuf]) -> Vec<(PathBuf, PathBuf)> {
+    use std::path::Component;
+    let part = |c: Component| match c {
+        Component::Normal(n) => Some(n.to_owned()),
+        Component::ParentDir => Some("..".into()),
+        _ => None,
+    };
+    let mut out = vec![];
+    let mut todo: Vec<std::ffi::OsString> = path.components().rev().filter_map(part).collect();
+    let (mut at, mut hops) = (PathBuf::from("/"), 0);
+    while let Some(name) = todo.pop() {
+        if name == ".." {
+            at.pop();
+            continue;
+        }
+        let next = at.join(&name);
+        match std::fs::read_link(&next) {
+            Ok(text) if hops < 40 => {
+                hops += 1;
+                if roots.iter().any(|r| next.starts_with(r)) {
+                    out.push((next, text.clone()));
+                }
+                if text.is_absolute() {
+                    at = PathBuf::from("/");
+                }
+                todo.extend(text.components().rev().filter_map(part));
+            }
+            _ => at = next,
+        }
+    }
+    out
+}
+
+/// The steps for `below` (a path below `root`): its folders, then its last part as `last`.
+fn chain_steps(steps: &mut BTreeMap<(usize, PathBuf), Kind>, root: &Path, below: &Path, last: impl Fn() -> Kind) {
+    let mut at = root.to_path_buf();
+    let rest = below.strip_prefix(root).unwrap_or(Path::new(""));
+    let parts: Vec<_> = rest.components().collect();
+    for (i, part) in parts.iter().enumerate() {
+        at.push(part);
+        steps.insert((at.components().count(), at.clone()), if i + 1 < parts.len() { Kind::Dir } else { last() });
+    }
+}
+
 /// The mount flags of the file system `path` is on that a read-only remount of a bind must keep.
 fn kept_flags(path: &CString) -> libc::c_ulong {
     // SAFETY: `statvfs` is plain data that the call fills for a valid path
@@ -222,9 +278,16 @@ impl Plan {
     /// or is not below a root, needs nothing; one that equals a root is bound back whole.
     pub fn build(policy: &Policy, roots: &[PathBuf]) -> Plan {
         let mut wanted: BTreeMap<PathBuf, Place> = BTreeMap::new();
+        let mut steps: BTreeMap<(usize, PathBuf), Kind> = BTreeMap::new();
         let all = policy.read.iter().map(|p| (p, false)).chain(policy.write.iter().map(|p| (p, true))).chain(policy.unix_sockets.iter().map(|p| (p, true)));
         for (path, write) in all {
             let Some(place) = open_place(path, write) else { continue };
+            // the name as written must resolve inside too: the links of it below a root are made on the tmpfs
+            for (link, text) in links_on_the_way(path, roots) {
+                if let (Some(root), Some(text)) = (roots.iter().find(|r| link.starts_with(r)), cstring(&text)) {
+                    chain_steps(&mut steps, root, &link, || Kind::Link(text.clone()));
+                }
+            }
             if !roots.iter().any(|r| place.real.starts_with(r)) {
                 continue;
             }
@@ -244,19 +307,11 @@ impl Plan {
                 kept.push(p);
             }
         }
-        let mut steps: BTreeMap<(usize, PathBuf), bool> = BTreeMap::new();
         let mut binds = vec![];
         for p in kept {
             let Some(root) = roots.iter().find(|r| p.real.starts_with(r)) else { continue };
             // the folders between the root and the place, then the place itself
-            let mut at = root.clone();
-            let rest = p.real.strip_prefix(root).unwrap_or(Path::new(""));
-            let parts: Vec<_> = rest.components().collect();
-            for (i, part) in parts.iter().enumerate() {
-                at.push(part);
-                let dir = p.dir || i + 1 < parts.len();
-                steps.insert((at.components().count(), at.clone()), dir);
-            }
+            chain_steps(&mut steps, root, &p.real, || if p.dir { Kind::Dir } else { Kind::File });
             let Some(target) = cstring(&p.real) else { continue };
             let remount = (!p.write).then(|| libc::MS_BIND | libc::MS_REMOUNT | libc::MS_RDONLY | kept_flags(&target));
             binds.push(Bind { fd: AtomicI32::new(-1), source: target.clone(), target, dir: p.dir, remount });
@@ -269,10 +324,10 @@ impl Plan {
         }
         let steps = steps
             .into_iter()
-            .filter_map(|((_, path), dir)| {
+            .filter_map(|((_, path), kind)| {
                 use std::os::unix::fs::PermissionsExt;
                 let mode = std::fs::metadata(&path).map_or(0o755, |m| m.permissions().mode() & 0o777);
-                cstring(&path).map(|path| Step { path, dir, mode })
+                cstring(&path).map(|path| Step { path, kind, mode })
             })
             .collect();
         Plan { roots: roots.iter().filter_map(|r| cstring(r)).collect(), steps, binds }
@@ -321,12 +376,18 @@ impl Plan {
                 }
             }
             for step in &self.steps {
-                if step.dir {
-                    libc::mkdir(step.path.as_ptr(), step.mode | 0o700);
-                } else {
-                    let fd = libc::open(step.path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600);
-                    if fd >= 0 {
-                        libc::close(fd);
+                match &step.kind {
+                    Kind::Dir => {
+                        libc::mkdir(step.path.as_ptr(), step.mode | 0o700);
+                    }
+                    Kind::File => {
+                        let fd = libc::open(step.path.as_ptr(), libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC, 0o600);
+                        if fd >= 0 {
+                            libc::close(fd);
+                        }
+                    }
+                    Kind::Link(text) => {
+                        libc::symlink(text.as_ptr(), step.path.as_ptr());
                     }
                 }
             }

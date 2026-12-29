@@ -5,8 +5,8 @@
 use super::*;
 use crate::client::Article;
 use crate::fake_host::FakeHost;
-use crate::host::Host;
 use base64::Engine as _;
+use shale_addon_sdk::host::Host;
 use shale_source_protocol::validate::Validate;
 use shale_source_protocol::{methods, HttpResponse, LayoutProposal, LayoutSection, SectionBody};
 
@@ -53,7 +53,7 @@ fn zam_053_a_file_is_a_lazy_request_with_its_name_its_size_and_the_download_path
     assert!(f.request.headers.iter().all(|h| !h.name.eq_ignore_ascii_case("authorization")), "the host adds the token (EXT-094)");
     // the proposal that carries it is one the host accepts
     let proposal = LayoutProposal {
-        sections: vec![LayoutSection { id: "11".into(), heading: "h".into(), block: vec!["id: 11".into()], body: SectionBody { kind: shale_source_protocol::BodyKind::Text, text: "see {{file:11-2}}".into() } }],
+        sections: vec![LayoutSection { id: "11".into(), heading: "h".into(), block: vec!["id: 11".into()], body: SectionBody { kind: shale_source_protocol::BodyKind::Text, text: "see {{file:11-2}}".into() }, callout: None }],
         files: got.files.clone(),
         name: "n".into(),
         month: "2026-11".into(),

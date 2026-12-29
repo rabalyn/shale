@@ -1,9 +1,30 @@
 //! Markdown helpers: wiki-link / task / tag / heading parsing.
 //! Everything here is pure (no UI) so it is easy to unit test.
 
+use crate::i18n::tr;
+use crate::property_doc::{Holds, Property};
 use std::ops::Range;
 
 pub mod blocks;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("title", || tr("property-title")),
+    Property::new("aliases", || tr("property-aliases")),
+    Property::new("tags", || tr("property-tags")),
+    Property::new("tag", || tr("property-tag")).hidden(),
+    Property::new("alias", || tr("property-alias")).hidden(),
+    Property::new("cssclasses", || tr("property-cssclasses")),
+    Property::new("float-numbering", || tr("property-float-numbering")),
+    Property::new("thesis-part", || tr("property-thesis-part")).fits(&["book"]),
+    Property::new("language", || tr("property-language")).fits(&["book"]),
+    Property::new("citation-style", || tr("property-citation-style")).fits(&["book"]),
+    Property::new("bibliography", || tr("property-bibliography")).fits(&["book"]),
+    Property::new("numbered-headings", || tr("property-numbered-headings")).holds(Holds::Flag),
+    Property::new("created", || tr("property-created")).holds(Holds::Date).hidden(),
+    Property::new("modified", || tr("property-modified")).holds(Holds::Date).hidden(),
+    Property::new("priority", || tr("property-priority")).words(&[("highest", None), ("high", None), ("medium", None), ("low", None), ("lowest", None)]),
+];
+
 #[cfg(test)]
 mod blocks_tests;
 pub mod citations;
@@ -19,10 +40,33 @@ pub mod export_embeds;
 #[cfg(test)]
 mod export_embeds_tests;
 pub mod export_prep;
+pub mod export_scope;
+#[cfg(test)]
+pub(crate) mod export_unreadable_tests;
+pub mod footnote_embed;
+#[cfg(test)]
+mod footnote_embed_tests;
+pub mod footnote_nest;
+#[cfg(test)]
+mod footnote_nest_tests;
+pub mod footnote_unused;
+#[cfg(test)]
+mod footnote_unused_tests;
+pub mod html_attrs;
+pub mod html_out;
+#[cfg(test)]
+pub(crate) mod html_out_tests;
+pub mod html_raw;
+#[cfg(test)]
+mod html_raw_tests;
+pub mod html_url;
 pub mod labels;
 pub mod line_edit;
 #[cfg(test)]
 pub(crate) mod line_edit_tests;
+pub mod line_index;
+pub mod line_numbers;
+pub mod private_count;
 pub mod transclusion;
 #[cfg(test)]
 mod transclusion_tests;
@@ -43,20 +87,45 @@ pub struct LinkSpan {
     pub embed: bool,
     /// true for `[text](target)` style links.
     pub markdown_style: bool,
+    /// The title of a `[text](target "title")` link or picture, written after the target.
+    pub title: Option<String>,
 }
 
 impl LinkSpan {
-    /// The text shown to the reader (alias, or the target).
+    /// The text shown to the reader (alias, or the target). The size of an embed (`|360`,
+    /// `|300x200`) is no label (LINK-086): the words before it are, else the target.
     pub fn display(&self) -> String {
         if let Some(a) = &self.alias {
-            return a.clone();
+            if self.embed_width().is_none() {
+                return a.clone();
+            }
+            if let Some((words, _)) = a.rsplit_once('|').filter(|(w, _)| !w.trim().is_empty()) {
+                return words.trim().to_string();
+            }
         }
         match &self.heading {
             Some(h) if self.target.is_empty() => h.clone(),
+            // a view option of a file is no heading: the file is named, with its page where one is asked (LINK-088)
+            Some(h) if (self.embed || self.target.to_ascii_lowercase().ends_with(".pdf")) && is_view_option(h) => match view_value(h, "page") {
+                Some(page) => crate::i18n::tr_args("link-file-page", &[("name", self.target.as_str()), ("page", &page.to_string())]),
+                None => self.target.clone(),
+            },
             Some(h) => format!("{} > {}", self.target, h),
             None => self.target.clone(),
         }
     }
+}
+
+/// Is what stands after the `#` of a link only what an embed asks of its view (`page=3`,
+/// `page=3&height=400`, PDF-045), and so no heading of the file (LINK-088)?
+fn is_view_option(heading: &str) -> bool {
+    heading.split('&').all(|part| part.split_once('=').is_some_and(|(k, _)| view_value(part, k.trim()).is_some() && ["page", "height"].iter().any(|known| k.trim().eq_ignore_ascii_case(known))))
+}
+
+/// The number that the view option `key` of `heading` gives.
+fn view_value(heading: &str, key: &str) -> Option<u32> {
+    let found = heading.split('&').filter_map(|part| part.split_once('=')).find(|(k, _)| k.trim().eq_ignore_ascii_case(key));
+    found.and_then(|(_, v)| v.trim().parse::<u32>().ok())
 }
 
 impl LinkSpan {
@@ -226,9 +295,36 @@ pub fn fence_close_line<'a>(len: usize, open: usize, line: impl Fn(usize) -> &'a
     (open + 1..len).find(|i| mark.closes(line(*i))).unwrap_or(len)
 }
 
+type Entries = std::sync::Arc<Vec<(String, Vec<String>, bool)>>;
+
+thread_local! {
+    /// the window asks for the fenced lines of the open note in many places of every frame (PERF-030)
+    static FENCED: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Vec<bool>>>> = std::cell::RefCell::default();
+    /// ... and for its properties, of which only the front matter counts
+    static ENTRIES: std::cell::RefCell<crate::text_memo::TextMemo<Entries>> = std::cell::RefCell::new(crate::text_memo::TextMemo::with_min(1));
+    /// ... and for its alignment wrappers, which the toolbar asks about for each of its three alignment buttons
+    static ALIGN: std::cell::RefCell<crate::text_memo::TextMemo<std::sync::Arc<Vec<AlignBlock>>>> = std::cell::RefCell::default();
+}
+
+/// How many scans of fenced lines, of front matter and of alignment wrappers this thread made, not found in the memo (tests, PERF-030).
+#[cfg(test)]
+pub(crate) fn scans_made() -> (usize, usize, usize) {
+    (FENCED.with(|m| m.borrow().made), ENTRIES.with(|m| m.borrow().made), ALIGN.with(|m| m.borrow().made))
+}
+
 /// Which lines are inside fenced code blocks (``` or ~~~), fences included. A block closes at a
 /// fence of the same character that is at least as long as the opening one (EDIT-189).
 pub fn fenced_code_lines(text: &str) -> Vec<bool> {
+    let kept = FENCED.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(scan_fenced_code_lines(t))));
+    Vec::clone(&kept)
+}
+
+/// The scan behind [`fenced_code_lines`].
+fn scan_fenced_code_lines(text: &str) -> Vec<bool> {
+    // a fence is three of the same mark or more: a note with none has no fenced line, and finding that out is a search, not a read of every line (PERF-076)
+    if !text.contains("```") && !text.contains("~~~") {
+        return vec![false; line_index::line_count(text)];
+    }
     let mut out = Vec::new();
     let mut open: Option<FenceMark> = None;
     for line in text.split('\n') {
@@ -352,6 +448,90 @@ pub fn strip_md_ext(name: &str) -> &str {
     }
 }
 
+/// The alias of an `<img>` tag as a wiki embed writes it: `alt|width`, `alt` or `width` (#740).
+fn img_alias(tag: &str) -> Option<String> {
+    let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());
+    let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
+    match (alt, width) {
+        (Some(a), Some(w)) => Some(format!("{}|{w}", a.trim())),
+        (Some(a), None) => Some(a.trim().to_string()),
+        (None, Some(w)) => Some(w.to_string()),
+        (None, None) => None,
+    }
+}
+
+/// The inside of a `[[wiki]]` link at its alias bar: what stands before it (target and heading as written, without the one
+/// backslash that escapes the bar in a table row) and what follows it. The one reader of the bar (LINK-085).
+pub fn wiki_split(inner: &str) -> (&str, Option<&str>) {
+    match inner.split_once('|') {
+        Some((head, alias)) => (head.strip_suffix('\\').unwrap_or(head), Some(alias)),
+        None => (inner, None),
+    }
+}
+
+/// Is the line of byte `at` of `text` a row of a table, one in a quote too? There a bar that is no border of a cell is
+/// written `\|` (LINK-085).
+pub fn in_table_row(text: &str, at: usize) -> bool {
+    fn bare(line: &str) -> &str {
+        line.trim_start_matches([' ', '\t', '>']).trim_end()
+    }
+    fn delimiter(line: &str) -> bool {
+        let line = bare(line);
+        line.contains('|') && line.contains('-') && line.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
+    }
+    let start = text.as_bytes()[..at.min(text.len())].iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    let mut here = text[start..].split('\n');
+    if !here.next().is_some_and(|l| bare(l).contains('|')) {
+        return false;
+    }
+    // the header has the delimiter row below it, every other row has it above, with rows only between
+    here.next().is_some_and(delimiter) || text[..start].split('\n').rev().skip(1).take_while(|l| bare(l).contains('|')).any(delimiter)
+}
+
+/// The bar that a link written at byte `at` of `text` takes before its words: `\|` in a table row (LINK-085).
+pub fn bar_at(text: &str, at: usize) -> &'static str {
+    if in_table_row(text, at) {
+        "\\|"
+    } else {
+        "|"
+    }
+}
+
+/// `written` (one or more links about to be written at byte `at` of `text`) with every bare `|` escaped when that place is a
+/// table row, so that it does not end the cell (LINK-085).
+pub fn fit_to_row<'a>(text: &str, at: usize, written: &'a str) -> std::borrow::Cow<'a, str> {
+    if !written.contains('|') || !in_table_row(text, at) {
+        return written.into();
+    }
+    escape_bars(written).into()
+}
+
+/// `written` with every `|` that is not escaped yet written `\|`, as a table row needs it (LINK-085).
+pub fn escape_bars(written: &str) -> String {
+    let mut out = String::with_capacity(written.len() + 2);
+    let mut last = ' ';
+    for c in written.chars() {
+        if c == '|' && last != '\\' {
+            out.push('\\');
+        }
+        out.push(c);
+        last = c;
+    }
+    out
+}
+
+/// The target (as written), heading and alias of the inside of a `[[wiki]]` link.
+fn wiki_parts(inner: &str) -> (&str, Option<String>, Option<String>) {
+    let (before_alias, alias) = wiki_split(inner);
+    let alias = alias.map(|a| a.trim().replace("\\|", "|"));
+    // "Receipt #2583.eml" is a file name, not "Receipt" with a heading
+    let (target, heading) = match before_alias.find('#').filter(|_| !is_file_with_hash(before_alias)) {
+        Some(p) => (&before_alias[..p], Some(before_alias[p + 1..].trim().to_string())),
+        None => (before_alias, None),
+    };
+    (target, heading, alias)
+}
+
 /// Find every internal link in `text`, skipping fenced and inline code.
 pub fn find_links(text: &str) -> Vec<LinkSpan> {
     let code = fenced_code_lines(text);
@@ -378,15 +558,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                         let embed = i > 0 && b[i - 1] == b'!';
                         let start = if embed { i - 1 } else { i };
                         let end = inner_start + close + 2;
-                        let (before_alias, alias) = match inner.find('|') {
-                            Some(p) => (&inner[..p], Some(inner[p + 1..].trim().to_string())),
-                            None => (inner, None),
-                        };
-                        // "Receipt #2583.eml" is a file name, not "Receipt" with a heading
-                        let (target, heading) = match before_alias.find('#').filter(|_| !is_file_with_hash(before_alias)) {
-                            Some(p) => (&before_alias[..p], Some(before_alias[p + 1..].trim().to_string())),
-                            None => (before_alias, None),
-                        };
+                        let (target, heading, alias) = wiki_parts(inner);
                         let lead = target.len() - target.trim_start().len();
                         let t_trim = target.trim();
                         let target_range = off + inner_start + lead..off + inner_start + lead + t_trim.len();
@@ -398,6 +570,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                             alias: alias.filter(|a| !a.is_empty()),
                             embed,
                             markdown_style: false,
+                            title: None,
                         });
                         i = end;
                         continue;
@@ -441,6 +614,7 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                                     alias: Some(label.to_string()).filter(|s| !s.is_empty()),
                                     embed,
                                     markdown_style: true,
+                                    title: link_title(&line[t_end..t_start + close]),
                                 });
                                 i = t_start + close + 1;
                                 continue;
@@ -454,15 +628,17 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
                 if let Some(end) = tag_end.find(line, i).map(|e| e + 1) {
                     let tag = &line[i..end];
                     if let Some((src_at, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty() && (!is_external(v.trim()) || crate::media::outside::is_file_link(v.trim()))) {
-                        let alt = html_attr(tag, "alt").map(|(_, v)| v).filter(|v| !v.trim().is_empty());
-                        let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
-                        let alias = match (alt, width) {
-                            (Some(a), Some(w)) => Some(format!("{}|{w}", a.trim())),
-                            (Some(a), None) => Some(a.trim().to_string()),
-                            (None, Some(w)) => Some(w.to_string()),
-                            (None, None) => None,
-                        };
-                        out.push(LinkSpan { range: off + i..off + end, target_range: off + i + src_at..off + i + src_at + src.len(), target: percent_decode(src.trim()), heading: None, alias, embed: true, markdown_style: false });
+                        let alias = img_alias(tag);
+                        out.push(LinkSpan {
+                            range: off + i..off + end,
+                            target_range: off + i + src_at..off + i + src_at + src.len(),
+                            target: percent_decode(src.trim()),
+                            heading: None,
+                            alias,
+                            embed: true,
+                            markdown_style: false,
+                            title: None,
+                        });
                         i = end;
                         continue;
                     }
@@ -475,6 +651,60 @@ pub fn find_links(text: &str) -> Vec<LinkSpan> {
     let comments = comments::find(text);
     if !comments.is_empty() {
         out.retain(|l| !comments::contains(&comments, l.range.start));
+    }
+    out
+}
+
+/// An `<img>` tag of a text (EDIT-174), whatever its `src` is: `find_links` gives the ones of the vault and of `file://` as
+/// embeds, this gives every one, so that an export can say what it makes of a web address too (DOCX-027).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImgTag {
+    /// the whole tag (bytes of the text); for a tag that is not closed on its line: from `<img` to the end of the line
+    pub range: Range<usize>,
+    /// the `src` as written, empty for a tag that is not closed
+    pub src: String,
+    /// the `alt` as written (entities not decoded)
+    pub alt: Option<String>,
+    /// the `width` in pixels, when it is a number (`300` or `300px`)
+    pub width: Option<u32>,
+    /// false: the tag spreads over several lines, which is not read as a picture anywhere in Shale
+    pub closed: bool,
+}
+
+/// The `<img src="…">` tags of `text`, not in fenced or inline code and not in a comment, in the order of the text. A tag with no
+/// `src` is none; one whose `>` is not on its line is given with `closed` false.
+pub fn img_tags(text: &str) -> Vec<ImgTag> {
+    let mut out = Vec::new();
+    if !text.as_bytes().windows(4).any(|w| w.eq_ignore_ascii_case(b"<img")) {
+        return out;
+    }
+    let code = fenced_code_lines(text);
+    for (li, (off, line)) in lines_with_offsets(text).into_iter().enumerate() {
+        if code.get(li).copied().unwrap_or(false) {
+            continue;
+        }
+        let lower = line.to_ascii_lowercase();
+        let codes = inline_code_ranges(line);
+        let mut from = 0;
+        for (i, _) in lower.match_indices("<img") {
+            if i < from || in_sorted_ranges(i, &codes) || !line.as_bytes().get(i + 4).is_none_or(|c| c.is_ascii_whitespace() || *c == b'/') {
+                continue;
+            }
+            let Some(end) = line[i..].find('>').map(|e| i + e + 1) else {
+                out.push(ImgTag { range: off + i..off + line.len(), src: String::new(), alt: None, width: None, closed: false });
+                continue;
+            };
+            from = end;
+            let tag = &line[i..end];
+            let Some((_, src)) = html_attr(tag, "src").filter(|(_, v)| !v.trim().is_empty()) else { continue };
+            let alt = html_attr(tag, "alt").map(|(_, v)| v.to_string());
+            let width = html_attr(tag, "width").and_then(|(_, v)| v.trim().trim_end_matches("px").parse::<u32>().ok()).filter(|w| *w > 0);
+            out.push(ImgTag { range: off + i..off + end, src: src.to_string(), alt, width, closed: true });
+        }
+    }
+    let comments = comments::find(text);
+    if !comments.is_empty() {
+        out.retain(|t| !comments::contains(&comments, t.range.start));
     }
     out
 }
@@ -557,6 +787,26 @@ pub(crate) fn md_destination(rest: &str) -> Option<(usize, usize)> {
 
 /// `s` starts with the blanks before a title: the place (in `s`) of the `)` that closes the link
 /// when blanks, a title and blanks, then the `)` follow, else `None`.
+/// The title of a link from the text between its target and its `)`: `"a title"`, `'a title'` or `(a title)`, without its marks.
+fn link_title(s: &str) -> Option<String> {
+    let s = s.trim();
+    let mut chars = s.chars();
+    let (open, close) = (chars.next()?, chars.next_back()?);
+    if !matches!((open, close), ('"', '"') | ('\'', '\'') | ('(', ')')) {
+        return None;
+    }
+    // a backslash in front of a punctuation mark is an escape
+    let mut out = String::new();
+    let mut inner = s[1..s.len() - 1].chars().peekable();
+    while let Some(c) = inner.next() {
+        match inner.peek() {
+            Some(n) if c == '\\' && n.is_ascii_punctuation() => {}
+            _ => out.push(c),
+        }
+    }
+    Some(out)
+}
+
 fn title_then_close(s: &str) -> Option<usize> {
     let blanks = |t: &str| t.len() - t.trim_start_matches([' ', '\t']).len();
     let at = blanks(s);
@@ -816,9 +1066,13 @@ pub struct InlineNote {
 /// definition (EDIT-167): `shale-inline-<number>`.
 pub const INLINE_LABEL_PREFIX: &str = "shale-inline-";
 
-/// What a footnote mark shows for `label`: the label, and for the label of an inline footnote that an
-/// export wrote (EDIT-167) its number.
+/// What a footnote mark shows for `label`: the label, for the label of an inline footnote that an
+/// export wrote (EDIT-167) its number, and for that of a note embedded in an export (EDIT-320) the label of that note.
 pub fn footnote_mark_text(label: &str) -> &str {
+    // the label of a footnote of an embedded note (EDIT-320) shows as it is written in that note
+    if let Some(own) = footnote_embed::embed_label_parts(label) {
+        return own;
+    }
     label.strip_prefix(INLINE_LABEL_PREFIX).filter(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).unwrap_or(label)
 }
 
@@ -1148,7 +1402,7 @@ fn is_math_info(info: &str) -> bool {
 
 /// Whether `line` closes a `$$` block: where the formula ends in the line, `None` when it does not.
 /// A closing `$$` stands alone or is followed by the label of the equation (`$$ {#eq:energy}`).
-fn closes_display(line: &str) -> Option<usize> {
+pub(crate) fn closes_display(line: &str) -> Option<usize> {
     if line.trim() == "$$" {
         return Some(line.len());
     }
@@ -1218,6 +1472,36 @@ fn inline_math(line: &str, off: usize, li: usize, out: &mut Vec<MathSpan>) {
     }
 }
 
+/// The lines of a text whose first line is an opening `---` that no closing `---` line follows: from that line to the first one that is neither blank nor a
+/// `#` comment, without their line ends and trailing blanks. `None` when the text does not begin so.
+pub fn unclosed_head(text: &str) -> Option<Vec<&str>> {
+    let mut lines = text.split('\n').map(str::trim_end);
+    let first = lines.next().filter(|l| l.trim_start() == "---")?;
+    if front_matter_lines(text) != 0 {
+        return None;
+    }
+    let mut head = vec![first];
+    for l in lines {
+        head.push(l);
+        if !l.is_empty() && !l.trim_start().starts_with('#') {
+            break;
+        }
+    }
+    Some(head)
+}
+
+/// Whether `text` begins with an opening `---` without a closing line and what follows it can still become front matter (VAULT-045): nothing yet, a `key:`
+/// line, a `...` end, or the line that is being typed (the last one, without a line end). Anything else under the `---` is a horizontal rule and text.
+/// No writer puts front matter in front of a block that is being typed.
+pub fn block_being_typed(text: &str) -> bool {
+    let Some(head) = unclosed_head(text) else { return false };
+    let is_key = |l: &str| !l.starts_with([' ', '\t', '-', '[', '{', '*', '>', '|', '!', '&', '%', '@', '`']) && l.split_once(':').is_some_and(|(k, v)| !k.is_empty() && (v.is_empty() || v.starts_with([' ', '\t'])));
+    match head.last().filter(|l| head.len() > 1 && !l.is_empty() && !l.trim_start().starts_with('#')) {
+        None => true,
+        Some(l) => text.split('\n').count() == head.len() || *l == "..." || is_key(l),
+    }
+}
+
 /// How many lines the front matter (`---` … `---` at the top) takes; 0 when there is none.
 pub fn front_matter_lines(text: &str) -> usize {
     let mut lines = text.split('\n');
@@ -1231,7 +1515,7 @@ pub fn front_matter_lines(text: &str) -> usize {
 /// escapes are decoded (`\"`, `\\`, `\/`, `\n`, `\t`, `\r`, `\0`, `\xNN`, `\uNNNN`, `\UNNNNNNNN`; an
 /// unknown escape stays as written), in a single-quoted one `''` is one `'`. A plain value is kept
 /// as it is (EDIT-067).
-fn yaml_scalar(v: &str) -> String {
+pub(crate) fn yaml_scalar(v: &str) -> String {
     let v = v.trim();
     let quoted_by = |q: char| v.len() >= 2 && v.starts_with(q) && v.ends_with(q);
     if quoted_by('\'') {
@@ -1278,16 +1562,49 @@ fn yaml_scalar(v: &str) -> String {
     out
 }
 
+/// The length of the `[[link]]` at the start of `s`: none when it does not start with one or the link is not closed before another bracket.
+fn leading_wiki_link(s: &str) -> Option<usize> {
+    let inner = s.strip_prefix("[[")?;
+    let end = inner.find(['[', ']'])?;
+    (end > 0 && inner[end..].starts_with("]]")).then_some(end + 4)
+}
+
+/// The links of a value that is one `[[link]]` or a row of them separated by commas, each whole (EDIT-477); none for any other value, so
+/// that `[a, b]` and `[[[a]], [[b]]]` stay flow lists. A comment after the last link and a comma after it are allowed.
+pub(crate) fn link_row(value: &str) -> Option<Vec<&str>> {
+    let mut rest = value.trim();
+    let mut links = vec![];
+    loop {
+        let len = leading_wiki_link(rest)?;
+        links.push(&rest[..len]);
+        let after = &rest[len..];
+        let next = after.trim_start();
+        if next.is_empty() || (next.starts_with('#') && next.len() < after.len()) {
+            return Some(links);
+        }
+        let comma = next.strip_prefix(',')?;
+        rest = comma.trim_start();
+        if rest.is_empty() || (rest.starts_with('#') && rest.len() < comma.len()) {
+            return Some(links);
+        }
+    }
+}
+
 /// The items of a flow list (`a, "b, c", 'd'`): cut at the commas outside quotes.
-fn yaml_flow_items(inner: &str) -> Vec<&str> {
-    let (mut items, mut from, mut quote, mut escaped) = (Vec::new(), 0, None, false);
+pub(crate) fn yaml_flow_items(inner: &str) -> Vec<&str> {
+    let (mut items, mut from, mut quote, mut escaped, mut whole) = (Vec::new(), 0, None, false, 0);
     for (i, c) in inner.char_indices() {
+        // the comma of `[[Doe, Anna]]` ends no item (EDIT-477)
+        if i < whole {
+            continue;
+        }
         match (quote, c) {
             (Some('"'), _) if escaped => escaped = false,
             (Some('"'), '\\') => escaped = true,
             (Some(q), _) if c == q => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') if inner[from..i].trim().is_empty() => quote = Some(c),
+            (None, '[') => whole = i + leading_wiki_link(&inner[i..]).unwrap_or(0),
             (None, ',') => {
                 items.push(&inner[from..i]);
                 from = i + 1;
@@ -1300,16 +1617,72 @@ fn yaml_flow_items(inner: &str) -> Vec<&str> {
 }
 
 /// The properties of the front matter as (key in lower case, values): `key: value` has one value,
-/// `key: [a, b]` and a list of `- item` lines have several, `key: |` takes its indented lines.
+/// `key: [a, b]`, a row of links `key: [[a]], [[b]]` ([`link_row`]) and a list of `- item` lines have several, `key: |` takes its indented lines.
 /// Quotes around a value are removed and their escapes decoded (`yaml_scalar`, EDIT-067); nothing
 /// else is interpreted (no dates, no numbers, no nesting).
 pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
     front_matter_entries(text).into_iter().map(|(k, v, _)| (k, v)).collect()
 }
 
+/// A line of the front matter without its YAML comment: a `#` at the start of the line or after white space, outside quotes, ends it (`title: x # private`). The tree reads
+/// only the values of the keys it needs, but a value is the text up to the end of the line, so the comment would be part of it (#1460).
+pub(crate) fn cut_yaml_comment(line: &str) -> &str {
+    let (mut quote, mut escaped, mut before, mut last) = (None::<char>, false, true, '\0');
+    for (i, c) in line.char_indices() {
+        match quote {
+            Some('"') if escaped => escaped = false,
+            Some('"') if c == '\\' => escaped = true,
+            Some(q) if c == q => quote = None,
+            Some(_) => {}
+            // a quote opens a value only where a value can start
+            None if (c == '"' || c == '\'') && matches!(last, '\0' | ':' | '-' | '[' | ',') => quote = Some(c),
+            None if c == '#' && before => return line[..i].trim_end(),
+            None => {}
+        }
+        before = c.is_whitespace();
+        if !before {
+            last = c;
+        }
+    }
+    line
+}
+
+/// The text with the YAML comments of its front matter cut off, to read the properties from (`sink_doc`, and the text the tree form of a sink is made of, `sinks::stripped::gate`).
+pub fn without_yaml_comments(text: &str) -> String {
+    let front = front_matter_lines(text);
+    text.split('\n').enumerate().map(|(i, l)| if i < front { cut_yaml_comment(l) } else { l }).collect::<Vec<_>>().join("\n")
+}
+
 /// `front_matter_values` plus, per key, whether its value was written as one plain string
 /// (`key: a, b`), not as a list, a flow list or a block.
 pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
+    let head = front_matter_head(text);
+    if head.is_empty() {
+        return vec![];
+    }
+    let kept = ENTRIES.with(|m| m.borrow_mut().get(head, |h| std::sync::Arc::new(scan_front_matter_entries(h))));
+    Vec::clone(&kept)
+}
+
+/// The text of the front matter, from its first `---` to the closing `---` line; empty when there is none (an unclosed one is none).
+pub(crate) fn front_matter_head(text: &str) -> &str {
+    let mut at = 0;
+    let mut lines = text.split('\n');
+    if lines.next().map(str::trim) != Some("---") {
+        return "";
+    }
+    at += text.find('\n').map_or(text.len(), |p| p + 1);
+    for line in lines {
+        if line.trim() == "---" {
+            return &text[..at + line.len()];
+        }
+        at += line.len() + 1;
+    }
+    ""
+}
+
+/// The scan behind [`front_matter_entries`], of the text from [`front_matter_head`].
+fn scan_front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
     let unquote = yaml_scalar;
     if front_matter_lines(text) == 0 {
         return vec![];
@@ -1339,13 +1712,17 @@ pub(crate) fn front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool
             continue;
         };
         let value = value.trim();
-        let scalar = !matches!(value, "" | "|" | ">" | "|-" | ">-") && !(value.starts_with('[') && value.ends_with(']'));
+        // `[[a]], [[b]]` starts and ends like a flow list and is none: the links are the values, and one link is one plain value (EDIT-477)
+        let row = link_row(value);
+        let block = matches!(value, "" | "|" | ">" | "|-" | ">-");
+        let scalar = row.as_ref().map_or_else(|| !block && !(value.starts_with('[') && value.ends_with(']')), |r| r.len() == 1);
         let values = match value {
+            _ if row.is_some() => row.into_iter().flatten().map(str::to_string).collect(),
             "" | "|" | ">" | "|-" | ">-" => vec![],
             v if v.starts_with('[') && v.ends_with(']') => yaml_flow_items(&v[1..v.len() - 1]).into_iter().map(unquote).filter(|x| !x.is_empty()).collect(),
             v => vec![unquote(v)],
         };
-        open = matches!(value, "" | "|" | ">" | "|-" | ">-").then_some(out.len());
+        open = block.then_some(out.len());
         out.push((key.trim().to_lowercase(), values, scalar));
     }
     out
@@ -1413,6 +1790,9 @@ pub fn find_headings(text: &str) -> Vec<(usize, usize, String)> {
 /// at all. Headings in fenced code and front matter, and all other text, stay as they are
 /// (IMP-034, EDIT-038).
 pub fn lift_headings(text: &str) -> Option<String> {
+    if headings_are_structure(text) {
+        return None;
+    }
     let heads = find_headings(text);
     let by = heads.iter().map(|h| h.1).min()?.checked_sub(1).filter(|by| *by > 0)?;
     let lines = lines_with_offsets(text);
@@ -1468,6 +1848,34 @@ pub fn is_chat_note(text: &str) -> bool {
     front_matter_values(text).into_iter().any(|(k, v)| k == "type" && v.iter().any(|t| t.trim().trim_matches('"').starts_with("chat-")))
 }
 
+/// Do the heading levels of this note carry meaning, so that nothing may shift them (EDIT-116)? A board's `##` headings are its
+/// lanes (BOARD-002), a chat note's are the senders of a transcript (CHAT-432).
+pub fn headings_are_structure(text: &str) -> bool {
+    let text = crate::vault::without_mark(text);
+    is_chat_note(text) || front_matter_values(text).into_iter().any(|(k, v)| k == "type" && v.iter().any(|t| t.trim().trim_matches(['"', '\'']).trim().eq_ignore_ascii_case("board")))
+}
+
+/// What the front matter's `numbered-headings:` says (`true`/`false`, `yes`/`no`); none when it has none or says something else.
+pub fn numbered_headings_property(text: &str) -> Option<bool> {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return None;
+    }
+    for l in lines {
+        if l.trim() == "---" {
+            break;
+        }
+        if let Some(v) = l.strip_prefix("numbered-headings:") {
+            match v.trim().trim_matches(|c| c == '"' || c == '\'').to_lowercase().as_str() {
+                "true" | "yes" => return Some(true),
+                "false" | "no" => return Some(false),
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
 /// Whether the headings of this note are numbered: the front matter's `numbered-headings:`
 /// (`true`/`false`, `yes`/`no`) when it has one, else no for a note of the chat archive (CHAT-432),
 /// else `vault_default` (CFG-042).
@@ -1497,15 +1905,39 @@ pub fn headings_numbered(text: &str, vault_default: bool) -> bool {
 /// above it starts at 1. The number is always `Some` for a real heading; the `Option` stays so the
 /// signature is stable for its callers.
 pub fn heading_numbers(text: &str) -> Vec<(usize, usize, String, Option<String>)> {
-    // the open headings: (level, its number); `kids` counts the children of each, `top` those of the root
-    let mut open: Vec<(usize, Vec<usize>, usize)> = Vec::new();
-    let mut top = 0;
-    let mut out = Vec::new();
-    for (line, level, title) in find_headings(text) {
-        while open.last().is_some_and(|(l, _, _)| *l >= level) {
-            open.pop();
+    heading_numbers_from(text, &mut HeadingState::default())
+}
+
+/// The headings that are open at a place of a note, which the numbers of the headings after it go on from (EDIT-249): the level and
+/// number of each open heading, how many children it has had, and how many headings came at the top.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct HeadingState {
+    open: Vec<(usize, Vec<usize>, usize)>,
+    top: usize,
+}
+
+impl HeadingState {
+    /// The state after the headings of these levels, in the order of the note.
+    #[cfg(test)]
+    pub fn after(levels: impl IntoIterator<Item = usize>) -> HeadingState {
+        let mut state = HeadingState::default();
+        state.go_on(levels);
+        state
+    }
+
+    /// The headings of these levels come, in the order of the note.
+    pub fn go_on(&mut self, levels: impl IntoIterator<Item = usize>) {
+        levels.into_iter().for_each(|level| {
+            self.next(level);
+        });
+    }
+
+    /// A heading of `level` comes: its number.
+    fn next(&mut self, level: usize) -> Vec<usize> {
+        while self.open.last().is_some_and(|(l, _, _)| *l >= level) {
+            self.open.pop();
         }
-        let mut number = match open.last_mut() {
+        let number = match self.open.last_mut() {
             Some((_, n, kids)) => {
                 *kids += 1;
                 let mut n = n.clone();
@@ -1513,12 +1945,21 @@ pub fn heading_numbers(text: &str) -> Vec<(usize, usize, String, Option<String>)
                 n
             }
             None => {
-                top += 1;
-                vec![top]
+                self.top += 1;
+                vec![self.top]
             }
         };
-        let label = number.iter().map(usize::to_string).collect::<Vec<_>>().join(".");
-        open.push((level, std::mem::take(&mut number), 0));
+        self.open.push((level, number.clone(), 0));
+        number
+    }
+}
+
+/// The headings of `text` with their numbers, going on from `state` (the headings of the note before this text); `state` is left as
+/// it is after the last heading.
+pub fn heading_numbers_from(text: &str, state: &mut HeadingState) -> Vec<(usize, usize, String, Option<String>)> {
+    let mut out = Vec::new();
+    for (line, level, title) in find_headings(text) {
+        let label = state.next(level).iter().map(usize::to_string).collect::<Vec<_>>().join(".");
         out.push((line, level, title, Some(label)));
     }
     out
@@ -1643,6 +2084,16 @@ impl AlignBlock {
 /// it, as long as no other opening line comes first. An opening line without a closing one is
 /// text; so is anything in a code fence or the front matter.
 pub fn align_blocks(text: &str) -> Vec<AlignBlock> {
+    let kept = ALIGN.with(|m| m.borrow_mut().get(text, |t| std::sync::Arc::new(scan_align_blocks(t))));
+    Vec::clone(&kept)
+}
+
+/// The scan behind [`align_blocks`].
+fn scan_align_blocks(text: &str) -> Vec<AlignBlock> {
+    // a wrapper opens with `<div` (in any case): a note with no `<` has none (PERF-076)
+    if !text.contains('<') {
+        return Vec::new();
+    }
     let fenced = fenced_code_lines(text);
     let front = front_matter_lines(text);
     let lines = lines_with_offsets(text);
@@ -1759,11 +2210,16 @@ pub fn replace_target_showing(text: &str, link: &LinkSpan, new_target: &str, nam
     }
     let close = link.range.end.saturating_sub(2);
     let (Some(tail), Some("]]")) = (text.get(tr.end..close), text.get(close..link.range.end)) else { return plain };
+    // the bar as a table row needs it (LINK-085)
+    let bar = bar_at(text, link.range.start);
     match link.alias.as_deref() {
-        None => (tr.start..close, format!("{t}{tail}|{name}")),
+        None => (tr.start..close, format!("{t}{tail}{bar}{name}")),
         // `![[pic.png|300]]`: the alias is only the size
         Some(a) if link.embed && link.embed_width().is_some() && !a.contains('|') => match tail.find('|') {
-            Some(p) => (tr.start..close, format!("{t}{}{name}|{}", &tail[..=p], &tail[p + 1..])),
+            Some(p) => {
+                let bar = if tail[..p].ends_with('\\') { "\\|" } else { bar };
+                (tr.start..close, format!("{t}{}{name}{bar}{}", &tail[..=p], &tail[p + 1..]))
+            }
             None => plain,
         },
         Some(_) => plain,
@@ -1786,7 +2242,7 @@ pub fn relink_to(text: &str, target: &str, new_stem: &str) -> Option<String> {
         let ext = if file.len() > 3 && file.is_char_boundary(file.len() - 3) && file[file.len() - 3..].eq_ignore_ascii_case(".md") { &file[file.len() - 3..] } else { "" };
         let new_written = format!("{dir}{new_stem}{ext}");
         if !link.markdown_style && link.alias.is_none() && !link.embed {
-            out.insert_str(link.range.end - 2, &format!("|{}", link.display()));
+            out.insert_str(link.range.end - 2, &format!("{}{}", bar_at(text, link.range.start), link.display()));
         }
         out.replace_range(link.target_range.clone(), &replace_target(text, &link, &new_written));
         changed = true;
@@ -1796,19 +2252,7 @@ pub fn relink_to(text: &str, target: &str, new_stem: &str) -> Option<String> {
 
 /// Byte index of the start of 0-based line `line`.
 pub fn line_start_byte(text: &str, line: usize) -> usize {
-    if line == 0 {
-        return 0;
-    }
-    let mut n = 0;
-    for (i, c) in text.char_indices() {
-        if c == '\n' {
-            n += 1;
-            if n == line {
-                return i + 1;
-            }
-        }
-    }
-    text.len()
+    line_index::line_start(text, line)
 }
 
 /// Convert a byte offset to a char index.
@@ -1817,8 +2261,32 @@ pub fn byte_to_char(text: &str, byte: usize) -> usize {
 }
 
 /// Convert a char index to a byte offset.
+///
+/// The frame asks for this many times (the cursor, the selection, the folds), at the end of a note too, so it counts the chars
+/// 64 bytes at a time (the bytes that are not the continuation of a char, which the compiler counts with vector instructions)
+/// and decodes only the block the char is in (PERF-053).
 pub fn char_to_byte(text: &str, ch: usize) -> usize {
-    text.char_indices().nth(ch).map(|(b, _)| b).unwrap_or(text.len())
+    const BLOCK: usize = 64;
+    let bytes = text.as_bytes();
+    let (mut seen, mut at) = (0, 0);
+    for block in bytes.as_chunks::<BLOCK>().0 {
+        // (a sum of bytes, which the vector units add 16 or 32 at a time; 64 fit in one)
+        let starts = usize::from(block.iter().map(|b| u8::from(*b as i8 >= -64)).sum::<u8>());
+        if seen + starts > ch {
+            break;
+        }
+        seen += starts;
+        at += BLOCK;
+    }
+    for (i, b) in bytes[at..].iter().enumerate() {
+        if *b as i8 >= -64 {
+            if seen == ch {
+                return at + i;
+            }
+            seen += 1;
+        }
+    }
+    text.len()
 }
 
 /// Is `name` a valid file name for a note? (no slashes or reserved characters)
@@ -1881,15 +2349,19 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
     if query.is_empty() {
         return Some(0);
     }
-    let q = crate::vault::name_key(query);
-    let c = crate::vault::name_key(candidate);
+    fuzzy_score_key(&crate::vault::name_key(query), &crate::vault::name_key(candidate))
+}
+
+/// [`fuzzy_score`] of a typed text and a name that are both already normalised ([`crate::vault::name_key`]), the typed text
+/// not empty: for lists that keep the keys of their names (PERF-040).
+pub fn fuzzy_score_key(q: &str, c: &str) -> Option<i32> {
     if c == q {
         return Some(1000);
     }
-    if c.starts_with(&q) {
+    if c.starts_with(q) {
         return Some(800 - c.len() as i32);
     }
-    if let Some(p) = c.find(&q) {
+    if let Some(p) = c.find(q) {
         return Some(600 - p as i32 - c.len() as i32);
     }
     // subsequence
@@ -1911,6 +2383,32 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    // spec: LINK-086
+    #[test]
+    fn link_086_the_size_of_an_embed_is_no_label() {
+        let shown = |t: &str| find_links(t).remove(0).display();
+        assert_eq!(shown("![[z_media/harbour.png|360]]"), "z_media/harbour.png");
+        assert_eq!(shown("![[a.png|300x200]]"), "a.png");
+        assert_eq!(shown("> ![[a.png|360]]"), "a.png", "a slide of a carousel");
+        assert_eq!(shown("![[a.png|My picture|300]]"), "My picture");
+        assert_eq!(shown("![[doc.pdf#page=2|300]]"), "doc.pdf, page 2");
+        assert_eq!(shown("![alt|300](a.png)"), "alt");
+        assert_eq!(shown("![300](a.png)"), "300", "in Markdown's form a number alone is the alt text");
+        assert_eq!(shown("[[Note|2024]]"), "2024", "a link that embeds nothing keeps its number");
+    }
+
+    // spec: LINK-088
+    #[test]
+    fn link_088_a_view_option_is_no_heading() {
+        let shown = |t: &str| find_links(t).remove(0).display();
+        assert_eq!(shown("![[File.pdf#height=580]]"), "File.pdf");
+        assert_eq!(shown("![[File.pdf#page=3&height=580]]"), "File.pdf, page 3");
+        assert_eq!(shown("[[File.pdf#page=3]]"), "File.pdf, page 3");
+        assert_eq!(shown("![[plan.drawio#height=300]]"), "plan.drawio");
+        assert_eq!(shown("[[Note#height=300]]"), "Note > height=300", "a link to a note may name such a heading");
+        assert_eq!(shown("![[Note#Pages = 3]]"), "Note > Pages = 3", "words are a heading");
+    }
+
     // spec: PDF-020
     #[test]
     fn page_break_lines_are_the_obsidian_div_in_its_forms_and_near_misses_are_not() {
@@ -2027,6 +2525,23 @@ a
     }
 
     use super::*;
+
+    // spec: LINK-001, #1210
+    #[test]
+    fn link_001_blanks_around_the_bar_and_inside_the_brackets_are_no_part_of_target_heading_or_alias() {
+        let t = "[[myNiceLink | Link A]] [[ Note # Head | Alias ]] ![[img.png | 200]] ![[img.png | Cap | 200 ]]";
+        let l = find_links(t);
+        assert_eq!(l.len(), 4);
+        assert_eq!((l[0].target.as_str(), l[0].alias.as_deref(), l[0].display().as_str()), ("myNiceLink", Some("Link A"), "Link A"));
+        assert_eq!(&t[l[0].target_range.clone()], "myNiceLink");
+        assert_eq!((l[1].target.as_str(), l[1].heading.as_deref(), l[1].alias.as_deref()), ("Note", Some("Head"), Some("Alias")));
+        assert_eq!(l[2].embed_width(), Some(200.0));
+        assert_eq!(l[3].embed_width(), Some(200.0));
+        // a rename changes the target only; the blanks the person typed stay
+        let mut out = t.to_string();
+        out.replace_range(l[0].target_range.clone(), &replace_target(t, &l[0], "New Name"));
+        assert!(out.starts_with("[[New Name | Link A]] "), "{out}");
+    }
 
     // spec: LINK-001
     #[test]
@@ -2378,6 +2893,29 @@ a
         assert_eq!(got[1].1, vec!["x \"y\"", "it's"]);
     }
 
+    // spec: EDIT-477
+    #[test]
+    fn edit_477_a_value_that_is_a_row_of_links_is_read_as_those_links_whole() {
+        let read = |v: &str| front_matter_entries(&format!("---\nmembers: {v}\n---\n")).remove(0);
+        let got = |v: &str| {
+            let (_, values, plain) = read(v);
+            (values, plain)
+        };
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let four = "[[261212_Anna|Anna]], [[261212_Ben|Ben]], [[Carl]], [[Dana|Dana]]";
+        assert_eq!(got(four), (list(&["[[261212_Anna|Anna]]", "[[261212_Ben|Ben]]", "[[Carl]]", "[[Dana|Dana]]"]), false));
+        assert_eq!(got("[[Anna]]"), (list(&["[[Anna]]"]), true), "one link is one plain value, its brackets kept");
+        assert_eq!(got("[[Doe, Anna]]"), (list(&["[[Doe, Anna]]"]), true), "a comma in a name cuts nothing");
+        assert_eq!(got("[[Doe, Anna]], [[Ben]],  # the team"), (list(&["[[Doe, Anna]]", "[[Ben]]"]), false));
+        assert_eq!(got("[[Anna]],[[Ben]]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
+        // flow lists keep their meaning
+        assert_eq!(got("[a, \"b, c\"]"), (list(&["a", "b, c"]), false));
+        assert_eq!(got("[\"[[Anna]]\", \"[[Ben]]\"]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
+        assert_eq!(got("[[[Anna]], [[Ben]]]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
+        assert_eq!(got("[[Doe, Anna], x]"), (list(&["[Doe", "Anna]", "x"]), false), "a list in a list is cut as before");
+        assert_eq!(got("[[[Doe, Anna]], [[Ben]]]"), (list(&["[[Doe, Anna]]", "[[Ben]]"]), false), "the comma of a link in a list cuts nothing");
+    }
+
     // spec: TEX-013, TEX-018
     #[test]
     fn front_matter_values_are_scalars_lists_and_blocks_with_their_quotes_removed() {
@@ -2393,6 +2931,19 @@ a
         assert!(get("body").is_none() && get("# comment").is_none() && got.len() == 6, "{got:?}");
         assert!(front_matter_values("no front matter\nkey: value").is_empty());
         assert!(front_matter_values("---\nunclosed: value\n").is_empty(), "no closing line, no front matter (as front_matter_lines)");
+    }
+
+    // spec: EDIT-116, BOARD-002, CHAT-432
+    #[test]
+    fn edit_116_board_002_the_headings_of_a_board_and_of_a_chat_note_are_never_lifted() {
+        for front in ["type: board", "type: \"Board\"", "type: chat-archive"] {
+            let text = format!("---\n{front}\n---\n## Doing\nquery: x\n### Sub\n");
+            assert_eq!(lift_headings(&text), None, "{front}");
+            assert_eq!(lift_headings(&format!("\u{feff}{text}")), None, "with a byte order mark: {front}");
+        }
+        for other in ["---\ntype: note\n---\n## A\n", "---\ntype: boards\n---\n## A\n", "## A\n"] {
+            assert!(lift_headings(other).is_some(), "{other:?}");
+        }
     }
 
     // spec: IMP-034, EDIT-038

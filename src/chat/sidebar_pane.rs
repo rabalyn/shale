@@ -9,6 +9,7 @@ use super::state::{AccountRt, ChatState};
 use super::view::Ask;
 use super::{ChatAccountEntry, ChatRef, Encryption, RoomKind, SyncState, TrustState};
 use crate::app::muted;
+use crate::fonts::BoldText;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Ui};
 
@@ -47,7 +48,9 @@ impl ChatPane {
         self.rects.clear();
         self.asks.clear();
         if entries.is_empty() {
-            ui.label(muted("No chat account yet. Add one in Settings → Matrix."));
+            ui.label(muted("No chat account yet. Add one in Settings → Add-ons → Matrix."));
+            // messages that wait for an account that is not in the settings (CHAT-575)
+            super::waiting_ui::line(ui, st, &mut self.rects);
             return None;
         }
         let current = self.account.clone().filter(|id| entries.iter().any(|e| e.id == *id)).unwrap_or_else(|| entries[0].id.clone());
@@ -62,6 +65,8 @@ impl ChatPane {
                 }
             });
         }
+        // messages that waited more than a day and ask (CHAT-583)
+        super::held_ui::line(ui, st, &mut self.rects);
         let ChatState { accounts, archive, .. } = st;
         let account = accounts.iter().find(|a| a.entry.id == current)?;
         status(ui, account);
@@ -109,7 +114,7 @@ fn room_badge(ui: &mut Ui, mode: NotifyMode, b: Badge, rects: &mut Vec<(String, 
     let pal = theme::palette();
     if !b.is_empty() {
         let text = RichText::new(b.text()).size(11.5);
-        ui.label(if b.mentions > 0 { text.color(pal.warn).strong() } else { text.color(pal.muted) });
+        ui.label(if b.mentions > 0 { text.color(pal.warn).bold() } else { text.color(pal.muted) });
     }
     if mode == NotifyMode::Mute {
         let r = mute_icon(ui, 12.0, pal.muted).on_hover_text(mode.label());
@@ -160,7 +165,7 @@ pub fn tree(ui: &mut Ui, a: &AccountRt, selected: Option<&str>, filter: &str, re
                 let label = RichText::new(format!("{}{}", if r.kind == RoomKind::Direct { "@ " } else { "# " }, r.name));
                 let b = badge(r);
                 let resp = ui.horizontal(|ui| {
-                    let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.strong() });
+                    let resp = ui.selectable_label(selected == Some(r.id.as_str()), if b.is_empty() { label } else { label.bold() });
                     room_badge(ui, r.notify, b, rects, &r.id);
                     if a.notify_saving.contains_key(&r.id) || a.favourite_saving.contains_key(&r.id) {
                         let saving = ui.label(muted("Saving…"));
@@ -200,7 +205,11 @@ fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<
             // (the list holds rooms and direct messages; a space is a heading and has no menu)
             favourite: Some(favourite),
         };
-        let Some(asked) = aui::list_menu(ui, &facts, &chat.room, rects) else { return };
+        let asked = aui::list_menu(ui, &facts, &chat.room, rects);
+        if crate::text_select::more_entries(ui) {
+            ui.close();
+        }
+        let Some(asked) = asked else { return };
         cx.asks.push(match asked {
             aui::ListMenu::ToggleAuto => Ask::Auto { chat: chat.clone(), on: !facts.auto_on },
             aui::ListMenu::Attachments(value) => Ask::Attachments { chat: chat.clone(), value },
@@ -213,7 +222,7 @@ fn room_menu(resp: &egui::Response, chat: &ChatRef, notify: (NotifyMode, Option<
                 Some(dir) => Ask::OpenFolder(dir),
                 None => return,
             },
-            // Settings → Matrix, at the account: the settings have no anchor for one room
+            // Settings → Add-ons → Matrix, at the account: the settings have no anchor for one room
             aui::ListMenu::Settings => Ask::Accounts,
         });
     });

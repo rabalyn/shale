@@ -32,7 +32,7 @@ fn ext_066_a_dialog_of_a_source_holds_a_state_of_the_type_its_entry_says() {
 #[test]
 fn ext_066_a_dialog_registers_without_a_core_enum_and_a_clash_is_refused() {
     let mut reg = builtin::registry();
-    let desc = |addon: &str, name: &str| ModalDesc { key: Key::new(addon, name).unwrap(), draw: |_, _, _| true, secret_input: false };
+    let desc = |addon: &str, name: &str| ModalDesc { key: Key::new(addon, name).unwrap(), draw: |_, _, _| true, secret_input: false, held: |_| crate::app::dialog_text::DialogText::Nothing };
     register(&mut reg, desc("zammad-extra", "accounts")).unwrap();
     assert_eq!(reg.len(), 5);
     assert!(register(&mut reg, desc("zammad-extra", "accounts")).is_err(), "a key twice");

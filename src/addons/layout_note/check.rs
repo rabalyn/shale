@@ -73,6 +73,10 @@ fn check_with(layout: &NoteLayout, p: &LayoutProposal, identity: bool) -> Result
         if s.block.iter().any(|l| l.starts_with("```")) {
             return Err(format!("layout: the block of section {:?} has a line that would end it", s.id));
         }
+        // (the line that marks a section written as a callout is the host's)
+        if s.block.iter().any(|l| l.starts_with(super::section::CALLOUT_LINE)) {
+            return Err(format!("layout: the block of section {:?} has a `{}` line, which is the host's", s.id, super::section::CALLOUT_LINE));
+        }
         if s.heading.trim().is_empty() {
             return Err(format!("layout: section {:?} has no heading", s.id));
         }

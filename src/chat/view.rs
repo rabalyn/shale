@@ -16,6 +16,7 @@ use super::state::{AccountRt, ChatState};
 use super::timeline::TimelineState;
 use super::*;
 use crate::app::muted;
+use crate::fonts::BoldText;
 use crate::theme;
 use eframe::egui::{self, RichText, Ui, Vec2};
 use std::collections::{HashMap, HashSet};
@@ -69,12 +70,14 @@ pub struct TabCtx<'a> {
     pub vault: Option<&'a crate::vault::Vault>,
     /// the account-wide setting for saving attachments (CHAT-420), shown in the rooms' menus (CHAT-461)
     pub account_attachments: bool,
+    /// the links of the add-ons for this view (EXT-239, `view.chat`), drawn where the view has no room to show (a page that sets up an account)
+    pub links: crate::link_row::Links,
 }
 
 /// What the view asks the window for.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Ask {
-    /// the accounts (Settings → Matrix)
+    /// the accounts (Settings → Add-ons → Matrix)
     Accounts,
     /// show this room, in this tab or in a new one
     Open { chat: ChatRef, new_tab: bool },
@@ -98,6 +101,8 @@ pub enum Ask {
     OpenNote(PathBuf),
     /// open a note at the header of a message of it that the search of a room found (CHAT-435)
     GotoNote { path: PathBuf, line: usize },
+    /// a link of an add-on in the empty view (EXT-239): the window opens the add-on's page
+    AddonLink(crate::link_row::Click),
 }
 
 fn find<'a>(accounts: &'a [AccountRt], id: &str) -> Option<&'a AccountRt> {
@@ -111,13 +116,18 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
     if let Some(text) = st.archive.copy.take() {
         ui.ctx().copy_text(text);
     }
-    st.take_saves(ui.ctx());
+    st.take_saves(ui.ctx(), tab.vault.map(|v| v.root.as_path()));
     let mut asks = vec![];
     let known = |c: &ChatRef| entries.iter().any(|e| e.id == c.account);
     let chat = tab.chat.as_ref().filter(|c| known(c));
     let shown = chat.filter(|c| find(&st.accounts, &c.account).is_some_and(|a| !a.rooms.loaded || a.rooms.get(&c.room).is_some()));
+    // messages that wait for an account that is not in the settings (CHAT-575): one line at the top, with or without accounts
+    let mut waiting = vec![];
+    super::waiting_ui::line(ui, st, &mut waiting);
+    super::held_ui::line(ui, st, &mut waiting);
+    st.rects.extend(waiting);
     if entries.is_empty() {
-        no_account(ui, st, &mut asks);
+        no_account(ui, st, &tab.links, &mut asks);
     } else {
         // the room list on the left, the chosen room on the right (CHAT-162)
         let width = ui.available_width();
@@ -132,7 +142,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
             ui.set_clip_rect(rect.intersect(ui.clip_rect()));
             match (shown, side) {
                 (Some(chat), Some(side)) => room_view(ui, st, entries, chat, tab.vault, &mut asks, side),
-                _ => none_chosen(ui, st, chat),
+                _ => none_chosen(ui, st, chat, &tab.links, &mut asks),
             }
         });
     }
@@ -143,7 +153,7 @@ pub fn show(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], tab: 
 }
 
 /// Without an account: it says so and offers to add one.
-fn no_account(ui: &mut Ui, st: &mut ChatState, asks: &mut Vec<Ask>) {
+fn no_account(ui: &mut Ui, st: &mut ChatState, links: &crate::link_row::Links, asks: &mut Vec<Ask>) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
         ui.heading("Chat");
@@ -154,11 +164,12 @@ fn no_account(ui: &mut Ui, st: &mut ChatState, asks: &mut Vec<Ask>) {
         if r.clicked() {
             asks.push(Ask::Accounts);
         }
+        asks.extend(crate::link_row::show(ui, links).map(Ask::AddonLink));
     });
 }
 
 /// No room chosen, or the room is gone: the right side says so.
-fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
+fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>, links: &crate::link_row::Links, asks: &mut Vec<Ask>) {
     ui.add_space(24.0);
     ui.vertical_centered(|ui| {
         ui.heading("Chat");
@@ -167,6 +178,7 @@ fn none_chosen(ui: &mut Ui, st: &ChatState, gone: Option<&ChatRef>) {
         } else {
             ui.label(muted("Choose a room."));
         }
+        asks.extend(crate::link_row::show(ui, links).map(Ask::AddonLink));
     });
 }
 
@@ -189,7 +201,7 @@ fn rooms_panel(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], sh
             for e in entries {
                 let Some(a) = find(&st.accounts, &e.id) else { continue };
                 ui.add_space(8.0);
-                ui.label(RichText::new(&e.user_id).strong());
+                ui.label(RichText::new(&e.user_id).bold());
                 sidebar_pane::status(ui, a);
                 let selected = shown.filter(|c| c.account == e.id).map(|c| c.room.as_str());
                 if let Some(p) = sidebar_pane::tree(ui, a, selected, &filter, &mut rects, &mut sidebar_pane::ListCx { entries, account_attachments, archive: &mut st.archive, asks: &mut menu_asks }) {
@@ -303,12 +315,8 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     }
     super::trust_ui::banner(ui, st, &chat.account);
     // the archive's line, the bar of a selection and the search (CHAT-414)
-    if let Some(saved) = st.archive.saved.clone() {
-        match aui::saved_strip(ui, &saved, &mut out.rects) {
-            Some(aui::Strip::Open(p)) => asks.push(Ask::OpenNote(p)),
-            Some(aui::Strip::Dismiss) => st.archive.saved = None,
-            None => {}
-        }
+    if let Some(note) = aui::strips(ui, st, chat, &mut out.rects) {
+        asks.push(Ask::OpenNote(note));
     }
     if let Some(sel) = st.archive.selection.get(chat).cloned() {
         match aui::selection_bar(ui, selected.len(), &mut out.rects) {
@@ -475,7 +483,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
             return false;
         }
         ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new());
+            ui.add(crate::spinner::Spinner::new());
             ui.label(muted("Loading messages…"));
         });
         return false;
@@ -519,7 +527,7 @@ fn history_row(ui: &mut Ui, tl: &TimelineState, cx: &mut Cx) {
         }
         Pagination::Loading => {
             ui.horizontal(|ui| {
-                ui.add(egui::Spinner::new().size(14.0));
+                ui.add(crate::spinner::Spinner::new().size(14.0));
                 ui.label(muted("Loading earlier messages…"));
             });
         }
@@ -536,6 +544,7 @@ fn history_row(ui: &mut Ui, tl: &TimelineState, cx: &mut Cx) {
 fn draw_items(ui: &mut Ui, tl: &TimelineState, mem: &mut ViewMem, cx: &mut Cx, width: f32, key: &(String, TimelineId)) -> bool {
     let clip = ui.clip_rect();
     let mut scrolled = false;
+    let whole = crate::text_select::keeps_all(ui);
     for item in &tl.items {
         let TimelineItem::Event(e) = item else {
             item_ui::show(ui, item, cx);
@@ -544,7 +553,7 @@ fn draw_items(ui: &mut Ui, tl: &TimelineState, mem: &mut ViewMem, cx: &mut Cx, w
         let target = mem.scroll_to.get(key).is_some_and(|t| *t == e.event_id);
         let top = ui.cursor().min.y;
         if let Some((w, h)) = mem.heights.get(&e.event_id).copied().filter(|(w, _)| (w - width).abs() < 0.5) {
-            if !target && (top + h < clip.min.y - FAR || top > clip.max.y + FAR) {
+            if !target && !whole && (top + h < clip.min.y - FAR || top > clip.max.y + FAR) {
                 ui.allocate_space(Vec2::new(w, h));
                 continue;
             }

@@ -2,7 +2,7 @@
 //! is saved first, and which files Close removes. The dropdown that starts them is in
 //! `vault_menu_tests.rs`.
 
-use super::vault_close::{remove_shale_files, Remove};
+use super::vault_close::{leave_wait_text, remove_shale_files, Remove};
 use super::{Options, ShaleApp};
 use std::path::{Path, PathBuf};
 
@@ -36,7 +36,7 @@ fn fill(app: &mut ShaleApp) {
     let v = app.vault.as_ref().unwrap();
     assert!(!app.vault_cache.backlinks(v, Path::new("Welcome.md")).is_empty());
     app.thread.index(v);
-    app.status.counts(&rel, "some text");
+    app.status.counts(&rel, None, "some text");
     app.undo.of(&rel);
     app.trashed.push(PathBuf::from(".trash/x.md"));
     app.history.sched.saved(&rel, 1);
@@ -52,7 +52,7 @@ fn fill(app: &mut ShaleApp) {
     app.rescan_tick(&ctx);
     assert!(app.rescan.in_flight(), "a scan of the old vault runs");
     app.tag_learner.forget();
-    app.tag_learner.tick(app.vault.as_ref(), &app.busy);
+    app.tag_learner.tick(app.vault.as_ref(), &app.busy, None);
     assert!(app.busy.is_running(&crate::import::tagwords::TAG_LEARNING) && app.busy.is_running(&super::rescan::VAULT_RESCAN), "the work of the old vault is listed");
 }
 
@@ -122,8 +122,17 @@ fn vault_037_dropping_the_state_of_a_vault_is_one_function() {
     assert!(app.modal.is_none(), "no dialog of the old vault");
 }
 
-/// Two vaults, `a` open and `c` known, and a sync of `a` that runs for `ms`.
-fn with_running_sync(tag: &str, ms: u64) -> (test_dir::TestDir, ShaleApp, PathBuf, PathBuf) {
+/// Lets the sync of [`with_running_sync`] end: it runs until the test opens the gate, however long that takes (DEV-130).
+struct Gate(std::sync::mpsc::Sender<()>);
+
+impl Gate {
+    fn open(self) {
+        let _ = self.0.send(());
+    }
+}
+
+/// Two vaults, `a` open and `c` known, and a sync of `a` that runs until its gate is opened.
+fn with_running_sync(tag: &str) -> (test_dir::TestDir, ShaleApp, PathBuf, PathBuf, Gate) {
     let b = base(tag);
     let (a, c) = (b.join("a"), b.join("c"));
     make_vault(&a, "a");
@@ -131,31 +140,33 @@ fn with_running_sync(tag: &str, ms: u64) -> (test_dir::TestDir, ShaleApp, PathBu
     let mut app = app();
     app.open_vault(&c);
     app.open_vault(&a);
-    app.sync_test_job(std::time::Duration::from_millis(ms), true);
+    let (gate, held) = std::sync::mpsc::channel();
+    app.sync_test_job(held, true);
     assert!(app.sync.running());
-    (b, app, a, c)
+    (b, app, a, c, Gate(gate))
 }
 
 /// Frames (the ticks of the window) until `done`.
 fn frames_until(app: &mut ShaleApp, what: &str, done: impl Fn(&ShaleApp) -> bool) {
     let ctx = eframe::egui::Context::default();
-    let t = std::time::Instant::now();
-    while !done(app) {
-        assert!(t.elapsed() < std::time::Duration::from_secs(20), "{what}");
-        std::thread::sleep(std::time::Duration::from_millis(5));
+    crate::ui_test_support::poll_until(what, || {
+        if done(app) {
+            return true;
+        }
         app.sync_tick(&ctx);
         app.vault_leave_tick();
         app.vault_load_tick(&ctx);
-    }
+        false
+    });
 }
 
 // spec: VAULT-037
 #[test]
 fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_the_sync_ends() {
-    let (_b, mut app, a, c) = with_running_sync("sync-switch", 400);
-    let t = std::time::Instant::now();
+    let (_b, mut app, a, c, gate) = with_running_sync("sync-switch");
+    // the call returns while the sync still runs (its gate is shut): it does not wait for it
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
-    assert!(t.elapsed() < std::time::Duration::from_millis(300), "the call does not wait for the sync");
+    assert!(app.sync.running(), "the call does not wait for the sync");
     assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), Some(a.clone()), "the vault stays open meanwhile");
     assert!(app.pending_leave.is_some() && !app.vault_load.is_loading());
     let task = app.busy.info(&super::vault_close::LEAVE_WAIT).expect("the wait is a task");
@@ -163,6 +174,7 @@ fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_th
     // a second request while it waits changes nothing
     app.open_vault_in_background(&a, super::vault_load::After::Nothing);
     assert_eq!(app.busy.list().iter().filter(|t| t.label.starts_with("Waiting")).count(), 1);
+    gate.open();
     frames_until(&mut app, "the switch did not complete", |a| a.pending_leave.is_none() && !a.vault_load.is_loading() && a.vault.as_ref().is_some_and(|v| v.root == c));
     assert!(app.busy.info(&super::vault_close::LEAVE_WAIT).is_none(), "the task ended");
 }
@@ -170,11 +182,11 @@ fn vault_037_a_switch_during_a_sync_waits_without_blocking_and_completes_when_th
 // spec: VAULT-036
 #[test]
 fn vault_036_closing_during_a_sync_waits_without_blocking_and_closes_when_the_sync_ends() {
-    let (_b, mut app, a, _c) = with_running_sync("sync-close", 300);
-    let t = std::time::Instant::now();
+    let (_b, mut app, a, _c, gate) = with_running_sync("sync-close");
     app.close_vault(&a, Remove::default());
-    assert!(t.elapsed() < std::time::Duration::from_millis(200), "the call does not wait for the sync");
+    assert!(app.sync.running(), "the call does not wait for the sync");
     assert!(app.vault.is_some() && app.pending_leave.is_some() && app.cfg.vaults.entries().len() == 2, "nothing happened yet");
+    gate.open();
     frames_until(&mut app, "the close did not complete", |a| a.vault.is_none());
     assert!(app.pending_leave.is_none());
     assert_eq!(app.cfg.vaults.entries().len(), 1, "forgotten");
@@ -184,13 +196,14 @@ fn vault_036_closing_during_a_sync_waits_without_blocking_and_closes_when_the_sy
 // spec: VAULT-037
 #[test]
 fn vault_037_cancel_drops_the_wait_and_keeps_the_vault_open() {
-    let (_b, mut app, a, c) = with_running_sync("sync-cancel", 300);
+    let (_b, mut app, a, c, gate) = with_running_sync("sync-cancel");
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     let id = app.busy.info(&super::vault_close::LEAVE_WAIT).unwrap().id;
     assert!(app.busy.cancel(id));
     app.vault_leave_tick();
     assert!(app.pending_leave.is_none(), "Cancel dropped it");
     assert!(app.busy.info(&super::vault_close::LEAVE_WAIT).is_none());
+    gate.open();
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
     app.vault_leave_tick();
     assert!(!app.vault_load.is_loading());
@@ -200,7 +213,7 @@ fn vault_037_cancel_drops_the_wait_and_keeps_the_vault_open() {
 // spec: VAULT-037
 #[test]
 fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message_and_keeps_the_vault() {
-    let (_b, mut app, a, c) = with_running_sync("sync-limit", 600);
+    let (_b, mut app, a, c, gate) = with_running_sync("sync-limit");
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     app.vault_leave_step(std::time::Instant::now() + std::time::Duration::from_secs(29));
     assert!(app.pending_leave.is_some(), "still within the limit");
@@ -210,8 +223,11 @@ fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message
     assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), Some(a));
     assert!(app.busy.info(&super::vault_close::LEAVE_WAIT).is_none());
     // a sync that dies is an error of the sync, not a reason to stay
+    gate.open();
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
-    app.sync_test_job(std::time::Duration::from_millis(1), false);
+    let (dying, held) = std::sync::mpsc::channel();
+    dying.send(()).unwrap();
+    app.sync_test_job(held, false);
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
     assert!(matches!(&app.sync.last, Some((_, Err(_)))), "{:?}", app.sync.last);
 }
@@ -219,7 +235,8 @@ fn vault_037_a_sync_that_runs_longer_than_the_limit_ends_the_wait_with_a_message
 // spec: VAULT-037
 #[test]
 fn vault_037_without_a_sync_the_switch_does_not_wait() {
-    let (_b, mut app, _a, c) = with_running_sync("sync-none", 1);
+    let (_b, mut app, _a, c, gate) = with_running_sync("sync-none");
+    gate.open();
     frames_until(&mut app, "the sync did not end", |a| !a.sync.running());
     app.open_vault_in_background(&c, super::vault_load::After::Nothing);
     assert!(app.pending_leave.is_none() && app.vault_load.is_loading(), "the load starts at once");
@@ -274,6 +291,94 @@ fn vault_036_a_buffer_that_cannot_be_saved_keeps_the_vault_open() {
     assert_eq!(app.notes[Path::new("Welcome.md")].text, "# lost\n", "the edit is still in the buffer");
 }
 
+// spec: CFG-094, VAULT-036
+#[test]
+fn cfg_094_the_settings_button_that_leaves_the_vault_keeps_a_changed_setting_while_a_sync_holds_the_lock() {
+    let _cfg = crate::config::testing::TestConfig::new("leave-settings");
+    let b = base("leave-settings");
+    let a = b.join("a");
+    make_vault(&a, "a");
+    let mut app = app();
+    app.persist_config = true;
+    app.recovery.root = b.join("recovery");
+    // (a short wait instead of the 30 seconds of the real window)
+    app.tree_wait = std::time::Duration::from_millis(20);
+    app.open_vault(&a);
+    app.vdata.settings.bibliography = "mine.bib".into();
+    let held = app.sync.tree.try_hold().unwrap();
+    // the line that undoes the fix: let the button drop `vdata` itself, as it did (`settings/vault.rs`)
+    app.leave_open_vault();
+    assert!(app.vault.is_none() && app.vdata.root.as_os_str().is_empty(), "the vault is left");
+    assert!(app.cfg.vault.is_none(), "and is not the one to open at the next start");
+    assert_eq!(app.cfg.vaults.entries().len(), 1, "it is still in the list");
+    let kept: Vec<_> = std::fs::read_dir(b.join("pending-settings")).unwrap().collect();
+    assert_eq!(kept.len(), 1, "the changed setting is kept on this device");
+    assert!(!std::fs::read_to_string(a.join(".shale/settings.json")).unwrap_or_default().contains("mine.bib"), "and was not written behind the sync");
+    drop(held);
+    // the next time the vault opens, it is merged in; the lock is free, so opening saves it (`finish_open_vault` ends with `save_config`) and the kept file goes
+    app.open_vault(&a);
+    assert_eq!(app.vdata.settings.bibliography, "mine.bib");
+    assert!(std::fs::read_to_string(a.join(".shale/settings.json")).unwrap().contains("mine.bib"), "the setting is in the file now, not lost");
+    assert!(!app.vdata.settings_dirty(), "nothing is waiting any more");
+    assert_eq!(std::fs::read_dir(b.join("pending-settings")).unwrap().count(), 0, "the kept file is gone once it is saved");
+}
+
+// spec: CFG-094
+#[test]
+fn cfg_094_a_switch_while_a_sync_holds_the_lock_leaves_exactly_one_kept_file_of_the_settings() {
+    let _cfg = crate::config::testing::TestConfig::new("switch-settings");
+    let b = base("switch-settings");
+    let (a, c) = (b.join("a"), b.join("c"));
+    make_vault(&a, "a");
+    make_vault(&c, "c");
+    let mut app = app();
+    app.persist_config = true;
+    app.recovery.root = b.join("recovery");
+    app.tree_wait = std::time::Duration::from_millis(20);
+    app.open_vault(&a);
+    app.vdata.settings.bibliography = "mine.bib".into();
+    let held = app.sync.tree.try_hold().unwrap();
+    app.open_vault(&c);
+    assert_eq!(app.vault.as_ref().map(|v| v.root.clone()), Some(c), "the other vault is open");
+    let kept: Vec<_> = std::fs::read_dir(b.join("pending-settings")).unwrap().map(|e| e.unwrap().path()).collect();
+    assert_eq!(kept.len(), 1, "one kept file, not a second copy under another name: {kept:?}");
+    drop(held);
+}
+
+// spec: VAULT-036, DATA-009, CFG-094
+#[cfg(unix)]
+#[test]
+fn vault_036_the_settings_button_keeps_the_vault_open_and_the_text_in_memory_when_a_note_cannot_be_saved() {
+    let b = base("leave-unsaved");
+    let a = b.join("a");
+    make_vault(&a, "a");
+    let mut app = app();
+    app.open_vault(&a);
+    app.notes.get_mut(Path::new("Welcome.md")).unwrap().text = "# not lost\n".into();
+    app.notes.get_mut(Path::new("Welcome.md")).unwrap().dirty = true;
+    let note = a.join("Welcome.md");
+    std::fs::remove_file(&note).unwrap();
+    std::fs::create_dir_all(note.join("inner")).unwrap();
+    app.leave_open_vault();
+    assert!(app.vault.is_some(), "the vault stays open");
+    assert!(app.toasts.iter().any(|(m, _)| m.contains("could not be saved")), "{:?}", app.toasts);
+    assert_eq!(app.notes[Path::new("Welcome.md")].text, "# not lost\n", "the edit is still in the buffer");
+    assert!(app.notes[Path::new("Welcome.md")].dirty);
+}
+
+// spec: VAULT-036, CFG-094
+#[test]
+fn vault_036_the_settings_button_waits_for_a_running_sync_and_then_leaves_without_forgetting_the_vault() {
+    let (_b, mut app, _a, _c, gate) = with_running_sync("sync-leave");
+    app.leave_open_vault();
+    assert!(app.vault.is_some() && app.pending_leave.is_some(), "it waits, nothing happened yet");
+    gate.open();
+    frames_until(&mut app, "the leave did not complete", |a| a.vault.is_none());
+    assert!(app.pending_leave.is_none());
+    assert_eq!(app.cfg.vaults.entries().len(), 2, "no vault is forgotten");
+    assert!(app.cfg.vault.is_none());
+}
+
 // spec: VAULT-035
 #[test]
 fn vault_035_closing_a_vault_that_is_not_open_keeps_the_open_one_and_forgets_the_other() {
@@ -308,22 +413,22 @@ fn vault_035_nothing_is_removed_unless_asked_and_each_folder_is_asked_for_alone(
     let b = base("remove");
     make_vault(&b, "v");
     shale_folders(&b);
-    assert!(remove_shale_files(&b, Remove::default()).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove::default()).is_empty());
     assert!(b.join(".shale").is_dir() && b.join(".trash").is_dir(), "both are off by default: nothing is removed");
-    assert!(remove_shale_files(&b, Remove { shale: true, trash: false }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: false }).is_empty());
     assert!(!b.join(".shale").exists() && b.join(".trash/2026-11-23/Old.md").is_file(), "only .shale/ went");
     shale_folders(&b);
-    assert!(remove_shale_files(&b, Remove { shale: false, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: false, trash: true }).is_empty());
     assert!(b.join(".shale").is_dir() && !b.join(".trash").exists(), "only .trash/ went");
     shale_folders(&b);
-    assert!(remove_shale_files(&b, Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: true }).is_empty());
     assert!(!b.join(".shale").exists() && !b.join(".trash").exists());
     // notes, attachments and the repository are never touched
     for kept in ["Welcome.md", "Other.md", "Attachments/pic.png", ".git/HEAD"] {
         assert!(b.join(kept).is_file(), "{kept} stays");
     }
     // a folder that has none of them is not an error
-    assert!(remove_shale_files(&b, Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: true }).is_empty());
 }
 
 // spec: VAULT-035
@@ -337,7 +442,7 @@ fn vault_035_a_link_named_like_a_shale_folder_is_removed_as_a_link_and_not_follo
     std::fs::write(outside.join("precious.md"), "keep").unwrap();
     std::os::unix::fs::symlink(&outside, b.join("v/.shale")).unwrap();
     std::fs::write(b.join("v/.trash"), "a file by that name").unwrap();
-    assert!(remove_shale_files(&b.join("v"), Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b.join("v"), Remove { shale: true, trash: true }).is_empty());
     assert!(std::fs::symlink_metadata(b.join("v/.shale")).is_err() && !b.join("v/.trash").exists(), "both are gone");
     assert!(outside.join("precious.md").is_file(), "what the link pointed to is untouched");
 }
@@ -350,9 +455,9 @@ fn vault_035_a_folder_that_cannot_be_removed_is_reported() {
     make_vault(&b, "v");
     // a folder that is not there is fine; one the process cannot reach is reported
     let missing = b.join("not-a-folder-at-all/v");
-    assert!(remove_shale_files(&missing, Remove { shale: true, trash: true }).is_empty());
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &missing, Remove { shale: true, trash: true }).is_empty());
     let file_as_root = b.join("Welcome.md");
-    let problems = remove_shale_files(&file_as_root, Remove { shale: true, trash: false });
+    let problems = remove_shale_files(crate::git::TreeGuard::shared_test(), &file_as_root, Remove { shale: true, trash: false });
     assert_eq!(problems.len(), 1, "{problems:?}");
     assert!(problems[0].contains(".shale/"), "{problems:?}");
 }
@@ -370,4 +475,35 @@ fn vault_035_close_removes_the_chosen_folders_after_the_state_was_saved() {
     assert!(app.vault.is_none());
     assert!(!a.join(".shale").exists() && !a.join(".trash").exists(), "the folders are gone and were not written again");
     assert!(a.join(".git/HEAD").is_file() && a.join("Welcome.md").is_file());
+}
+
+// spec: VAULT-036, PPL-057, CHAT-581
+#[test]
+fn vault_036_the_task_that_waits_names_everything_it_waits_for() {
+    for n in 1..8u8 {
+        let (sync, groups, saves) = (n & 1 != 0, n & 2 != 0, n & 4 != 0);
+        let text = leave_wait_text(sync, groups, saves);
+        // the break: let an arm of `leave_wait_text` leave out one of the things it waits for
+        assert_eq!((text.contains("sync"), text.contains("group lists"), text.contains("chat save")), (sync, groups, saves), "{text}");
+    }
+}
+
+// spec: SYNC-163, VAULT-035
+#[test]
+fn sync_163_closing_a_vault_while_its_files_are_busy_removes_nothing_and_keeps_it_in_the_list() {
+    let b = base("close-busy");
+    let a = b.join("a");
+    make_vault(&a, "a");
+    shale_folders(&a);
+    let mut app = app();
+    app.cfg.vaults.add(&a);
+    let listed = app.cfg.vaults.entries().len();
+    let held = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&a)).try_hold().unwrap();
+    app.close_vault(&a, Remove { shale: true, trash: true });
+    assert!(a.join(".shale").is_dir() && a.join(".trash").is_dir(), "nothing was removed");
+    assert_eq!(app.cfg.vaults.entries().len(), listed, "it can be asked again");
+    drop(held);
+    app.close_vault(&a, Remove { shale: true, trash: true });
+    assert!(!a.join(".shale").exists() && !a.join(".trash").exists());
+    assert_eq!(app.cfg.vaults.entries().len(), listed - 1);
 }

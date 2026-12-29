@@ -1172,16 +1172,13 @@ mod tests {
             }
         }
         apply_batch(&mut c, &ops, None).unwrap();
-        let t = std::time::Instant::now();
         let page = list(&c, f.id, 50, 0).unwrap();
         let deep = list(&c, f.id, 50, 3950).unwrap();
         let n = count_folder(&c, f.id).unwrap();
-        let took = t.elapsed();
         assert_eq!(page.len(), 50);
         assert_eq!(deep.len(), 50);
         assert_eq!(n, 4000, "2000 old ones the server has again are hidden, 2000 new and 2000 only-old show");
-        assert!(took < std::time::Duration::from_secs(2), "took {took:?}");
-        eprintln!("list+deep page+count over 6000 rows: {took:?}");
+        // that it is fast is the query plan below (an index, no sort of the whole folder), not a time (DEV-130)
         let plan: Vec<String> = {
             let mut st = c.prepare(&format!("EXPLAIN QUERY PLAN SELECT {MSG_COLS} FROM messages m JOIN folders f ON f.id = m.folder AND {VISIBLE} WHERE m.folder = 1 ORDER BY m.date DESC, m.uid DESC LIMIT 50")).unwrap();
             st.query_map([], |r| r.get::<_, String>(3)).unwrap().map(|r| r.unwrap()).collect()

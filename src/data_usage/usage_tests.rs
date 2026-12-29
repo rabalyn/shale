@@ -218,7 +218,7 @@ fn values_out_of_range_are_brought_into_it() {
     assert_eq!((r.picture_days, r.picture_mb, r.mail_backups, r.broken_days), (Some(1), Some(100_000), Some(1), None));
 }
 
-// spec: USE-008, USE-017
+// spec: USE-008, USE-017, CRASH-003
 #[test]
 fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_histories_and_the_typst_templates() {
     let d = temp("confirm");
@@ -226,7 +226,7 @@ fn clear_asks_first_only_for_the_mail_index_the_damaged_copies_the_undo_historie
     for id in CacheId::all() {
         u.confirm = None;
         let asked = dialog::clear_clicked(&mut u, id);
-        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::MERMAID_FONTS);
+        let slow = matches!(id, CacheId::MAIL_INDEX | CacheId::MAIL_BROKEN | CacheId::UNDO_HISTORIES | CacheId::TYPST_PACKAGES | CacheId::MERMAID_FONTS | CacheId::CRASH_REPORTS);
         assert_eq!(asked.is_none(), slow, "{id:?}");
         assert_eq!(u.confirm == Some(id), slow);
         assert_eq!(id.confirm_text().is_some(), slow);
@@ -759,16 +759,12 @@ fn use_034_the_web_clips_are_their_notes_and_the_files_they_link_counted_once() 
 }
 
 // spec: CHAT-427, CHAT-426
-#[cfg(feature = "matrix")]
 #[test]
 fn chat_427_the_stores_of_the_matrix_accounts_are_lines_outside_the_vault_and_a_clear_is_one_task_per_account() {
-    use crate::matrix::accounts::{Layout, Method, Record};
     let d = temp("matrix-stores");
     let p = Places::in_folder(&d);
-    let layout = Layout::new(p.matrix_root.clone());
-    for (id, user) in [("a1", "@ada:x.org"), ("b2", "@ben:x.org")] {
-        layout.save(&Record { id: id.into(), user_id: user.into(), device_id: "D".into(), homeserver: "https://x.org".into(), method: Method::OAuth, client_id: Some("c".into()) }).unwrap();
-    }
+    let accounts = serde_json::json!({"accounts": [{"id": "a1", "user_id": "@ada:x.org"}, {"id": "b2", "user_id": "@ben:x.org"}]});
+    write(&p.matrix_root.join("accounts.json"), accounts.to_string().as_bytes());
     write(&p.matrix_root.join("a1/matrix-sdk-state.sqlite3"), &[0; 400]);
     write(&p.matrix_root.join("a1/matrix-sdk-media.sqlite3"), &[0; 600]);
     let saved = scan::saved(&p);

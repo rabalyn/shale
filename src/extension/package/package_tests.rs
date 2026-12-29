@@ -1,7 +1,7 @@
 //! Tests of the packages and installing (EXT-026 to EXT-030, EXT-032, EXT-036, EXT-037, EXT-081 to EXT-083). Packages
 //! are built here: a tar.gz of a manifest and a helper, a checksum file, and a signature of a key made from a test seed.
 
-use super::compat::{speaks, widened};
+use super::compat::{speaks, widened, widened_reads};
 use super::file::{plain_id, verify_and_unpack, Context, Downloaded, Expected, MAX_PACKAGE};
 use super::index::{Entry, Index, MAX_INDEX, NAMESPACE};
 use super::installer::{installer, Kind, Request, Shipped};
@@ -12,7 +12,7 @@ use crate::digest::sha256_hex;
 use crate::unpack_tests::{tar_entry, tar_gz};
 use crate::update::kind::Os;
 use crate::update::sshsig::testing::{public, sign};
-use shale_source_protocol::{Capabilities, ProtocolRange, ProtocolVersion};
+use shale_source_protocol::{Capabilities, Manifest, ProtocolRange, ProtocolVersion};
 use std::path::{Path, PathBuf};
 use test_dir::TestDir;
 
@@ -167,6 +167,84 @@ fn ext_026_a_good_package_is_unpacked_and_its_helper_is_a_program() {
         use std::os::unix::fs::PermissionsExt;
         assert_eq!(std::fs::metadata(&got.helper).unwrap().permissions().mode() & 0o777, 0o755, "the host makes the helper a program, the archive's modes are not used");
     }
+}
+
+// spec: EXT-143
+#[test]
+fn ext_143_the_manifest_of_the_dokuwiki_add_on_declares_one_importer_and_is_accepted() {
+    let env = Env::new("143");
+    let e = exp("dokuwiki", SHALE);
+    let text = shale_addon_dokuwiki::MANIFEST.replace(&format!("version = \"{}\"", env!("CARGO_PKG_VERSION")), &format!("version = \"{SHALE}\"\ntargets = [\"{}\"]", linux().triples()[0]));
+    let files = write_files(&env.dir, "dl", &e, &archive(&text, &linux().helper_name("dokuwiki"), &[]), SEED, &e.namespace());
+    let got = verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dest()).unwrap();
+    assert_eq!(got.manifest.importers.len(), 1);
+    let i = &got.manifest.importers[0];
+    assert_eq!((i.id.as_str(), i.cli_alias.as_deref(), i.network, i.menu_label.as_str()), ("import", Some("dokuwiki"), false, "Import a DokuWiki…"));
+    assert!(!got.manifest.capabilities.network, "the DokuWiki add-on asks for nothing");
+    assert!(got.manifest.default_enabled, "and ships switched on");
+}
+
+// spec: EXT-144
+#[test]
+fn ext_144_an_importer_with_network_true_or_an_unknown_input_kind_is_refused() {
+    let env = Env::new("144");
+    let importer = |extra: &str| format!("{}[[importers]]\nid = \"import\"\nname = \"W\"\nmenu_label = \"Import…\"\ninput = \"folder\"\n{extra}\n", good_manifest("wiki", SHALE, ""));
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert!(try_install("good", &importer("")).is_ok());
+    let network = try_install("net", &importer("network = true")).unwrap_err();
+    assert!(network.contains("no network"), "{network}");
+    let kind = try_install("kind", &importer("").replace("input = \"folder\"", "input = \"zip\"")).unwrap_err();
+    assert!(kind.contains("not a manifest"), "{kind}");
+    let twice = try_install("twice", &format!("{}[[importers]]\nid = \"import\"\nname = \"W\"\nmenu_label = \"Import…\"\ninput = \"folder\"\n", importer(""))).unwrap_err();
+    assert!(twice.contains("declared twice"), "{twice}");
+}
+
+// spec: EXT-220
+#[test]
+fn ext_220_a_package_with_a_bad_engine_is_not_installed() {
+    let env = Env::new("220");
+    let engine =
+        |extra: &str| format!("{}[[engines]]\nid = \"typst\"\nname = \"Typst\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = {{ wall_seconds = 60, max_pages = 100, max_bytes = 1000000 }}\n{extra}", good_manifest("wiki", SHALE, ""));
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert_eq!(try_install("good", &engine("")).unwrap().manifest.engines.len(), 1);
+    let ceiling = try_install("ceiling", &engine("").replace("wall_seconds = 60", "wall_seconds = 601")).unwrap_err();
+    assert!(ceiling.contains("engines.limits.wall_seconds"), "{ceiling}");
+    let output = try_install("output", &engine("").replace("output = \"pdf\"", "output = \"html\"")).unwrap_err();
+    assert!(output.contains("engines.output"), "{output}");
+    let twice = try_install("twice", &format!("{}[[engines]]\nid = \"typst\"\nname = \"Again\"\noutput = \"pdf\"\naccepts = \"typst\"\nlimits = {{ wall_seconds = 60, max_pages = 100, max_bytes = 1000000 }}\n", engine(""))).unwrap_err();
+    assert!(twice.contains("declared twice"), "{twice}");
+}
+
+// spec: EXT-342
+#[test]
+fn ext_342_a_package_with_a_bad_file_format_is_not_installed() {
+    let env = Env::new("342");
+    let format = |extra: &str| {
+        format!(
+            "{}[[file_formats]]\nid = \"drawio\"\nname = \"draw.io\"\nkind = \"diagram\"\nsuffixes = [\".drawio\", \".drawio.svg\"]\nlimits = {{ max_bytes = 1000000, max_pages = 10, max_items = 1000 }}\n{extra}",
+            good_manifest("wiki", SHALE, "")
+        )
+    };
+    let e = exp("wiki", SHALE);
+    let try_install = |tag: &str, text: &str| {
+        let files = write_files(&env.dir, tag, &e, &archive(text, &linux().helper_name("wiki"), &[]), SEED, &e.namespace());
+        verify_and_unpack(&e, &files.downloaded(), &env.ctx(SHALE), &env.dir.join(format!("unpacked-{tag}")))
+    };
+    assert_eq!(try_install("good", &format("")).unwrap().manifest.file_formats.len(), 1);
+    let ceiling = try_install("ceiling", &format("").replace("max_pages = 10", "max_pages = 201")).unwrap_err();
+    assert!(ceiling.contains("file_formats.limits.max_pages"), "{ceiling}");
+    let kind = try_install("kind", &format("").replace("kind = \"diagram\"", "kind = \"map\"")).unwrap_err();
+    assert!(kind.contains("file_formats.kind"), "{kind}");
+    let owned = try_install("owned", &format("").replace("\".drawio\"", "\".svg\"")).unwrap_err();
+    assert!(owned.contains("file_formats.suffixes") && owned.contains("opens itself"), "{owned}");
 }
 
 #[test]
@@ -332,6 +410,7 @@ fn entry(id: &str, version: &str, target: &str) -> Entry {
         sha256: sha256_hex(file.as_bytes()),
         size: 1234,
         capabilities: Capabilities { network: true, ..Default::default() },
+        links: vec![],
     }
 }
 
@@ -454,11 +533,71 @@ fn ext_082_the_last_seen_version_is_kept_in_the_state_and_a_damaged_state_is_not
 #[test]
 fn ext_028_widening_names_what_was_off_and_is_on_now() {
     let none = Capabilities::default();
-    let all = Capabilities { network: true, oauth: true, programs: true, notify: true, archive: true, compose: true };
+    let all = Capabilities { network: true, oauth: true, programs: true, notify: true, archive: true, compose: true, storage: false };
     assert_eq!(widened(&none, &all), ["network", "oauth", "programs", "notify", "archive", "compose"]);
     assert!(widened(&all, &none).is_empty(), "less is not asked");
     assert!(widened(&all, &all).is_empty());
     assert_eq!(widened(&Capabilities { network: true, ..Default::default() }, &Capabilities { network: true, oauth: true, ..Default::default() }), ["oauth"]);
+}
+
+/// Installs `zammad` at `version` with `head` as the top-level keys of its manifest.
+fn install_reading(env: &Env, tag: &str, version: &str, head: &str) -> Outcome {
+    let e = exp("zammad", version);
+    let text = format!("{head}\n{}", good_manifest("zammad", version, ""));
+    let files = write_files(&env.dir, tag, &e, &archive(&text, &linux().helper_name("zammad"), &[]), SEED, &e.namespace());
+    env.store().install(&e, &files.downloaded(), &env.ctx(version), false).unwrap()
+}
+
+// spec: EXT-028, EXT-442
+#[test]
+fn ext_442_an_update_that_may_write_more_names_the_key_and_a_narrower_one_does_not() {
+    let reading = |head: &str| toml::from_str::<Manifest>(&format!("{head}\n{}", good_manifest("zammad", SHALE, ""))).unwrap();
+    let never = reading("");
+    let only = reading("read_only = true");
+    let search = reading("read_only = true\nread_posts = [\"/api/search\"]");
+    let other = reading("read_only = true\nread_posts = [\"/api/other\"]");
+    assert_eq!(widened_reads(&only, &never), Some("read_only"));
+    assert_eq!(widened_reads(&search, &never), Some("read_only"));
+    assert_eq!(widened_reads(&only, &search), Some("read_posts"));
+    assert_eq!(widened_reads(&search, &other), Some("read_posts"));
+    for (old, new) in [(&search, &only), (&search, &search), (&never, &only), (&never, &search), (&never, &never)] {
+        assert_eq!(widened_reads(old, new), None);
+    }
+}
+
+// spec: EXT-028, EXT-442
+#[test]
+fn ext_442_an_update_that_drops_read_only_or_adds_a_post_path_asks_again() {
+    let env = Env::new("442-ask");
+    assert!(matches!(install_reading(&env, "v1", SHALE, "read_only = true"), Outcome::Installed(_)));
+    let Outcome::AsksAgain(staged) = install_reading(&env, "v2", NEXT, "read_only = true\nread_posts = [\"/api/search\"]") else { panic!("a new post path should ask") };
+    assert_eq!(staged.added, ["read_posts"]);
+    env.store().discard(*staged);
+    let Outcome::AsksAgain(staged) = install_reading(&env, "v3", NEXT, "") else { panic!("dropping read_only should ask") };
+    assert_eq!(staged.added, ["read_only"]);
+    assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE), "the old version is still the one in use");
+}
+
+// spec: EXT-028, EXT-490
+#[test]
+fn ext_490_an_update_that_adds_or_widens_the_storage_asks_again() {
+    let env = Env::new("490-ask");
+    let storage = |files: &str, size: u64| {
+        let entries: String = files.split(' ').map(|f| format!("[[storage.files]]\nglob = \"{f}\"\n")).collect();
+        format!("[storage]\nwhy = \"Keys\"\nmax_size = {size}\n{entries}")
+    };
+    assert!(matches!(install(&env, "v1", "zammad", SHALE, "", false).unwrap(), Outcome::Installed(_)));
+    let Outcome::AsksAgain(staged) = install(&env, "v2", "zammad", NEXT, &storage("a.db", 10), false).unwrap() else { panic!("a new storage should ask") };
+    assert_eq!(staged.added, ["storage"]);
+    env.store().discard(*staged);
+    assert!(matches!(install(&env, "v3", "zammad", NEXT, &storage("a.db", 10), true).unwrap(), Outcome::Installed(_)));
+    // the same and less is not asked
+    assert!(matches!(install(&env, "v4", "zammad", SHALE, &storage("a.db", 5), false).unwrap(), Outcome::Installed(_)));
+    for (tag, wider) in [("v5", storage("a.db", 6)), ("v6", storage("a.db b.db", 5))] {
+        let Outcome::AsksAgain(staged) = install(&env, tag, "zammad", NEXT, &wider, false).unwrap() else { panic!("{wider} should ask") };
+        assert_eq!(staged.added, ["storage"]);
+        env.store().discard(*staged);
+    }
 }
 
 #[test]
@@ -564,8 +703,8 @@ fn ext_081_a_package_is_in_a_program_folder_apart_from_the_data_folder_of_its_ad
     let helper = store.helper("zammad", linux()).unwrap();
     assert_eq!(helper, store.program_dir("zammad", SHALE).join("shale-source-zammad"));
     assert!(!work.exists(), "installing makes no data folder: the helper's first start does");
-    // the sandbox policy of the helper writes only its data folder and reads the program
-    let policy = crate::extension::sandbox::policy(&helper, &work, &Capabilities::default());
+    // the sandbox policy of a helper with `[storage]` writes only its data folder and reads the program
+    let policy = crate::extension::sandbox::policy(&helper, &work, &Capabilities { storage: true, ..Capabilities::default() });
     let abs = |p: &Path| std::path::absolute(p).unwrap();
     assert!(policy.write.iter().all(|w| !abs(&helper).starts_with(w)), "the program is not writable: {:?}", policy.write);
     assert!(policy.write.contains(&abs(&work)));
@@ -806,4 +945,71 @@ fn ext_083_the_helper_path_for_the_launcher_comes_from_the_installer() {
     let helper = inst.helper("zammad").unwrap();
     let launcher = crate::extension::launch::ProcessLauncher::new("zammad", helper, env.dir.join("data"));
     assert!(launcher.is_ok());
+}
+
+// ---------------------------------------------------------------- EXT-132: the sinks of a manifest
+
+fn with_sink(extra: &str) -> String {
+    format!("{}\n[[sinks]]\nid = \"push\"\nname = \"Wiki\"\npush_label = \"Push to the wiki\"\n{extra}\n", good_manifest("zammad", SHALE, ""))
+}
+
+fn stage_manifest(env: &Env, tag: &str, manifest: &str) -> Result<(), String> {
+    let e = exp("zammad", SHALE);
+    let files = write_files(&env.dir, tag, &e, &archive(manifest, "shale-source-zammad", &[]), SEED, &e.namespace());
+    env.store().stage(&e, &files.downloaded(), &env.ctx(SHALE)).map(|_| ())
+}
+
+// spec: EXT-132
+#[test]
+fn ext_132_a_sink_with_a_bad_key_or_an_unknown_choose_is_refused() {
+    let env = Env::new("132-sinks");
+    stage_manifest(&env, "good", &with_sink("choose = \"publish_rules\"")).unwrap();
+    for (tag, extra) in [("choose", "choose = \"everything\""), ("login", "credentials = [\"kerberos\"]")] {
+        let env = Env::new(&format!("132-sinks-{tag}"));
+        let why = stage_manifest(&env, tag, &with_sink(extra)).unwrap_err();
+        assert!(why.contains("sink"), "{tag}: {why}");
+        assert!(env.store().state().unwrap().installed.is_empty());
+    }
+    let env = Env::new("132-sinks-key");
+    let why = stage_manifest(&env, "key", &with_sink("").replace("id = \"push\"", "id = \"Push/..\"")).unwrap_err();
+    assert!(why.contains("sink.id"), "{why}");
+}
+
+// ---------------------------------------------------------------- EXT-238 to EXT-242: links
+
+// spec: EXT-240
+#[test]
+fn ext_240_a_package_with_an_unknown_place_installs_and_keeps_its_valid_links() {
+    let env = Env::new("240-install");
+    let links = "network = true\n[[links]]\nplace = \"on.the.moon\"\nlabel = \"Far\"\n[[links]]\nplace = \"view.chat\"\nlabel = \"Chat\"\nlabels = { de = \"Gespräch\" }\n";
+    install(&env, "v1", "zammad", SHALE, links, false).expect("a link never refuses a package");
+    assert_eq!(installed_version(&env, "zammad").as_deref(), Some(SHALE));
+    let read = env.store().manifest_of("zammad").expect("the manifest is read").read_links();
+    assert_eq!(read.accepted.len(), 1);
+    assert_eq!((read.accepted[0].id.as_str(), read.accepted[0].label_for("de")), ("link-2", "Gespräch"), "the default id counts the refused entry too");
+    assert_eq!(read.refused.len(), 1);
+    assert_eq!(read.refused[0].name, "Far");
+}
+
+// spec: EXT-242
+#[test]
+fn ext_242_an_index_entry_may_carry_links_and_one_that_is_not_valid_is_ignored_without_refusing_the_index() {
+    let key = public(SEED);
+    let mut with_links = entry("dokuwiki", SHALE, "linux-x86_64");
+    with_links.links = vec![
+        serde_json::json!({"place": "dialog.import", "label": "DokuWiki import…", "section": "importer.import"}),
+        serde_json::json!({"place": "on.the.moon", "label": "Far"}),
+        serde_json::json!({"place": "view.chat", "label": "Chat", "target": "section"}),
+    ];
+    let bytes = index(5, NOW + 100, vec![with_links, entry("plain", SHALE, "linux-x86_64")]);
+    let idx = Index::verify(&bytes, &signed(&bytes), &key, NOW, 0).expect("the index with links verifies");
+    assert!(idx.entries[1].links.is_empty() && idx.entries[1].read_links().accepted.is_empty(), "an entry without links has none");
+    let read = idx.entries[0].read_links();
+    assert_eq!(read.accepted.len(), 1);
+    assert_eq!((read.accepted[0].place.as_str(), read.accepted[0].section()), ("dialog.import", Some("importer.import")), "the section is only checked for its shape: an add-on that is not installed has no manifest");
+    assert_eq!(read.refused.len(), 2, "an unknown place and a section target without a section are ignored: {:?}", read.refused);
+    // a `links` value that is not a list does not refuse the index either
+    let odd = serde_json::to_string(&idx).unwrap().replacen("\"links\":[", "\"links\":7,\"unused\":[", 1).into_bytes();
+    let idx = Index::verify(&odd, &signed(&odd), &key, NOW, 0).expect("a wrong typed links value is only ignored");
+    assert_eq!(idx.entries[0].read_links().refused.len(), 1);
 }

@@ -1,0 +1,172 @@
+# The tests of one system on GitHub (BUILD-081, BUILD-082, ADR-0025): called by main-check.yml (the daily run) and
+# by build.yml (releases and their rehearsal), never started by itself. It compiles the tests once, in the job
+# `archive`, which makes a nextest archive (the test programs, the helper programs and what is read beside them,
+# .config/nextest.toml) and keeps it as a workflow artifact; the jobs `run` take one part of the list each
+# (`--partition slice:<shard>/<total>`) and run it from the archive on another runner of the same system. The
+# archive is unpacked into the checkout, so the absolute paths that were compiled into the tests (`CARGO_MANIFEST_DIR`,
+# `CARGO_BIN_EXE_shale`) name the same files there (the runners check out to the same folder).
+# `cargo nextest` runs no doctests, so the job `archive` runs those itself.
+# Find failures in a log with: grep -E '(FAIL|TIMEOUT|ABORT|SIG[A-Z]+|LEAK-FAIL) +\['
+# No compiled cache is restored unless the caller says `cache: true`, which only main-check.yml does (FORGE-026;
+# `tests/workflow_rules.rs` checks it).
+name: tests
+
+on:
+  workflow_call:
+    inputs:
+      runner:
+        type: string
+        required: true
+      shards:
+        description: the parts as a JSON list, `[1, 2, 3]`
+        type: string
+        required: true
+      total:
+        type: number
+        required: true
+      cache:
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  archive:
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -D warnings
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 180
+    outputs:
+      archived: ${{ steps.kept.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.100.0
+
+      # main saves for everything; a run by hand on the trial branch saves into its own scope (GitHub lets a run
+      # read the caches of its own branch and of the default branch only, so none of it can reach a tag)
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        if: ${{ inputs.cache }}
+        with:
+          shared-key: release-${{ runner.os }}
+          save-if: ${{ github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/trial/batch-0.9.0') }}
+          cache-on-failure: true
+
+      - name: cargo-nextest
+        shell: bash
+        run: |
+          bin="$RUNNER_TEMP/nextest"
+          if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi
+          sh scripts/install-nextest.sh "$bin"
+          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
+
+      - name: Build the tests
+        run: cargo nextest archive --release --locked --profile github --archive-file tests.tar.zst
+
+      - name: Keep the tests
+        id: kept
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ runner.os }}
+          path: tests.tar.zst
+          compression-level: 0
+          retention-days: 3
+          overwrite: true
+
+      - name: Doctests
+        run: cargo test --release --locked --doc --no-fail-fast
+
+  run:
+    needs: archive
+    # also when only the doctests failed: the other tests still report
+    if: ${{ !cancelled() && needs.archive.outputs.archived == 'true' }}
+    permissions:
+      contents: read
+    env:
+      RUSTFLAGS: -D warnings
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(inputs.shards) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # the sync tests of Git LFS need it (SYNC-017); the runner image usually has it already
+      - name: Git LFS
+        if: runner.os == 'macOS'
+        run: command -v git-lfs >/dev/null || brew install git-lfs
+
+      # some tests ask cargo about the workspace (`cargo metadata`, `cargo tree`)
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: 1.100.0
+
+      # ffmpeg: the video tests run with it (MEDIA-009); they skip with a note without it (BUILD-018)
+      - name: ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg
+
+      # if Chocolatey cannot get it the tests skip with a note
+      - name: ffmpeg (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: choco install ffmpeg -y --no-progress
+
+      # GnuPG for the mail crypto tests (BUILD-018, #73); without it they skip with a note
+      - name: GnuPG (macOS)
+        if: runner.os == 'macOS'
+        continue-on-error: true
+        run: brew install gnupg
+
+      # a native GnuPG for the mail crypto tests (BUILD-018, #73): the gpg of Git for Windows is an MSYS build
+      # that cannot take a Windows GNUPGHOME, so the tests skip with it. The installers (GnuPG's and Gpg4win's)
+      # hang on a runner until Chocolatey's limit of 45 minutes, so the package is fetched without running
+      # its installer, which is then unpacked. Its folder goes first on the path of the later steps; if
+      # Chocolatey cannot get it the tests skip with a note.
+      - name: GnuPG (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          choco install gnupg --version 2.5.21 -y --no-progress --skip-powershell
+          $setup = (Get-ChildItem "$env:ProgramData\chocolatey\lib\gnupg\tools\gnupg-w32-*.exe")[0].FullName
+          7z x $setup "-o$env:RUNNER_TEMP\gnupg" -y | Select-Object -Last 4
+          $d = "$env:RUNNER_TEMP\gnupg\bin"
+          if (Test-Path "$d\gpg.exe") { $d | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8 }
+
+      # Hugo and Pagefind: the tests of the site export build and index a site with them (SITE-070,
+      # SITE-048); the same pinned, checksum-checked releases as Forgejo's (the scripts pick the asset
+      # of the system, #666). Without them those tests skip with a note (BUILD-018). The folder goes on
+      # the path of the steps after this one, and so does cargo-nextest.
+      - name: Hugo, Pagefind and cargo-nextest
+        shell: bash
+        run: |
+          bin="$RUNNER_TEMP/test-tools"
+          if command -v cygpath >/dev/null 2>&1; then bin=$(cygpath -u "$bin"); fi
+          sh scripts/install-hugo.sh "$bin"
+          sh scripts/install-pagefind.sh "$bin"
+          sh scripts/install-nextest.sh "$bin"
+          if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
+
+      # the registry sources `cargo metadata` and `cargo tree` read
+      - name: Fetch the crates
+        run: cargo fetch --locked
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-${{ runner.os }}
+
+      - name: Test
+        shell: bash
+        run: cargo nextest run --archive-file tests.tar.zst --extract-to "$GITHUB_WORKSPACE" --profile github --no-fail-fast --color never --partition "slice:${{ matrix.shard }}/${{ inputs.total }}"

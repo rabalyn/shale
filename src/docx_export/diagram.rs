@@ -4,7 +4,7 @@
 //! block with the line "Not drawn as a diagram: why." under it and a warning of the export. The picture's address is one that
 //! Shale wrote itself, so the filter lets pandoc read it (DOCX-023).
 
-use crate::pdf::tex::compile::WorkDir;
+use crate::work_dir::WorkDir;
 use std::ops::Range;
 use std::sync::{Arc, Mutex};
 

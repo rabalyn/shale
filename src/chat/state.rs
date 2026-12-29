@@ -15,7 +15,15 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Duration;
 
+/// What a window that may not start the Matrix client (a test, a screenshot) says about a real account (CHAT-157).
+const NOT_STARTED: &str = "The Matrix client is not started in this window";
+
 pub mod files;
+pub mod held;
+mod outcome;
+pub(crate) mod unconfirmed;
+mod undelivered;
+pub mod waiting;
 
 /// A new message that should notify: what the notification center posts (CHAT-176). No text of the message.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -65,6 +73,22 @@ pub struct AccountRt {
     /// the account's client is being built again because `chat_exclude_insecure_devices` changed (CHAT-516), since this time of
     /// the window's clock: a task of the busy registry until the client says it is done (CHAT-529)
     pub rebuilding: Option<f64>,
+    /// the messages and files given to this account's source that it has not yet said are in its stored send queue (CHAT-509): what a close waits for. It goes with the account
+    /// (`sync_accounts`) and starts at 0 with a new source (`attach`), because the confirmation of a source that is gone never comes (#1518). Only a notice of this very
+    /// connection lowers it: one of an earlier connection arrives as `ChatUpdate::Earlier` and never does (#1532)
+    pub(crate) in_flight: usize,
+    /// the rooms whose waiting messages ask the person (CHAT-583), with their numbers
+    pub held: std::collections::BTreeMap<String, held::Question>,
+}
+
+impl AccountRt {
+    /// The account's new state: a client that syncs again ends the window's "Applying the setting…".
+    fn take_info(&mut self, info: AccountInfo) {
+        if info.sync == SyncState::Syncing {
+            self.rebuilding = None;
+        }
+        self.info = info;
+    }
 }
 
 impl AccountRt {
@@ -72,6 +96,20 @@ impl AccountRt {
         if let Some(s) = self.source.as_mut() {
             s.command(cmd);
         }
+    }
+
+    /// Gives a message, edit or file to the source with the random ID made for it (EXT-414); a source that does not take IDs gets the command as it was.
+    fn send_with_id(&mut self, cmd: ChatCommand, send_id: Option<String>) {
+        match (self.source.as_mut(), send_id) {
+            (Some(s), Some(id)) => s.command_with_id(cmd, id),
+            (Some(s), None) => s.command(cmd),
+            (None, _) => {}
+        }
+    }
+
+    /// Whether this account's source takes IDs (EXT-414).
+    fn takes_ids(&self) -> bool {
+        self.source.as_ref().is_some_and(|s| s.takes_ids())
     }
 
     /// Whether a source answers this account (a file is handed over only to one that does).
@@ -123,13 +161,21 @@ pub struct ChatState {
     pub hold: super::composer::hold::Hold,
     /// the window's clock in seconds (egui's `time`, set every frame): the hold, the typing notices and the receipts run on it
     pub clock: f64,
+    /// the messages and files that wait for the add-on's answer about their ID (EXT-414, #1545): its own sub-state
+    pub(crate) unconfirmed: unconfirmed::Unconfirmed,
     /// typing notices (CHAT-518), and whether a box was drawn in the last frame (else the notice ends)
     pub(crate) typing: super::composer::typing::Typing,
     pub(crate) typing_drawn: bool,
     /// read receipts (CHAT-517)
     pub(crate) receipts: super::receipts::Receipts,
-    /// messages given to a source that has not yet said they are in its stored send queue (CHAT-509)
-    pub(crate) in_flight: usize,
+    /// the messages that could not leave when the session ended, kept in a plain owner-only file (CHAT-565)
+    pub(crate) undelivered: super::undelivered::Undelivered,
+    /// messages that wait for their account, and the question of an act that would delete something (CHAT-575)
+    pub waiting: waiting::Waiting,
+    /// the window of the question about messages that waited too long (CHAT-583)
+    pub held: held::HeldWindow,
+    /// the moment (of `scheduler::now`) by which the window has to be gone after "Send now" was answered: the one time budget of the leaving (CHAT-509)
+    pub(crate) leave_by: Option<std::time::Instant>,
     /// the question that closing the window asks while messages are held (CHAT-509)
     pub(crate) quit: super::composer::hold::Quit,
     /// whether a room of the chat was drawn in the last frame (else no receipt is due, CHAT-517)
@@ -164,6 +210,15 @@ pub struct ChatState {
     arrivals: Vec<Arrival>,
 }
 
+/// The strip of the message `id` that an answer was for: from the timeline when it is loaded there, else without its text.
+fn answered_message(timeline: Option<&TimelineState>, id: String) -> super::composer::reply::ReplyOf {
+    let found = timeline.into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
+        TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
+        _ => None,
+    });
+    found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
+}
+
 impl ChatState {
     /// The window's context is not known yet: `set_ctx` gives it, and the sources' waker repaints it.
     pub fn new() -> ChatState {
@@ -183,6 +238,7 @@ impl ChatState {
             messages: vec![],
             rects: vec![],
             view: Default::default(),
+            held: Default::default(),
             saves: HashMap::new(),
             signin: SignInState::default(),
             archive: Default::default(),
@@ -191,10 +247,13 @@ impl ChatState {
             files: Default::default(),
             hold: Default::default(),
             clock: 0.0,
+            unconfirmed: Default::default(),
             typing: Default::default(),
             typing_drawn: false,
             receipts: Default::default(),
-            in_flight: 0,
+            undelivered: super::undelivered::Undelivered::none(),
+            waiting: Default::default(),
+            leave_by: None,
             quit: Default::default(),
             receipt_drawn: false,
             identity_ask: None,
@@ -219,6 +278,10 @@ impl ChatState {
     /// never touch the accounts of the person who runs them).
     pub fn with_real(mut self, real: bool) -> ChatState {
         self.real = real;
+        // only the Shale that holds the lock of the single instance reads, writes or removes the file (a second one would restore the same messages)
+        if super::undelivered::keeps(real, crate::instance::is_owner()) {
+            self.undelivered = super::undelivered::Undelivered::system();
+        }
         self
     }
 
@@ -237,13 +300,7 @@ impl ChatState {
         if let Some(p) = &self.backend_problem {
             return Err(p.clone());
         }
-        let started = if self.real {
-            super::backend::start_real(self.wake.clone())
-        } else if cfg!(feature = "matrix") {
-            Err("The Matrix client is not started in this window".into())
-        } else {
-            Err(super::backend::NO_SUPPORT.into())
-        };
+        let started = if self.real { crate::extension::chat::start(self.wake.clone()) } else { Err(NOT_STARTED.to_string()) };
         match started {
             Ok(b) => {
                 self.backend = Some(b.clone());
@@ -306,17 +363,19 @@ impl ChatState {
 
     /// Make the runtimes match the settings: a new entry gets its source, a removed one is dropped
     /// with its source (the fake source's thread ends), and the order is the settings' (CHAT-104).
+    /// An account that is not in the list any more loses nothing it holds (CHAT-575): the list also shrinks when the settings file is edited, damaged, rolled back
+    /// or synced. Only the person's own removal deletes (`account_removed`).
     pub fn sync_accounts(&mut self, entries: &[ChatAccountEntry]) {
-        for gone in self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)) {
-            self.media.forget_account(&gone.entry.id);
-            self.composer.forget_account(&gone.entry.id);
-            self.receipts.forget_account(&gone.entry.id);
-            self.files.forget_account(&gone.entry.id);
-            // a sign-out or the removal of an account discards its held messages, and says so (CHAT-509)
-            let n = self.hold.discard_account(&gone.entry.id);
-            if n > 0 {
-                self.messages.push(format!("{n} held {} for {} {} discarded.", if n == 1 { "message" } else { "messages" }, gone.entry.user_id, if n == 1 { "was" } else { "were" }));
-            }
+        let gone: Vec<String> = self.accounts.iter().filter(|a| !entries.iter().any(|e| e.id == a.entry.id)).map(|a| a.entry.id.clone()).collect();
+        for id in &gone {
+            self.media.forget_account(id);
+            self.receipts.forget_account(id);
+            self.drop_out(id);
+            self.files.forget_account(id);
+        }
+        // (the question about an account that is not listed any more is over: nothing is deleted)
+        if self.waiting.removal.as_ref().is_some_and(|r| !entries.iter().any(|e| e.id == r.account)) {
+            self.waiting.removal = None;
         }
         self.accounts.retain(|a| entries.iter().any(|e| e.id == a.entry.id));
         for e in entries {
@@ -329,6 +388,9 @@ impl ChatState {
             }
         }
         self.accounts.sort_by_key(|a| entries.iter().position(|e| e.id == a.entry.id));
+        // (the same Matrix user signed in again under a new id: the text typed in the old boxes moves along)
+        self.follow_users();
+        self.flush_undelivered();
     }
 
     /// Send what is typed in the box of a room (CHAT-502, CHAT-501): the window asks for it when the person presses the
@@ -338,8 +400,7 @@ impl ChatState {
         let b = b.into();
         let chat = &b.chat;
         // the box's own gate (CHAT-502, CHAT-514, CHAT-536): a box that is off sends nothing
-        let gate = |a: &AccountRt, r: &RoomSummary| (r.encryption, super::composer::box_availability(a, r, b.thread.as_deref()));
-        let Some((encryption, off)) = self.account(&chat.account).and_then(|a| a.rooms.get(&chat.room).map(|r| gate(a, r))) else { return false };
+        let Some((encryption, off)) = super::composer::box_gate(self, &b) else { return false };
         if let super::composer::Availability::Off(why) = off {
             self.messages.push(why);
             return false;
@@ -361,9 +422,18 @@ impl ChatState {
     /// handed over is **not lost**: it goes back to the box with the reason.
     pub fn tick_hold(&mut self) {
         for held in self.hold.due(self.clock) {
-            if let Err(why) = self.hand_over(&held) {
-                self.put_back_held(&held);
-                self.messages.push(format!("{why} Your message is back in the box."));
+            let send_id = self.new_send_id(&held.chat.account);
+            match self.hand_over(&held, send_id.clone()) {
+                Ok(()) => {
+                    let who = self.who(&held.chat);
+                    self.undelivered.handed(&held, who, send_id);
+                }
+                Err(why) => {
+                    let who = self.who(&held.chat);
+                    self.undelivered.not_handed(&held, who);
+                    self.put_back_held(&held);
+                    self.messages.push(format!("{why} Your message is back in the box."));
+                }
             }
         }
         // (the same tick of the frame: the deletions that were asked for, CHAT-534)
@@ -372,7 +442,7 @@ impl ChatState {
 
     /// Give a message to the account's source (CHAT-510). Refused, with the reason in words, when the account's client is
     /// gone, or the room is not encrypted any more although it was when the message was typed (CHAT-514).
-    fn hand_over(&mut self, held: &super::composer::hold::Held) -> Result<(), String> {
+    fn hand_over(&mut self, held: &super::composer::hold::Held, send_id: Option<String>) -> Result<(), String> {
         let a = self.account_mut(&held.chat.account).ok_or("This account is gone.")?;
         if a.source.is_none() || a.problem.is_some() {
             return Err("This account is not connected.".into());
@@ -385,13 +455,16 @@ impl ChatState {
         }
         let (room, message) = (held.chat.room.clone(), held.message.clone());
         let timeline = held.boxref().timeline();
-        a.send(match (&held.edit, &held.reply, &held.thread) {
-            (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
-            (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
-            (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
-            (None, None, None) => ChatCommand::Send { room, message },
-        });
-        self.in_flight += 1;
+        a.in_flight += 1;
+        a.send_with_id(
+            match (&held.edit, &held.reply, &held.thread) {
+                (Some(of), ..) => ChatCommand::Edit { timeline, item: of.event.clone(), message },
+                (None, Some(of), _) => ChatCommand::Reply { timeline, to: of.event.clone(), message },
+                (None, None, Some(root)) => ChatCommand::SendThread { room, root: root.clone(), message },
+                (None, None, None) => ChatCommand::Send { room, message },
+            },
+            send_id,
+        );
         Ok(())
     }
 
@@ -415,6 +488,9 @@ impl ChatState {
         use super::composer::hold::{Quit, LEAVE_AFTER};
         match answer {
             QuitAnswer::SendNow => {
+                // the file first: a forced end can come at any moment after the messages are handed over (CHAT-565)
+                self.keep_undelivered();
+                self.leave_by.get_or_insert_with(|| crate::scheduler::now() + Duration::from_secs_f64(LEAVE_AFTER));
                 self.hold.send_all_now();
                 self.tick_hold();
                 self.quit = Quit::Leaving(self.clock + LEAVE_AFTER);
@@ -428,10 +504,21 @@ impl ChatState {
         }
     }
 
+    /// How many messages and files the sources of the listed accounts have been given and have not yet confirmed (CHAT-509). An account that is gone takes its part away
+    /// (its confirmation never comes, #1518); one that is listed keeps it, whatever its state.
+    pub(crate) fn in_flight(&self) -> usize {
+        self.accounts.iter().map(|a| a.in_flight).sum()
+    }
+
+    /// Every held message and every file has been given to the client and the client has put it in its stored send queue: what the end of a session waits for (DATA-038).
+    pub fn all_handed_over(&self) -> bool {
+        self.hold.is_empty() && self.in_flight() == 0 && self.files.unqueued() == 0
+    }
+
     /// The window that is leaving (after Send now or Discard) may close now: every message that was handed over is in the
     /// stored send queue, or the fallback time is up (CHAT-509).
     pub fn may_close(&self) -> bool {
-        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight == 0 && self.files.unqueued() == 0) || self.clock >= at)
+        matches!(self.quit, super::composer::hold::Quit::Leaving(at) if (self.in_flight() == 0 && self.files.unqueued() == 0) || self.clock >= at)
     }
 
     /// Undo of a held message (CHAT-509): its text is back in the box where it was; nothing has left the device.
@@ -521,7 +608,7 @@ impl ChatState {
 
     /// The client was given these sending settings (CHAT-516, CHAT-529). When `chat_exclude_insecure_devices` changed after
     /// the first time, every account's client is built again; that is a task of the busy registry (`chat-send-rebuild`)
-    /// until the client says it is done (`Restarted`).
+    /// until the client syncs again (EXT-180) or two minutes have passed.
     pub fn policy_applied(&mut self, policy: SendPolicy) {
         let now = self.clock;
         if self.policy_told && policy.exclude_insecure != self.policy_sent.exclude_insecure {
@@ -630,25 +717,48 @@ impl ChatState {
 
     /// Start an account with this source (or the reason it has none).
     pub fn attach(&mut self, entry: ChatAccountEntry, source: Result<Box<dyn ChatSource>, String>) {
+        // (a message that the old source did not confirm will not be confirmed by this one, CHAT-565)
+        let frozen = self.undelivered.source_replaced(&entry.id);
+        self.unconfirmed.source_replaced(&entry.id);
+        self.unconfirmed_start(&entry.id, &frozen);
+        self.unconfirmed_files_over(&entry.id, 0);
         self.accounts.retain(|a| a.entry.id != entry.id);
         let (source, problem) = match source {
             Ok(s) => (Some(s), None),
             Err(e) => (None, Some(e)),
         };
         let info = AccountInfo { display_name: entry.display_name.clone(), ..Default::default() };
-        self.accounts.push(AccountRt { entry, source, problem, info, trust: Default::default(), rooms: RoomList::default(), timelines: HashMap::new(), notify_saving: HashMap::new(), favourite_saving: HashMap::new(), rebuilding: None });
+        self.accounts.push(AccountRt {
+            entry,
+            source,
+            problem,
+            info,
+            trust: Default::default(),
+            rooms: RoomList::default(),
+            timelines: HashMap::new(),
+            notify_saving: HashMap::new(),
+            favourite_saving: HashMap::new(),
+            rebuilding: None,
+            in_flight: 0,
+            held: Default::default(),
+        });
     }
 
     /// Collect what the sources delivered and apply it. True when anything came.
     pub fn poll(&mut self) -> bool {
         let mut any = false;
         let focused = self.window_focused;
-        for a in &mut self.accounts {
+        // what became of the messages, edits and files given to a source, by the place of its account: handled after the loop (`outcome`)
+        let mut outcomes: Vec<(usize, ChatUpdate)> = Vec::new();
+        let mut answers: Vec<(usize, Vec<String>, super::StoredAnswer)> = Vec::new();
+        for (n, a) in self.accounts.iter_mut().enumerate() {
             let Some(src) = a.source.as_mut() else { continue };
             for u in src.poll() {
                 any = true;
                 match u {
-                    ChatUpdate::Account(i) => a.info = i,
+                    // the account's client that is built again (the key recipient strategy changed, CHAT-516) syncs again: the add-on opens the open timelines again
+                    // itself, and its next state of the account that syncs ends the window's "Applying the setting…" (EXT-180)
+                    ChatUpdate::Account(i) => a.take_info(i),
                     ChatUpdate::Trust(t) => a.trust.apply(t),
                     ChatUpdate::Rooms(d) => {
                         a.rooms.apply(d);
@@ -698,71 +808,49 @@ impl ChatState {
                     ChatUpdate::ArchiveTouched { room, events } => self.archive.follow.touched(&a.entry.id, &room, events),
                     ChatUpdate::KeysArrived { rooms } => self.archive.follow.keys_arrived(&a.entry.id, rooms, std::time::Instant::now()),
                     ChatUpdate::ArchiveEvents { events, .. } => self.archive.follow.answered(&a.entry.id, events),
+                    // messages of a room that waited too long (CHAT-583)
+                    ChatUpdate::Held { room, count, set } => self.held.told(&mut a.held, &room, held::Question { count, set }),
                     ChatUpdate::Error(e) => self.messages.push(format!("{}: {e}", a.entry.user_id)),
-                    // the client was built again (CHAT-516): its timelines are asked for again, they come as a `Reset`
-                    #[cfg(feature = "matrix")]
-                    ChatUpdate::Restarted => {
-                        a.rebuilding = None;
-                        let ids: Vec<TimelineId> = a.timelines.keys().cloned().collect();
-                        for id in ids {
-                            a.send(match id.thread {
-                                Some(root) => ChatCommand::OpenThread { room: id.room, root },
-                                None => ChatCommand::OpenRoom { room: id.room },
-                            });
-                        }
-                    }
-                    // a message the send queue could not take: back in its box, with the reason (CHAT-509, CHAT-510)
-                    ChatUpdate::Queued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
-                    // a file the source was given: in its stored send queue, or why not (CHAT-528, CHAT-529)
-                    ChatUpdate::FileQueued { .. } => self.in_flight = self.in_flight.saturating_sub(1),
-                    ChatUpdate::FileNotSent { room, name, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        self.files.not_sent(&a.entry.id, &room, &name);
-                        self.messages.push(format!("{}: {name} was not sent: {why}", a.entry.user_id));
-                    }
+                    // what became of a message, an edit or a file given to the source (CHAT-509, CHAT-510, CHAT-528, CHAT-533), and of an earlier connection's (#1532): after the loop
+                    u @ (ChatUpdate::Queued { .. }
+                    | ChatUpdate::NotSent { .. }
+                    | ChatUpdate::NotSentIn { .. }
+                    | ChatUpdate::FileQueued { .. }
+                    | ChatUpdate::FileNotSent { .. }
+                    | ChatUpdate::EditNotSent { .. }
+                    | ChatUpdate::Earlier(_)
+                    | ChatUpdate::Unanswered(_)
+                    | ChatUpdate::Identified { .. }
+                    | ChatUpdate::ConnectionOver { .. }) => outcomes.push((n, u)),
+                    // the answer to a question about stored IDs (EXT-414): taken in after the loop
+                    ChatUpdate::StoredIds { ask, answer } => answers.push((n, ask, answer)),
                     ChatUpdate::UploadLimit(limit) => {
                         self.files.limits.insert(a.entry.id.clone(), limit);
-                    }
-                    // an edit the SDK did not take: back in the box, in edit mode (CHAT-533)
-                    ChatUpdate::EditNotSent { timeline, item, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        // (back in the box it came from: the room's, or the thread's panel, #871)
-                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room }, thread: timeline.thread };
-                        self.composer.put_back_edit(&b, super::composer::edit::EditOf { event: item, original: String::new() }, &message.body);
-                        self.messages.push(format!("{}: {why} Your edit is back in the box.", a.entry.user_id));
                     }
                     // a deletion that was refused: the message stays, in words (CHAT-534)
                     ChatUpdate::DeleteFailed { item, why, .. } => {
                         self.composer.deleting.remove(&item);
                         self.messages.push(format!("{}: {why}", a.entry.user_id));
                     }
-                    // a reply or a message of a thread's box that the send queue could not take: back in its box, with its strip
-                    ChatUpdate::NotSentIn { timeline, reply, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        let b = super::composer::BoxRef { chat: ChatRef { account: a.entry.id.clone(), room: timeline.room.clone() }, thread: timeline.thread.clone() };
-                        let known = reply.map(|id| {
-                            let found = a.timelines.get(&timeline).into_iter().flat_map(|t| t.items.iter()).find_map(|i| match i {
-                                TimelineItem::Event(e) if e.event_id == id => super::composer::reply::reply_to(e),
-                                _ => None,
-                            });
-                            found.unwrap_or(super::composer::reply::ReplyOf { event: id, sender: "a message".into(), preview: String::new() })
-                        });
-                        match known {
-                            Some(of) => self.composer.put_back_reply(&b, of, &message.body),
-                            None => self.composer.put_back(&b, &message.body),
-                        }
-                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
-                    }
-                    ChatUpdate::NotSent { room, message, why } => {
-                        self.in_flight = self.in_flight.saturating_sub(1);
-                        self.composer.put_back(&ChatRef { account: a.entry.id.clone(), room }, &message.body);
-                        self.messages.push(format!("{}: {why} Your message is back in the box.", a.entry.user_id));
-                    }
                 }
             }
         }
-        self.resolve_jumps();
+        for (n, u) in outcomes {
+            self.outcome(n, u);
+        }
+        for (n, ask, answer) in answers {
+            self.stored_answer(n, &ask, answer);
+        }
+        self.after_updates();
         any
+    }
+
+    /// What follows the updates of the clients: the jumps that can be done now, and the messages that could not leave: what a client confirmed or refused goes
+    /// to their file, and the file of the last run goes back to its boxes (CHAT-565).
+    fn after_updates(&mut self) {
+        self.resolve_jumps();
+        self.flush_undelivered();
+        self.restore_undelivered();
     }
 
     /// The messages that should notify (CHAT-172) since the last call.
@@ -918,19 +1006,33 @@ impl ChatState {
     }
 
     /// Copy the files whose picker has answered. Called every frame.
-    pub fn take_saves(&mut self, ctx: &egui::Context) {
+    pub fn take_saves(&mut self, ctx: &egui::Context, vault_root: Option<&std::path::Path>) {
         let keys: Vec<String> = self.saves.keys().cloned().collect();
         for k in keys {
             if let Some(dest) = crate::file_picker::take(ctx, &k).and_then(|p| p.paths.into_iter().next()) {
-                self.complete_save(&k, &dest);
+                self.complete_save(&k, &dest, vault_root);
             }
         }
     }
 
     /// Write the file where the person chose: the one place decrypted content reaches a disk, by their own choice. Nothing goes to the server.
-    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path) {
+    /// The file the person picked may be one that exists: it is replaced in one step (DATA-004, CHAT-402), so a write that fails halfway
+    /// (a full disk, a closed folder) leaves the old file as it was, and no temporary file stays. The write is the one of an export of a note
+    /// (`vault::write_export`, SEC-047): inside the open vault (`vault_root`) no link on the way is followed, one is an error and nothing is
+    /// written behind it; outside it the place is the person's own and a link they keep at the file itself (a dotfile manager, a synced folder)
+    /// is followed and stays a link. A file that exists keeps its permissions, a new one gets the usual default (not owner-only: the person
+    /// chose where it goes and may share it).
+    pub fn complete_save(&mut self, key: &str, dest: &std::path::Path, vault_root: Option<&std::path::Path>) {
         let Some(bytes) = self.saves.remove(key) else { return };
-        self.messages.push(match std::fs::write(dest, bytes.as_slice()) {
+        let root = vault_root.unwrap_or(std::path::Path::new(""));
+        // a file in the vault is written under the lock on its files, tried once and never waited for (SYNC-149): busy, nothing is written and the
+        // message says to save again; a place outside the vault asks for no lock
+        let tree = if crate::vault::ExportPlace::lies_in(root, dest) { crate::git::TreeLock::for_vault(root).try_hold() } else { None };
+        if tree.is_none() && crate::vault::ExportPlace::lies_in(root, dest) {
+            self.messages.push(format!("Could not save {}: {}", dest.display(), crate::i18n::tr("export-tree-busy")));
+            return;
+        }
+        self.messages.push(match crate::vault::ExportPlace::of(root, dest, tree.as_ref()).and_then(|place| crate::vault::write_export(root, place, bytes.as_slice())) {
             Ok(_) => format!("Saved {}", dest.display()),
             Err(e) => format!("Could not save {}: {e}", dest.display()),
         });
@@ -999,6 +1101,11 @@ pub(crate) mod testing {
     }
 
     impl ChatState {
+        /// The waker the sources of this state call after they queued an update.
+        pub fn waker(&self) -> Waker {
+            self.wake.clone()
+        }
+
         /// A window whose client is this one (and may be started: `real`).
         pub fn with_backend(mut self, backend: FakeBackend) -> ChatState {
             self.backend = Some(Arc::new(backend));
@@ -1009,11 +1116,7 @@ pub(crate) mod testing {
 
     /// What a window without a running client says about a real account (CHAT-157).
     pub fn no_client() -> &'static str {
-        if cfg!(feature = "matrix") {
-            "The Matrix client is not started in this window"
-        } else {
-            crate::chat::backend::NO_SUPPORT
-        }
+        super::NOT_STARTED
     }
 
     pub fn entry(n: &str) -> ChatAccountEntry {
@@ -1170,16 +1273,130 @@ mod tests {
         st.start_save(&ctx, &id, &att, bytes);
         let k = st.saves.keys().next().unwrap().clone();
         let dest = dir.join("saved.pdf");
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-bytes");
         assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
-        st.complete_save(&k, &dest);
+        st.complete_save(&k, &dest, None);
         assert_eq!(st.messages.len(), 1, "an answer counts once");
         // a place that cannot be written says so
         st.start_save(&ctx, &id, &att, Arc::new(vec![1]));
-        st.complete_save(&k, &dir.join("no-such-folder").join("x.pdf"));
+        // (a folder that is not there is made, as for an export; a place below a file cannot be)
+        std::fs::write(dir.join("a-file"), b"x").unwrap();
+        st.complete_save(&k, &dir.join("a-file").join("x.pdf"), None);
         assert!(st.messages[1].starts_with("Could not save "), "{:?}", st.messages);
-        st.take_saves(&ctx);
+        st.take_saves(&ctx, None);
+    }
+
+    /// The names in a folder, sorted.
+    fn names_in(dir: &std::path::Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_at_the_place_the_person_chose_is_followed_and_stays_a_link() {
+        let dir = test_dir::TestDir::new("chat-state-save-link");
+        let (mut st, _s) = state_with("ada");
+        let real = dir.join("real.txt");
+        std::fs::write(&real, b"old").unwrap();
+        let link = dir.join("chosen.txt");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, None);
+        assert!(st.messages[0].starts_with("Saved "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&real).unwrap(), b"new", "the file behind the link is written");
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "and the link stays");
+    }
+
+    // spec: SYNC-149, CHAT-402
+    #[test]
+    fn sync_149_a_saved_chat_file_in_the_open_vault_is_not_written_while_its_files_are_busy_and_says_so() {
+        let dir = test_dir::TestDir::new("chat-state-save-busy");
+        let (mut st, _s) = state_with("ada");
+        let vault = dir.join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let (inside, outside) = (vault.join("sub").join("a.txt"), dir.join("b.txt"));
+        let held = crate::git::TreeLock::for_vault(&vault).hold();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        // the break: write the file without `try_hold` in `complete_save`
+        st.complete_save("k", &inside, Some(&vault));
+        assert!(st.messages[0].starts_with("Could not save ") && st.messages[0].contains(&crate::i18n::tr("export-tree-busy")), "{:?}", st.messages);
+        assert!(!vault.join("sub").exists(), "no folder was made");
+        // outside the vault it needs no lock
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &outside, Some(&vault));
+        assert!(st.messages[1].starts_with("Saved "), "{:?}", st.messages);
+        drop(held);
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &inside, Some(&vault));
+        assert_eq!(std::fs::read(&inside).unwrap(), b"new");
+    }
+
+    // spec: CHAT-402, SEC-047
+    #[cfg(unix)]
+    #[test]
+    fn chat_402_a_link_inside_the_open_vault_is_refused_and_nothing_is_written_behind_it() {
+        let dir = test_dir::TestDir::new("chat-state-save-vault-link");
+        let (mut st, _s) = state_with("ada");
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"old").unwrap();
+        let vault = dir.join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let link = vault.join("chosen.txt");
+        std::os::unix::fs::symlink(&outside, &link).unwrap();
+        st.saves.insert("k".into(), Arc::new(b"new".to_vec()));
+        st.complete_save("k", &link, Some(&vault));
+        assert!(st.messages[0].starts_with("Could not save "), "{:?}", st.messages);
+        assert_eq!(std::fs::read(&outside).unwrap(), b"old");
+    }
+
+    // spec: CHAT-402, DATA-004
+    #[test]
+    fn chat_402_a_save_replaces_a_file_in_one_step_and_a_failed_one_keeps_the_old_file_and_leaves_no_temporary_file() {
+        let dir = test_dir::TestDir::new("chat-state-save-atomic");
+        let (mut st, _s) = state_with("ada");
+        let id = st.accounts[0].entry.id.clone();
+        let att = Attachment { name: "a.pdf".into(), mime: "application/pdf".into(), size: 10, source: MediaKey("mxc://x/a".into()), thumbnail: None, width: 0, height: 0 };
+        let ctx = egui::Context::default();
+        let save = |st: &mut ChatState, dest: &std::path::Path, bytes: &[u8]| {
+            st.start_save(&ctx, &id, &att, Arc::new(bytes.to_vec()));
+            let k = st.saves.keys().next().unwrap().clone();
+            st.complete_save(&k, dest, None);
+            st.messages.last().cloned().unwrap_or_default()
+        };
+        // a file that is there is replaced, whole, and nothing else is left in the folder
+        let dest = dir.join("saved.pdf");
+        std::fs::write(&dest, b"the old file").unwrap();
+        assert!(save(&mut st, &dest, b"the new bytes").starts_with("Saved "));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"the new bytes");
+        assert_eq!(names_in(&dir), vec!["saved.pdf"], "no temporary file");
+        // the place is a folder: the save fails, says so, and the folder is as it was
+        let folder = dir.join("a folder");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("inside"), b"keep").unwrap();
+        assert!(save(&mut st, &folder, b"x").starts_with("Could not save "));
+        assert_eq!(std::fs::read(folder.join("inside")).unwrap(), b"keep");
+        assert_eq!(names_in(&dir), vec!["a folder", "saved.pdf"], "no temporary file");
+        // the folder is closed (not for root, which ignores it, and not on Windows, where a folder's mode does not stop a file)
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let closed = dir.join("closed");
+            std::fs::create_dir(&closed).unwrap();
+            std::fs::write(closed.join("keep.pdf"), b"the old file").unwrap();
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o555)).unwrap();
+            let really_closed = std::fs::File::create(closed.join("probe")).is_err();
+            let said = save(&mut st, &closed.join("keep.pdf"), b"the new bytes");
+            std::fs::set_permissions(&closed, std::fs::Permissions::from_mode(0o755)).unwrap();
+            if really_closed {
+                assert!(said.starts_with("Could not save "), "{said}");
+                assert_eq!(std::fs::read(closed.join("keep.pdf")).unwrap(), b"the old file", "the old file is kept");
+                assert_eq!(names_in(&closed), vec!["keep.pdf"], "no temporary file");
+            }
+        }
     }
 
     // spec: CHAT-104, CHAT-157

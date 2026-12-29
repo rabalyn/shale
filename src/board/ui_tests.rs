@@ -43,7 +43,7 @@ impl W {
         app.cfg.date_prefix_new_notes = false;
         // a peek of this size fits to the right of a card in the window of the tests
         (app.cfg.link_preview_width, app.cfg.link_preview_height) = (400, 400);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.hl.settle(&mut w.app);
         w.app.show_view(View::Boards, false);
         w.settle();
@@ -605,7 +605,7 @@ fn board_006_a_hand_edit_of_the_file_changes_the_view() {
     w.app.open(Path::new("Board.md"), true);
     w.settle();
     let edited = w.app.notes[Path::new("Board.md")].text.replace("Underway", "Busy");
-    w.app.notes.get_mut(Path::new("Board.md")).unwrap().text = edited.clone();
+    w.app.notes.get_mut(Path::new("Board.md")).unwrap().text = (edited.clone()).into();
     w.app.vault.as_mut().unwrap().set_note_text(Path::new("Board.md"), &edited);
     w.app.show_view(View::Boards, false);
     w.settle();
@@ -623,7 +623,7 @@ fn board_006_a_change_in_the_view_while_the_note_is_open_in_a_tab_goes_through_i
     let buffer = w.app.notes[Path::new("Board.md")].text.clone();
     assert!(buffer.contains("## New lane"), "the open buffer has the change: {buffer}");
     w.key(Key::Escape, Modifiers::NONE, "");
-    w.app.save_note(Path::new("Board.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Board.md"));
     assert!(w.file("Board.md").contains("## New lane") && w.file("Board.md").contains("unknown line in the lane"));
 }
 
@@ -634,7 +634,7 @@ fn board_001_new_board_makes_a_note_with_type_board_and_one_lane() {
     assert!(w.painted("No board in this vault yet"));
     w.click("New board");
     let made = w.file("Board.md");
-    assert_eq!(made, "---\ntype: board\n---\n# Board\n\n## To do\nquery: #todo\n");
+    assert_eq!(crate::note_props::without_new_dates(&made), "---\ntype: board\n---\n# Board\n\n## To do\nquery: #todo\n");
     assert!(super::file::is_board(&made));
     assert_eq!(w.app.boards.current.as_deref(), Some(Path::new("Board.md")));
     assert_eq!(w.lane("To do"), strs(&["Alpha"]));
@@ -705,6 +705,26 @@ fn query_019_lanes_search_on_the_worker_and_the_view_shows_it_while_waiting() {
     assert_eq!(w.lane("Backlog"), strs(&["Alpha"]));
 }
 
+// spec: CRASH-012
+#[test]
+fn crash_012_a_lane_whose_search_failed_says_so_in_its_header_and_the_next_search_works() {
+    fn crashes(_: &mut crate::search_all::worker::Conns, _: &crate::search_all::Request, _: &std::sync::atomic::AtomicBool) -> Option<crate::search_all::Found> {
+        panic!("the search crashed")
+    }
+    let mut w = W::new("failed", &FILES);
+    w.app.search_worker = SearchWorker::with_runner(crashes);
+    w.app.boards.runs = Default::default();
+    w.settle();
+    let said = "The search failed, so this is not a result: notes that match may exist.";
+    let lanes = w.app.boards.shown.lanes().to_vec();
+    assert!(lanes[..2].iter().all(|l| l.error.as_deref() == Some(said) && !l.waiting && l.cards.is_empty()), "the header says it, the lane does not wait: {:?}", &lanes[..2]);
+    assert!(w.painted(said), "and it is drawn");
+    w.app.search_worker = Default::default();
+    w.app.boards.runs = Default::default();
+    w.settle();
+    assert_eq!(w.lane("Backlog"), strs(&["Alpha"]), "the next search works");
+}
+
 // spec: QUERY-019
 #[test]
 fn query_019_a_change_asks_again_only_the_lanes_it_can_change() {
@@ -716,7 +736,7 @@ fn query_019_a_change_asks_again_only_the_lanes_it_can_change() {
     assert_eq!(asked(&w), base, "nothing changed: nothing is asked");
     // (a change on disk and in the index, as a save makes it)
     let set = |w: &mut W, rel: &str, text: &str| {
-        w.app.vault.as_mut().unwrap().edit_note(Path::new(rel), |_| Some(text.to_string())).unwrap();
+        w.app.vault.as_mut().unwrap().edit_note(crate::git::TreeGuard::shared_test(), Path::new(rel), |_| Some(text.to_string())).unwrap();
         w.settle();
     };
     // a note no lane matches, still matching none
@@ -734,13 +754,13 @@ fn query_019_a_change_asks_again_only_the_lanes_it_can_change() {
     set(&mut w, "Beta.md", "---\nstatus: doing\npriority: low\n---\nBeta body\n");
     assert_eq!(asked(&w), base + 3);
     // a new note: the vault finds the links of every note again, so every lane asks
-    w.app.vault.as_mut().unwrap().create_file(Path::new("Fresh.md"), "---\nstatus: doing\n---\n").unwrap();
+    w.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), Path::new("Fresh.md"), "---\nstatus: doing\n---\n").unwrap();
     w.settle();
     assert_eq!(asked(&w), base + 5);
     assert_eq!(w.lane("Doing"), strs(&["Beta", "Fresh"]));
     // many notes at once: every lane asks
     for i in 0..10 {
-        w.app.vault.as_mut().unwrap().create_file(Path::new(&format!("Bulk{i}.md")), "bulk\n").unwrap();
+        w.app.vault.as_mut().unwrap().create_file(crate::git::TreeGuard::shared_test(), Path::new(&format!("Bulk{i}.md")), "bulk\n").unwrap();
     }
     w.settle();
     assert_eq!(asked(&w), base + 5 + 2);
@@ -1463,7 +1483,7 @@ fn board_033_the_keys_move_the_selected_card_to_the_next_and_previous_lane_like_
     assert_eq!(Action::BoardCardNextLane.def().id, "board.card_next_lane");
     assert_eq!(Action::BoardCardPrevLane.def().id, "board.card_prev_lane");
     let mut w = flow_with_beta_selected("key-move");
-    assert_eq!(w.app.keymap.display(Action::BoardCardNextLane), "Alt+Shift+→");
+    assert_eq!(w.app.keymap.display(Action::BoardCardNextLane), "Shift+L / Alt+Shift+→");
     // next: Doing to Done, which says status: done
     w.key(Key::ArrowRight, ALT_SHIFT, "");
     assert!(w.file("Beta.md").contains("status: done"), "{}", w.file("Beta.md"));
@@ -1488,6 +1508,29 @@ fn board_033_the_keys_move_the_selected_card_to_the_next_and_previous_lane_like_
     assert_eq!(w.board_text(), FLOW);
     assert_eq!(place_of(&w, "Beta"), Some((3, 0)));
     assert_eq!(w.app.boards.selected.as_deref(), Some(Path::new("Beta.md")));
+}
+
+// spec: KEY-078
+#[test]
+fn key_078_shift_h_and_shift_l_move_the_card_and_the_arrows_still_do() {
+    assert_eq!(Action::BoardCardNextLane.def().scope, crate::keys::Scope::Boards);
+    assert_eq!(Action::BoardCardPrevLane.def().scope, crate::keys::Scope::Boards);
+    let mut w = flow_with_beta_selected("key-shift-hl");
+    // Shift+L: the next lane, Shift+H: the previous one, as a drop
+    w.key(Key::L, Modifiers::SHIFT, "L");
+    assert!(w.file("Beta.md").contains("status: done"), "{}", w.file("Beta.md"));
+    assert_eq!(place_of(&w, "Beta"), Some((2, 0)));
+    w.key(Key::H, Modifiers::SHIFT, "H");
+    assert!(w.file("Beta.md").contains("status: doing"));
+    assert_eq!(place_of(&w, "Beta"), Some((1, 0)));
+    // the plain arrows select, they move no card
+    let board = w.board_text();
+    w.key(Key::ArrowRight, Modifiers::NONE, "");
+    w.key(Key::ArrowLeft, Modifiers::NONE, "");
+    assert_eq!((w.board_text(), place_of(&w, "Beta")), (board, Some((1, 0))));
+    // Alt+Shift+arrows are the alternates
+    w.key(Key::ArrowRight, ALT_SHIFT, "");
+    assert!(w.app.boards.selected.is_some());
 }
 
 // spec: BOARD-033

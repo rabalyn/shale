@@ -24,6 +24,8 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // (focus sidebar has no default key since KEY-075: these tests bind Ctrl+H)
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
         let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, text_pos: vec![], size };
         crate::theme::apply(&w.ctx);
         w.frame(vec![]);
@@ -231,8 +233,8 @@ fn cfg_073_a_picked_setting_is_boxed_for_a_moment_and_the_box_fades() {
     // it lasts, then it is gone
     w.frames(10);
     assert!(w.highlighted().is_some(), "still there after half a second");
-    w.frames((anchor::DURATION / 0.05) as usize + 5);
-    assert_eq!(w.highlighted(), None, "gone after {} seconds", anchor::DURATION);
+    w.frames((crate::pulse::DURATION / 0.05) as usize + 5);
+    assert_eq!(w.highlighted(), None, "gone after {} seconds", crate::pulse::DURATION);
     // a new pick starts it again
     w.open(SettingsTab::Vault);
     w.search("number headings");
@@ -472,6 +474,7 @@ fn cfg_071_every_anchor_a_page_draws_belongs_to_the_tab_of_its_row() {
 fn key_053_the_filter_finds_a_row_by_the_shadowing_note() {
     let mut w = W::new("shadow-note", TALL);
     w.app.keymap = Keymap::for_os(false);
+    w.app.keymap.set(Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
     w.open(SettingsTab::Keybindings);
     w.key(Key::F, Modifiers::COMMAND);
     // the words of the dimmed line of note.replace

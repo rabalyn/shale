@@ -157,11 +157,13 @@ struct LaneRun {
     asked: Option<u64>,
     /// the last answer; it stays while a newer search is on its way
     answer: Option<Answer>,
+    /// the search failed because of an error in Shale (CRASH-012, #1463): the lane says so in its header and is not "empty"; the next change of the vault asks again
+    failed: Option<QueryError>,
 }
 
 impl LaneRun {
     fn new(query: &str) -> LaneRun {
-        LaneRun { query: query.to_string(), checked: Checked::lane(query, Prefixes::default()), asked: None, answer: None }
+        LaneRun { query: query.to_string(), checked: Checked::lane(query, Prefixes::default()), asked: None, answer: None, failed: None }
     }
 }
 
@@ -218,6 +220,13 @@ impl Runs {
             worker.cancel(self.slot(i));
         }
         self.lanes.truncate(queries.len());
+        // no lane, nothing to ask: no snapshot of the vault and no change to look for (PERF-033); what is kept of an older state is let go,
+        // as a lane that comes later asks for everything anyway
+        if queries.is_empty() {
+            self.snapshot = None;
+            self.stamp = None;
+            return;
+        }
         let stamp = (vault.uid, vault.generation);
         let changed = if self.stamp != Some(stamp) {
             let new = vault.search_snapshot();
@@ -229,7 +238,8 @@ impl Runs {
             None
         };
         let Some(snapshot) = self.snapshot.clone() else { return };
-        let index: HashMap<&PathBuf, usize> = snapshot.notes.iter().enumerate().map(|(i, n)| (&n.file.rel, i)).collect();
+        // the places of the notes are looked up only to see whether a change concerns a lane (PERF-033)
+        let index: HashMap<&PathBuf, usize> = if changed.is_some() { snapshot.notes.iter().enumerate().map(|(i, n)| (&n.file.rel, i)).collect() } else { HashMap::new() };
         for (i, query) in queries.iter().enumerate() {
             if self.lanes.len() <= i {
                 self.lanes.push(LaneRun::new(query));
@@ -247,7 +257,8 @@ impl Runs {
             if let Some(id) = lane.asked {
                 if let Some(found) = worker.take(slot, id) {
                     lane.asked = None;
-                    lane.answer = Some(Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
+                    lane.failed = found.failed.then(|| QueryError { span: 0..0, reason: crate::i18n::tr("search-failed-list") });
+                    lane.answer = (!found.failed).then_some(Answer { notes: found.lane, partial: found.stopped_early, lines: found.lines });
                     self.version += 1;
                 }
             }
@@ -259,6 +270,7 @@ impl Runs {
     fn ask(&mut self, worker: &mut SearchWorker, snapshot: &Arc<Snapshot>, i: usize) {
         let (slot, per_note) = (self.slot(i), self.per_note);
         let lane = &mut self.lanes[i];
+        lane.failed = None;
         if lane.checked.expr().is_none() {
             worker.cancel(slot);
             lane.asked = None;
@@ -296,7 +308,7 @@ impl Runs {
     pub fn search(&self, i: usize) -> Search<'_> {
         match self.lanes.get(i) {
             None => Search::Waiting,
-            Some(l) => match (l.checked.error(), &l.answer) {
+            Some(l) => match (l.checked.error().or(l.failed.as_ref()), &l.answer) {
                 (Some(e), _) => Search::Invalid(e),
                 (None, Some(a)) => Search::Found { notes: &a.notes, partial: a.partial },
                 (None, None) => Search::Waiting,

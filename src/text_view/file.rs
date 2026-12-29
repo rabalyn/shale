@@ -2,6 +2,7 @@
 //! the text made inert. One read for the tab, the reading view, the editor and the exports; the reads are kept
 //! for a moment ([`cached`]), so a frame does not go to the disk.
 
+use crate::encoding::Charset;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 /// How much of a file is read and shown; a longer one shows its start with a note (EDIT-204).
-pub const MAX_BYTES: usize = 2 << 20;
+pub const MAX_BYTES: usize = crate::limits::MAX_TEXT_FILE_BYTES;
 /// How much of the start of a file the content check looks at (VAULT-062).
 pub const SNIFF_BYTES: usize = 8 << 10;
 /// A file is looked at again after this long.
@@ -21,7 +22,7 @@ const CACHE_MAX: usize = 64;
 #[derive(Debug, PartialEq)]
 pub enum Loaded {
     Text(TextFile),
-    /// not text (VAULT-062): binary, or not valid UTF-8 or UTF-16 with a mark
+    /// not text (VAULT-062): binary (a NUL byte in the start), UTF-32, or UTF-16 that is not valid
     NotText,
     Unreadable(String),
 }
@@ -73,6 +74,18 @@ impl TextFile {
     }
 }
 
+/// Does [`inert`] replace `c` by U+FFFD: a C1 control, a direction mark or isolate, a zero-width character, the byte order mark,
+/// a line or paragraph separator (SEC-069)?
+fn is_hidden(c: char) -> bool {
+    matches!(c, '\u{80}'..='\u{9f}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}')
+}
+
+/// Would [`inert`] show `c` as something else than itself, apart from the line end and the tab (which the editor shows as they are)?
+/// A file with such a character is not edited: what is shown would not be what is saved (EDIT-315).
+pub fn is_inert_char(c: char) -> bool {
+    c != '\n' && c != '\t' && ((c as u32) < 0x20 || c == '\u{7f}' || is_hidden(c))
+}
+
 /// `text` with everything that could do harm or confuse taken out (SEC-069): a control character becomes its
 /// picture (`␛`), a character that changes the direction or hides itself becomes U+FFFD, a tab four spaces and
 /// a carriage return before a line feed nothing. What is left is shown as it is, never as markdown or HTML.
@@ -86,7 +99,7 @@ pub fn inert(text: &str) -> String {
             '\t' => out.push_str("    "),
             '\u{7f}' => out.push('\u{2421}'),
             c if (c as u32) < 0x20 => out.push(char::from_u32(0x2400 + c as u32).unwrap_or('\u{fffd}')),
-            '\u{80}'..='\u{9f}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{fff9}'..='\u{fffb}' => out.push('\u{fffd}'),
+            c if is_hidden(c) => out.push('\u{fffd}'),
             c => out.push(c),
         }
     }
@@ -94,7 +107,7 @@ pub fn inert(text: &str) -> String {
 }
 
 /// The text of `bytes`, the start of a file of `size` bytes on disk, if it is text (VAULT-062): valid UTF-8 (a mark
-/// at the start is dropped) or UTF-16 with a mark, and no NUL byte in the first [`SNIFF_BYTES`] (UTF-16 has them
+/// at the start is dropped), UTF-16 with a mark, or any other bytes read in the single-byte set that fits them (Windows-1252 first, EDIT-315), and no NUL byte in the first [`SNIFF_BYTES`] (UTF-16 has them
 /// by its nature). A cut in the middle of a character at the end of a file that was cut is no fault.
 pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     let cut = (bytes.len() as u64) < size;
@@ -115,6 +128,11 @@ pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     if bytes.starts_with(&[0xfe, 0xff]) {
         return utf16(false);
     }
+    // UTF-16 without a mark, found by its NUL bytes (EDIT-315)
+    if let Some(le @ (Charset::Utf16Le | Charset::Utf16Be)) = Charset::detect(&bytes[..bytes.len().min(SNIFF_BYTES)]) {
+        let even = &bytes[..bytes.len() & !1];
+        return Charset::decode_utf16(even, le == Charset::Utf16Le).map_or(Loaded::NotText, |t| Loaded::Text(TextFile::new(&t, size, cut)));
+    }
     if bytes[..bytes.len().min(SNIFF_BYTES)].contains(&0) {
         return Loaded::NotText;
     }
@@ -122,7 +140,10 @@ pub fn decode(bytes: &[u8], size: u64) -> Loaded {
     match std::str::from_utf8(bytes) {
         Ok(t) => Loaded::Text(TextFile::new(t, size, cut)),
         Err(e) if cut && e.error_len().is_none() => Loaded::Text(TextFile::new(std::str::from_utf8(&bytes[..e.valid_up_to()]).unwrap_or_default(), size, true)),
-        Err(_) => Loaded::NotText,
+        // a few bad bytes in a UTF-8 text are damage, not another encoding (DATA-008)
+        Err(_) if Charset::damaged_utf8(bytes).is_some() => Loaded::NotText,
+        // not UTF-8 and no NUL: Western text of Windows, as browsers read it (VAULT-062)
+        Err(_) => Loaded::Text(TextFile::new(&Charset::detect_single(bytes).decode_single(bytes), size, cut)),
     }
 }
 

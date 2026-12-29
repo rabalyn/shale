@@ -24,7 +24,7 @@ use super::{Budget, Policy};
 use serde::{Deserialize, Serialize};
 use std::ffi::{OsStr, OsString};
 use std::io::{Read, Seek};
-use std::os::fd::{FromRawFd, OwnedFd, RawFd};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -146,6 +146,22 @@ pub fn payload(wire: &Wire) -> std::io::Result<OwnedFd> {
         return Err(std::io::Error::last_os_error());
     }
     Ok(owned)
+}
+
+/// `file` on the lowest free descriptor from [`PAYLOAD_FD`] on, so that this number is taken in Shale's own process while a confined
+/// program starts: the start hook puts the policy there in the forked child, and whatever else had the number would be lost to it
+/// (the pipe on which the standard library hears that the start failed is made after the hook is set).
+pub fn hold_payload_number(file: OwnedFd) -> std::io::Result<OwnedFd> {
+    if file.as_raw_fd() == PAYLOAD_FD {
+        return Ok(file);
+    }
+    // SAFETY: `fcntl` takes an open descriptor and integers
+    let fd = unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD_CLOEXEC, PAYLOAD_FD) };
+    if fd < 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    // SAFETY: the system call returned a new descriptor that nothing else owns
+    Ok(unsafe { OwnedFd::from_raw_fd(fd) })
 }
 
 /// Whether `args` (the arguments of the process without its name) ask for a confined start.

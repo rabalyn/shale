@@ -14,12 +14,23 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 /// One file of the snapshot: its entry and, for a note, the index that holds its text; for a
 /// formula SVG, the formula and the notes that embed it (NAV-075).
+#[derive(Clone)]
 pub struct SnapNote {
     pub file: FileEntry,
     pub note: Option<Arc<NoteIndex>>,
+    /// The lines of a diagram of an add-on's file format (EXT-363). **Never a note**: lanes, query blocks, tables, the vocabulary and every
+    /// reader of `note` see a diagram as the file of the kind `Other` it is; only the search panel reads this, through `Run::diagrams`.
+    pub diagram: Option<Arc<NoteIndex>>,
     pub formula: Option<Arc<FormulaSvg>>,
     /// the embeds of this formula SVG in notes, in the order of the notes and of the text
     pub embedded_by: Vec<Embed>,
+}
+
+impl SnapNote {
+    /// The index whose lines a text search reads: the note's, or, when `diagrams` is set (the search panel, never a lane or a block), the diagram's.
+    pub fn text_note(&self, diagrams: bool) -> Option<&Arc<NoteIndex>> {
+        self.note.as_ref().or(if diagrams { self.diagram.as_ref() } else { None })
+    }
 }
 
 /// The notes of a vault at one moment.
@@ -35,8 +46,16 @@ pub struct Snapshot {
     source_folders: Vec<PathBuf>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// how many snapshots this thread made (tests, PERF-033)
+    pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Snapshot {
     pub fn of(vault: &Vault) -> Snapshot {
+        #[cfg(test)]
+        MADE.with(|m| m.set(m.get() + 1));
         // (nothing is read when the vault holds no formula SVG)
         let mut embeds = if vault.formulas.values().any(|f| f.svg.is_some()) { vault.embeds_where(|t| vault.formulas.get(t).is_some_and(|e| e.svg.is_some())) } else { HashMap::new() };
         let notes = vault
@@ -46,16 +65,30 @@ impl Snapshot {
             .map(|f| {
                 let formula = vault.formulas.get(&f.rel).and_then(|e| e.svg.clone());
                 let embedded_by = if formula.is_some() { embeds.remove(&f.rel).unwrap_or_default() } else { Vec::new() };
-                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), formula, embedded_by }
+                SnapNote { file: f.clone(), note: vault.notes.get(&f.rel).cloned(), diagram: vault.diagram_note(&f.rel), formula, embedded_by }
             })
             .collect();
-        let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).collect();
+        // (a diagram counts like a drawing: a note that only a diagram links to is no orphan; the diagram is never a note)
+        let drawing_links = vault.drawings.iter().filter(|(rel, _)| !vault.is_shadow_copy(rel)).map(|(rel, d)| (rel.clone(), d.resolved.iter().flatten().cloned().collect())).chain(vault.diagram_links()).collect();
         Snapshot { notes, drawing_links, linkage: OnceLock::new(), source_folders: vault.source_folders().to_vec() }
+    }
+
+    /// The notes of this snapshot that `keep` takes, in the same order (EXT-282): what a search of one add-on's notes reads. The links of
+    /// drawings are left out; the linkage is made again from the notes that stay.
+    pub fn restricted(&self, keep: impl Fn(&SnapNote) -> bool) -> Snapshot {
+        Snapshot { notes: self.notes.iter().filter(|n| keep(n)).cloned().collect(), drawing_links: Vec::new(), linkage: OnceLock::new(), source_folders: self.source_folders.clone() }
     }
 
     /// Whether `rel` is below one of the vault's source folders (NAV-076), where the notes come from an outside source.
     pub fn in_source_folder(&self, rel: &Path) -> bool {
         self.source_folders.iter().any(|f| rel.starts_with(f))
+    }
+
+    /// Whether a file is left out of the linkage checks (QUERY-031, NAV-072): source data (NAV-076) or below a template folder
+    /// ([`crate::vault::in_template_folder`]), which is never meant to be linked. The one rule of the words `orphan` and `no-backlinks`
+    /// and of the Unlinked notes view.
+    pub fn is_left_out_of_linkage(&self, n: &SnapNote) -> bool {
+        crate::vault::in_template_folder(&n.file.rel) || self.is_source_data(n)
     }
 
     /// Whether a file is source data (NAV-076): below a source folder, or an imported note

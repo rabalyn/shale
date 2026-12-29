@@ -58,7 +58,11 @@ pub fn plan(vault: &Vault, board: &Resolved) -> Plan {
         .into_iter()
         .filter_map(|(lane, cards)| {
             let chapters: Vec<Item> = cards.into_iter().map(|c| Item::Chapter(chapter(vault, c))).collect();
-            chapters.iter().any(|i| matches!(i, Item::Chapter(c) if !c.left_out)).then(|| Item::Part(Part { dir: PathBuf::new(), title: lane.name.clone(), note: None, items: chapters, nested: book::Nested::No, folder_note: None }))
+            // (a lane whose cards cannot all be read stays in the plan, so that the export names them, #1488)
+            chapters
+                .iter()
+                .any(|i| matches!(i, Item::Chapter(c) if !c.left_out || crate::markdown::export_prep::unreadable(vault, &c.rel).is_some()))
+                .then(|| Item::Part(Part { dir: PathBuf::new(), title: lane.name.clone(), note: None, items: chapters, nested: book::Nested::No, folder_note: None }))
         })
         .collect();
     Plan { dir: PathBuf::new(), title: board.title.clone(), subtitle: None, author: None, date: None, logo: None, intro: None, note: None, items }
@@ -66,8 +70,15 @@ pub fn plan(vault: &Vault, board: &Resolved) -> Plan {
 
 /// A card as a chapter: titled as a note of a book is (BOOK-004), left out with `export: false`.
 fn chapter(vault: &Vault, card: &Card) -> Chapter {
-    let text = vault.notes.get(&card.rel).map(|n| n.text.as_str()).unwrap_or_default();
-    Chapter { rel: card.rel.clone(), title: book::property(text, "title").unwrap_or_else(|| card.title.clone()), left_out: book::left_out(text), part: crate::markdown::labels::Role::of_note(text) }
+    // (the properties of the card's note: read without its versions of the person's, OWN-020)
+    let text = crate::markdown::export_prep::note_text_quiet(vault, &card.rel);
+    let text = &*text;
+    Chapter {
+        rel: card.rel.clone(),
+        title: book::property(text, "title").unwrap_or_else(|| card.title.clone()),
+        left_out: book::left_out(text) || crate::markdown::export_prep::unreadable(vault, &card.rel).is_some(),
+        part: crate::markdown::labels::Role::of_note(text),
+    }
 }
 
 /// The reading order of the board `rel`, or why there is no board.

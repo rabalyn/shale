@@ -1,8 +1,9 @@
 ---
 features:
   - "Notifications"
+created: 2026-11-27T14:22:19+01:00
 ---
-![[notifications.png]]
+![[notifications.webp]]
 
 The **bell** at the right of the status bar tells you what happened while you were working, in one
 place. Back to [[Start here]]; every key is in [[Settings reference]] (`notifications`).
@@ -15,23 +16,40 @@ message says, and Shale never writes a message's text, a post's text or decrypte
 
 # The banner, the bell and the list
 
-![[notification-banner.png]]
+![[notification-banner.webp]]
 
-- A new notification shows a **banner** in the bottom right corner for 8 seconds. Click it to open the item
+- A new notification shows a **banner** in the bottom right corner for 8 seconds (the time is the setting "How long messages stay",
+  and the pointer on it holds it). Click it to open the item
   (it is marked read); the **×** dismisses the banner and leaves the notification in the list.
 - The **bell** shows how many notifications are unread. Click it for the list of the recent ones: newest
   first, unread in bold. Click one to open its item. **Mark all read** reads all of them, **Clear** empties
-  the list.
+  the list. While the list is open no banner or message covers it; what arrives then is in the list.
 - The list belongs to this computer, not to a vault: it holds the last 200 notifications of the last 30
   days, for all vaults. Losing it loses nothing but history.
 - An item opens in the open tab of its view when there is one, else in a new tab. A task opens its note at its
   line; several tasks open the task list ([[Tasks]]). A calendar reminder opens the Calendar with that occurrence of the event ([[Calendar]]). A feed notification opens that post in a Feeds tab (the feed when the post is gone), several new posts open their feed in the tab that shows it ([[Feeds]]). A mail opens that message in the [[Mail]] view; several mails of one folder open the folder. A chat message opens its room scrolled to the message ([[Chat]]).
 
+# Messages
+
+Shale answers what you do with a short message in the bottom right corner: a note captured, moved or restored, a
+file exported, something that did not work. It stays for 8 seconds; "How long messages stay" in Settings →
+Notifications sets 2 to 60 seconds or "until I close them". The pointer on a message holds it, **×** closes it.
+
+A message said again while it still shows is shown once, with a count ("×3").
+
+A message that names a note, a file or a setting can be clicked: the whole message, or the underlined names in it
+(Ctrl+click opens in a new tab). "Moved to trash" offers **Restore**. A note that was renamed meanwhile still opens;
+one that is gone says so, and nothing is made.
+
+The bell's window lists the messages under **Messages**, newest first, with their time; the text can be selected and
+copied, and the links work there too. The list holds the last 200 and is gone when Shale closes: it is never written
+to disk, and it adds nothing to the unread number.
+
 # Keys
 
 | Keys | What it does |
 |---|---|
-| `Ctrl+Shift+N` | open the newest unread notification |
+| (no key, set one in Settings → Keybindings) | open the newest unread notification |
 | `Ctrl+Shift+X` | open the next unread one, from the newest to older ones and round again |
 | `Ctrl+Shift+R` | dismiss all: the banners go and every notification is read |
 | `Ctrl+Shift+A` | switch do not disturb on or off |
@@ -72,7 +90,7 @@ Notifications → **Do not disturb** (for example every day from 22:00 to 07:00,
 While it is on, new notifications are only **listed** in the bell, unread: no banner and no sound, and the bell shows
 a small red mark.
 
-![[notification-dnd.png]]
+![[notification-dnd.webp]]
 
 Switching it off brings back banners and sounds for what comes next; what was listed stays unread
 until you read it. **Calendar reminders break through** lets reminders ring anyway. The sounds of the focus timer
@@ -86,7 +104,7 @@ several as one: "3 tasks due today, 1 overdue". A task is notified once a day. T
 
 # Calendar reminders
 
-![[notification-calendar.png]]
+![[notification-calendar.webp]]
 
 Every event with a reminder (set in the event dialog, see [[Calendar]]) notifies at its start minus the reminder:
 a reminder of 15 minutes before an event at 10:00 rings at 9:45. The notification names the event's title and the
@@ -98,7 +116,7 @@ because you see the event there. Reminders reach from 7 days before an event to 
 
 # New mail
 
-![[notification-mail.png]]
+![[notification-mail.webp]]
 
 An unread message that arrives while Shale runs makes a notification: "Anna Meier: Lunch?" in **INBOX (Work)**.
 It is found by the regular sync ([[Mail]]: every 10 minutes by default) and by the watch of the folders
@@ -121,7 +139,7 @@ in a tab only show their count in the room list.
 
 # Settings → Notifications
 
-![[settings-notifications.png]]
+![[settings-notifications.webp]]
 
 For each source: a box to switch it off, and **at most every N minutes**. With 0 every item is notified at
 once. With a number the first item comes at once; items that arrive in the quiet time are held, and when it is over
@@ -139,7 +157,7 @@ skip. Switch it off with the **Focus timer** box in Settings → Notifications.
 # Feeds
 
 Each Mastodon or Bluesky account's **Notifications** feed ([[Feeds]]) is checked in the background every "Look for new
-posts" minutes (Settings → Feeds, 5 by default), also when no Feeds tab is open, as long as the source is on in Settings →
+posts" minutes (Settings → Add-ons → Feeds, 5 by default), also when no Feeds tab is open, as long as the source is on in Settings →
 Notifications. Every new notification makes one item: the place is "Notifications" with the account, the sender is the
 person who did it ("Ada and Bo" for several) and the title says what they did: "mentioned you", "replied to you", "boosted
 your post", "followed you". It never shows the text of a post. What was in the feed when Shale looked at it first (when it

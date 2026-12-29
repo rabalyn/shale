@@ -37,12 +37,12 @@ pub fn show(ui: &mut Ui, id: Id, c: &Carousel, mut draw: impl FnMut(&mut Ui, &Sl
     let frame = egui::Frame::new().inner_margin(egui::Margin { left: 12, right: 4, top: 2, bottom: 2 }).show(ui, |ui| {
         ui.set_width(ui.available_width());
         if let Some(t) = &c.title {
-            ui.label(egui::RichText::new(t).strong().color(theme::palette().text_strong));
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(t).strong().color(theme::palette().text_strong)));
             ui.add_space(2.0);
         }
         slide = ui.scope(|ui| draw(ui, &c.slides[at])).response.rect;
         if let Some(caption) = &c.slides[at].caption {
-            ui.label(egui::RichText::new(caption).color(theme::palette().muted));
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(caption).color(theme::palette().muted)));
         }
         at = bar(ui, id, at, len);
     });

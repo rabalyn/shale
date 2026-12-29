@@ -1,6 +1,6 @@
 # ADR-0045: The Matrix client: tokio on one thread, aws-lc-rs instead of ring, a cargo feature, a stack on the homelab
 
-- **Status**: Accepted (2026-11-26; the owner's decisions on #758, epic #764)
+- **Status**: Accepted (2026-11-26; the owner's decisions on #758, epic #764); amended by [ADR-0072](0072-matrix-out-of-process.md) (2026-12-12): the client is no longer a cargo feature running on a tokio thread inside Shale but the Matrix add-on, a helper program behind the connection broker on Linux and in process on Windows and macOS until their sandboxes are verified (#1021)
 - **Date**: 2026-11-26
 - **Specs**: CHAT-001 to CHAT-009 ([`docs/spec/chat.md`](../spec/chat.md))
 - **Issues**: #758 (groundwork), epic #764

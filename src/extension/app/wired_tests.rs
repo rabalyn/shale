@@ -7,7 +7,7 @@ use super::testkit::{linux, plain, strings, wait_for, waker, Fixture};
 use super::wired::Post;
 use crate::busy::Busy;
 use crate::data_usage::{self, CacheId, Places};
-use crate::extension::launch::work_dir;
+use crate::extension::launch::host_dir;
 use crate::extension::services::index::Index;
 use crate::notify::sources::Source;
 use crate::notify::{Notifier, Target};
@@ -88,7 +88,7 @@ fn ext_021_the_changes_of_a_running_add_on_are_found_by_the_search_over_everythi
     assert_eq!(found_in(&vault, "ann", "Wirea").len(), 2, "the people count");
     assert!(Selection::all().contains(kind));
     // the index is written to the add-on's data folder, on a thread of its own
-    let file = work_dir(&f.data, "wirea").join("index.json");
+    let file = host_dir(&f.data, "wirea").join("index.json");
     wait_for("the index file", || file.exists());
     assert_eq!(Index::load(&file).unwrap().len(), 2);
     // the helper stops: the items are still found (the index is the host's)
@@ -105,7 +105,7 @@ fn ext_021_the_saved_index_is_searched_before_the_helper_ever_starts() {
     ship(&f, "wireb");
     let mut index = Index::new();
     index.apply(&Changes { account: "a".into(), collection: "queue".into(), upserts: vec![item("t1", "Printer broken")], ..Changes::default() });
-    let dir = work_dir(&f.data, "wireb");
+    let dir = host_dir(&f.data, "wireb");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("index.json"), index.to_bytes().unwrap()).unwrap();
     let vault = TestDir::new("wire-vault-offline");
@@ -114,6 +114,41 @@ fn ext_021_the_saved_index_is_searched_before_the_helper_ever_starts() {
     f.app.pump(&strings(&["wireb"]));
     assert!(f.app.status("wireb").is_none(), "nothing was started");
     assert_eq!(found_in(&vault, "printer", "Wireb"), ["Printer broken"]);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-021, EXT-282
+#[test]
+fn ext_282_the_search_source_of_a_layout_add_on_searches_the_notes_of_its_family_folders_and_still_its_index() {
+    use crate::addon_ui::family_notes::{search_scope, Scope};
+    use crate::addons::layout_note::{contact_layout, zammad_layout, Families};
+    use crate::extension::accounts::model::Account;
+    use crate::extension::services::folders::AccountFolders;
+
+    let mut f = plain("wire-scope");
+    let enabled = started(&mut f, "wiref", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "wiref", &enabled);
+    let vault = TestDir::new("wire-scope-vault");
+    let write = |rel: &str, title: &str, front: &str| {
+        let path = vault.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, format!("---\n{front}---\n# {title}\n")).unwrap();
+    };
+    let ticket = "zammad-account: Work\nzammad-id: 7\n";
+    write("addons/Zammad/2026/10/in.md", "Printer inside", ticket);
+    write("addons/Zammad/2026/10/plain.md", "Printer without a ticket", "");
+    write("Other/out.md", "Printer outside", ticket);
+    assert_eq!(found_in(&vault, "printer", "Wiref"), ["Printer broken"], "no scope yet: the index alone, as before");
+    // the window hands the add-on's search the folders of its families
+    let families = Families::new(vec![zammad_layout(), contact_layout()]).unwrap();
+    let folders = AccountFolders::new("Zammad");
+    let accounts = [Account { id: "Work".into(), name: "Support".into(), url: String::new(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() }];
+    let scope = search_scope(&vault, &Scope { addon: "wiref", families: &families, folders: &folders, accounts: &accounts, addons_folder: "addons" });
+    f.app.index("wiref").expect("the add-on is wired").set_scope("scope".into(), || Some(scope));
+    let mut found = found_in(&vault, "printer", "Wiref");
+    found.sort_unstable();
+    assert_eq!(found, ["# Printer inside", "Printer broken"], "the note of the family folder and the index entry, not the note outside nor the one without the identity keys");
+    assert!(found_in(&vault, "printer", "Notes").len() >= 3, "the normal search of notes still finds every note");
     f.app.pump(&[]);
 }
 
@@ -264,5 +299,256 @@ fn ext_091_an_add_on_that_is_not_installed_is_not_wired_and_an_id_too_long_for_a
     let kinds = Kind::all().count();
     assert!(f.app.pump(&strings(&[&long])).is_empty());
     assert_eq!(Kind::all().count(), kinds);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-170, EXT-177
+#[test]
+fn ext_170_what_a_chat_add_on_sends_for_the_chat_goes_to_its_inbox_and_only_the_rooms_without_a_message_go_to_the_index() {
+    use crate::extension::chat::inbox::{inbox_for, Inbound};
+    use crate::extension::chat::map::wire_event;
+    use crate::extension::chat::testkit::text_event;
+    use shale_source_protocol::{ChatNotice, ChatNotification, ChatRoom, ChatRoomSummary, ChatRooms, ChatTimeline, TimelineBuilder, CHAT_ROOMS, CHAT_UPDATE};
+    let mut f = plain("wire-chat");
+    let mut b = TimelineBuilder::new("a", &ChatTimeline::room("!r:x"));
+    b.reset(&[wire_event(&text_event("$1", 1_700_000_000, "the secret plan"))]);
+    let rooms = ChatRooms { account: "a".into(), reset: true, rooms: vec![ChatRoom::new("a", "!r:x", "Garden club", None, 1, ChatRoomSummary { last_message: "the secret plan".into(), ..ChatRoomSummary::default() })], part: None };
+    let note = ChatNotification { account: "a".into(), notice: ChatNotice::Queued { room: "!r:x".into() }, connection: None, send_id: None };
+    let sends = vec![Message::notification(methods::CHANGES, b.finish()), Message::notification(CHAT_ROOMS, &rooms), Message::notification(CHAT_UPDATE, &note)];
+    let enabled = started(&mut f, "wirechat", sends);
+    invoke(&mut f, "wirechat", &enabled);
+    let waiting = inbox_for("wirechat").take("a");
+    assert!(matches!(&waiting.items[..], [Inbound::Timeline(_), Inbound::Rooms(_), Inbound::Notice(_)]), "in the order they came: {:?}", waiting.items);
+    let vault = TestDir::new("wire-chat-vault");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert_eq!(found_in(&vault, "garden", "Wirechat"), ["Garden club"], "the room is found while the helper is stopped");
+    assert!(found_in(&vault, "secret", "Wirechat").is_empty(), "no message is in the index, neither the timeline's nor the room's last one");
+}
+
+/// Serves the link until `done` says so (the window does it every frame).
+fn serve_until(f: &mut Fixture, link: &crate::extension::chat::link::AddonLink, enabled: &[String], what: &str, mut done: impl FnMut(&crate::extension::chat::link::AddonLink) -> bool) {
+    wait_for(what, || {
+        f.app.serve_chat(link, enabled, &waker());
+        done(link)
+    });
+}
+
+// spec: EXT-170, EXT-180
+#[test]
+fn ext_180_a_request_that_waits_for_the_helper_starts_it_and_goes_out_when_it_is_there_and_the_link_says_what_the_window_sees() {
+    use crate::extension::chat::link::AddonLink;
+    use crate::extension::chat::ChatLink;
+    use crate::extension::host::Status;
+    let mut f = plain("chat-link-start");
+    ship(&f, "linkstart");
+    let enabled = strings(&["linkstart"]);
+    let link = AddonLink::new("linkstart");
+    assert_eq!((link.status(), link.generation()), (Status::Stopped, 0), "nothing is started by making the link");
+    let pending = link.request(methods::PING, json!({}));
+    serve_until(&mut f, &link, &enabled, "the helper to run", |l| l.status() == Status::Running);
+    assert!(pending.wait(Duration::from_secs(60)).expect("an answer in time").is_ok(), "the request that waited was answered by the helper");
+    assert_eq!(link.generation(), 1, "one start");
+    // a request after that goes straight to the helper
+    assert!(link.request(methods::PING, json!({})).wait(Duration::from_secs(60)).expect("an answer in time").is_ok());
+    f.app.pump(&[]);
+}
+
+// spec: EXT-172, EXT-180
+#[test]
+fn ext_172_a_restart_stops_the_helper_and_starts_it_again_with_the_requests_after_it_waiting_for_the_new_one_and_the_generation_counts_both_starts() {
+    use crate::extension::chat::link::AddonLink;
+    use crate::extension::chat::ChatLink;
+    use crate::extension::host::Status;
+    let mut f = plain("chat-link-restart");
+    ship(&f, "linkrestart");
+    let enabled = strings(&["linkrestart"]);
+    let link = AddonLink::new("linkrestart");
+    link.allow_account("a1");
+    link.start();
+    serve_until(&mut f, &link, &enabled, "the first start", |l| l.status() == Status::Running);
+    assert_eq!(link.generation(), 1);
+    assert!(f.app.requester("linkrestart").is_some());
+    link.restart();
+    let after = link.request(methods::PING, json!({}));
+    serve_until(&mut f, &link, &enabled, "the second start", |l| l.generation() >= 2 && l.status() == Status::Running);
+    assert_eq!(link.generation(), 2, "a start of a new host is one more, however quick it was");
+    assert!(after.wait(Duration::from_secs(60)).expect("an answer in time").is_ok(), "the request that was made after the restart went to the new helper");
+    f.app.pump(&[]);
+}
+
+// spec: EXT-172, EXT-180
+#[test]
+fn ext_172_a_helper_that_the_window_stopped_at_a_safe_point_is_started_again_while_there_are_accounts_to_serve() {
+    use crate::extension::chat::link::AddonLink;
+    use crate::extension::chat::ChatLink;
+    use crate::extension::host::Status;
+    let mut f = plain("chat-link-again");
+    ship(&f, "linkagain");
+    let enabled = strings(&["linkagain"]);
+    let link = AddonLink::new("linkagain");
+    link.allow_account("a1");
+    link.start();
+    serve_until(&mut f, &link, &enabled, "the first start", |l| l.status() == Status::Running);
+    // (what `AddonsApp::tick` does for a new grant when no flow is open)
+    f.app.stop("linkagain");
+    serve_until(&mut f, &link, &enabled, "the helper to run again", |l| l.generation() >= 2 && l.status() == Status::Running);
+    assert_eq!(link.generation(), 2);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-283
+#[test]
+fn ext_283_a_stop_by_the_person_sticks_while_there_are_accounts_and_the_start_lifts_it() {
+    use crate::extension::chat::link::AddonLink;
+    use crate::extension::chat::ChatLink;
+    use crate::extension::host::Status;
+    let mut f = plain("chat-link-stop");
+    ship(&f, "linkstop");
+    let enabled = strings(&["linkstop"]);
+    let link = AddonLink::new("linkstop");
+    link.allow_account("a1");
+    link.start();
+    serve_until(&mut f, &link, &enabled, "the first start", |l| l.status() == Status::Running);
+    assert_eq!(link.generation(), 1);
+    f.app.stop_by_person("linkstop");
+    // (frames are counted, not waited for: with an account the helper would start in the first one)
+    for _ in 0..50 {
+        f.app.serve_chat(&link, &enabled, &waker());
+    }
+    assert_eq!((f.app.status("linkstop"), link.status()), (None, Status::Stopped), "no helper after the stop");
+    assert_eq!(link.generation(), 1, "no start was made in 50 frames");
+    // a request of the chat does not start it either: it is answered with why
+    let answer = link.request(methods::PING, json!({}));
+    for _ in 0..50 {
+        f.app.serve_chat(&link, &enabled, &waker());
+    }
+    assert!(f.app.status("linkstop").is_none() && answer.wait(Duration::ZERO).is_some_and(|a| a.is_err()), "the request is refused, nothing runs");
+    assert_eq!(link.generation(), 1);
+    // the Start button lifts it
+    f.app.allow_start("linkstop");
+    serve_until(&mut f, &link, &enabled, "the helper to run again", |l| l.generation() >= 2 && l.status() == Status::Running);
+    assert_eq!(link.generation(), 2);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-180, EXT-186
+#[test]
+fn ext_180_a_helper_that_is_switched_off_is_not_started_and_what_waits_is_answered_with_the_reason() {
+    use crate::extension::chat::link::AddonLink;
+    use crate::extension::chat::ChatLink;
+    use crate::extension::host::Status;
+    let mut f = plain("chat-link-off");
+    ship(&f, "linkoff");
+    let link = AddonLink::new("linkoff");
+    let pending = link.request(methods::PING, json!({}));
+    f.app.serve_chat(&link, &[], &waker());
+    let why = pending.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err().message;
+    assert!(why.contains("switched off"), "{why}");
+    assert_eq!(link.status(), Status::Stopped);
+    assert!(f.app.status("linkoff").is_none(), "nothing runs that the person switched off");
+    // the person switches it on: it is tried again
+    link.allow_account("a1");
+    let enabled = strings(&["linkoff"]);
+    serve_until(&mut f, &link, &enabled, "the helper to run once it is switched on", |l| l.status() == Status::Running);
+    f.app.pump(&[]);
+}
+
+// spec: FRG-203, EXT-105
+#[test]
+fn frg_203_the_index_for_the_followed_notes_is_given_only_on_the_computer_that_syncs_the_vault_and_while_the_add_on_is_on() {
+    let mut f = plain("wire-follow-gate");
+    let enabled = started(&mut f, "wirefollow", vec![]);
+    let vault = TestDir::new("wire-follow-gate-vault");
+    let root = vault.to_path_buf();
+    let ask = |f: &mut Fixture, enabled: &[String], vault: Option<&std::path::Path>, me: &str| f.app.index_for_updates(enabled, vault, me, "wirefollow").is_some();
+    assert!(!ask(&mut f, &enabled, Some(&root), "laptop"), "no computer is named for this vault: none");
+    f.app.claim(&root, "wirefollow", "desktop").unwrap();
+    assert!(!ask(&mut f, &enabled, Some(&root), "laptop"), "another computer syncs it: none, the notes stay as they are");
+    f.app.claim(&root, "wirefollow", "laptop").unwrap();
+    assert!(ask(&mut f, &enabled, Some(&root), "laptop"), "this computer, add-on on and wired");
+    assert!(!ask(&mut f, &[], Some(&root), "laptop"), "switched off");
+    assert!(!ask(&mut f, &enabled, None, "laptop"), "no vault");
+    f.app.pump(&[]);
+}
+
+// spec: FRG-010, EXT-021
+#[test]
+fn frg_010_removing_an_account_of_a_wired_add_on_takes_its_rows_and_its_token_out_of_the_live_index_and_a_batch_that_comes_late_is_ignored() {
+    use crate::extension::accounts::model::{self, Account};
+    let mut f = plain("wire-remove");
+    let enabled = started(&mut f, "wirerm", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "wirerm", &enabled);
+    let handle = f.app.index("wirerm").expect("the add-on is wired");
+    assert_eq!(handle.with(|i| (i.len(), i.token("a", "queue").map(str::to_string))), (1, Some("t1".to_string())));
+    let mut addons = serde_json::Map::new();
+    let account = Account { id: "a".into(), name: "A".into(), url: "https://x.example".into(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() };
+    model::upsert(&mut addons, "wirerm", account);
+    assert!(f.app.remove_account(&mut addons, "wirerm", "a", &enabled, &waker()));
+    assert_eq!(handle.with(|i| (i.len(), i.token("a", "queue").is_none())), (0, true), "the rows and the token are gone from the index the views read");
+    // the file is saved without the helper's help: nothing of the account is on disk either
+    let file = host_dir(&f.data, "wirerm").join("index.json");
+    wait_for("the index file without the account", || Index::load(&file).is_ok_and(|i| i.len() == 0));
+    // a batch of the account that was on its way is ignored
+    *f.script.on_invoke.lock().unwrap() = vec![batch(vec![item("t9", "Late item")])];
+    invoke(&mut f, "wirerm", &enabled);
+    assert_eq!(handle.with(Index::len), 0, "a late batch of a removed account is not taken");
+    f.app.pump(&[]);
+}
+
+// spec: FRG-010, EXT-021
+#[test]
+fn frg_010_an_account_removed_while_detached_stays_removed_when_the_index_is_reattached() {
+    use crate::extension::accounts::model::{self, Account};
+    let mut f = plain("wire-removed-while-detached");
+    let id = "wiredetached";
+    ship(&f, id);
+    let enabled = strings(&[id]);
+    let file = host_dir(&f.data, id).join("index.json");
+    let mut index = Index::new();
+    for account in ["a", "b"] {
+        index.apply(&Changes { account: account.into(), collection: "queue".into(), upserts: vec![item("t1", "Printer broken")], new_token: Some(account.into()), ..Changes::default() });
+    }
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    index.save(&file).unwrap();
+    // the add-on is wired once (its index is held in memory), then switched off, and the account is removed while it is not wired
+    f.app.pump(&enabled);
+    assert_eq!(f.app.index(id).unwrap().with(Index::len), 2);
+    f.app.pump(&[]);
+    let mut addons = serde_json::Map::new();
+    model::upsert(&mut addons, id, Account { id: "a".into(), name: "A".into(), url: "https://x.example".into(), folder: String::new(), sync_on_start: true, sync_hours: 1, values: serde_json::Map::new() });
+    assert!(f.app.remove_account(&mut addons, id, "a", &[], &waker()));
+    let check = |index: &Index| {
+        assert!(index.get("a", "queue", "t1").is_none());
+        assert_eq!(index.token("a", "queue"), None);
+        assert!(index.get("b", "queue", "t1").is_some());
+        assert_eq!(index.token("b", "queue"), Some("b"));
+    };
+    check(&Index::load(&file).unwrap());
+    // the next wiring takes up the index in memory: the account is not in it either
+    f.app.pump(&enabled);
+    f.app.index(id).unwrap().with(check);
+    f.app.pump(&[]);
+}
+
+// spec: EXT-317, FRG-213, EXT-017, EXT-090, FRG-202
+#[test]
+fn ext_090_an_add_on_with_a_window_of_its_own_gets_no_generic_view_for_the_families_of_its_index_and_searches_its_own_snapshot() {
+    use crate::view_sources::ViewSource;
+    let _g = crate::forge::index_tests::global();
+    crate::forge::index::install(None);
+    let mut f = plain("wire-window");
+    // an add-on without a window: the family of its index has a view
+    let other = started(&mut f, "wirewin", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "wirewin", &other);
+    assert!(ViewSource::of_key(&Key::new("wirewin", "ticket").unwrap()).is_some(), "the generic view of a family");
+    // the forge add-on has the forge window: no generic view of the family of its index, and its search is its own
+    let enabled = started(&mut f, "forge", vec![batch(vec![item("t1", "Printer broken")])]);
+    invoke(&mut f, "forge", &enabled);
+    assert!(ViewSource::of_key(&Key::new("forge", "ticket").unwrap()).is_none(), "the forge window shows its items, not a generic list");
+    let key = Key::new("forge", "items").unwrap();
+    let group = Kind::of_key(&key).expect("it is a source of the search").group();
+    let vault = TestDir::new("wire-window-vault");
+    std::fs::write(vault.join("Other.md"), "cherry\n").unwrap();
+    assert!(found_in(&vault, "printer", group).is_empty(), "the generic index would find the item and open the generic view: its own search reads the snapshot, and there is none");
     f.app.pump(&[]);
 }

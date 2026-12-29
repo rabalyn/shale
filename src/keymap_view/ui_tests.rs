@@ -15,6 +15,7 @@ struct W {
     t: f64,
     _dir: test_dir::TestDir,
     texts: Vec<String>,
+    width: f32,
 }
 
 impl W {
@@ -25,7 +26,7 @@ impl W {
         // the tests drive the keys of Linux and Windows, and the keyboard of Linux
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.keymap_view = State::from_view("keymap:linux");
-        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, texts: vec![] };
+        let mut w = W { app, ctx: egui::Context::default(), t: 0.0, _dir: dir, texts: vec![], width: 1500.0 };
         crate::theme::apply(&w.ctx);
         w.frame(vec![]);
         w
@@ -33,7 +34,7 @@ impl W {
 
     fn frame(&mut self, events: Vec<Event>) {
         self.t += 0.05;
-        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1500.0, 1400.0))), time: Some(self.t), events, ..Default::default() };
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 1400.0))), time: Some(self.t), events, ..Default::default() };
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
@@ -117,6 +118,21 @@ impl W {
     }
 }
 
+/// The width of a key of the Keymap tab in a window of this width with both sidebars hidden (KEY-088).
+pub fn key_width(ctx: &egui::Context, width: f32) -> f32 {
+    let mut w = W::new("key-width");
+    w.ctx = ctx.clone();
+    crate::theme::apply(&w.ctx);
+    w.width = width;
+    w.app.show_view(View::Keymap, false);
+    w.press(Key::Comma, Modifiers { alt: true, ..Modifiers::NONE });
+    w.press(Key::Period, Modifiers { alt: true, ..Modifiers::NONE });
+    for _ in 0..3 {
+        w.frame(vec![]);
+    }
+    w.rect("key:A").width()
+}
+
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
 
 // spec: KEY-057
@@ -155,7 +171,7 @@ fn key_056_the_keys_show_the_actions_of_the_layer_as_chips_and_the_layer_buttons
     assert!(!w.shows("Quick switcher"), "Ctrl+O is on the Ctrl layer");
     w.click("layer:ctrl");
     assert_eq!(w.board().layer, Layer::CTRL);
-    assert!(w.shows("showing Ctrl") && w.shows("Quick switcher") && !w.shows("Next file"));
+    assert!(w.shows("showing Ctrl") && w.shows("Quick switcher") && !w.shows("Open / close folder"));
     w.click("layer:ctrl-shift");
     assert!(w.shows("Search all") && w.shows("Keymap"), "Ctrl+Shift+F and Ctrl+Shift+Y");
     w.click("layer:alt");
@@ -197,7 +213,8 @@ fn key_056_the_system_and_the_keyboard_are_chosen_and_the_default_is_the_running
     assert!(w.shows("Free: nothing in Shale uses this key on this layer."), "Linux has Ctrl+H for it, not Ctrl+Shift+H");
     w.click("system:macos");
     assert_eq!(w.board().system, System::MacOs);
-    assert!(w.shows("Cmd+Shift+H") && w.shows("Focus ← left"), "macOS has Cmd+Shift+H: {:?}", w.texts);
+    w.click("key:E");
+    assert!(w.shows("Cmd+Shift+E") && w.shows("File list"), "macOS has Cmd+Shift+E for the file list: {:?}", w.texts);
     assert!(w.shows("cmd") && w.shows("option"), "the keycaps of a Mac");
     w.click("system:windows");
     assert!(w.shows("Win") && w.shows("AltGr"));
@@ -240,11 +257,11 @@ fn key_056_the_legend_hides_a_kind_of_action_and_the_scope_filter_a_place() {
 fn key_056_clicking_a_key_lists_its_actions_with_their_scope_binding_and_kind() {
     let mut w = W::new("detail");
     w.open_keyboard_in_settings();
-    w.click("layer:ctrl-shift");
+    w.click("layer:ctrl");
     w.click("key:K");
-    assert!(w.shows("Ctrl+Shift+K"));
-    assert!(w.shows("Fold the block at the cursor"), "the whole label of the action");
-    assert!(w.shows("Formatting & folding · Note · Ctrl+Shift+K"), "its kind of action, scope and binding: {:?}", w.texts);
+    assert!(w.shows("Ctrl+K"));
+    assert!(w.shows("Fold every block of the note"), "the whole label of the action");
+    assert!(w.shows("Formatting & folding · Note · Ctrl+K Ctrl+0"), "its kind of action, scope and binding: {:?}", w.texts);
     assert!(w.shows("default"));
     // a key of the user is called so
     w.app.keymap.set(Action::NoteUnfold, Binding::parse("Ctrl+Alt+K").unwrap()).unwrap();
@@ -256,7 +273,7 @@ fn key_056_clicking_a_key_lists_its_actions_with_their_scope_binding_and_kind() 
     w.click("key:K");
     assert!(w.shows("This key on every layer"));
     let n = w.board().rects.iter().filter(|r| r.0.starts_with("layer-of:")).count();
-    assert!(n >= 4, "bare, Shift, Ctrl+Shift and Ctrl+Alt have something on K");
+    assert!(n >= 3, "bare, Shift, Ctrl and Ctrl+Alt have something on K");
     w.click("layer-of:0");
     assert_eq!(w.board().layer, Layer::NONE, "a layer of the list is chosen by a click");
     // a key with nothing on it

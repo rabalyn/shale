@@ -59,6 +59,7 @@ fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<&'a 
         extra: &[],
         owner: Some(Some("Julia Agent".into())),
         customer: Some(Some("Max Mustermann".into())),
+        state_type: None,
         owner_id: None,
         customer_id: None,
         links: None,
@@ -513,4 +514,27 @@ fn zam_056_the_people_of_a_note_are_links_by_user_id_and_a_stranger_a_robot_and_
     (i.owner_id, i.links) = (Some(7), Some(&links));
     assert!(key_of(&proposal(&i), "people").is_none());
     assert_eq!(users_named(&i), [7]);
+}
+
+// spec: ZAM-134
+#[test]
+fn zam_134_each_article_is_a_callout_of_its_kind() {
+    let cases = [
+        ("Customer", false, "zammad-in", "From the customer"),
+        ("Agent", false, "zammad-out", "To the customer"),
+        ("Agent", true, "zammad-internal", "Internal"),
+        ("Customer", true, "zammad-internal", "Internal"),
+        ("System", true, "zammad-internal", "Internal"),
+        ("System", false, "zammad-system", "System"),
+        ("", false, "zammad-system", "System"),
+    ];
+    let t = ticket(4711, "VPN");
+    for (sender, internal, word, title) in cases {
+        let mut a = arts(&[(11, "text")]);
+        a[0].article.sender = sender.into();
+        a[0].article.internal = internal;
+        let p = proposal(&input(&t, Some(&a), None, &[]));
+        assert_eq!(p.sections[0].callout, Some(shale_source_protocol::SectionCallout { word: word.into(), title: title.into() }), "{sender} {internal}");
+        p.validate().unwrap();
+    }
 }

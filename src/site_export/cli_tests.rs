@@ -8,12 +8,12 @@ use super::write::{write, MANIFEST};
 use std::path::{Path, PathBuf};
 
 fn args(f: &Fixture, dry_run: bool) -> Args {
-    Args { vault: f.dir.clone(), out: f.out(), dry_run }
+    Args { data_dir: None, vault: f.dir.clone(), out: f.out(), dry_run }
 }
 
 fn run(a: &Args) -> (Result<(), String>, Vec<String>, String) {
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = export(a, &[], false, &mut out, &mut err).map(|_| ());
+    let r = export(a, &[], false, &Default::default(), &mut out, &mut err).map(|_| ());
     (r, String::from_utf8(out).unwrap().lines().map(String::from).collect(), String::from_utf8(err).unwrap())
 }
 
@@ -55,14 +55,14 @@ fn site_012_the_command_line_takes_exactly_a_vault_folder_an_output_folder_and_d
     assert!(usage(&["export", "site", "o", "--publish"]).contains("unknown option --publish"));
     // a folder that is not there, or an output folder inside the vault: the reason, and nothing is written
     let f = vault();
-    let (r, _, _) = run(&Args { vault: f.root.join("nothing"), out: f.out(), dry_run: false });
+    let (r, _, _) = run(&Args { data_dir: None, vault: f.root.join("nothing"), out: f.out(), dry_run: false });
     assert!(r.unwrap_err().contains("is not a folder"));
     assert!(!f.root.join("nothing").exists(), "a missing vault folder is not made");
     let inside = f.dir.join("site");
-    let (r, _, _) = run(&Args { vault: f.dir.clone(), out: inside.clone(), dry_run: false });
+    let (r, _, _) = run(&Args { data_dir: None, vault: f.dir.clone(), out: inside.clone(), dry_run: false });
     assert!(r.unwrap_err().contains("in the vault"));
     assert!(!inside.exists());
-    let (r, _, _) = run(&Args { vault: f.dir.clone(), out: f.dir.clone(), dry_run: true });
+    let (r, _, _) = run(&Args { data_dir: None, vault: f.dir.clone(), out: f.dir.clone(), dry_run: true });
     assert!(r.is_err());
 }
 
@@ -114,13 +114,13 @@ fn site_015_the_summary_counts_with_singular_and_plural_and_warnings_go_to_stder
     assert_eq!(lines.last().unwrap(), "Would write 1 note, 0 media files and 0 links; 1 link became plain text.");
     assert!(err.starts_with("shale: warning: A.md: @Nowhere/x.png is not published"), "{err}");
     let empty = Fixture::new("s015b");
-    let (r, lines, _) = run(&Args { vault: empty.dir.clone(), out: empty.out(), dry_run: false });
+    let (r, lines, _) = run(&Args { data_dir: None, vault: empty.dir.clone(), out: empty.out(), dry_run: false });
     r.unwrap();
     assert!(lines[0].starts_with("Publishing is off for this vault"), "{lines:?}");
     assert_eq!(lines.last().unwrap(), "Wrote 0 notes, 0 media files and 0 links; 0 links became plain text.");
     assert!(empty.out().join("hugo.toml").is_file() && empty.out().join("content/_index.md").is_file() && std::fs::read_dir(empty.out().join("content")).unwrap().count() == 1);
     // the dry run lists the generated page
-    let (_, lines, _) = run(&Args { vault: empty.dir.clone(), out: empty.out(), dry_run: true });
+    let (_, lines, _) = run(&Args { data_dir: None, vault: empty.dir.clone(), out: empty.out(), dry_run: true });
     assert!(lines.contains(&"page content/_index.md".to_string()), "{lines:?}");
 }
 
@@ -174,4 +174,67 @@ fn site_013_a_failed_run_leaves_the_output_folder_as_it_was() {
     let fresh = f.root.join("fresh");
     assert!(write(&second, &fresh).is_err());
     assert!(!fresh.exists());
+}
+
+// spec: DATA-040, SITE-014
+#[test]
+fn data_040_a_folder_export_while_a_holder_replaces_files_reads_again_and_removes_no_page() {
+    let f = vault();
+    assert_eq!(run(&args(&f, false)).0, Ok(()));
+    let before = tree(&f.out());
+    let reads = crate::one_state::holder_in_the_middle(&f.dir, "B.md");
+    assert_eq!(run(&args(&f, false)).0, Ok(()));
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(tree(&f.out()), before, "the page of B is still in the export");
+}
+
+// spec: EXT-393, SITE-014
+#[test]
+fn ext_393_an_export_stopped_during_a_diagram_leaves_the_earlier_site_as_it_was() {
+    use crate::diagram_embed::{test_source::FakeSource, use_service, Bounds, Limits, Service};
+    use std::sync::atomic::Ordering;
+    let f = Fixture::with("s393keep", "\"all_notes\": true", &[("Plan.fake", "page"), ("Note.md", "![[Plan.fake]]\n"), ("Two.md", "two\n")]);
+    let source = FakeSource::new();
+    let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let _own = use_service(service);
+    run(&args(&f, false)).0.unwrap();
+    let earlier = snapshot(&f.out());
+    let names = || {
+        let mut n: Vec<_> = std::fs::read_dir(f.out().parent().unwrap()).unwrap().flatten().map(|e| e.file_name()).collect();
+        n.sort();
+        n
+    };
+    let before_names = names();
+    f.file("Plan.fake", "page, changed");
+    source.hold.store(true, Ordering::SeqCst);
+    let cancel = crate::busy::Cancel::default();
+    let (stop, hold, before) = (cancel.clone(), source.clone(), source.fetched());
+    let watcher = std::thread::spawn(move || {
+        crate::ui_test_support::poll_until("the diagram is asked for", || hold.fetched() > before);
+        stop.cancel();
+        // (the fetch ends by seeing the stop, so the hold is never let go)
+    });
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // break: no `refuse_stopped` in `build_with` or before `move_in`
+    let got = export(&args(&f, false), &[], false, &cancel, &mut out, &mut err);
+    watcher.join().unwrap();
+    assert!(got.is_err() && out.is_empty(), "{:?}", String::from_utf8_lossy(&out));
+    assert_eq!(snapshot(&f.out()), earlier, "byte for byte and time for time");
+    assert_eq!(names(), before_names, "no staged files are left");
+}
+
+// spec: SITE-014
+#[test]
+fn site_014_a_stopped_export_of_a_site_without_notes_replaces_nothing() {
+    let f = Fixture::with("s014stopped", "\"all_notes\": true", &[("Note.md", "one\n")]);
+    run(&args(&f, false)).0.unwrap();
+    let earlier = snapshot(&f.out());
+    f.file(".shale/settings.json", "{\"version\": 1, \"publish\": {\"enabled\": false}}");
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let (mut out, mut err) = (Vec::new(), Vec::new());
+    // break: no `refuse_stopped` before `move_in` (the site of a vault with publishing off is made without a look at the stop)
+    assert!(export(&args(&f, false), &[], false, &cancel, &mut out, &mut err).is_err());
+    assert_eq!(snapshot(&f.out()), earlier);
 }

@@ -7,6 +7,7 @@ use crate::app::ShaleApp;
 use crate::clickable::{pointer, ComboBoxPointer};
 use crate::file_picker::Host;
 use crate::focus_timer::config::SoundChoice;
+use crate::i18n::tr;
 use crate::notify::{DndConfig, Source, SourcePolicy, SourceSound, SystemMode};
 use eframe::egui::{self, Ui};
 
@@ -19,6 +20,28 @@ fn row(ui: &mut Ui, source: Source, policy: &mut SourcePolicy) -> bool {
             changed |= ui.add(egui::DragValue::new(&mut policy.min_minutes).range(0..=1440)).changed();
             ui.label("minutes");
         });
+        changed
+    })
+    .inner
+}
+
+/// How long messages and notification cards stay (NOTIF-177): seconds, or until they are closed.
+fn stay_row(ui: &mut Ui, secs: &mut u32) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(tr("settings-message-stay"));
+        let mut until_closed = *secs == 0;
+        let mut changed = false;
+        ui.add_enabled_ui(!until_closed, |ui| {
+            let mut shown = if until_closed { crate::messages::DEFAULT_SECS } else { *secs };
+            if ui.add(egui::DragValue::new(&mut shown).range(crate::messages::SECS).suffix(" s")).changed() {
+                *secs = shown;
+                changed = true;
+            }
+        });
+        if pointer(ui.checkbox(&mut until_closed, tr("settings-message-until-closed"))).changed() {
+            *secs = if until_closed { 0 } else { crate::messages::DEFAULT_SECS };
+            changed = true;
+        }
         changed
     })
     .inner
@@ -109,6 +132,7 @@ impl ShaleApp {
         changed |= anchor(ui, "notifications.chat", |ui| row(ui, Source::CHAT, &mut n.chat));
         crate::theme::section(ui, "System notifications");
         crate::theme::hint(ui, "A desktop notification of your system, in addition to the banner. It shows the source, the place, the sender and the title, never the text of a message; a click on it brings Shale forward and opens the item. Do not disturb holds it too. It makes no sound of its own: the sound of the source plays.");
+        changed |= anchor(ui, "notifications.message_seconds", |ui| stay_row(ui, &mut n.message_seconds));
         changed |= anchor(ui, "notifications.system", |ui| system_row(ui, &mut n.system));
         crate::theme::section(ui, "Sounds");
         crate::theme::hint(ui, "A sound plays once for each notification that is shown, never for a bundle's items one by one and never more than once in 3 seconds. The focus timer plays its own sounds (Settings → Focus timer).");

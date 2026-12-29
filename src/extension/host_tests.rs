@@ -1,15 +1,15 @@
 //! Tests of the host: the pure checks, the timing rules, the Host over the in-process transport (a scripted source on
 //! a thread), and the Host over a real child process (the test binary started again as the helper).
 
-use super::check::{admit_features, check, check_hello, Checked, Incoming};
-use super::host::{slow_answer, Config, Host, Status, SLOW_ANSWER};
+use super::check::{admit_features, check, check_build, check_hello, Checked, Incoming};
+use super::host::{for_negotiated, slow_answer, Config, Host, Status, SLOW_ANSWER};
 use super::launch::{work_dir, InProcessLauncher, Launcher, ProcessLauncher};
 use super::supervise::{idle_expired, Next, Restarts, Timing};
 use serde_json::{json, Value};
-use shale_source_protocol::framing::{Id, Message, RpcError, METHOD_NOT_FOUND, NO_COMMON_VERSION};
+use shale_source_protocol::framing::{Id, Message, RpcError, ANSWER_MISSING, INTERNAL_ERROR, METHOD_NOT_FOUND, NO_COMMON_VERSION};
 use shale_source_protocol::transport::{Endpoint, PipeEndpoint};
 use shale_source_protocol::validate::MAX_TEXT;
-use shale_source_protocol::{methods, Changes, Envelope, ExtensionInfo, Family, Hello, Item, Notify, ProtocolVersion, SyncParams, TaskProgress, Urgency};
+use shale_source_protocol::{feature, methods, Changes, Envelope, ExtensionInfo, Family, Hello, Item, Negotiated, Notify, ProtocolVersion, SyncParams, TaskProgress, Urgency};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
@@ -20,7 +20,8 @@ use std::time::{Duration, Instant};
 fn quick() -> Timing {
     Timing {
         heartbeat: Duration::from_millis(40),
-        heartbeat_timeout: Duration::from_millis(250),
+        // an answer to a ping is not late for any load of the machine; the test of a hung extension makes its own timing (DEV-130)
+        heartbeat_timeout: Duration::from_secs(60),
         handshake_timeout: Duration::from_secs(30),
         backoff_base: Duration::from_millis(20),
         backoff_max: Duration::from_millis(200),
@@ -201,6 +202,37 @@ fn ext_005_a_hello_must_be_valid_and_name_the_expected_extension() {
     assert!(check_hello(&hello_of("mail", &[], &[]), "mail").is_err(), "no protocol version");
 }
 
+// spec: EXT-281
+#[test]
+fn ext_281_check_build_names_the_helper_and_only_a_dev_build_checks() {
+    let mut ours = hello_of("mail", &[(1, 0)], &[]);
+    let mut theirs = hello_of("mail", &[(1, 0)], &[]);
+    ours.build_id = Some("aaaa".into());
+    theirs.build_id = Some("bbbb".into());
+    let why = check_build(&ours, &theirs, "mail", true).unwrap_err();
+    assert!(why.contains("shale-source-mail") && why.contains("built from other sources than Shale") && why.contains("rebuild"), "{why}");
+    assert!(check_build(&ours, &theirs, "mail", false).is_ok(), "a release build ignores the id");
+    theirs.build_id = Some("aaaa".into());
+    assert!(check_build(&ours, &theirs, "mail", true).is_ok());
+}
+
+// spec: EXT-281
+#[test]
+fn ext_281_a_helper_of_another_build_is_refused_at_the_handshake_and_does_not_hang() {
+    let mut hello = hello_of("mail", &[(1, 0)], &[]);
+    hello.build_id = Some("not-this-build".into());
+    let host = Script { hello, ..Script::new("mail") }.host(quick());
+    host.ensure_started();
+    if cfg!(debug_assertions) {
+        wait_for("refused", || matches!(host.status(), Status::Refused(_)));
+        let Status::Refused(why) = host.status() else { unreachable!() };
+        assert!(why.contains("built from other sources than Shale"), "{why}");
+        assert!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().is_err(), "a request gets an error, not a wait");
+    } else {
+        wait_for("running", || host.status() == Status::Running);
+    }
+}
+
 // ---------------------------------------------------------------- EXT-007: x- features
 
 #[test]
@@ -271,6 +303,21 @@ fn ext_002_an_extension_is_idle_only_when_quiet_and_not_busy() {
     assert!(!idle_expired(start, start + Duration::from_secs(600), true, &t), "a request in flight or a long-lived connection");
 }
 
+// spec: EXT-289, EXT-004
+#[test]
+fn ext_289_the_pending_field_of_a_sync_goes_only_to_an_add_on_that_negotiated_sync_pending() {
+    let with = json!({"account": "a", "collection": "*", "pending": [{"id": "7"}], "vault": "v"});
+    let without = json!({"account": "a", "collection": "*", "vault": "v"});
+    let yes = Negotiated { version: ProtocolVersion::CURRENT, features: vec![feature::SYNC_CONFIRM.into(), feature::SYNC_PENDING.into()] };
+    let no = Negotiated { version: ProtocolVersion::CURRENT, features: vec![feature::SYNC_CONFIRM.into()] };
+    assert_eq!(for_negotiated(methods::SYNC, with.clone(), Some(&yes)), with, "an add-on that listed the feature is told");
+    assert_eq!(for_negotiated(methods::SYNC, with.clone(), Some(&no)), without, "an add-on that did not list it gets the call it always got");
+    assert_eq!(for_negotiated(methods::SYNC, with.clone(), None), without, "nor does one that has not agreed on anything");
+    assert_eq!(for_negotiated(methods::SYNC, without.clone(), Some(&no)), without);
+    assert_eq!(for_negotiated(methods::INVOKE, with.clone(), Some(&no)), with, "only the params of `sync` are looked at");
+    assert_eq!(for_negotiated(methods::SYNC, json!("not an object"), None), json!("not an object"));
+}
+
 // ---------------------------------------------------------------- EXT-001, EXT-002, EXT-005 over the in-process transport
 
 #[test]
@@ -312,6 +359,41 @@ fn ext_001_a_notification_of_a_known_account_arrives_and_one_of_another_account_
     ask(&host, methods::INVOKE);
     assert_eq!(host.drain(), [Incoming::Changes(changes("a", "c", vec![item("1", "c")]))]);
     assert_eq!(host.dropped(), 1);
+}
+
+// spec: EXT-309
+#[test]
+fn ext_309_a_refused_room_list_of_a_known_account_wakes_the_window_and_one_of_an_unknown_account_does_not() {
+    // take out the `(self.shared.wake)()` of `Supervisor::lose_rooms`: the two counts are equal
+    let refused = |account: &str| {
+        let summary = shale_source_protocol::ChatRoomSummary { topic: "x".repeat(MAX_TEXT + 1), ..shale_source_protocol::ChatRoomSummary::default() };
+        let room = shale_source_protocol::ChatRoom::new(account, "!r:x", "R", None, 0, summary);
+        notification(shale_source_protocol::CHAT_ROOMS, shale_source_protocol::ChatRooms { account: account.into(), reset: true, rooms: vec![room], part: None })
+    };
+    // the same script and the same answer in both; what differs is only the account of the refused message. Everything else that wakes the window
+    // (the start, the answer) is the same in both, so the counts are compared and none is asserted alone.
+    let run = |account: &str| {
+        let mut script = Script::new("chat");
+        script.on_invoke = vec![refused(account)];
+        let woken = Arc::new(AtomicUsize::new(0));
+        let w = Arc::clone(&woken);
+        let mut c = config("chat", quick());
+        c.waker = Arc::new(move || {
+            w.fetch_add(1, SeqCst);
+        });
+        let host = Host::new(c, script.launcher()).unwrap();
+        host.allow_account("known");
+        ask(&host, methods::INVOKE);
+        let lost = host.take_dropped_rooms();
+        // (the supervisor answers first and wakes after: dropping the host joins its thread, so the count is read when nothing can add to it; the stop wakes once, as the status changes, in both runs)
+        drop(host);
+        (woken.load(SeqCst), lost)
+    };
+    let (known_wakes, known_lost) = run("known");
+    let (stranger_wakes, stranger_lost) = run("stranger");
+    assert_eq!(known_lost, accounts(&["known"]));
+    assert!(stranger_lost.is_empty());
+    assert_eq!(known_wakes, stranger_wakes + 1, "one wake more for the account that is remembered");
 }
 
 #[test]
@@ -412,6 +494,29 @@ fn ext_002_a_request_in_flight_when_the_extension_dies_gets_an_error_value() {
     wait_for("the restart", || host.starts() >= 2);
 }
 
+// spec: EXT-325, #1541
+#[test]
+fn ext_325_a_request_that_was_handed_to_the_link_and_has_no_answer_at_the_stop_is_in_doubt_and_the_others_are_certain() {
+    // To fail: answer the open requests of `stop_link` with `stopped()` instead of `unanswered()` (the doubt becomes a certainty).
+    let mut script = Script::new("mail");
+    script.die_on_invoke = true;
+    let host = script.host(quick());
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, ANSWER_MISSING, "the add-on took the line and stopped: not known whether it did anything");
+    wait_for("the restart", || host.starts() >= 2);
+    // a request that waits for a helper that never comes up was never given to it: certain
+    let mut dead = Script::new("mail");
+    dead.die_first = usize::MAX;
+    let host = dead.host(quick());
+    // To fail: answer `queued` in `stop_link` with `unanswered()`.
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, INTERNAL_ERROR, "a request that was queued and never sent is certain: {}", e.message);
+    wait_for("the crash loop", || host.status() == Status::CrashLoop);
+    // To fail: use `unanswered()` for the refusals of `on_request` (crash loop, refused, restarting).
+    let e = host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(60)).unwrap().unwrap_err();
+    assert_eq!(e.code, INTERNAL_ERROR, "no link: certain: {}", e.message);
+}
+
 #[test]
 fn ext_002_a_dead_extension_is_restarted_with_a_backoff() {
     let mut script = Script::new("mail");
@@ -445,7 +550,8 @@ fn ext_002_a_crash_loop_stops_the_restarts_until_the_person_retries() {
 #[test]
 fn ext_002_a_hung_extension_that_ignores_the_heartbeat_is_restarted() {
     let script = Script::new("mail");
-    let host = script.host(quick());
+    // the time is what is under test: the limit is long enough for an answer on a loaded machine (DEV-130)
+    let host = script.host(Timing { heartbeat_timeout: Duration::from_secs(3), ..quick() });
     host.ensure_started();
     wait_for("three pings", || script.pings.load(SeqCst) >= 3);
     assert_eq!((host.status(), host.starts()), (Status::Running, 1), "a heartbeat that is answered changes nothing");
@@ -505,11 +611,27 @@ const CHILD_ID: &str = "SHALE_EXT_ID";
 const MARKER: &str = "SHALE_EXT_TEST_MARKER";
 const OUTSIDE: &str = "SHALE_EXT_OUTSIDE";
 const PORT: &str = "SHALE_EXT_PORT";
+const HOST_PID: &str = "SHALE_EXT_HOST_PID";
+const LOGS: &str = "SHALE_EXT_LOG_DIR";
+
+/// Whether this process may send a signal to the process `pid` (signal 0: only the check, nothing is sent). A process of the same
+/// person may, unless a sandbox says no.
+#[cfg(unix)]
+fn signals(pid: i32) -> bool {
+    // SAFETY: `kill` with signal 0 sends nothing; it only reports whether a signal to `pid` would be allowed
+    pid > 0 && unsafe { libc::kill(pid, 0) } == 0
+}
+
+#[cfg(not(unix))]
+fn signals(_: i32) -> bool {
+    false
+}
 
 /// The helper of the process tests: this test binary, started again with `CHILD_MODE` set, speaks the protocol on its
 /// stdio and ends the process (so the harness prints nothing more). Without the variable it is a test that passes.
 /// Modes: `ok` (answers `hello`, `ssp/ping`; `invoke` reports its environment and working directory), `garbage`
-/// (like `ok`, but `invoke` first writes lines that are no messages), `wrong_id` (says it is `intruder`), `die`.
+/// (like `ok`, but `invoke` first writes lines that are no messages), `noisy` (like `ok`, after a line with a token on its stderr), `wrong_id` (says it is `intruder`), `die`, `spawn` (Unix: `invoke` starts a program that runs for
+/// minutes and answers its process id, and the helper does not end when its input is closed: only a kill ends it, EXT-270).
 /// The test harness prints "running 1 test" and "test <name> ... " on stdout before the test runs; the host drops those
 /// lines as lines that are no message, so the tests below count what is dropped after the handshake.
 #[test]
@@ -521,15 +643,32 @@ fn ext_001_child_source_of_the_host_tests() {
     let id = if mode == "wrong_id" { "intruder".to_string() } else { std::env::var(CHILD_ID).unwrap_or_default() };
     // the harness has printed "test <name> ... " without a newline: end that line, so our lines start clean
     println!();
+    if mode == "noisy" {
+        eprintln!("helper says: GET https://hs.example.org/sync?access_token=syt_hunter2 failed");
+    }
     let mut end = Endpoint::new(std::io::stdin(), std::io::stdout());
     loop {
         let r = match end.recv() {
             Ok(Some(Message::Request(r))) => r,
+            Ok(None) | Err(shale_source_protocol::framing::FrameError::Io(_)) if mode == "spawn" => loop {
+                std::thread::sleep(Duration::from_secs(3600));
+            },
             Ok(None) | Err(shale_source_protocol::framing::FrameError::Io(_)) => std::process::exit(0),
             _ => continue,
         };
         let reply = match r.method.as_str() {
             methods::HELLO => Message::ok(r.id, hello_of(&id, &[(1, 0)], &[])),
+            #[cfg(unix)]
+            methods::INVOKE if mode == "spawn" => {
+                // (the helper's environment has no PATH: the program is looked for where Shale looks, and in `/bin`, its only place on macOS)
+                let sleep = crate::program::find_in("sleep", &crate::program::search_dirs(&[std::path::PathBuf::from("/bin")])).expect("sleep is installed");
+                let mut cmd = crate::program::unconfined(sleep, crate::program::Why::TestOnly);
+                let child = crate::program::spawn(cmd.arg("300")).expect("sleep starts");
+                let id = child.id();
+                // the host kills it with the helper's process group: this process never waits for it
+                std::mem::forget(child);
+                Message::ok(r.id, json!({ "child": id }))
+            }
             methods::INVOKE => {
                 if mode == "garbage" {
                     use std::io::Write;
@@ -551,6 +690,11 @@ fn ext_001_child_source_of_the_host_tests() {
                         "write_inside": std::fs::write(&inside, b"mine").is_ok(),
                         "read_inside": std::fs::read(&inside).is_ok_and(|b| b == b"mine"),
                         "connect": std::net::TcpStream::connect(("127.0.0.1", port)).is_ok(),
+                        "signal_host": signals(var(HOST_PID).parse().unwrap_or(0)),
+                        // EXT-286: the folder of the logs, which the host writes, is neither read nor written by the helper
+                        "write_log": std::fs::write(std::path::PathBuf::from(var(LOGS)).join("helper.log"), b"x").is_ok(),
+                        "make_in_log_dir": std::fs::write(std::path::PathBuf::from(var(LOGS)).join("planted.txt"), b"x").is_ok(),
+                        "list_log_dir": std::fs::read_dir(var(LOGS)).is_ok(),
                     });
                     let _ = end.send(&Message::ok(r.id, tried));
                     continue;
@@ -622,6 +766,20 @@ fn ext_022_the_helper_has_a_cleaned_environment_and_its_data_folder_as_working_d
     assert!(expected.starts_with(dir.join("shale").join("addons")));
 }
 
+// spec: EXT-286
+#[test]
+fn ext_286_the_stderr_of_a_helper_is_kept_by_the_host_in_its_data_folder_with_the_token_scrubbed() {
+    let dir = test_dir::TestDir::new("ext-stderr");
+    let host = Host::new(config("mail", quick()), Box::new(helper(&dir, "noisy"))).unwrap();
+    ask(&host, methods::INVOKE);
+    let log = super::helper_log::path_in(&super::helper_log::log_dir(dir.as_ref(), "mail"));
+    assert!(!super::helper_log::path_in(&work_dir(dir.as_ref(), "mail")).exists(), "nothing is written in the helper's own folder");
+    wait_for("the helper's line in its log", || std::fs::read_to_string(&log).is_ok_and(|t| t.contains("helper says:")));
+    let text = std::fs::read_to_string(&log).unwrap();
+    assert!(text.contains("helper says: GET https://hs.example.org/sync?[hidden] failed"), "{text}");
+    assert!(!text.contains("hunter2"), "{text}");
+}
+
 #[test]
 fn ext_022_an_id_that_is_not_a_plain_name_is_not_accepted_as_a_folder() {
     let dir = test_dir::TestDir::new("ext-id");
@@ -662,14 +820,42 @@ fn ext_002_a_helper_process_that_dies_is_restarted_and_ends_in_a_crash_loop() {
     assert_eq!(host.starts(), 4);
 }
 
+/// Whether the process `pid` runs: a program that was killed and not yet reaped (a zombie) is gone.
+#[cfg(unix)]
+fn alive(pid: i32) -> bool {
+    // SAFETY: signal 0 only asks whether the process exists
+    if unsafe { libc::kill(pid, 0) } != 0 {
+        return false;
+    }
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).map_or(true, |stat| !stat.rsplit(") ").next().unwrap_or("").starts_with('Z'))
+}
+
+// spec: EXT-270
+// Unix only: the helper leads a process group (`process_group`) and the host kills the group (`kill(-pgid)`); Windows ends the tree with `taskkill /T` and the job of the sandbox,
+// and Windows runs the first add-ons in process (EXT-107, #1046). Run on macOS 27.2 arm64 (#1046): the helper there runs under its Seatbelt profile.
+#[cfg(unix)]
+#[test]
+fn ext_270_a_helper_that_is_killed_takes_the_programs_it_started_with_it() {
+    let dir = test_dir::TestDir::new("ext-group-kill");
+    let timing = Timing { stop_grace: Duration::from_millis(200), ..quick() };
+    let host = Host::new(config("mail", timing), Box::new(helper(&dir, "spawn"))).unwrap();
+    let pid = i32::try_from(ask(&host, methods::INVOKE)["child"].as_u64().unwrap()).unwrap();
+    assert!(alive(pid), "the program the helper started runs");
+    // the helper does not end when its input is closed, so the host kills it after the grace
+    drop(host);
+    wait_for("the program the helper started to end with it", || !alive(pid));
+}
+
 // ---------------------------------------------------------------- EXT-031: the helper runs confined, or not at all
 
 /// What the confined helper (mode `confine`) could do: a folder that stands in for the vault (with a file in it), the
-/// helper's own data folder, and a TCP port on this computer.
-#[cfg(target_os = "linux")]
+/// helper's own data folder, and a TCP port on this computer. Linux (Landlock, seccomp) and macOS (the Seatbelt profile of EXT-069,
+/// EXT-079, run by `sandbox-exec`).
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
-    if !crate::sandbox::available() || !crate::sandbox::support().network {
-        eprintln!("skipping: this system cannot confine a program (no Landlock, or no way to stop the network)");
+    let can = crate::sandbox::support();
+    if !can.files || !can.network {
+        eprintln!("skipping: this system cannot confine a program (no Landlock or sandbox-exec, or no way to stop the network)");
         return None;
     }
     let dir = test_dir::TestDir::new("ext-confined");
@@ -678,31 +864,70 @@ fn confined_probe(caps: shale_source_protocol::Capabilities) -> Option<Value> {
     std::fs::write(vault.join("secret.txt"), "the vault").unwrap();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let port = listener.local_addr().unwrap().port();
-    let launcher = helper(&dir, "confine").env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).capabilities(caps);
+    // the folder of the logs is there before the helper starts, so that a refused write is the sandbox's answer, not a missing folder
+    let logs = super::helper_log::log_dir(dir.as_ref(), "mail");
+    crate::fsutil::ensure_private_dir(&logs).unwrap();
+    let storage = caps.storage;
+    let launcher = helper(&dir, "confine").env(LOGS, logs.as_os_str()).env(OUTSIDE, vault.as_os_str()).env(PORT, port.to_string()).env(HOST_PID, std::process::id().to_string()).capabilities(caps);
     let host = Host::new(config("mail", quick()), Box::new(launcher)).unwrap();
     let answer = ask(&host, methods::INVOKE);
     assert_eq!(host.status(), Status::Running);
     assert_eq!(std::fs::read_to_string(vault.join("secret.txt")).unwrap(), "the vault", "the vault file is untouched");
     assert!(!vault.join("new.txt").exists(), "nothing was made in the vault");
-    assert_eq!(std::fs::read_to_string(work_dir(dir.as_ref(), "mail").join("note.txt")).unwrap(), "mine", "its own folder is its own");
+    assert!(!logs.join("planted.txt").exists(), "nothing was made in the log folder");
+    let kept = std::fs::read_to_string(work_dir(dir.as_ref(), "mail").join("note.txt")).ok();
+    assert_eq!(kept.as_deref(), storage.then_some("mine"), "what it wrote in its folder is there only with `[storage]`");
     Some(answer)
 }
 
-// spec: EXT-031
-#[cfg(target_os = "linux")]
+// spec: EXT-031, EXT-069, EXT-079
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn ext_031_a_helper_reads_and_writes_only_its_own_folder_and_has_no_network_unless_the_manifest_says() {
     let Some(a) = confined_probe(shale_source_protocol::Capabilities::default()) else { return };
-    // the hello worked (ask returned), and inside its folder it reads and writes
-    assert_eq!(a["write_inside"], true);
-    assert_eq!(a["read_inside"], true);
+    // the hello worked (ask returned), and inside its folder it can write nothing without `[storage]` (EXT-490)
+    assert_eq!(a["write_inside"], false, "{a}");
     for what in ["read_outside", "list_outside", "write_outside", "overwrite_outside", "connect"] {
+        assert_eq!(a[what], false, "{what} is refused: {a}");
+    }
+    // the Seatbelt profile lets a helper signal itself only, not Shale or another process of the person (on Linux that is Landlock ABI 6's
+    // scoping, and ptrace is `sandbox_tests::ext_031_ptrace_and_reading_another_process_are_refused`)
+    #[cfg(target_os = "macos")]
+    assert_eq!(a["signal_host"], false, "no signal to another process: {a}");
+}
+
+// spec: EXT-490, EXT-031
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ext_490_a_helper_with_storage_writes_and_reads_its_own_folder() {
+    let Some(a) = confined_probe(shale_source_protocol::Capabilities { storage: true, ..Default::default() }) else { return };
+    assert_eq!((&a["write_inside"], &a["read_inside"]), (&json!(true), &json!(true)), "{a}");
+    for what in ["write_outside", "overwrite_outside", "write_log", "make_in_log_dir", "connect"] {
         assert_eq!(a[what], false, "{what} is refused: {a}");
     }
 }
 
-// spec: EXT-031, EXT-009
-#[cfg(target_os = "linux")]
+// spec: EXT-491
+#[test]
+fn ext_491_a_helper_with_storage_gets_ten_seconds_to_stop_and_never_less_than_it_had() {
+    let base = |secs| Timing { stop_grace: Duration::from_secs(secs), ..Timing::default() };
+    assert_eq!(base(2).allowing_storage(false).stop_grace, Duration::from_secs(2));
+    assert_eq!(base(2).allowing_storage(true).stop_grace, Duration::from_secs(10));
+    assert_eq!(base(30).allowing_storage(true).stop_grace, Duration::from_secs(30));
+}
+
+// spec: EXT-286, EXT-031
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[test]
+fn ext_286_a_confined_helper_cannot_write_or_read_the_folder_of_the_logs() {
+    let Some(a) = confined_probe(shale_source_protocol::Capabilities::default()) else { return };
+    for what in ["write_log", "make_in_log_dir", "list_log_dir"] {
+        assert_eq!(a[what], false, "{what} is refused: {a}");
+    }
+}
+
+// spec: EXT-031, EXT-009, EXT-069, EXT-079
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn ext_031_the_network_capability_of_the_manifest_opens_the_network_and_nothing_else() {
     let caps = shale_source_protocol::Capabilities { network: true, ..Default::default() };
@@ -733,6 +958,23 @@ fn ext_031_a_system_that_cannot_confine_refuses_to_start_the_extension() {
     assert!(matches!(host.request(methods::INVOKE, Value::Null).wait(Duration::from_secs(5)), Some(Err(_))), "a request is answered with an error");
 }
 
+// spec: EXT-031, EXT-069
+#[cfg(target_os = "macos")]
+#[test]
+fn ext_031_a_helper_whose_folder_the_macos_profile_cannot_name_is_refused_and_never_runs_unconfined() {
+    let dir = test_dir::TestDir::new("ext-unnamed");
+    // a data folder with a line break in its name: `sbpl::literal` cannot write it, so `sandbox-exec` would not wrap the start
+    let root = dir.join("data\nroot");
+    let launcher = || ProcessLauncher::new("mail", helper_program(), root.clone()).unwrap();
+    let err = launcher().command().expect_err("no command without a profile");
+    assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
+    assert!(err.to_string().contains("profile"), "{err}");
+    let host = Host::new(config("mail", quick()), Box::new(launcher())).unwrap();
+    host.ensure_started();
+    wait_for("the refusal", || matches!(host.status(), Status::Refused(_)));
+    assert_eq!(host.starts(), 1, "it is not started again");
+}
+
 // spec: EXT-031
 #[test]
 fn ext_031_the_refusal_names_what_the_system_cannot_keep() {
@@ -751,14 +993,19 @@ fn ext_031_the_refusal_names_what_the_system_cannot_keep() {
     assert!(refusal(&all, &closed, Some("the folder".into())).unwrap().contains("the folder"), "what the start itself says wins");
 }
 
-// spec: EXT-031
+// spec: EXT-031, EXT-490
 #[test]
 fn ext_031_the_policy_of_a_helper_is_its_folder_and_the_system_and_no_vault_and_no_config() {
     let dir = test_dir::TestDir::new("ext-policy");
     let data = work_dir(dir.as_ref(), "mail");
     let exe = dir.join("bin").join("shale-source-mail");
     let p = super::sandbox::policy(&exe, &data, &shale_source_protocol::Capabilities::default());
-    assert!(p.write.contains(&data) && p.read.contains(&data), "its own folder, read and write");
+    assert!(p.read.contains(&data), "its own folder is read");
+    #[cfg(not(windows))]
+    assert!(!p.write.contains(&data) && !p.kept.contains(&data), "without `[storage]` it writes no folder (EXT-490): {p:?}");
+    let storage = shale_source_protocol::Capabilities { storage: true, ..Default::default() };
+    let s = super::sandbox::policy(&exe, &data, &storage);
+    assert!(s.write.contains(&data) && s.read.contains(&data), "with `[storage]` its folder is read and written");
     // a folder that another test's stand-in is allowed to write (registered process-wide) is not the helper's
     #[cfg(unix)]
     {

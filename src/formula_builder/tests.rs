@@ -1,6 +1,8 @@
 //! The formula builder without a window (EDIT-147 to EDIT-150): the palettes, the structures and their placeholders, the
 //! places it opens on and the changes an insert makes. The dialog in the window is in `format_bar_ui_tests.rs`.
 
+#![cfg(test)]
+
 use super::palettes::{self, Tab};
 use super::structures::{self, insert_snippet, next_placeholder, placeholders, STRUCTURES};
 use super::*;
@@ -28,7 +30,10 @@ fn on_embed(root: &Path, text: &str, at: usize, file: &Path) -> Place {
     std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
     crate::fsutil::write_atomic(&root.join(file), &bytes).unwrap();
     let abs = root.join(file);
-    place(text, at).with_embed(|_| Some((file.to_path_buf(), svg::cached(&abs)?)))
+    place(text, at).with_embed(|_| {
+        let (parsed, bytes) = svg::open(&abs)?;
+        Some((file.to_path_buf(), parsed, bytes))
+    })
 }
 
 // spec: EDIT-150
@@ -223,7 +228,8 @@ fn edit_149_it_opens_on_the_embed_of_a_formula_svg_at_the_cursor_and_on_no_other
     assert!(matches!(png.at, At::Cursor(_)));
     let none = place(text, 8).with_embed(|_| None);
     assert!(matches!(none.at, At::Cursor(_)), "an SVG that is no formula SVG stays a plain embed");
-    let f = Place::on_file(file.to_path_buf(), svg::cached(&root.join(file)).unwrap());
+    let (parsed, bytes) = svg::open(&root.join(file)).unwrap();
+    let f = Place::on_file(file.to_path_buf(), parsed, bytes);
     assert_eq!((f.tex().as_str(), f.svg_file()), ("a+b", Some(file)), "a file alone");
     assert!(edit(&f, "x", false).is_none() && embed_edit(&f, file, false).is_none(), "a file alone has no text to change");
 }
@@ -278,14 +284,14 @@ fn edit_149_insert_as_svg_writes_a_new_file_with_the_name_of_the_note_and_the_em
     let root = tmp("svg-new");
     let note = Path::new("Notes/Thesis.md");
     let p = place("sum here", 4);
-    let w = insert(&root, note, &p, &req(How::Svg, "\\frac{a}{b}", true), DATE).unwrap();
+    let w = insert(Some(crate::git::TreeGuard::shared_test()), &root, note, &p, &req(How::Svg, "\\frac{a}{b}", true), DATE).unwrap();
     let file = w.file.clone().unwrap();
     assert_eq!(file, Path::new("z_media/2026/11/261126_Thesis formula 1.svg"));
     let bytes = crate::fsutil::read(root.join(&file)).unwrap();
     let read = svg::read(&bytes).unwrap();
     assert_eq!((read.tex.as_str(), read.display, read.source.as_str()), ("\\frac{a}{b}", true, "Notes/Thesis.md"), "the source is the note's path");
     assert_eq!(w.edit.unwrap().result, "sum\n\n![[z_media/2026/11/261126_Thesis formula 1.svg]]\n\nhere");
-    let second = insert(&root, note, &p, &req(How::Svg, "x", false), DATE).unwrap();
+    let second = insert(Some(crate::git::TreeGuard::shared_test()), &root, note, &p, &req(How::Svg, "x", false), DATE).unwrap();
     assert_eq!(second.file.unwrap(), Path::new("z_media/2026/11/261126_Thesis formula 2.svg"));
     assert_eq!(second.edit.unwrap().result, "sum ![[z_media/2026/11/261126_Thesis formula 2.svg]]here");
 }
@@ -298,7 +304,7 @@ fn edit_149_an_svg_that_was_opened_is_rewritten_in_place_without_a_second_embed_
     let text = "see ![[z_media/f.svg]] here";
     let p = on_embed(&root, text, 8, file);
     let before = crate::fsutil::read(root.join(file)).unwrap();
-    let w = insert(&root, note, &p, &req(How::Svg, "a+b+c", true), DATE).unwrap();
+    let w = insert(Some(crate::git::TreeGuard::shared_test()), &root, note, &p, &req(How::Svg, "a+b+c", true), DATE).unwrap();
     assert_eq!((w.edit, w.file.as_deref()), (None, Some(file)), "no change to the note: no embed is written");
     let after = crate::fsutil::read(root.join(file)).unwrap();
     assert_ne!(before, after);
@@ -306,13 +312,14 @@ fn edit_149_an_svg_that_was_opened_is_rewritten_in_place_without_a_second_embed_
     assert_eq!((read.tex.as_str(), read.display, read.source.as_str()), ("a+b+c", true, "src.md"), "the same path, the note it was made in is kept");
     assert_eq!(std::fs::read_dir(root.join("z_media")).unwrap().count(), 1, "no other file");
     // LaTeX over it: the embed is replaced, the file stays
-    let w = insert(&root, note, &p, &req(How::Latex, "a+b+c", false), DATE).unwrap();
+    let w = insert(Some(crate::git::TreeGuard::shared_test()), &root, note, &p, &req(How::Latex, "a+b+c", false), DATE).unwrap();
     assert_eq!((w.edit.unwrap().result.as_str(), w.file), ("see $a+b+c$ here", None));
     assert_eq!(crate::fsutil::read(root.join(file)).unwrap(), after, "the file is left as it is");
     // a file alone: SVG rewrites it, LaTeX has no place to go
-    let alone = Place::on_file(file.to_path_buf(), svg::cached(&root.join(file)).unwrap());
-    assert!(insert(&root, file, &alone, &req(How::Latex, "x", false), DATE).is_err());
-    assert_eq!(insert(&root, file, &alone, &req(How::Svg, "x", false), DATE).unwrap().edit, None);
+    let (parsed, bytes) = svg::open(&root.join(file)).unwrap();
+    let alone = Place::on_file(file.to_path_buf(), parsed, bytes);
+    assert!(insert(Some(crate::git::TreeGuard::shared_test()), &root, file, &alone, &req(How::Latex, "x", false), DATE).is_err());
+    assert_eq!(insert(Some(crate::git::TreeGuard::shared_test()), &root, file, &alone, &req(How::Svg, "x", false), DATE).unwrap().edit, None);
     assert_eq!(svg::read(&crate::fsutil::read(root.join(file)).unwrap()).unwrap().tex, "x");
 }
 
@@ -324,24 +331,25 @@ fn edit_149_a_failed_write_changes_nothing_and_a_formula_that_cannot_be_rendered
     let not_a_dir = dir.join("file");
     crate::fsutil::write_atomic(&not_a_dir, b"x").unwrap();
     let p = place("text", 2);
-    let err = insert(&not_a_dir, Path::new("n.md"), &p, &req(How::Svg, "x", false), DATE).unwrap_err();
+    let err = insert(Some(crate::git::TreeGuard::shared_test()), &not_a_dir, Path::new("n.md"), &p, &req(How::Svg, "x", false), DATE).unwrap_err();
     assert!(err.contains("could not"), "{err}");
     // an SVG to rewrite whose folder is gone
     let root = dir.join("vault");
     std::fs::create_dir_all(&root).unwrap();
     let gone = Path::new("gone/f.svg");
-    let svg = std::sync::Arc::new(svg::read(&svg::write("a", false, "n.md").unwrap()).unwrap());
-    let on = Place::on_file(gone.to_path_buf(), svg);
-    let err = insert(&root, Path::new("n.md"), &on, &req(How::Svg, "b", false), DATE).unwrap_err();
-    assert!(err.contains("could not write"), "{err}");
+    let old = svg::write("a", false, "n.md").unwrap();
+    let svg = std::sync::Arc::new(svg::read(&old).unwrap());
+    let on = Place::on_file(gone.to_path_buf(), svg, std::sync::Arc::new(old));
+    let err = insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("n.md"), &on, &req(How::Svg, "b", false), DATE).unwrap_err();
+    assert!(err.contains("deleted by another program") && err.contains("Nothing was written"), "{err}");
     assert!(!root.join("gone").exists(), "nothing was made");
     // a formula that does not typeset is never written, and a placeholder is one
     for tex in ["\\frac{a}", "x + □", ""] {
-        assert!(insert(&root, Path::new("n.md"), &p, &req(How::Svg, tex, false), DATE).is_err(), "{tex:?}");
+        assert!(insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("n.md"), &p, &req(How::Svg, tex, false), DATE).is_err(), "{tex:?}");
     }
     assert!(!root.join("z_media").exists(), "no folder, no file");
     // LaTeX is always allowed for what Shale cannot render
-    assert!(insert(&root, Path::new("n.md"), &p, &req(How::Latex, "\\frac{a}", false), DATE).unwrap().edit.is_some());
+    assert!(insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("n.md"), &p, &req(How::Latex, "\\frac{a}", false), DATE).unwrap().edit.is_some());
 }
 
 // spec: EDIT-149
@@ -364,9 +372,78 @@ fn edit_149_which_insert_is_the_default_and_which_are_allowed() {
     assert_eq!((b.tex.as_str(), b.default_insert()), ("a+b", Some(How::Svg)));
     b.tex = "\\frac{a}".into();
     assert_eq!(b.default_insert(), Some(How::Latex), "not renderable: the SVG cannot be rewritten");
-    let file = Place::on_file(PathBuf::from("z_media/f.svg"), svg::cached(&root.join("z_media/f.svg")).unwrap());
+    let (parsed, bytes) = svg::open(&root.join("z_media/f.svg")).unwrap();
+    let file = Place::on_file(PathBuf::from("z_media/f.svg"), parsed, bytes);
     let mut b = FormulaBuilder::new(PathBuf::from("z_media/f.svg"), file);
     assert_eq!((b.allowed(How::Latex), b.default_insert()), (false, Some(How::Svg)), "a file alone has no LaTeX");
     b.display = true;
     assert_eq!(b.request(How::Svg), req(How::Svg, "a+b", true));
+}
+
+// ----- the file changes while the dialog is open (DATA-032, EDIT-149, #1433) -----
+
+/// A vault with the formula SVG `z_media/f.svg` (`a+b`, made in `src.md`) and a place opened on it, as the dialog does.
+fn opened_on_file(tag: &str) -> (test_dir::TestDir, PathBuf, Place) {
+    let root = tmp(tag);
+    let file = PathBuf::from("z_media/f.svg");
+    std::fs::create_dir_all(root.join("z_media")).unwrap();
+    std::fs::write(root.join(&file), svg::write("a+b", false, "src.md").unwrap()).unwrap();
+    let (parsed, bytes) = svg::open(&root.join(&file)).unwrap();
+    let place = Place::on_file(file.clone(), parsed, bytes);
+    (root, file, place)
+}
+
+// spec: DATA-032, EDIT-149
+#[test]
+fn data_032_insert_as_svg_replaces_the_file_only_if_it_still_holds_what_the_dialog_was_opened_on() {
+    let (root, file, place) = opened_on_file("open-changed");
+    // another program saves the picture while the dialog is open (a plain edit, no fault needed)
+    let theirs = svg::write("c+d", false, "src.md").unwrap();
+    std::fs::write(root.join(&file), &theirs).unwrap();
+    // the break: in `open::rewrite_in_place` call `crate::fsutil::write_atomic_in(root, &root.join(file), bytes)` (the unchecked write): their formula is overwritten
+    let err = insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap_err();
+    assert!(err.contains("changed by another program while the formula was open") && err.contains("Nothing was written") && err.contains("open the picture again"), "{err}");
+    assert_eq!(std::fs::read(root.join(&file)).unwrap(), theirs, "their version is whole");
+    // deleted: not made again
+    std::fs::remove_file(root.join(&file)).unwrap();
+    // the break: in `rewrite_in_place` answer the `NotFound` with `Ok(())` after a `write_atomic_in` (the deleted picture comes back)
+    let err = insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap_err();
+    assert!(err.contains("deleted by another program") && err.contains("Nothing was written"), "{err}");
+    assert!(!root.join(&file).exists());
+    // unchanged: written, and nothing is left beside it
+    let (root, file, place) = opened_on_file("open-same");
+    let w = insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap();
+    assert_eq!(w.file.as_deref(), Some(file.as_path()));
+    assert_eq!(svg::read(&std::fs::read(root.join(&file)).unwrap()).unwrap().tex, "x");
+    assert!(std::fs::read_dir(root.join("z_media")).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with(".shale-")));
+}
+
+// spec: DATA-032, EDIT-149
+#[test]
+fn data_032_a_picture_that_is_saved_between_the_read_and_the_replace_of_the_insert_is_kept_whole() {
+    use crate::vault::race_tests::{saves, their_moments};
+    for plain in [false, true] {
+        let (root, file, place) = opened_on_file(&format!("open-race-{plain}"));
+        if !plain && !shale_fsio::exchange_supported(&root.join("z_media")) {
+            continue;
+        }
+        let theirs = String::from_utf8(svg::write("c+d", false, "src.md").unwrap()).unwrap();
+        // the break: in `rewrite_in_place` answer `Ok(BytesWrite::Changed { .. })` with `Ok(())`: no error and the picture is not theirs
+        let armed = their_moments(&root.join(&file), &[saves(&theirs)], plain, 0);
+        let err = insert(Some(crate::git::TreeGuard::shared_test()), &root, Path::new("src.md"), &place, &req(How::Svg, "x", false), DATE).unwrap_err();
+        drop(armed);
+        assert!(err.contains("Nothing was written"), "{err}");
+        assert_eq!(std::fs::read_to_string(root.join(&file)).unwrap(), theirs, "plain {plain}");
+    }
+}
+
+// spec: SYNC-160
+#[test]
+fn sync_160_a_formula_svg_is_not_written_without_the_lock_and_a_latex_insert_needs_none() {
+    let root = tmp("no-lock");
+    let p = place("sum here", 4);
+    let err = insert(None, &root, Path::new("n.md"), &p, &req(How::Svg, "x", false), DATE).unwrap_err();
+    assert_eq!(err, crate::i18n::tr("formula-tree-busy"));
+    assert!(!root.join("z_media").exists(), "nothing was written");
+    assert!(insert(None, &root, Path::new("n.md"), &p, &req(How::Latex, "x", false), DATE).is_ok());
 }

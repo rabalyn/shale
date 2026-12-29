@@ -8,6 +8,7 @@ use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use std::path::Path;
 
 const CTRL_SHIFT: Modifiers = Modifiers { alt: false, ctrl: true, shift: true, mac_cmd: false, command: true };
+const CTRL_ALT: Modifiers = Modifiers { alt: true, ctrl: true, shift: false, mac_cmd: false, command: true };
 
 fn mail(id: &str, date: &str, root: &str, from: &str) -> String {
     format!("---\ntype: email\nsubject: \"{id}\"\nfrom: \"{from}\"\ndate: {date}\nmessage-id: \"<{id}@h>\"\nthread-id: \"<{root}@h>\"\n---\n\n# {id}\n")
@@ -37,6 +38,8 @@ impl W {
         app.cfg.cursor_blink = false;
         app.cfg.show_right = true;
         app.keymap = Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // the overview has no default key (KEY-074): these tests bind Ctrl+Alt+Q
+        app.keymap.set(Action::ThreadOverview, crate::keys::Binding::parse("Ctrl+Alt+Q").unwrap()).unwrap();
         app.open(Path::new("2026-11-16 First.md"), false);
         let mut w = W { app, hl: Headless::new(), _dir: dir };
         w.hl.frames(&mut w.app, 4);
@@ -79,7 +82,7 @@ fn key_050_the_three_keys_are_global_definable_and_clash_with_nothing() {
     let text = |a: Action| k.bindings(a).iter().map(|b| b.to_text()).collect::<Vec<_>>();
     assert_eq!(text(Action::ThreadPrevious), ["Ctrl+Shift+PageUp"]);
     assert_eq!(text(Action::ThreadNext), ["Ctrl+Shift+PageDown"]);
-    assert_eq!(text(Action::ThreadOverview), ["Ctrl+Shift+T"]);
+    assert!(text(Action::ThreadOverview).is_empty(), "no default key (KEY-074): Ctrl+Shift+T reopens a tab");
     for (a, id) in [(Action::ThreadPrevious, "global.thread_previous"), (Action::ThreadNext, "global.thread_next"), (Action::ThreadOverview, "global.thread_overview")] {
         let def = crate::keys::defs().find(|d| d.action == a).unwrap();
         assert_eq!((def.id, def.scope), (id, Scope::Global));
@@ -87,7 +90,7 @@ fn key_050_the_three_keys_are_global_definable_and_clash_with_nothing() {
     }
     // the same with Cmd on macOS: the keys name Ctrl, which the mac keymap shows as Cmd (KEY-019 reserves none of them)
     let mac = Keymap::from_overrides_for(&Default::default(), true);
-    assert_eq!(mac.bindings(Action::ThreadOverview).len(), 1);
+    assert!(mac.bindings(Action::ThreadOverview).is_empty());
 }
 
 // spec: KEY-050
@@ -118,7 +121,7 @@ fn key_050_the_keys_do_nothing_while_a_dialog_is_open() {
     w.app.modal = Some(Modal::DataUsage);
     w.hl.frames(&mut w.app, 2);
     w.press(Key::PageDown, CTRL_SHIFT);
-    w.press(Key::T, CTRL_SHIFT);
+    w.press(Key::Q, CTRL_ALT);
     assert_eq!(w.shown(), "2026-11-16 First.md");
     assert!(!w.app.thread.kbd, "the overview did not take the keyboard");
     w.app.modal = None;
@@ -190,7 +193,7 @@ fn key_050_the_overview_key_opens_the_view_and_the_arrows_enter_and_escape_work_
     let mut w = W::new("overview");
     w.app.cfg.show_right = false;
     w.hl.frames(&mut w.app, 2);
-    w.press(Key::T, CTRL_SHIFT);
+    w.press(Key::Q, CTRL_ALT);
     assert!(w.app.cfg.show_right && w.app.thread.kbd, "the sidebar is open and the list has the keyboard");
     assert!(w.right_has("2026-11-17 Second"), "{:?}", w.right());
     assert_eq!(w.app.thread.sel, 0, "it marks the open note");
@@ -205,7 +208,7 @@ fn key_050_the_overview_key_opens_the_view_and_the_arrows_enter_and_escape_work_
     assert_eq!(w.shown(), "2026-11-17 Second.md", "Enter jumps");
     assert!(!w.app.thread.kbd);
     // Esc gives the keyboard back to the note, and the note stays
-    w.press(Key::T, CTRL_SHIFT);
+    w.press(Key::Q, CTRL_ALT);
     assert_eq!(w.app.thread.sel, 1, "the open note is marked");
     w.press(Key::Escape, Modifiers::NONE);
     assert!(!w.app.thread.kbd);

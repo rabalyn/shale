@@ -41,7 +41,7 @@ impl T {
         // nothing to find in a temporary folder, and no keys of the person
         app.sync.setup.detect.for_vault = Some(vault.clone());
         app.sync.setup.home = Some(root.join("home"));
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.set_size(egui::Vec2::new(1500.0, 1400.0));
         let mut t = T { app, hl, root, vault };
         t.hl.frames(&mut t.app, 3);
@@ -67,11 +67,11 @@ impl T {
         self.hl.try_label(&mut self.app, label).is_some()
     }
 
-    /// Settings → Sync, drawn once the page has its final height. The page starts a job that looks
+    /// Settings → Add-ons → Sync, drawn once the page has its final height. The page starts a job that looks
     /// for git ("Looking for git…", one line) and shows what it found when it ends (five lines):
     /// everything below moves down by then, so a click on a place read before that misses.
     fn open_sync_settings(&mut self) {
-        self.app.open_settings(SettingsTab::Sync);
+        self.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
         let t = Instant::now();
         loop {
             self.hl.frames(&mut self.app, 1);
@@ -296,7 +296,7 @@ fn sync_057_a_server_with_notes_and_a_vault_with_notes_are_said_to_merge() {
     // another computer put a note there
     let other = t.root.join("other");
     std::fs::create_dir_all(&other).unwrap();
-    crate::gitsync::connect(&hermetic(), &other, remote.to_str().unwrap()).unwrap();
+    crate::gitsync::connect(crate::git::TreeGuard::shared_test(), &hermetic(), &other, remote.to_str().unwrap()).unwrap();
     crate::fsutil::write_atomic(&other.join("Theirs.md"), b"theirs\n").unwrap();
     crate::gitsync::sync(&hermetic(), &other, &git::Options { host: "o".into(), stamp: "2026-11-21 1200".into(), ..Default::default() }, &git::TreeLock::default()).unwrap();
     t.open_wizard();
@@ -365,13 +365,13 @@ fn sync_058_a_failing_test_sync_goes_back_with_the_reason_and_try_again_works() 
     assert!(matches!(t.wizard().test, Test::Worked(_)), "{:?}", t.wizard().test);
 }
 
-// spec: SYNC-080, SYNC-082
+// spec: SYNC-080, SYNC-082, DATA-036
 #[test]
 fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() {
     use super::diagnose::{Agent, Facts};
     use super::test_sync::Problem;
     let mut t = T::new("diagnosis");
-    let guide = t.root.join("guide-data");
+    let guide = crate::known_vaults::canonical(&t.root).join("guide-data");
     const FILES: crate::userguide::Files = &[("Start here.md", b"# Start\n"), ("Git sync sign-in problems.md", b"# The key is locked: add it to the ssh-agent\n\nsteps\n"), (".shale/settings.json", b"{}")];
     t.app.guide = crate::userguide::Places { files: FILES, root: Some(guide.clone()) };
     // the line under Sync now: the diagnosis instead of git's text, and a link; git's own message for anything else
@@ -401,6 +401,7 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
         std::thread::sleep(Duration::from_millis(10));
         assert!(start.elapsed() < Duration::from_secs(60), "the guide did not open");
     }
+    assert!(t.app.sync.setup.wizard.is_none(), "the wizard of the vault that was left is closed");
     let open: Vec<_> = t.app.tabbar.tabs.iter().filter_map(|x| x.view.path().map(Path::to_path_buf)).collect();
     assert_eq!(open, [PathBuf::from("Git sync sign-in problems.md")]);
 }
@@ -710,7 +711,7 @@ fn sync_085_the_port_of_a_typed_ssh_address_prefills_the_field() {
 fn sync_062_a_vault_with_git_inside_a_cloud_folder_is_warned_and_offered_the_move_when_it_has_no_server() {
     let mut t = T::new("warn");
     let git = hermetic();
-    crate::gitsync::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
+    crate::gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &t.vault, t.bare().to_str().unwrap()).unwrap();
     t.app.sync.remote = Some("x".into());
     t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.to_path_buf() }];
     t.open_sync_settings();
@@ -762,7 +763,7 @@ fn sync_061_the_detection_runs_in_a_job_when_the_page_is_shown_for_a_new_vault()
     let mut t = T::new("detect-job");
     t.app.sync.setup.forget_vault();
     std::fs::create_dir_all(t.vault.join(".stfolder")).unwrap();
-    t.app.open_settings(SettingsTab::Sync);
+    t.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
     let start = Instant::now();
     while t.app.sync.setup.findings(&t.vault).is_empty() {
         assert!(start.elapsed() < Duration::from_secs(30), "no finding");
@@ -980,7 +981,7 @@ fn job_027_the_detection_is_a_quiet_task_and_waits_while_its_task_is_listed() {
 fn job_027_moving_the_repository_out_is_a_task_that_cannot_stop_and_its_button_is_off_while_it_runs() {
     let mut t = T::new("job033-move");
     let git = hermetic();
-    crate::gitsync::connect(&git, &t.vault, t.bare().to_str().unwrap()).unwrap();
+    crate::gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &t.vault, t.bare().to_str().unwrap()).unwrap();
     git_remote_remove(&git, &t.vault);
     t.app.sync.setup.detect.findings = vec![Finding { kind: Found::Cloud(Cloud::Dropbox), at: t.root.to_path_buf() }];
     t.open_sync_settings();
@@ -1074,4 +1075,34 @@ fn job_010_closing_the_wizard_stops_its_call_at_the_next_safe_point_and_keeps_no
     let host = base.trim_start_matches("http://").to_string();
     assert!(crate::secrets::git_token(&format!("http://{host}"), "ada").is_none(), "no token was kept");
     let _ = seen.join();
+}
+
+// spec: DATA-039, SYNC-072
+#[test]
+fn data_039_the_wizard_asks_no_server_while_text_is_unsaved() {
+    let mut t = T::new("unsaved");
+    t.open_wizard();
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let note = Path::new("Note.md");
+    t.app.ensure_buffer(note);
+    let doc = t.app.notes.get_mut(note).unwrap();
+    doc.text = "typed\n".to_string().into();
+    doc.dirty = true;
+    let url = t.root.join("nowhere.git").to_string_lossy().into_owned();
+    let ctx = egui::Context::default();
+    let mut w = t.app.sync.setup.wizard.take().unwrap();
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.wizard_connect(&mut w, &ctx, url.clone(), None);
+    assert!(!w.busy() && w.message.is_some() && t.app.notes[note].dirty);
+    // the test sync of the last step waits too, and asks again in a later frame
+    w.test = Test::Pending;
+    t.app.sync.setup.wizard = Some(w);
+    t.app.wizard_tick(&ctx);
+    let mut w = t.app.sync.setup.wizard.take().unwrap();
+    assert_eq!(w.test, Test::Pending);
+    assert!(!t.app.sync.running());
+    drop(lock);
+    w.test = Test::Idle;
+    t.app.wizard_connect(&mut w, &ctx, url, None);
+    assert!(w.busy() && !t.app.notes[note].dirty);
 }

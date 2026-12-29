@@ -89,6 +89,9 @@ if [ "$uninstall" = 1 ]; then
     for f in "$bindir"/shale-source-*; do
         if [ -f "$f" ]; then
             rm -f "$f"
+        elif [ -d "$f" ] && [ ! -L "$f" ]; then
+            # the data folder of an add-on (`shale-source-<id>.<dir>`, EXT-272)
+            rm -rf "$f"
         fi
     done
     for n in $sizes; do
@@ -126,6 +129,15 @@ for f in "$src"/shale-source-*; do
         *.toml) put 644 "$f" "$bindir/${f##*/}" ;;
         *) put 755 "$f" "$bindir/${f##*/}" ;;
     esac
+done
+# the data folders of the add-ons beside them (`shale-source-<id>.<dir>/`, the template sets of the LaTeX add-on, EXT-272)
+for d in "$src"/shale-source-*/; do
+    [ -d "$d" ] || continue
+    name=${d%/}
+    name=${name##*/}
+    rm -rf "$bindir/$name"
+    mkdir -p "$bindir"
+    cp -R "$d" "$bindir/$name"
 done
 put 644 "$src/shale.svg" "$svg"
 for n in $sizes; do

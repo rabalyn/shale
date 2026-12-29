@@ -1,0 +1,3 @@
+### Internal
+
+- **CalDAV moves toward an add-on: the protocol part** (#1023): the iCalendar reader and writer now live in the protocol crate (`ical`, with the time zones handed in by the program), next to a pure helper for the XML that WebDAV, CalDAV and CardDAV servers speak (`dav`), so a CalDAV and a later CardDAV add-on share them. The protocol learns versions of items, writes with an expected version and a typed answer (done, conflict, unsure, refused), the discovery of collections, a field kind that names a login, and the `carddav` kind of address book. Nothing changes for the person using Shale.

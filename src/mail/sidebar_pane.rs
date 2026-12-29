@@ -11,6 +11,7 @@
 
 use crate::app::muted;
 use crate::config::Config;
+use crate::fonts::BoldText;
 use crate::mail::db::MessageSummary;
 use crate::mail::ui::{folder_label, MailView, StoreState, PAGE};
 use crate::mail::view::{paint_message_row, RowState, ROW_H};
@@ -92,7 +93,7 @@ impl MailPane {
             for f in &folders {
                 let unread = mail.counts.get(&f.id).map_or(0, |c| c.1);
                 let (depth, label) = mail.tree_entry(f);
-                let text = if unread > 0 { RichText::new(format!("{label}  ({unread})")).strong().color(theme::palette().text_strong) } else { RichText::new(label).color(theme::palette().text) };
+                let text = if unread > 0 { RichText::new(format!("{label}  ({unread})")).bold().color(theme::palette().text_strong) } else { RichText::new(label).color(theme::palette().text) };
                 ui.horizontal(|ui| {
                     ui.add_space(depth as f32 * 12.0);
                     let r = ui.selectable_label(self.folder == Some(f.id), text);

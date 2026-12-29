@@ -88,7 +88,7 @@ fn ext_106_the_macos_bundle_has_the_helper_and_its_manifest_next_to_the_program(
     assert_eq!(names(&out.join("Shale.app/Contents/MacOS")), ["shale", "shale-source-zammad", "shale-source-zammad.toml"]);
 }
 
-// spec: EXT-106, EXT-083
+// spec: EXT-106, EXT-083, EXT-199
 #[test]
 fn ext_106_the_workflows_package_the_helpers_and_the_release_checks_the_bundle() {
     let github = read(".github/workflows/build.yml");
@@ -99,10 +99,42 @@ fn ext_106_the_workflows_package_the_helpers_and_the_release_checks_the_bundle()
         "test -s dist/Shale.app/Contents/MacOS/shale-source-zammad.toml",
         "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad\"",
         "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-zammad.toml\"",
+        "test -x dist/Shale.app/Contents/MacOS/shale-source-caldav",
+        "test -s dist/Shale.app/Contents/MacOS/shale-source-caldav.toml",
+        "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-caldav\"",
+        "\"$MOUNT/Shale.app/Contents/MacOS/shale-source-caldav.toml\"",
     ] {
         assert!(github.contains(check), "the bundle is checked: {check}");
     }
     assert!(read(".forgejo/workflows/ci.yml").contains("sh scripts/ship-helpers.sh \"$CARGO_TARGET_DIR/release\" dist/shale"), "the Forgejo packaging check");
+}
+
+// spec: EXT-083, EXT-106, EXT-107
+#[test]
+fn ext_083_the_macos_release_checks_the_helper_of_every_add_on_in_the_bundle_and_the_image() {
+    // macOS runs every add-on as its own program (#1046), so each helper of the workspace must be in `Contents/MacOS`: every crate with a `manifest.toml`
+    let github = read(".github/workflows/build.yml");
+    let mut ids: Vec<String> = fs::read_dir(PathBuf::from(ROOT).join("crates"))
+        .unwrap()
+        .flatten()
+        .filter_map(|e| fs::read_to_string(e.path().join("manifest.toml")).ok())
+        .map(|text| text.parse::<toml::Table>().expect("a manifest is TOML")["id"].as_str().expect("a manifest has an id").to_string())
+        .collect();
+    ids.sort();
+    assert!(ids.len() >= 7, "the add-ons of the workspace: {ids:?}");
+    for id in &ids {
+        for check in [
+            format!("test -x dist/Shale.app/Contents/MacOS/shale-source-{id}\n"),
+            format!("test -s dist/Shale.app/Contents/MacOS/shale-source-{id}.toml\n"),
+            format!("test -x \"$MOUNT/Shale.app/Contents/MacOS/shale-source-{id}\"\n"),
+            format!("test -s \"$MOUNT/Shale.app/Contents/MacOS/shale-source-{id}.toml\"\n"),
+        ] {
+            assert!(github.contains(&check), "the macOS bundle is checked for the add-on {id}: {check}");
+        }
+    }
+    // the data folder of the LaTeX add-on goes with its helper (EXT-272)
+    assert!(github.contains("test -s dist/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml\n"));
+    assert!(github.contains("test -s \"$MOUNT/Shale.app/Contents/MacOS/shale-source-latex.sets/index.toml\"\n"));
 }
 
 // spec: EXT-106
@@ -136,9 +168,35 @@ fn ext_106_the_aur_package_installs_the_helpers_next_to_the_program() {
     assert!(pkgbuild.contains("for f in shale-source-*; do") && pkgbuild.contains("\"${pkgdir}/usr/bin/$f\""), "{pkgbuild}");
 }
 
-// spec: EXT-106
+// spec: EXT-106, EXT-199
 #[test]
 fn ext_106_the_crates_build_puts_the_manifest_next_to_the_helper_under_the_name_the_host_reads() {
     let build = read("crates/shale-addon-zammad/build.rs");
     assert!(build.contains("shale-source-zammad.toml") && build.contains("manifest.toml"), "{build}");
+    let caldav = read("crates/shale-addon-caldav/build.rs");
+    assert!(caldav.contains("shale-source-caldav.toml") && caldav.contains("manifest.toml"), "{caldav}");
+}
+
+// spec: EXT-272
+#[test]
+fn ext_272_the_data_folder_of_a_helper_is_copied_whole_with_it_and_an_old_copy_is_replaced() {
+    let dir = TestDir::new("ship-helpers-data");
+    let (from, to) = (dir.join("from"), dir.join("to"));
+    let sets = from.join("shale-source-latex.sets");
+    fs::create_dir_all(sets.join("tuda/kinds")).unwrap();
+    for f in ["shale-source-latex", "shale-source-latex.toml", "sets-not-of-it"] {
+        fs::write(from.join(f), f).unwrap();
+    }
+    fs::write(sets.join("index.toml"), "index").unwrap();
+    fs::write(sets.join("tuda/kinds/pub.toml"), "pub").unwrap();
+    // a folder of another name is not the helper's data
+    fs::create_dir_all(from.join("shale-source-other.sets")).unwrap();
+    // a copy from an earlier build, with a file the new build does not have
+    fs::create_dir_all(to.join("shale-source-latex.sets")).unwrap();
+    fs::write(to.join("shale-source-latex.sets/old.toml"), "old").unwrap();
+    let done = ship(&[&from, &to]);
+    assert!(done.status.success(), "{}", String::from_utf8_lossy(&done.stderr));
+    assert_eq!(names(&to), ["shale-source-latex", "shale-source-latex.sets", "shale-source-latex.toml"]);
+    assert_eq!(names(&to.join("shale-source-latex.sets")), ["index.toml", "tuda"]);
+    assert_eq!(fs::read_to_string(to.join("shale-source-latex.sets/tuda/kinds/pub.toml")).unwrap(), "pub");
 }

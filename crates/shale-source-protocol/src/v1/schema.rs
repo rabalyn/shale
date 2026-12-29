@@ -16,6 +16,10 @@ open_enum! {
         Bearer = "bearer",
         /// `Authorization: Basic` with the account's user name and the value.
         Basic = "basic",
+        /// `x-api-key: <value>` (EXT-443).
+        ApiKey = "api-key",
+        /// `Authorization: Token <value>`, or `Bearer <value>` when the value begins with `bearer_prefix` (EXT-443).
+        AuthToken = "auth-token",
     }
 }
 
@@ -33,6 +37,13 @@ pub struct CredentialDecl {
     /// Hosts besides the account's own server that the credential may be sent to.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
+    /// The account's own server (the one that gets the credential) is another host than the one of its address: the host of the address to the
+    /// host of the server (`github.com` to `api.github.com`, FRG-112). Both are plain host names; the server is reached at port 443 over https.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub own_hosts: std::collections::BTreeMap<String, String>,
+    /// With `auth-token`: a value that begins with this is sent as `Bearer` instead of `Token`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bearer_prefix: Option<String>,
 }
 
 /// The fields the host owns in every account (EXT-104); a schema field of the same id is refused.
@@ -40,6 +51,8 @@ pub const HOST_ACCOUNT_FIELDS: [&str; 6] = ["id", "name", "url", "folder", "sync
 
 /// The most records a list field may be declared to hold.
 pub const MAX_RECORDS: u32 = 10_000;
+/// The longest `bearer_prefix` of a credential, in bytes.
+pub const MAX_BEARER_PREFIX: usize = 32;
 
 /// One field of the account form (EXT-104). A `list` field holds records, each a row of `fields` (of the other kinds,
 /// except `secret`); a field of another kind has no `fields`.
@@ -116,10 +129,27 @@ impl Validate for AccountRecord {
 }
 
 /// The manifest's `account_schema` (EXT-104): the fields of an account besides the host's own.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AccountSchema {
     #[serde(default)]
     pub fields: Vec<SchemaField>,
+    /// The accounts have something to sync; false: the add-on only answers (links, cards) and no sync is ever asked of it (EXT-456).
+    #[serde(default = "syncs", skip_serializing_if = "is_true")]
+    pub sync: bool,
+}
+
+impl Default for AccountSchema {
+    fn default() -> Self {
+        AccountSchema { fields: Vec::new(), sync: true }
+    }
+}
+
+fn syncs() -> bool {
+    true
+}
+
+fn is_true(b: &bool) -> bool {
+    *b
 }
 
 fn check_field(path: &str, f: &SchemaField, in_record: bool, seen: &mut Vec<String>) -> Result<(), ValidationError> {
@@ -164,7 +194,8 @@ fn check_field(path: &str, f: &SchemaField, in_record: bool, seen: &mut Vec<Stri
             Ok(())
         }
         FieldKind::Secret if in_record => Err(fail(&at, "a record cannot hold a secret")),
-        FieldKind::Text | FieldKind::Number | FieldKind::Checkbox | FieldKind::Secret => {
+        FieldKind::Login if in_record => Err(fail(&at, "a record cannot hold a login")),
+        FieldKind::Text | FieldKind::Number | FieldKind::Checkbox | FieldKind::Secret | FieldKind::Login => {
             if !f.fields.is_empty() || f.max_records.is_some() || f.row_action.is_some() {
                 return Err(fail(&at, "only a list has columns, a size and a row action"));
             }
@@ -199,8 +230,17 @@ impl Validate for CredentialDecl {
             (_, Some(_)) => return Err(fail("credential.user_field", "only basic has a user name")),
             (_, None) => {}
         }
+        if let Some(p) = &self.bearer_prefix {
+            if self.scheme != CredentialScheme::AuthToken {
+                return Err(fail("credential.bearer_prefix", "goes only with auth-token"));
+            }
+            if p.is_empty() || p.len() > MAX_BEARER_PREFIX || !p.bytes().all(|b| b.is_ascii_graphic()) {
+                return Err(fail("credential.bearer_prefix", "is not a short word of visible ASCII characters"));
+            }
+        }
         check_len("credential.hosts", self.hosts.len(), MAX_SMALL_LIST)?;
-        for h in &self.hosts {
+        check_len("credential.own_hosts", self.own_hosts.len(), MAX_SMALL_LIST)?;
+        for h in self.hosts.iter().chain(self.own_hosts.keys()).chain(self.own_hosts.values()) {
             check_id("credential.hosts", h)?;
             if h.contains('/') || h.chars().any(char::is_whitespace) {
                 return Err(fail("credential.hosts", format!("{h:?} is not a plain host name")));
@@ -221,7 +261,7 @@ mod tests {
 
     fn schema() -> AccountSchema {
         let queries = SchemaField { fields: vec![field("name", FieldKind::Text), field("search", FieldKind::Text), field("paused", FieldKind::Checkbox)], max_records: Some(50), ..field("queries", FieldKind::List) };
-        AccountSchema { fields: vec![field("token", FieldKind::Secret), field("max_file_mb", FieldKind::Number), queries] }
+        AccountSchema { sync: true, fields: vec![field("token", FieldKind::Secret), field("max_file_mb", FieldKind::Number), queries] }
     }
 
     // spec: EXT-104
@@ -238,15 +278,41 @@ mod tests {
         assert_eq!(serde_json::from_value::<AccountSchema>(json!({})).unwrap(), AccountSchema::default());
     }
 
+    // spec: EXT-456
+    #[test]
+    fn ext_456_accounts_sync_unless_the_manifest_says_they_do_not() {
+        let old: AccountSchema = serde_json::from_value(json!({"fields": []})).unwrap();
+        assert!(old.sync, "a manifest without the word syncs as before");
+        assert!(serde_json::to_value(&old).unwrap().get("sync").is_none(), "the default is not written");
+        let never: AccountSchema = serde_json::from_value(json!({"sync": false})).unwrap();
+        assert!(!never.sync);
+        assert_eq!(serde_json::to_value(&never).unwrap()["sync"], json!(false));
+        never.validate().unwrap();
+    }
+
+    // spec: EXT-194
+    #[test]
+    fn ext_194_the_login_field_kind_is_valid_in_an_account_schema_but_not_in_a_record_and_an_unknown_kind_is_still_refused() {
+        let with = |f: SchemaField| AccountSchema { sync: true, fields: vec![f] };
+        let login = field("server", FieldKind::Login);
+        with(login.clone()).validate().unwrap();
+        assert_eq!(serde_json::to_value(&login).unwrap()["kind"], json!("login"));
+        assert_eq!(serde_json::from_value::<SchemaField>(json!({"id": "s", "label": "S", "kind": "login"})).unwrap().kind, FieldKind::Login);
+        let rows = SchemaField { fields: vec![login], ..field("rows", FieldKind::List) };
+        assert!(with(rows).validate().is_err(), "a row of a list is no account: no login in it");
+        assert!(with(SchemaField { fields: vec![field("x", FieldKind::Text)], ..field("s", FieldKind::Login) }).validate().is_err(), "columns on a login");
+        assert!(with(field("s", FieldKind::Other("server".into()))).validate().is_err());
+    }
+
     // spec: EXT-104
     #[test]
     fn ext_104_a_schema_that_breaks_the_rules_is_refused() {
-        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let with = |f: SchemaField| AccountSchema { sync: true, fields: vec![f] };
         let list = |cols: Vec<SchemaField>| SchemaField { fields: cols, ..field("rows", FieldKind::List) };
         for host in HOST_ACCOUNT_FIELDS {
             assert!(with(field(host, FieldKind::Text)).validate().is_err(), "{host} belongs to the host");
         }
-        assert!(AccountSchema { fields: vec![field("a", FieldKind::Text), field("a", FieldKind::Number)] }.validate().is_err(), "twice");
+        assert!(AccountSchema { sync: true, fields: vec![field("a", FieldKind::Text), field("a", FieldKind::Number)] }.validate().is_err(), "twice");
         assert!(with(field("", FieldKind::Text)).validate().is_err());
         assert!(with(field("a", FieldKind::Other("map".into()))).validate().is_err(), "an unknown kind cannot be drawn");
         assert!(with(field("a", FieldKind::Password)).validate().is_err());
@@ -259,7 +325,7 @@ mod tests {
         assert!(with(SchemaField { fields: vec![field("x", FieldKind::Text)], ..field("a", FieldKind::Text) }).validate().is_err(), "columns on a text");
         assert!(with(SchemaField { label: "l".repeat(MAX_TEXT + 1), ..field("a", FieldKind::Text) }).validate().is_err());
         let many: Vec<SchemaField> = (0..=MAX_SMALL_LIST).map(|i| field(&format!("f{i}"), FieldKind::Text)).collect();
-        assert!(AccountSchema { fields: many }.validate().is_err());
+        assert!(AccountSchema { sync: true, fields: many }.validate().is_err());
     }
 
     // spec: EXT-104
@@ -267,7 +333,7 @@ mod tests {
     fn ext_104_a_row_action_names_columns_of_its_list_and_only_a_list_has_one() {
         let row_action = |params: &[(&str, &str)]| RowAction { action: "preview".into(), label: "Preview".into(), params: params.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect() };
         let list = |a: RowAction| SchemaField { row_action: Some(a), fields: vec![field("name", FieldKind::Text), field("search", FieldKind::Text)], ..field("queries", FieldKind::List) };
-        let with = |f: SchemaField| AccountSchema { fields: vec![f] };
+        let with = |f: SchemaField| AccountSchema { sync: true, fields: vec![f] };
         let good = with(list(row_action(&[("text", "search")])));
         good.validate().unwrap();
         let v = serde_json::to_value(&good).unwrap();
@@ -281,7 +347,7 @@ mod tests {
     }
 
     fn credential() -> CredentialDecl {
-        CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec!["zammad.example.org".into()] }
+        CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec!["zammad.example.org".into()], own_hosts: Default::default(), bearer_prefix: None }
     }
 
     // spec: EXT-094
@@ -326,5 +392,36 @@ mod tests {
         assert!(CredentialDecl { hosts: vec!["https://h/".into()], ..credential() }.validate().is_err());
         assert!(CredentialDecl { hosts: vec!["a b".into()], ..credential() }.validate().is_err());
         assert!(CredentialDecl { hosts: vec!["h".into(); MAX_SMALL_LIST + 1], ..credential() }.validate().is_err());
+    }
+
+    // spec: EXT-443
+    #[test]
+    fn ext_443_the_two_key_schemes_read_and_a_bearer_prefix_goes_only_with_auth_token() {
+        let c: CredentialDecl = serde_json::from_value(json!({"field": "token", "scheme": "auth-token", "bearer_prefix": "nbt_"})).unwrap();
+        c.validate().unwrap();
+        assert_eq!((c.scheme.clone(), c.bearer_prefix.as_deref()), (CredentialScheme::AuthToken, Some("nbt_")));
+        let key: CredentialDecl = serde_json::from_value(json!({"field": "key", "scheme": "api-key"})).unwrap();
+        key.validate().unwrap();
+        assert_eq!(key.scheme, CredentialScheme::ApiKey);
+        assert!(serde_json::to_value(&key).unwrap().get("bearer_prefix").is_none());
+        assert!(CredentialDecl { scheme: CredentialScheme::ApiKey, ..c.clone() }.validate().is_err());
+        for bad in [String::new(), "a b".into(), "x".repeat(MAX_BEARER_PREFIX + 1)] {
+            assert!(CredentialDecl { bearer_prefix: Some(bad), ..c.clone() }.validate().is_err());
+        }
+    }
+
+    // spec: FRG-112
+    #[test]
+    fn frg_112_a_credential_may_map_the_host_of_the_address_to_the_host_of_the_server() {
+        let c: CredentialDecl = serde_json::from_value(json!({"field": "token", "scheme": "bearer", "own_hosts": {"github.com": "api.github.com"}})).unwrap();
+        c.validate().unwrap();
+        assert_eq!(c.own_hosts.get("github.com").map(String::as_str), Some("api.github.com"));
+        assert_eq!(serde_json::from_value::<CredentialDecl>(serde_json::to_value(&c).unwrap()).unwrap(), c);
+        assert!(credential().own_hosts.is_empty() && serde_json::to_value(credential()).unwrap().get("own_hosts").is_none(), "none by default, and none written");
+        for bad in ["https://api.github.com/", "a b", ""] {
+            let mut d = credential();
+            d.own_hosts.insert("github.com".into(), bad.into());
+            assert!(d.validate().is_err(), "{bad:?}");
+        }
     }
 }

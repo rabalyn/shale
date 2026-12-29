@@ -7,13 +7,13 @@
 //! The test stack of phase 1 (#966) is `tests/paperless-env/`; its smoke test is `env_tests`.
 
 pub(crate) mod client;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod client_tests;
 pub(crate) mod completion;
 pub(crate) mod consent;
 #[cfg(test)]
 mod env_tests;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) mod fake_server;
 pub(crate) mod fetch;
 pub mod form;
@@ -22,9 +22,10 @@ pub(crate) mod origin;
 pub(crate) mod pick;
 pub(crate) mod rewrite;
 pub(crate) mod seam;
+pub(crate) mod search;
 pub mod settings;
 pub(crate) mod transfer;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod transfer_tests;
 pub(crate) mod upload;
 pub(crate) mod upload_ui;

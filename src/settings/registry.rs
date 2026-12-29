@@ -9,6 +9,7 @@
 //! The actions of the Keybindings tab are not rows of the table: they are the rows of
 //! `keys::defs`, searched by their label and the keys they are bound to now.
 
+use super::addon_tabs::{CALDAV, FEEDS, LATEX, MAIL, MATRIX, PAPERLESS, PUBLISHING, SYNC};
 use super::SettingsTab::{self, *};
 use crate::keys::{defs, Action, Def, Keymap};
 use std::sync::OnceLock;
@@ -60,6 +61,8 @@ pub const ENTRIES: &[Entry] = &[
     e("vault.bibliography", Vault, "Bibliography file", &[], "references citations bib bibtex biblatex thesis zotero jabref citavi"),
     e("vault.media_folder", Vault, "Media folder", &[], "attachments pictures images files paste drop import folder z_media dated year month obsidian attachment"),
     e("vault.callout_types", Vault, "Callout types", &[], "callouts admonitions custom own types colour icon alias note tip warning"),
+    e("vault.attendee_words", Vault, "Words for attendee lists", &[], "attendees presence attendance participants meeting callout alias word teilnehmer anwesend"),
+    e("vault.person_colours", Vault, "Person colours", &[], "people contacts colour color automatic own group links graph mail chat off set auto person_colours"),
     e("vault.fonts", Vault, "Fonts of the exports", &[], "pdf latex export print-font text headings code family typeface look up fonts again scan"),
     e("vault.watching", Vault, "How changes outside Shale are found", &[], "watch watcher watched polled poll inotify max_user_watches file system events network share sysctl outside changes"),
     e("vault.trash", Vault, "Empty the trash after", &[], "trash bin deleted removed days empty automatically purge restore .trash old"),
@@ -76,7 +79,7 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.ctrl_to_follow", Editor, "Follow links only with Ctrl+click", &["ctrl_to_follow"], "click open link"),
     e("editor.new_notes_next_to_current", Editor, "Create notes from red links next to the current note", &["new_notes_next_to_current"], "broken link vault root folder"),
     e("editor.update_links_on_rename", Editor, "Update links in other notes when renaming", &["update_links_on_rename"], "rename move"),
-    e("editor.auto_convert_canvas", Editor, "Convert Obsidian canvases to editable drawings", &["auto_convert_canvas"], "canvas excalidraw drawing"),
+    e("editor.auto_convert_canvas", Drawings, "Convert Obsidian canvases to editable drawings", &["auto_convert_canvas"], "canvas excalidraw drawing"),
     e("editor.format_toolbar", Editor, "Show formatting toolbar", &["format_toolbar"], "buttons bold italic"),
     e("editor.thesis_toolbar", Editor, "Show thesis toolbar", &["thesis_toolbar"], "citation reference label bibliography formula second row"),
     e("editor.toolbar_size", Editor, "Toolbar button size", &["toolbar_size"], "formatting toolbar scale"),
@@ -94,7 +97,8 @@ pub const ENTRIES: &[Entry] = &[
     e("appearance.theme_dark", Appearance, "Dark theme", &["theme.dark"], "colours colors scheme system").or("appearance.follow_system"),
     e("appearance.themes_folder", Appearance, "Themes folder", &[], "open reload own theme files toml"),
     e("appearance.readable_width", Appearance, "Readable line length", &["readable_width"], "column width text"),
-    e("appearance.dark_canvas", Appearance, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
+    e("appearance.language", Appearance, "Language", &["language"], "sprache deutsch english translation locale i18n"),
+    e("appearance.dark_canvas", Drawings, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
     e("appearance.properties_editor", Appearance, "Properties in the editor", &["properties_in_editor"], "front matter folded card raw"),
     e("appearance.properties_card_lines", Appearance, "Longest properties card", &["properties_card_lines"], "front matter card lines height scroll clip"),
     e("appearance.properties_reader", Appearance, "Properties in the reading view", &["properties_in_reader"], "front matter folded card raw"),
@@ -108,90 +112,73 @@ pub const ENTRIES: &[Entry] = &[
     e("fonts.mail", Fonts, "Font: mail", &["fonts.mail"], "family text size points").or("fonts.same"),
     e("fonts.calendar", Fonts, "Font: calendar", &["fonts.calendar"], "family text size points").or("fonts.same"),
     e("fonts.social", Fonts, "Font: feeds", &["fonts.social"], "family text size points social").or("fonts.same"),
-    e("sync.git_choice", Sync, "Git to use", &["git.choice"], "git program system managed lfs"),
-    e("sync.git_install", Sync, "Shale's own git", &["git.updates"], "install update remove managed git-lfs").or("sync.git_choice"),
-    e("sync.turn_on", Sync, "Turn on sync", &[], "wizard repository remote server forgejo gitea github gitlab"),
-    e("sync.remote", Sync, "Remote address of the repository", &[], "advanced connect url server").or("sync.turn_on"),
-    e("sync.automatic", Sync, "Sync this vault automatically", &[], "git every minutes").or("sync.turn_on"),
-    e("sync.commit_message", Sync, "Commit message prefix and suffix", &[], "git").or("sync.turn_on"),
-    e("sync.lfs", Sync, "Store pictures, PDFs and media with Git LFS", &[], "audio video pictures pdf large files").or("sync.turn_on"),
-    e("sync.lfs_download", Sync, "Download Git LFS files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
-    e("sync.ignore", Sync, "What is not synced (.gitignore)", &[], "ignore rules personal data address book push check exclude tracked").or("sync.turn_on"),
-    e("sync.now", Sync, "Sync now", &[], "git").or("sync.turn_on"),
-    e("history.enabled", Sync, "Keep earlier versions of my notes (file history)", &["history.enabled"], "snapshots go back undo"),
-    e("history.timing", Sync, "How often a version of a note is kept", &["history.coalesce_minutes", "history.idle_seconds"], "file history minutes seconds idle"),
-    e("history.deleted", Sync, "Restore a deleted note", &[], "file history trash undelete"),
-    e("publishing.enabled", Publishing, "Publish this vault as a website", &[], "hugo site wiki switch off on"),
-    e("publishing.all_notes", Publishing, "All notes", &[], "publish rules every note website"),
-    e("publishing.private_types", Publishing, "Also publish e-mails, events, posts, contacts", &[], "private types email mail event post person people"),
-    e("publishing.include", Publishing, "Publish the notes in these folders", &[], "include rules folder"),
-    e("publishing.include_tags", Publishing, "Publish the notes with these tags", &[], "include rules tag"),
-    e("publishing.exclude", Publishing, "Never publish the notes in these folders", &[], "exclude rules folder"),
-    e("publishing.exclude_tags", Publishing, "Never publish the notes with these tags", &[], "exclude rules tag"),
-    e("publishing.count", Publishing, "Notes chosen by the rules", &[], "how many list dry run"),
-    e("publishing.url", Publishing, "Address of the publish repository", &[], "remote server git url forgejo"),
-    e("publishing.branch", Publishing, "Branch to publish to", &[], "git main pages"),
-    e("publishing.site_address", Publishing, "Address of the site (optional)", &[], "sitemap robots url public domain base"),
-    e("publishing.web_images", Publishing, "Include images from the web", &[], "download pictures http https remote links site"),
-    e("publishing.outside_media", Publishing, "Include files from outside the vault", &[], "library file address media site public copy"),
-    e("publishing.publish", Publishing, "Publish", &[], "push snapshot site hugo job cancel"),
-    e("xwiki.enabled", Publishing, "Push notes of this vault to an XWiki", &[], "xwiki wiki export switch off on"),
-    e("xwiki.url", Publishing, "Address of the XWiki", &[], "xwiki server https rest url").or("xwiki.enabled"),
-    e("xwiki.wiki", Publishing, "Wiki of the XWiki", &[], "xwiki main wiki").or("xwiki.enabled"),
-    e("xwiki.space", Publishing, "Space of the XWiki", &[], "xwiki pages nested folder name").or("xwiki.enabled"),
-    e("xwiki.login", Publishing, "Login to the XWiki: password or browser session cookie", &[], "xwiki login sso single sign-on identity provider cookie session browser password").or("xwiki.enabled"),
-    e("xwiki.user", Publishing, "User name for the XWiki", &[], "xwiki login account").or("xwiki.enabled"),
-    e("xwiki.cookie", Publishing, "Browser session cookie for the XWiki", &[], "xwiki login cookie session jsessionid browser paste keyring secret expired sso").or("xwiki.enabled"),
-    e("xwiki.password", Publishing, "Password for the XWiki", &[], "xwiki login keyring secret save").or("xwiki.enabled"),
-    e("xwiki.all_notes", Publishing, "XWiki: all notes", &[], "xwiki rules every note").or("xwiki.enabled"),
-    e("xwiki.private_types", Publishing, "XWiki: also push e-mails, events, posts, contacts", &[], "xwiki private types email mail event post person people").or("xwiki.enabled"),
-    e("xwiki.include", Publishing, "XWiki: push the notes in these folders", &[], "xwiki include rules folder").or("xwiki.enabled"),
-    e("xwiki.include_tags", Publishing, "XWiki: push the notes with these tags", &[], "xwiki include rules tag").or("xwiki.enabled"),
-    e("xwiki.exclude", Publishing, "XWiki: never push the notes in these folders", &[], "xwiki exclude rules folder").or("xwiki.enabled"),
-    e("xwiki.exclude_tags", Publishing, "XWiki: never push the notes with these tags", &[], "xwiki exclude rules tag").or("xwiki.enabled"),
-    e("xwiki.count", Publishing, "XWiki: notes chosen by the rules", &[], "xwiki how many list").or("xwiki.enabled"),
-    e("xwiki.check", Publishing, "Check the connection to the XWiki", &[], "xwiki version login test server").or("xwiki.enabled"),
-    e("xwiki.push", Publishing, "Push to the XWiki", &[], "xwiki publish send pages job cancel refused").or("xwiki.enabled"),
-    e("publishing.last", Publishing, "Who published last", &[], "device time target check remote lfs"),
+    e("sync.git_choice", Addon(SYNC), "Git to use", &["git.choice"], "git program system managed lfs"),
+    e("sync.git_install", Addon(SYNC), "Shale's own git", &["git.updates"], "install update remove managed git-lfs").or("sync.git_choice"),
+    e("sync.turn_on", Addon(SYNC), "Turn on sync", &[], "wizard repository remote server forgejo gitea github gitlab"),
+    e("sync.remote", Addon(SYNC), "Remote address of the repository", &[], "advanced connect url server").or("sync.turn_on"),
+    e("sync.automatic", Addon(SYNC), "Sync this vault automatically", &[], "git every minutes").or("sync.turn_on"),
+    e("sync.commit_message", Addon(SYNC), "Commit message prefix and suffix", &[], "git").or("sync.turn_on"),
+    e("sync.lfs", Addon(SYNC), "Store pictures, PDFs and media with Git LFS", &[], "audio video pictures pdf large files").or("sync.turn_on"),
+    e("sync.lfs_download", Addon(SYNC), "Download Git LFS files after every sync", &[], "git lfs on demand").or("sync.turn_on"),
+    e("sync.ignore", Addon(SYNC), "What is not synced (.gitignore)", &[], "ignore rules personal data address book push check exclude tracked").or("sync.turn_on"),
+    e("sync.own_server", Addon(SYNC), "This server is mine: sync private notes too", &[], "personal data contacts private server own push check held").or("sync.turn_on"),
+    e("sync.trail", Addon(SYNC), "List of private notes", &[], "trail devices changed private contacts key encrypted differing").or("sync.turn_on"),
+    e("sync.now", Addon(SYNC), "Sync now", &[], "git").or("sync.turn_on"),
+    e("history.enabled", Addon(SYNC), "Keep earlier versions of my notes (file history)", &["history.enabled"], "snapshots go back undo"),
+    e("history.timing", Addon(SYNC), "How often a version of a note is kept", &["history.coalesce_minutes", "history.idle_seconds"], "file history minutes seconds idle"),
+    e("history.deleted", Addon(SYNC), "Restore a deleted note", &[], "file history trash undelete"),
+    e("publishing.enabled", Addon(PUBLISHING), "Publish this vault as a website", &[], "hugo site wiki switch off on"),
+    e("publishing.all_notes", Addon(PUBLISHING), "All notes", &[], "publish rules every note website"),
+    e("publishing.private_types", Addon(PUBLISHING), "Also publish e-mails, events, posts, contacts", &[], "private types email mail event post person people"),
+    e("publishing.include", Addon(PUBLISHING), "Publish the notes in these folders", &[], "include rules folder"),
+    e("publishing.include_tags", Addon(PUBLISHING), "Publish the notes with these tags", &[], "include rules tag"),
+    e("publishing.exclude", Addon(PUBLISHING), "Never publish the notes in these folders", &[], "exclude rules folder"),
+    e("publishing.exclude_tags", Addon(PUBLISHING), "Never publish the notes with these tags", &[], "exclude rules tag"),
+    e("publishing.count", Addon(PUBLISHING), "Notes chosen by the rules", &[], "how many list dry run"),
+    e("publishing.url", Addon(PUBLISHING), "Address of the publish repository", &[], "remote server git url forgejo"),
+    e("publishing.branch", Addon(PUBLISHING), "Branch to publish to", &[], "git main pages"),
+    e("publishing.site_address", Addon(PUBLISHING), "Address of the site (optional)", &[], "sitemap robots url public domain base"),
+    e("publishing.web_images", Addon(PUBLISHING), "Include images from the web", &[], "download pictures http https remote links site"),
+    e("publishing.outside_media", Addon(PUBLISHING), "Include files from outside the vault", &[], "library file address media site public copy"),
+    e("publishing.publish", Addon(PUBLISHING), "Publish", &[], "push snapshot site hugo job cancel"),
+    e("publishing.last", Addon(PUBLISHING), "Who published last", &[], "device time target check remote lfs"),
     e("calendar.accounts", Calendar, "Calendars", &["calendars"], "caldav ics local accounts add"),
     e("calendar.week_start", Calendar, "Calendar weeks start on Monday", &["week_starts_monday"], "sunday first day"),
-    e("mail.accounts", Mail, "Mail accounts", &["mail_accounts"], "imap smtp add sending encryption"),
-    e("mail.sync_minutes", Mail, "Fetch new mail every (minutes)", &["mail_sync_minutes"], "interval"),
-    e("mail.mark_read", Mail, "Opening a message marks it read on the server", &["mail_mark_read"], "seen"),
-    e("mail.mark_read_secs", Mail, "Mark a message read after (seconds)", &["mail_mark_read_secs"], "delay"),
-    e("social.accounts", Social, "Feed accounts", &["social_accounts"], "mastodon bluesky social add"),
-    e("social.check_minutes", Social, "Look for new posts every (minutes)", &["social_check_minutes"], "interval feeds"),
-    e("social.post_language", Social, "Post language", &["social_post_language"], "language lang locale compose iso"),
-    e("social.index", Social, "Post search index", &[], "rebuild clear cache posts"),
+    e("calendar.own_addresses", Addon(CALDAV), "Your other addresses", &["calendar_own_addresses"], "shared functional address declined reply invitation"),
+    e("mail.accounts", Addon(MAIL), "Mail accounts", &["mail_accounts"], "imap smtp add sending encryption"),
+    e("mail.sync_minutes", Addon(MAIL), "Fetch new mail every (minutes)", &["mail_sync_minutes"], "interval"),
+    e("mail.mark_read", Addon(MAIL), "Opening a message marks it read on the server", &["mail_mark_read"], "seen"),
+    e("mail.mark_read_secs", Addon(MAIL), "Mark a message read after (seconds)", &["mail_mark_read_secs"], "delay"),
+    e("social.accounts", Addon(FEEDS), "Feed accounts", &["social_accounts"], "mastodon bluesky social add"),
+    e("social.check_minutes", Addon(FEEDS), "Look for new posts every (minutes)", &["social_check_minutes"], "interval feeds"),
+    e("social.post_language", Addon(FEEDS), "Post language", &["social_post_language"], "language lang locale compose iso"),
+    e("social.index", Addon(FEEDS), "Post search index", &[], "rebuild clear cache posts"),
     e(
         "chat.accounts",
-        Chat,
+        Addon(MATRIX),
         "Matrix accounts and saving chats",
         &["chat_accounts", "chat_archive_folder", "chat_archive_attachments", "chat_archive_max_file_mb", "chat_hold_hours", "chat_purge_synced"],
         "chat matrix element rooms demo add remove archive save consent plain text notes folder automatic month attachments files size limit megabytes media hold window hours history git purge deleted messages rewrite force push passwords",
     ),
     e(
         "chat.sending",
-        Chat,
+        Addon(MATRIX),
         "Sending messages",
         &["chat_send_key", "chat_send_undo_seconds", "chat_read_receipts", "chat_typing_notices", "chat_exclude_insecure_devices", "chat_preview"],
         "chat matrix element send key enter ctrl cmd newline undo hold seconds read receipts typing notices insecure devices unsigned preview input box message markdown",
     ),
-    e(
-        "addons.accounts",
-        Addons,
-        "Accounts of add-ons",
-        &[],
-        "zammad tickets helpdesk support notes queries token sync computer device interval hours start attachments folder check preview example agent ticket.agent account add edit remove match matching own contacts address book user id attribute property employee",
-    ),
-    e("paperless.server", Paperless, "Paperless-ngx server", &[], "documents dms address url aliases token keyring api scans archive vault"),
-    e("paperless.completion", Paperless, "Paperless completion prefix", &[], "documents [[d prefix link completion type letters"),
-    e("paperless.pick", Paperless, "What a picked Paperless document does", &[], "documents link download pdf front matter alt shift l default"),
+    e("paperless.server", Addon(PAPERLESS), "Paperless-ngx server", &[], "documents dms address url aliases token keyring api scans archive vault"),
+    e("paperless.completion", Addon(PAPERLESS), "Paperless completion prefix", &[], "documents [[d prefix link completion type letters"),
+    e("paperless.pick", Addon(PAPERLESS), "What a picked Paperless document does", &[], "documents link download pdf front matter alt shift l default"),
     e("addons.list", Addons, "Add-ons", &["enabled_addons"], "addons add-ons extensions plugins helper switch on off enable disable start stop zammad capabilities write grant revoke crash retry shipped installed"),
     e("addons.needs", Addons, "Add-ons this vault needs", &[], "addons add-ons requires needs missing install enable vault second device"),
+    e("addons.logins", Addons, "Logins", &["logins"], "login logins server user password keyring share caldav carddav account"),
     e("search.sources", Search, "Sources a search looks in", &["search.sources"], "notes mail posts default selection"),
     e("search.hit_display", Search, "Hits of notes", &["search.hit_display"], "results rendered raw follow lines"),
     e("search.prefixes", Search, "Prefixes of a query", &["search.prefix_notes", "search.prefix_mail", "search.prefix_posts", "search.prefix_chat"], "letters f: m: s: c: colon"),
+    e("graph.colours", Graph, "Colours of the note types", &["note_type_colours"], "graph colour color note types type person mail ticket event notes drawings boards missing other palette colour blind reset add-on scheme"),
+    e("graph.limit", Graph, "Limit the links of a busy note", &[], "graph year rings links busy note newest limit more than keep"),
+    e("graph.top", Graph, "Notes in the list of the most linked", &[], "graph filter most linked list number top"),
     e("import.outside_files", Import, "Files from outside the vault", &["outside_files"], "copy link ask picture pdf sound video paste pick"),
     e("import.libraries", Import, "Library folders", &["media_libraries"], "media videos @name folder computer"),
     e("import.header_list", Import, "Header list in the note body", &["import_header_list"], "e-mails events posts properties"),
@@ -200,24 +187,28 @@ pub const ENTRIES: &[Entry] = &[
     e("focus.presets", FocusTimer, "Focus timer presets", &["focus_timer.presets"], "pomodoro work break phases minutes seconds loop rounds overlay picture image audio file sound dim"),
     e("import.skip_signatures", Import, "Skip signatures", &["import_skip_signatures"], "e-mails signature smime pgp logo picture attachments"),
     e("import.leave_out_quoted", Import, "Leave out quoted mails", &["import_leave_out_quoted"], "e-mails thread reply quote history wrote original message"),
-    e("import.clip_target", Import, "Clip target of the web clipper", &["clipper.vault", "clipper.folder"], "web clipper browser extension saved pages clip vault folder"),
-    e("import.clip_dialog", Import, "Show the Import dialog for saved web pages", &[], "web clipper browser extension save to vault dialog folder tags file name"),
-    e("import.clip_browsers", Import, "Browsers for the web clipper", &[], "native messaging host manifest firefox chrome chromium brave edge vivaldi install remove flatpak snap extension"),
     e("import.docx", Import, "Import Word files as notes", &["docx_import"], "docx pandoc attachment"),
     e("import.pandoc", Import, "pandoc program", &["pandoc_path"], "docx word check again"),
+    e("templates.folder_rules", Templates, "Folder rules for templates", &[], "template folder rule new note ctrl+n starts from default nearest deepest add change remove missing not found"),
+    e("templates.examples", Templates, "Add the example templates", &[], "example templates person meeting daily weekly quick note capture journal todo address book folder rules"),
+    e("templates.problems", Templates, "Template problems", &[], "template files cannot be used too large utf-8 front matter unknown key ignored rule not found list"),
+    e("templates.dismissed_hints", Templates, "Dismissed hints of the templates", &["dismissed_hints"], "template hint set up add-on do not show again show again dismissed").or("templates.folder_rules"),
     e("data.usage", Data, "Data usage", &[], "disk space caches what Shale keeps"),
     e("data.retention", Data, "How long caches are kept", &["caches"], "retention pictures posts index backups undo debug log days megabytes zammad tickets months anonymize delete fetch window horizon"),
-    e("tex.setup", Latex, "Set up LaTeX export", &[], "guided setup templates logo"),
-    e("tex.engine", Latex, "TeX to use", &["tex.engine"], "lualatex biber auto system managed"),
-    e("tex.test", Latex, "Test the TeX", &[], "compile check again"),
-    e("tex.managed", Latex, "Shale's own TeX Live", &[], "install update remove download"),
-    e("tex.sets", Latex, "Template sets", &[], "latex templates import vault"),
-    e("tex.repository", Latex, "Download address of TeX Live", &["tex.repository"], "repository mirror"),
+    e("data.redirects", Data, "Servers a connection may be sent on to", &[], "redirect redirects allowed hosts servers connector calendar caldav feeds paperless git moved address forwarded remove"),
+    e("data.connections", Data, "Connections", &[], "connection log connections history who host port refused allowed closed bytes sent received duration privacy network clear delete"),
+    e("tex.setup", Addon(LATEX), "Set up LaTeX export", &[], "guided setup templates logo"),
+    e("tex.engine", Addon(LATEX), "TeX to use", &["tex.engine"], "lualatex biber auto system managed"),
+    e("tex.test", Addon(LATEX), "Test the TeX", &[], "compile check again"),
+    e("tex.managed", Addon(LATEX), "Shale's own TeX Live", &[], "install update remove download"),
+    e("tex.sets", Addon(LATEX), "Template sets", &[], "latex templates import vault"),
+    e("tex.repository", Addon(LATEX), "Download address of TeX Live", &["tex.repository"], "repository mirror"),
     e("notifications.mail", Notifications, "Notifications of new mail", &["notifications.mail.enabled", "notifications.mail.min_minutes"], "mail inbox new unread bell banner how often quiet minutes folders"),
     e("notifications.chat", Notifications, "Notifications of chat messages", &["notifications.chat.enabled", "notifications.chat.min_minutes"], "chat matrix messages room mentions bell banner how often quiet minutes"),
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
     e("notifications.timer", Notifications, "Notifications of the focus timer", &["notifications.timer.enabled", "notifications.timer.min_minutes"], "focus timer pomodoro phase end break bell banner how often quiet minutes"),
     e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),
+    e("notifications.message_seconds", Notifications, "How long messages stay", &["notifications.message_seconds"], "messages toast popup corner card banner seconds duration time until closed disappear read again"),
     e("notifications.system", Notifications, "System notifications", &["notifications.system"], "system desktop operating system notification center toast banner background focus window click off always macos windows linux freedesktop"),
     e(
         "notifications.sound_tasks",
@@ -257,8 +248,14 @@ pub const ENTRIES: &[Entry] = &[
     e("help.guide", Help, "Open user guide", &[], "F1 manual documentation"),
     e("help.guide_restore", Help, "Restore user guide", &[], "original edited copy bring back reset"),
     e("help.guide_in", Help, "Open user guide in", &[], "folder choose unpack sample vault"),
-    e("help.input_log", Help, "Record keyboard input to a file", &["input_log"], "troubleshooting keyboard problems log"),
+    e("help.recent_actions", Help, "Keep recent actions for bug reports", &["recent_actions"], "troubleshooting bug report feedback copy actions"),
+    e("help.input_log", Help, "Record key presses and mouse moves to a file", &["input_log"], "troubleshooting keyboard problems log"),
 ];
+
+/// The keys of the settings file that the web clipper's own page draws (EXT-237): its rows are made at run time (`clipper_page::extras`), as the page is below Add-ons,
+/// so the table of CFG-071 names the keys here.
+#[cfg(test)]
+const CLIPPER_PAGE_KEYS: &[&str] = &["clipper.vault", "clipper.folder"];
 
 /// Keys of the settings file that no row claims, with why. A key is also covered when a row or
 /// this list names a key it starts with (`sidebars` covers `sidebars.ribbon`).
@@ -267,13 +264,17 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("version", "the format of the file"),
     ("search.advanced", "the Advanced switch of the filter form of the search: the form saves the last choice"),
     ("vaults", "the known vaults: the start screen and the vault menu"),
+    ("addons_move_yes", "the vaults whose source folders may move: the question when a vault is opened, and Move now in Settings → Vault"),
     ("show_left", "the left panel is toggled in the window"),
     ("show_right", "the right sidebar is toggled in the window"),
+    ("forge_icon_placed", "set by Shale when the Forges icon is first brought to the ribbon (FRG-301)"),
+    ("toolbar_buttons", "chosen in the formatting toolbar: its menu of further buttons"),
     ("sidebars", "arranged in the window: the context menu of the ribbon and the sidebar"),
     ("file_sort", "chosen in the file tree"),
     ("settings_tab_width", "dragged: the border of the tab list"),
     ("left_sidebar_width", "dragged: the border of the sidebar"),
     ("right_sidebar_width", "dragged: the border of the sidebar"),
+    ("addon_tree_width", "dragged: the border between the tree and the reading pane of an add-on's view"),
     ("media_volume", "the volume slider of the players"),
     ("social_last", "the feed shown last"),
     ("social_replies", "the last choice in the Import dialog"),
@@ -304,8 +305,10 @@ pub struct Hit {
 /// (EXT-089). It is searched like a row: by its label, its description (`help`) and the name of its tab.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Extra {
-    /// The anchor, `addons.<add-on id>.<field>`
+    /// The anchor, `addons.<add-on id>.<field>`, `sinks.<add-on id>.<sink>[.<field>]` for the section of a sink, or `addon-accounts.<add-on id>`; all on the page of the add-on (EXT-234)
     pub id: String,
+    /// The tab the setting is drawn on.
+    pub tab: SettingsTab,
     pub label: String,
     pub help: String,
 }
@@ -401,11 +404,10 @@ pub fn search(query: &str, keymap: &Keymap, extras: &[Extra]) -> Vec<Hit> {
             Some(Hit { id: e.id.to_string(), tab: e.tab, label: e.label.to_string(), keys: None, action: None, score })
         })
         .collect();
-    let tab = Addons.label().to_lowercase();
     hits.extend(extras.iter().filter_map(|x| {
-        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: tab.clone() };
+        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: x.tab.label().to_lowercase() };
         let score = terms.iter().try_fold(0, |sum, t| term_score(&i, t).map(|s| sum + s))?;
-        Some(Hit { id: x.id.clone(), tab: Addons, label: x.label.clone(), keys: None, action: None, score })
+        Some(Hit { id: x.id.clone(), tab: x.tab, label: x.label.clone(), keys: None, action: None, score })
     }));
     hits.extend(defs().filter_map(|d| {
         let score = action_score(d.label, &bound_keys(keymap, d.action), &terms)?;
@@ -499,7 +501,7 @@ mod tests {
         let under = |k: &str| key == k || key.starts_with(&format!("{k}."));
         // (the table that holds claimed keys is claimed by them)
         let parent = |k: &str| k.starts_with(&format!("{key}."));
-        let claimed = || ENTRIES.iter().flat_map(|e| e.keys).copied().chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| *k));
+        let claimed = || ENTRIES.iter().flat_map(|e| e.keys).copied().chain(CLIPPER_PAGE_KEYS.iter().copied()).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| *k));
         claimed().any(|k| under(k) || parent(k))
     }
 
@@ -512,7 +514,7 @@ mod tests {
         assert!(missing.is_empty(), "these settings of the file are neither a row of settings/registry.rs (ENTRIES, keys) nor in NOT_IN_THE_DIALOG: {missing:?}");
         // and nothing named there is gone from the file
         let known = |k: &str| keys.iter().any(|w| *w == k || w.starts_with(&format!("{k}.")));
-        for k in ENTRIES.iter().flat_map(|e| e.keys).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| k)) {
+        for k in ENTRIES.iter().flat_map(|e| e.keys).chain(CLIPPER_PAGE_KEYS).chain(NOT_IN_THE_DIALOG.iter().map(|(k, _)| k)) {
             assert!(known(k), "{k} is named in settings/registry.rs but the settings file has no such key");
         }
         // the last two settings added by other changes are found

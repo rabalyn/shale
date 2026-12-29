@@ -1,19 +1,22 @@
 ---
 features:
   - "Keyboard only: sidebar, file list and vim-style editing"
+created: 2026-11-16T18:29:35+01:00
 ---
 How you write in Shale. Back to [[Start here]]; the links and embeds are in [[Notes and links]].
 
 # Lists and lines
 
 - **Enter** continues a list (also numbered lists and to-dos `- [ ]`), and a carousel: at the end of a slide line it starts the next slide (`> ![[` and the list of files opens), on an empty slide line it ends the carousel; in vim-style editing **o** does the same on those lines (see [[Reading view]]).
-- **Tab / Shift+Tab** indent list items, or change heading levels.
+- **Tab / Shift+Tab** indent list items, or change heading levels. In a numbered list the items below are renumbered.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);
-  a wrapped line keeps one number.
+  a wrapped line keeps one number. They count the text of the note: the properties at the top (the
+  front matter) have no numbers, and the first line after them is 1. `:12` and the line numbers in
+  search results mean the same lines.
 - The **cursor** has a shape of your choice (Settings → Editor → Cursor): a bar before the character at the
   cursor (the default), a bar after it, a block or an underline. With vim-style editing the cursor in
-  normal mode has its own choice (Settings → Vim, default: block). "Blinking cursor" turns the blinking off.
+  normal mode has its own choice (Settings → Vim, default: block). "Blinking cursor" turns the blinking off. A cursor that blinks stands still, shown, after 10 seconds without a key, a click or the window getting the focus, and blinks again with the next one.
 
 # Folding
 
@@ -34,10 +37,11 @@ line numbers). Click it to fold; a folded block always shows ▸, and clicking i
 
 | Keys | What it does |
 |---|---|
-| Ctrl+Shift+K | fold the block at the cursor (on a line inside a block: that block, and the cursor goes to its first line; on an already folded line: the block around it) |
-| Ctrl+Shift+J | unfold the block at the cursor (folds inside it stay folded) |
-| Ctrl+Shift+O, Ctrl+Shift+I | fold all, unfold all |
-| `za` `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: toggle, fold, unfold, fold all, unfold all |
+| Ctrl+Shift+[ | fold the block at the cursor (on a line inside a block: that block, and the cursor goes to its first line; on an already folded line: the block around it) |
+| Ctrl+Shift+] | unfold the block at the cursor (folds inside it stay folded); on keyboards that type the brackets with AltGr the keys are Ctrl+F8 (fold) and Ctrl+F11 (unfold) |
+| Ctrl+K Ctrl+0, Ctrl+K Ctrl+J | fold all, unfold all (press Ctrl+K, then Ctrl+0 or Ctrl+J) |
+| `zc` `zo`, `zM` `zR` | vim-style editing, normal mode: fold, unfold, fold all, unfold all |
+| Page Down / Page Up, Shift for a selection | one page (the visible height less a line) down / up in the same column, passing over a folded block, which stays folded; in vim-style normal mode also Ctrl+F / Ctrl+B (a page, like vim) and Ctrl+D / Ctrl+U (half a page). There Ctrl+F is no longer Find: use F3, the command palette or `/` (see [[Keyboard shortcuts]]) |
 
 The keys can be changed in Settings → Keybindings (Note view), see [[Keyboard shortcuts]]. The text is never
 changed by folding, and undo, selection and copy work as always. The cursor never stays in hidden text: if you move into a folded block
@@ -48,11 +52,11 @@ Folds are remembered per note, also after you quit and start Shale again (in the
 
 A line that starts with `>` is a quote. A quote inside a quote, written `> >` (or `>>`), is a **second level**, and so on. Every level has **its own bar**, in its own colour and width (the colours come from your theme and are checked to read on its background, light or dark), so you see which reply answers which. Plain one-level quotes look as before. In the editor the bars are drawn between the line numbers and the text while the Markdown preview is on, and in the [[Reading view]] the text is indented by the level.
 
-![[quotes-reading.png]]
+![[quotes-reading.webp]]
 
 Each level folds on its own: hover its first line and click the ▾, and everything inside it (the deeper levels, too) folds to the badge `… n lines`. Click the ▸ or the badge to open it again. A note with `type: zammad-ticket` opens with the second level and deeper folded, as an imported mail folds its quotes, and its badge says `… n quoted lines`. Callouts (`> [!note]`) are drawn as boxes and fold by their own mark, see [[Callouts]].
 
-![[quotes-editor.png]]
+![[quotes-editor.webp]]
 
 ## Callouts
 
@@ -77,6 +81,10 @@ Properties in the editor** is `Folded` (the default: the one line), `Card` (the 
 card as in the reading view, a mail header for a mail, the time and place for an event, and so on; a click on the card
 opens the lines, and a person with a note or a date in it works as in the reading view; a card with many properties is cut off after the number of lines of **Longest properties card** (8 by default) and scrolls inside that height, and the ▸ / ▾ marker left of it switches between the short card and the whole one) or `Raw`, which opens a note
 with its properties unfolded.
+
+The folded line and the card leave out the ids and settings that are meant for programs, among them the keys Shale writes for itself (`message-id`, `thread-id`, `event-data`, `event-stamp` and so on). They are still in the note: **All properties** and the raw lines show them.
+
+**Links in properties.** A value that is a link is a link in the card and in the folded line: `[[Julia Agent]]` or `[[Folder/Julia Agent|Julia]]` (also several, in a list), a Markdown link to a note, and a web address starting with `http://` or `https://`. A click opens the note (Ctrl or the middle button: in a new tab; a link to a note that is not there is red and a click offers to create it) or the address in your browser. A link inside other text is a link and the rest stays text. In the raw lines of the editor the same links work as in the text of the note.
 
 ### Editing properties in the card
 
@@ -124,7 +132,35 @@ list stays in the form it had (`[a, b]` stays a flow list, a `- a` list stays a 
 stays, the line ends of the note stay, and every other line is the same as before. It is one undo step (Ctrl+Z in
 the editor brings the old value back) and it is saved like typing. **A card edit is an edit of the note**, so it sets
 `modified:` to the time of the change. A note that cannot be written (it could not be read, or has a conflict copy that
-is not settled yet) is left as it is and a message says that the property was not saved.
+is not settled yet) is left as it is and a message says that the property was not saved. A NUL character in pasted text is replaced by the replacement character (U+FFFD), and the paste says so once.
+
+### Completing properties
+
+While you type in the properties of a note, the editor lists what fits, in the same small list as for tags and citations
+(↓ ↑ or Ctrl+J / Ctrl+K choose, **Enter**, **Tab** or a click pick, **Esc** closes it, and it stays closed on that line; in
+vim-style editing it works in insert mode). Nothing is listed in the text of the note.
+
+- **Property names** are listed as soon as you are on an empty line of the properties, before you type anything, each
+  with a short description. What fits the note comes first: `members` in a group note, the contact fields in a note of
+  an address book, `attendees` in a meeting note. Then come the names your vault uses (the most used first) and then
+  everything else Shale reads. The list scrolls, and typing narrows it (the letters need not be next to each other:
+  `ltp` finds `latex-template`). Enter on that empty line is still a new line, and Tab still indents, until you choose
+  an entry with the arrows or type a letter. Names the note already has are not offered. A pick writes `name: `.
+- **Values** are listed as soon as the cursor is behind `name: `, with nothing chosen until you type or use the arrows.
+- **People** (`members`, `attendees`, `owner`, ...) lists the people of your address books; you need not type `[[`. A
+  pick writes the link in quotes, and behind `members:` it starts a list item, so you can pick the next one.
+- **`type`, `status`, `priority`** and similar list the words Shale knows, a date property today and tomorrow, a yes or
+  no property `true` and `false`.
+- **`order:`** lists the notes and folders of the note's folder that it does not list yet, also inside `[ ... ]` and in
+  a list with `- `.
+- **`latex-template:`** lists the template sets and their kinds (`set/kind`); **`bibliography:`** lists the `.bib` files of
+  the vault, the ones in the note's folder first; a template field with a fixed set of choices lists them.
+- **`citation-style`, `language`, `float-numbering`, `thesis-part`** and similar properties list the words they know.
+  `tags:` lists your tags, as in the text.
+- **Any other property** lists the values it has in your other notes, the most used first. An address, a phone number
+  or the name of a contact from another note is offered only where it stands in this note already.
+
+The properties card (**Edit**, and **Add property**) offers the same names and values below the field.
 
 ### Created, modified and priority
 
@@ -136,7 +172,15 @@ times with the time zone, for example `2026-11-23T14:05:09+01:00`. A note withou
 when you save it; an empty note stays empty, and drawings and other files are never touched. Notes that carry no
 `created:` (made before, or by another program) are dated by the `YYMMDD_` prefix of their name and then by the file
 time, so **Created** and **Modified** in the file list sort by these dates. If you edit a note in another program,
-Shale notices at its next save, which then sets `modified:`. A new note made from the text of another note (a copy, a template) does not take over `created:` and `modified:`; it gets its own when it is first saved.
+Shale notices at its next save, which then sets `modified:`. A new note made from the text of another note (a copy, a template) does not take over `created:` and `modified:`; it gets its own when it is made.
+
+The first save of a note that has no `created:` does not write the time of that save: it takes the best date the note
+knows, the `date:` of an import (a mail's sent date, an event's start, a clipped page, a chat day), else the `YYMMDD_` prefix of
+its name, else the month folder of a note an add-on made, and only then the time of the save. So a mail of 2019 that you edit
+today stays a mail of 2019. Notes that Shale makes (an import, a contact, a ticket) get `created:` and `modified:` when they are
+made: from the source where it knows them (a ticket's `created:` and `updated:`, a mail's `date:`), else the time they were made. Notes already
+on disk are not rewritten; the older keys (`date:` of an import, `updated:` of a ticket) are read where `created:` and
+`modified:` are missing, so they work at once.
 
 `priority:` is optional and yours to set, with the five levels of Obsidian Tasks: `highest`, `high`, `medium`,
 `low` or `lowest`. Any other value is ignored. A note with a priority shows it in its folded properties line.
@@ -172,7 +216,7 @@ A code block of 20 lines or more shows as plain code for a moment when it first 
 colours a few tens of milliseconds later: it is coloured on a background thread so the note stays responsive. The block does
 not change size when the colours arrive. Exports are always fully coloured.
 
-![[editor-code-box.png]]
+![[editor-code-box.webp]]
 
 A code block whose first line says `shale-query` is a **query block**: with the preview on it is drawn as the list or the table of the notes its query finds, and the cursor in it shows its lines. In vim-style normal mode it stays drawn: `j` and `k` move along its entries, Shift+K previews one, Enter opens it and `i` edits the query. See [[Query blocks]].
 
@@ -183,12 +227,17 @@ leading date prefix `YYMMDD_` (a note called `261117_Plan.md` shows `Plan`). Edi
 note; the prefix stays and links in other notes are updated. Tabs show the name without the prefix
 too; the file list and links keep the full name.
 
+A rename or move that is interrupted (a crash, a power cut) is finished when Shale next opens the vault:
+it completes the links it had not yet updated and names those notes. For that it first notes in its own
+data folder what is about to move (no note text); if it cannot write there, nothing is renamed.
+Nothing is deleted: if two copies of a file were left, Shale keeps both and names them.
+
 A note with a `title:` property (a ticket from a sync, a clipped page) shows **that title** in the title line
 and in its tab instead of the file name. Edit the title line and the property changes (one undo step, saved like
 any edit); the file name and the links to the note stay as they are. In a link, `[[ticket-4711|Printer is on fire]]`
 is the portable form: the file name finds the note, the title is only its label, and the link works in Obsidian and
 Zettlr too. A bare `[[Printer is on fire]]` does **not** find a note by its title. The `[[` suggestions and the quick
-switcher (Ctrl+O) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
+switcher (Ctrl+P) match the title, the title line and the aliases: an entry `Printer is on fire → ticket-4711` writes
 `[[ticket-4711|Printer is on fire]]`. Shale does not rewrite such a label when the title changes later: the label is
 your text, so change it by hand where you want it new. Settings → Editor → "Date prefix for new notes"
 (on by default) names the notes Shale makes `YYMMDD_<name>` with today's date. The title line is not
@@ -196,7 +245,8 @@ part of the text, so a `#` heading in the note is an ordinary heading, numbered 
 
 Pasting text whose headings are all `##` or deeper asks "The pasted text has no # heading. Lift its
 headings?": **Lift** moves them up so that the highest becomes `#`, **Paste as it is** (or Esc) pastes
-the text unchanged. Text without headings, or with a `#`, is pasted at once.
+the text unchanged. Text without headings, or with a `#`, is pasted at once, and so is every paste into a
+[[Boards|board]] or a chat note.
 
 # Heading levels
 
@@ -205,7 +255,8 @@ A note whose headings skip levels gets a thin bar above its text, below the tool
 heading" for a note that starts at `##`, "Headings: level 2 is skipped" for a `#` followed by a `###`, or both
 ("Headings: no level 1 heading, level 3 is skipped" for `##` and `####`). A note without headings, and one whose levels
 run from `#` to the deepest with none missing, shows nothing. Headings in code blocks, in `$$` math blocks and in the
-front matter are not counted; only `#` headings are (a title underlined with `===` is none).
+front matter are not counted; only `#` headings are (a title underlined with `===` is none). A [[Boards|board]] shows no
+bar: its `##` headings are its lanes, and nothing moves them.
 
 When the highest heading is deeper than `#`, the bar has a button **Move all up by 1** (or 2, …: the highest level found
 minus one) that takes that many `#` off the start of every heading, so `##` and `###` become `#` and `##`. It is one
@@ -213,18 +264,46 @@ undo step (Ctrl+Z, or `u` with Vim-style editing), and it works the same in the 
 warned about: the button moves all headings by the same amount, and if a gap is left the bar stays and names it. The
 **×** at the right hides the bar for this note, until you quit Shale; it is not written anywhere.
 
-![[editor-heading-bar.png]]
+![[editor-heading-bar.webp]]
 
 # Formatting toolbar
 
-![[editor-colours.png]]
+![[editor-colours.webp]]
 
-A row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
-~~S~~trikethrough, `==` highlight, `<>` inline code; the highlight colour and font colour
-split buttons (apply the current colour, ▾ for the palette); a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list,
-task, quote; left, centre and right alignment of the paragraphs under the cursor (see [[PDF#Aligned paragraphs]]); code block, horizontal rule, page break (a dashed rule in the preview and the reading
-view, a new page in the PDF, see [[PDF]]), table; `[[ ]]` note link, `[ ]( )` web link, `![[ ]]`
-embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** button (a menu of the 13 callout types: it writes the head `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see [[Callouts#Inserting a callout]]); an **image carousel** button (a carousel callout with an empty embed to fill, see [[Callouts]]); and "Clear formatting". The carousel and callout buttons have no key until you give them one (Settings → Keybindings, "Note: Image carousel button" and "Note: Callout button", which opens the menu).
+One row of buttons centred above the text of a note (not in the reading view): **B**old, *I*talic,
+~~S~~trikethrough, the highlight colour and font colour split buttons (apply the current colour, ▾ for the palette);
+a **H** menu for headings (Normal text, Heading 1 to 6); bullet list, numbered list, task, quote; **Link**, **Insert**
+and **⋯** (**More buttons**).
+
+- **Link** offers a link to a note, a person or a web address, and below a line every source of links the vault has in
+  use (for example Paperless documents or a forge), each with what you can type instead, such as `[[d `. Choosing a
+  note, a person or a source opens a search box where the cursor is; selected words are searched for first and become
+  the words of the link. Nothing changes until you choose a row; Esc leaves the note as it was, and one Ctrl+Z takes
+  the link back.
+
+![[editor-link-menu.webp]]
+
+- **Insert** works without the mouse: **Alt+Shift+I** opens it, with the first entry marked, also while the
+  toolbar is hidden (then at the cursor). Arrows or **Ctrl+J** / **Ctrl+K** move, **Enter** inserts, **→** opens
+  the callouts and templates, **←** goes back, typing narrows the entries (`war` finds the warning callout) and
+  **Esc** clears what you typed, then closes, leaving the note as it was.
+- **Insert** has file or picture (it opens the `[!` file picker of [[Notes and links]]), image carousel (a carousel
+  callout with an empty embed to fill, see [[Callouts]]), table, **callout** (the 13 types: it writes the head
+  `> [!type] ` as a block of its own, or makes the selected lines the callout's body, see
+  [[Callouts#Inserting a callout]]), code block, formula, horizontal rule, page break (a dashed rule in the preview
+  and the reading view, a new page in the PDF, see [[PDF]]) and template.
+  At the end, an add-on can offer something to insert, such as **Picture from Immich**: it opens the add-on's search
+  with Download chosen.
+- **⋯** has **Plain highlight** (it writes Markdown's `==text==`; the highlighter button in the row writes a colour), `<>` inline code, left, centre and right alignment of the paragraphs under the cursor
+  (see [[PDF#Aligned paragraphs]]) and "Clear formatting". The row never wraps: in a narrow pane the buttons that do
+  not fit go into **⋯** too and work there as before. **Choose buttons** in **⋯** lists every button with a box, so
+  you keep in the row only the ones you use.
+
+![[editor-toolbar-narrow.webp]]
+
+Every menu row and every tooltip shows what you can type for the same thing and the key bound to it now.
+The image carousel has the key Alt+Shift+M (none on macOS); the callout menu has no key until you give it one
+(Settings → Keybindings, "Note: Callout button"). Everything here is also in [[#The right-click menu]].
 
 - With text selected, an inline button wraps it in the markers; click it again and they come
   off. With nothing selected it puts the markers in and the cursor between them.
@@ -245,6 +324,56 @@ embed (it opens the `[!` file picker of [[Notes and links]]); a **callout** butt
 - Settings → Editor → Editing, "Show formatting toolbar" turns the toolbar off; "Toolbar button size"
   makes its buttons bigger or smaller (80 % to 200 %, 110 % by default).
 - For a thesis a second row can be switched on under the toolbar: [[#The thesis bar]].
+
+# The right-click menu
+
+A **right click** on the text of a note opens **Cut**, **Copy**, **Paste** and **Select all**, then **Link to ▸**,
+**Insert ▸** and **Format ▸**, and below a line **Turn selection into note** and **Change type to ▸**.
+Their lists are the toolbar's: the same entries in the same order, with the same keys and the same icons in front of
+the callout types, link sources and colours.
+
+![[editor-menu-callouts.webp]]
+
+![[editor-menu.webp]]
+
+![[editor-menu-headings.webp]]
+
+![[editor-menu-preview.webp]]
+
+A click outside the selection moves the cursor to where you clicked; a click inside it keeps the
+selection. Paste does what Ctrl+V does, with pictures, files and links.
+
+- **Turn selection into note**: select some text, choose the entry, give the new note a name (suggested from the
+  first heading or line) and a folder. The text moves into the new note and a link to it takes its place; one Ctrl+Z
+  brings the text back (the new note stays). The text is taken out only once the new note is written, and no file is
+  overwritten. Pictures and links keep leading to the same files; a footnote the text uses is copied along. A folder
+  with a template rule makes the note from its template. It is also a command of the palette, and you can give it a key.
+- **Change type to**: Note, Person, Meeting, Journal or Task list / board. Shale sets `type:` and adds the missing
+  properties of the type, empty; nothing else in the note changes. A person can be moved into your address book. The
+  entry is off for imported notes, for synced address books and when the properties cannot be read safely.
+- **Link to**: the same as the toolbar's **Link** button. The search box opens where you clicked. In a table cell
+  only the note link (around the words) and the web link can be chosen.
+- **Insert**: a heading, a list, a quote, then the same as the toolbar's **Insert** button (file or picture, image
+  carousel, table, callout, code block, formula, horizontal rule, page break, template), and, while the thesis bar is
+  shown, the entries of [[#The thesis bar]]. What an add-on can insert, such as **Picture from Immich**, is there too.
+- **Format**: bold, italic, strikethrough, highlight, inline code, highlight and font colour, alignment, clear
+  formatting. Each entry does what the toolbar button does and shows
+  what you can type for it and its key.
+- It all happens **where you clicked**: a link goes between those two characters, a table or a rule splits the line
+  there. One Ctrl+Z takes it back. A quote, callout or list item is never cut in two: a block goes behind it.
+- **Preview**: rest the pointer on an entry, or go through the menu with the arrow keys, and the note shows how
+  it would look, marked **Preview**. Nothing is changed or saved until you choose the entry; Esc or a click
+  outside closes the menu and the preview with it. Entries that first ask for something (a link, a formula, a
+  citation, a template) have none.
+- **What fits the place** is on top: rows and columns in a table, another item or a sub-item in a list, another
+  line in a quote or callout, another picture in a carousel, a heading of the same level or one deeper on a heading,
+  a caption or a carousel on a picture, **Copy code** in a code block.
+- The **heading** list marks the level of the section you clicked in ("this section", "one deeper", "one higher") and
+  ticks the level of a heading line.
+- An entry that would break what you clicked in is greyed out and says why: in the properties, a code block, a
+  formula, or a table cell.
+- On a formula or a Paperless link the menu has its own entries first. In a table, right-click a cell that you are
+  not editing.
 
 # Colours
 
@@ -300,6 +429,40 @@ image of the note through the same cache (inside a line too) and puts it in; an 
 export still finishes. Not ticked, the images stay links. A book (a folder as one PDF, also through a LaTeX
 template) has the same box and does the same for all its notes.
 
+# Pasting files and pictures
+
+Copy a file in your file manager, or a picture anywhere, and paste it with **Ctrl+V** (**Cmd+V** on macOS), with
+**Paste** in the right-click menu, or with `p` in vim mode. Shale does not ask: the file is **copied** into the
+[[Notes and links#The media folder|media folder]] and the link is put where you pasted. The original stays where it
+is, also when the file manager said "cut".
+
+- **In a note** any kind of file works. Pictures, PDFs, sound and video are shown (`![[…]]`), other files linked
+  (`[[…]]`); several files go on one line each, and one undo takes them all back. With **Settings → Import → Files from
+  outside the vault** on **Link where they are**, pictures, PDFs, sound and video are linked and not copied.
+- **In a mail** the files are attached. **In a chat room** they are linked in the box and sent with the message
+  ([[Chat]]). **In a post** pictures and videos join it ([[Feeds]]).
+- The same file pasted twice is stored once; another file with the same name gets a number. Nothing is overwritten.
+- At most 50 files at once. Folders, symbolic links and files on the network or a device are not copied, and a
+  message names them. A file that has no path of its own (an attachment shown in another program) cannot be pasted:
+  save it first.
+- A big copy runs in the background (it is listed with the other running tasks and can be stopped). Go on writing: the
+  link goes to the place of the paste. If that place changed, it goes to the cursor and a message says so. If you closed
+  the note, the mail or the post meanwhile, the files stay in the media folder and a message names them.
+
+## A pasted path asks
+
+When you paste **text** that is the path or `file://` address of files that are there (several lines, one each),
+Shale asks first, whatever the setting says: you may only want to link them.
+
+- **Copy into the vault** (**C**): as for a pasted file.
+- **Link where it is** (**L**): a link to the file where it is, nothing is copied. Offered for pictures, PDFs, sound
+  and video, and for files that are in the vault already.
+- **Paste as text** (**T**): the text goes in as it is.
+- **Esc**: nothing is pasted and nothing changes.
+
+Nothing is read or copied before you answer. This is only in a note; a mail, a post and a chat message take pasted
+text as text. A path on another computer (`\\server\share\…`) is never looked at and pastes as text.
+
 # Footnotes, underline, subscript and superscript
 
 A footnote is a reference in the text and a definition anywhere in the note:
@@ -333,7 +496,7 @@ the size. They follow the rules of the colour tags above: any letter case, they 
 are hidden by the Markdown preview. In a table cell, `<br>` (also `<br/>` and `<br />`) starts a new
 line in the cell, where the table is drawn as a grid; the cell editor keeps the tag as you wrote it.
 
-`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now). `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
+`<img src="pic.png" alt="text" width="300">` shows the picture like `![[pic.png|text|300]]` does (an address on the web stays text for now); the [[Import#Export to Word|Word export]] writes it as a picture too. `<iframe src="https://…"></iframe>` shows no web content; it is a link to the address. `<kbd>Ctrl</kbd>` is a key: it is drawn as code in the preview, the [[Reading view]] and the PDF.
 
 `<details>` is a block you can fold:
 
@@ -363,7 +526,7 @@ $$
 $$
 ```
 
-![[math-editor.png]]
+![[math-editor.webp]]
 
 The opening `$` is not followed by a space, the closing one is not preceded by a space and not followed by a digit, and both are on one line, so `costs $5 and $10` is no formula; `\$` is a plain dollar sign. A display formula is `$$…$$` on one line, or `$$` on lines of their own around one or more lines, or a ```` ```math ```` block. Nothing in code or in the front matter is a formula.
 
@@ -417,7 +580,7 @@ and of the exports, is in [[Writing a thesis]].
   its number and caption; Ctrl+click keeps the peek open until Esc. A key the bibliography does not have, a reference
   to a label that does not exist and a label that is used twice are drawn red, like a link to a note that is not
   there, and say why when the pointer rests on them.
-![[thesis-editor.png]]
+![[thesis-editor.webp]]
 
 - **The reading view** draws the thesis as it is exported: a citation as the style writes it (`(Knuth 1984, 12)`,
   `[3]`; the property `citation-style:` is `numeric`, `authoryear` (the default), `alphabetic`, `ieee` or `apa`), a
@@ -426,7 +589,7 @@ and of the exports, is in [[Writing a thesis]].
   `<!-- shale: bibliography -->`, puts it. In a book the list belongs to the book, so a chapter shows it only at that
   marker.
 
-![[thesis-reading.png]]
+![[thesis-reading.webp]]
 
 - **Abbreviations and a glossary.** Two fenced blocks, anywhere in the note or the book (usually one note of their
   own), define them: in ```` ```abbreviations ```` a line is `key: short | long` (`ml: ML | Machine Learning`), in
@@ -452,7 +615,7 @@ and of the exports, is in [[Writing a thesis]].
 
 # The thesis bar
 
-![[thesis-bar.png]]
+![[thesis-bar.webp]]
 
 A second row of buttons under the [[#Formatting toolbar]] for the syntax above. It is **off by default** and takes no room
 until it is on; no button of the formatting toolbar moves. It is shown when
@@ -504,7 +667,7 @@ numbers and called names are coloured.
 
 # Markdown preview
 
-![[editor-preview.png]]
+![[editor-preview.webp]]
 
 ![[preview-toggle.webm]]
 
@@ -552,9 +715,9 @@ one undo step. Typing ends the selection: the text goes into the top left cell o
 plain arrow key (it moves one cell on from the cell you started in) or **Esc** (it keeps that cell
 edited) ends the selection too.
 
-![[table-cell-edit.png]]
+![[table-cell-edit.webp]]
 
-![[table-cell-block.png]]
+![[table-cell-block.webp]]
 
 The clip selects a block with Shift+→ and Shift+↓, makes it bold with the toolbar and clears it
 with Backspace:
@@ -580,11 +743,11 @@ column under the pointer a **+** adds one after it and a **×** deletes it (the 
 last row and the last column stay). Each click changes only the table's lines, as one step you
 can undo, and the table stays a grid.
 
-![[table-grid.png]]
+![[table-grid.webp]]
 
 # Sound players
 
-![[sound-player.png]]
+![[sound-player.webp]]
 
 A sound embedded with `![[song.mp3]]` shows a player in the editor, the markdown preview and the
 reading view; videos work the same way. All about them is in [[Sounds and videos]].
@@ -594,16 +757,16 @@ reading view; videos work the same way. All about them is in [[Sounds and videos
 Move the mouse over a picture or a video in the editor: its edges and corners
 become handles, and a drag changes the size (the proportions stay). The width is written into
 the link when you let go: `![[photo.png|300]]` (points; this is also what Obsidian writes), and
-the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone) and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
+the reading view shows the embed at that width. A link with both, `![[photo.png|300x200]]`, draws the picture exactly that size, as Obsidian does (a drag writes a width only). A PDF embed takes `![[paper.pdf#page=3]]` (that page alone: only that page is drawn, not the ones before it). A PDF in a note draws at most two documents at a time (the others wait), keeps at most 256 MB of pages and spends at most a minute on one document; a PDF that goes over says how many pages are not shown, and opening it in your PDF viewer shows them all and `#height=400` (at most that high), also together as `#page=3&height=400`. Two round buttons sit in the corner of the
 picture, looking like the play button of the sound player: **100%** sets the natural size, and the
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
 
 **Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]`, `![[icon.png|18x18]]` or Obsidian's Markdown form `![alt|18](icon.png)`; small is a height of at most one and a half lines, of the heading's lines on a heading) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw such an icon at its size too.
 
-![[inline-icons-editor.png]]
+![[inline-icons-editor.webp]]
 
-![[image-resize.png]]
+![[image-resize.webp]]
 
 ![[image-resize.webm]]
 
@@ -620,13 +783,17 @@ typing; "Esc from insert mode" can make it step back one character like Vim does
 
 | Keys | What it does |
 |---|---|
-| h j k l, w b, W B, 0 $, gg G | move |
+| h j k l, w b e, W B E, 0 ^ $, gg G | move |
+| a number first: `3j`, `5w`, `3x`, `2p`, `5G` | repeat the motion or command; `5G` and `5gg` go to line 5; the status bar shows the keys typed so far (`2d3`) |
 | `:12` | jump to line 12 |
 | `/text`, n, N | search and go on |
 | i a I A o O | start typing; Esc stops |
 | x | delete a character |
-| v, V | select with the same motions; d cuts, y copies, p pastes |
-| dd | delete the line (onto the clipboard; p puts it back below) |
+| v, V | select with the same motions; d cuts, c cuts and types, y copies, p pastes |
+| d, c, y with a motion | `dw` `d$` `dG` `d2j` `c2w` `y3w`: delete, change (delete and type) or copy what the motion covers; the text goes onto the clipboard; `cw` changes up to the end of the word; one operator is one undo step |
+| dd, cc, yy, D, C, Y | the same for whole lines (`3dd`), or to the end of the line (`D`, `C`) |
+| `iw` `aw`, `i"` `a"`, `i(` `a(` ... after d, c or y (or in visual mode) | text objects: the word (`aw` with its blanks), the text in quotes `"` `'` or backtick on the line, the text in brackets `(` `[` `{` `<` (nesting counted, across lines; `b` is `(` and `B` is `{`): `ciw`, `di"`, `ci(`, `da[`; nothing changes when there is none |
+| Ctrl+O, Ctrl+I | back and forward in the jump list: `gg`, `G`, `:12`, `/`, `n` and `N` leave the place they came from (100 per note, one per line); in insert mode Ctrl+O is the quick switcher |
 | u, Ctrl+R | undo, redo: up to 200 steps per note, an insert session is one step; kept in the vault for 30 days, so it works after a restart ([[Data usage and caches]]) |
 | gt | follow the link under the cursor like a click (a note link or a web address) |
 | za, zc, zo, zM, zR | toggle, fold, unfold, fold all, unfold all (see Folding above) |
@@ -641,7 +808,7 @@ session), so the window never waits: it says "Loading …" first, and says why w
 read. The editor keeps the keyboard: moving the cursor, typing or **Esc** closes the preview. Press
 **Shift+K** again and the keyboard moves into the preview: **j / k** or **↓ / ↑** scroll,
 **Ctrl+D / Ctrl+U** or **PageDown / PageUp** scroll a page, **Enter** opens the link exactly as `gt`
-does (a missing note is created), **Ctrl+Enter** opens it in a new pane to the right of this
+does (for a missing note Shale asks where to make it), **Ctrl+Enter** opens it in a new pane to the right of this
 one (see [[Tabs]]; a web link opens in the browser as with Enter), and **Esc** closes the preview and gives the keyboard back to the
 editor, with the cursor where it was and the text unchanged. **Esc** always closes one layer, the
 innermost: a picture shown fullscreen in front of a preview or a peek closes first, the next Esc closes
@@ -653,8 +820,17 @@ mode): you can give it, for example, **Space P**.
 below the link, in a note, in the [[Reading view]] and on the mark of a link in a drawing. The preview closes by itself when the
 pointer has left both the link and the preview for a moment, on **Esc** or on a click elsewhere; a click
 inside it, or **Shift+K** (in the editor), makes it stay like one opened by the keyboard. Links to a note that does not
-exist and web links show no hover preview. Settings → Editor → "Preview a link on
+exist show no hover preview, nor do web links, except one with a card (below). Settings → Editor → "Preview a link on
 hover" sets the time in milliseconds; 0 turns it off.
+
+**The command.** **Preview the link at the cursor** (in the command palette; it has no key of its own until you
+give it one) opens the same preview with or without the vim-style keys.
+
+**Cards of add-ons.** An add-on that declares a link source knows the pages of its server. A web link to one of them
+(below the address of one of the add-on's accounts) shows a card in the preview: what the thing is, its state, some
+fields and tags. It opens when the pointer rests on the link, with **Shift+K** or with the command; **Enter** opens
+the browser. Shale asks the add-on only then, and keeps the cards in memory only: a card older than five minutes is
+shown with its time while it is asked again. When there is no card, the preview says why.
 
 The preview's size can be changed: drag one of its four edges or four corners (the mouse pointer
 turns into a resize arrow). The preview stays open while you drag, and the editor's cursor stays where
@@ -662,8 +838,9 @@ it is. The size is a setting that every preview uses and that is still there aft
 Settings → Vim → "Link preview size" shows it as two numbers (width and height in points;
 at least 240 x 160, and never bigger than the window) with a **Reset size** button, see [[Settings reference]].
 
-The status bar shows NORMAL, INSERT, VISUAL or V-LINE. The vim keys themselves cannot be
-rebound. In normal mode **Space Tab** goes back to the view this tab showed just before, and
+The status bar shows NORMAL, INSERT, VISUAL or V-LINE, and after it the keys of a command that is not finished yet
+(`NORMAL  2d3`). The vim keys themselves cannot be
+rebound, except the jump keys Ctrl+O and Ctrl+I (Settings → Keybindings → Vim-style editing, normal mode). In normal mode **Space Tab** goes back to the view this tab showed just before, and
 again to return. **Space f f** and **Space f g** open the pickers of [[Search and pickers]] (in every view, not only here).
 
 # Find in the note
@@ -682,13 +859,12 @@ nothing is shaded). The options are shared by all notes and last until Shale clo
 
 # Keyboard only
 
-![[keybindings.png]]
+![[keybindings.webp]]
 
-Ctrl+H (macOS: Cmd+Shift+H) puts the keyboard one place to the left (with split panes: into the pane on the left,
-from the first pane into the left sidebar), Ctrl+L one place to the right (from the sidebar into
-the first pane, then pane by pane; it stays in the last one). Ctrl+Shift+B opens
-the file list with the open note selected: j / k go from file to file, Ctrl+J / Ctrl+K from
-folder to folder, Space opens or closes a folder, Enter opens a file. All of this can be
+Ctrl+0 puts the keyboard in the left sidebar and Ctrl+1 to Ctrl+9 in the first to ninth pane (with Vim-style editing
+Space w h / Space w l move it one place to the left / right). Ctrl+Shift+E opens
+the file list with the open note selected: j / k go from file to file, Shift+J / Shift+K from
+folder to folder, l goes into a folder and h out of it, Space opens or closes a folder, Enter opens a file. All of this can be
 changed in Settings → Keybindings, see [[Keyboard shortcuts]].
 
 # Text size and width
@@ -696,5 +872,46 @@ changed in Settings → Keybindings, see [[Keyboard shortcuts]].
 "Readable line length" is in Settings → Appearance. The font and size of the raw markdown text and
 of the rendered text (the preview and the reading view) are two settings of their own in
 Settings → Fonts, see [[Fonts]] and [[Settings reference]].
+
+# Long notes
+
+A note of any length is edited the same way, and a note of tens of thousands of lines answers a key as fast as a short one. The text
+box does not hold the whole note: it holds the part you are looking at and about a screen of the note above and below it (whole
+paragraphs and blocks, never a cut one), and the room of the rest is left empty, as high as it is. The note itself is always whole, in
+memory and on disk; saving, search, the backlinks, the counts in the status bar and the exports read all of it.
+
+What you may notice:
+
+- **The scroll bar settles.** When a note opens, Shale lays out every block of it once in the background, the ones nearest to the
+  view first, so that the scroll bar gets its true length. Until then the thumb may move a little as the estimate of a block that was not
+  seen yet is replaced by its real height; the text in view does not move when that happens.
+- **A jump takes a moment longer in a very long note.** A link to a heading, a hit of the search, `G` in vim-style editing, Ctrl+Home
+  and Ctrl+End scroll to where the place is expected and then to where it is, with at most one small correction.
+- **A cursor far from the view stays where it is.** Scrolling away with the mouse wheel does not move the cursor. The next key you
+  type, a paste or a cursor key takes the view back to the cursor first (one frame later) and then does what it says. Keys that do
+  nothing to the cursor (Ctrl+S, Ctrl+F, a copy with nothing selected) leave the view where it is.
+- **Select all and a very large selection cost no more than a key.** The selection is the note's, not the text box's: it does not
+  make the part in the text box larger. Select all takes the view to the end of the note, as in a short note. What you copy, cut,
+  type over, paste over, replace with Enter, delete with Backspace or Delete, or indent with Tab is the whole selection, also where it
+  is far outside the view; the text in view is shown as selected. It is one step of Ctrl+Z. Dragging a selection with the mouse keeps
+  the place where you pressed however far you scroll; a drag that started with a double or triple click goes on by characters (not by
+  words or lines) once the view has moved a long way.
+- **A burst of keys is done in order.** A key that goes to the end of the note (Ctrl+End, Ctrl+Home, Ctrl+A; on a Mac Cmd+Down, Cmd+Up, Cmd+A) takes effect between the
+  keys you typed before and after it; a very long burst (hundreds of cursor keys held down after the program stalled) is done over a few
+  frames.
+- **A screen reader reads the part in the text box**, not the whole note (a tree of the whole note for screen readers is planned, #914).
+
+# A note that cannot be read
+
+Shale never replaces a file it could not read. A note whose bytes are not text, and a note that makes Shale itself fail while it reads it
+(an error in Shale, not in your note), are both opened as **a note that cannot be read**: it stays in the file list, it opens read-only with
+the reason ("Shale had an error while reading it"), and Shale does not change the file. No save, rename of a note it links to, checkbox,
+property change or link fix touches it, and no sync or push treats it as deleted (a push to a wiki waits and names the note). A toast
+names it once: “Plan” could not be read because of an error in Shale. Its file is unchanged. Several at once are one toast with the count.
+When you change the file with another program, or fix it in a text editor, Shale reads it again and it is a normal note. Shale writes a report of the error in its folder of
+crash reports; please send it so that the error can be fixed.
+
+If the text you **type** makes the reading fail, nothing you typed is lost: the note stays open and editable, and it is saved as usual. Until
+the text reads again, search and the link lists do not see it.
 
 #userguide #editor

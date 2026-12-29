@@ -19,7 +19,6 @@ pub enum Ask {
     /// a retention setting of this cache changed (save the settings, prune later)
     Changed(CacheId),
     /// empty the media cache of a Matrix account (Shale's id of it, CHAT-426)
-    #[cfg(feature = "matrix")]
     ClearMatrixMedia(String),
     /// open a vault file (USE-003)
     Open(PathBuf),
@@ -111,7 +110,9 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
         let text = match id {
             CacheId::TYPST_PACKAGES => "Downloaded on request: kept until you clear it",
             CacheId::MERMAID_FONTS => "Made again from the system fonts when a diagram is drawn: kept until you clear it",
+            CacheId::PERSON_COLOURS => "Counted again from the vault's notes after a change: kept until you clear it",
             CacheId::MEDIA_HASHES => "Read again from the vault's media files when an import needs it: kept until you clear it",
+            CacheId::CRASH_REPORTS => "The 10 newest reports are kept: no retention setting",
             _ => "Kept current: no retention setting",
         };
         crate::theme::prose(ui, muted(text).size(12.0));
@@ -223,7 +224,7 @@ fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
     let saved = match &u.saved {
         None => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label(muted("counting…"));
             });
             return;
@@ -385,7 +386,6 @@ fn retention_confirm_ui(ui: &mut Ui, r: &mut CacheRetention, id: CacheId, key: &
 /// The media cache of each Matrix account (CHAT-426, CHAT-427): its size and Clear. Clear empties that cache only,
 /// never the keys or the sign-in; the store's other parts (room state, the cache of events, the keys) are in the
 /// size of the account's store under Saved.
-#[cfg(feature = "matrix")]
 fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
     let Some(Ok(saved)) = &u.saved else { return };
     for m in &saved.matrix {
@@ -402,7 +402,7 @@ fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                     crate::busy::ui::status(ui, &u.busy, &key);
                 });
             });
-            crate::theme::prose(ui, muted(m.dir.join(crate::matrix::usage::MEDIA_FILE).display().to_string()).size(11.0));
+            crate::theme::prose(ui, muted(m.dir.join(crate::extension::chat::usage::MEDIA_FILE).display().to_string()).size(11.0));
             ui.label(human_bytes(m.media_bytes));
             crate::theme::prose(
                 ui,
@@ -419,7 +419,6 @@ pub fn show(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention) -> Vec<Ask> 
     let now = crate::time::now();
     saved_ui(ui, u, &mut out);
     cache_ui(ui, u, r, now, &mut out);
-    #[cfg(feature = "matrix")]
     matrix_ui(ui, u, &mut out);
     out
 }

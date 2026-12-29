@@ -2,12 +2,12 @@
 //! matches, selecting and scrolling to the current one, unfolding what hides it, painting the
 //! matches behind the text and leaving the cursor on the current match when the bar closes.
 
-use super::{moving_first, NoteEditor};
+use super::{moving_first, NoteEditor, View};
 use crate::find;
 use crate::find_bar::{self, Go, Keys, Mode, Options, Replace};
 use crate::markdown;
 use crate::theme;
-use eframe::egui::{self, text::CCursor, Galley, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
+use eframe::egui::{self, Pos2, Rect, Shape, Stroke, StrokeKind, Ui};
 use std::ops::Range;
 use std::path::Path;
 
@@ -230,7 +230,7 @@ impl NoteEditor {
             Replace::All => {
                 let (ca, cb) = (markdown::byte_to_char(text, a), markdown::byte_to_char(text, b));
                 self.record_before(ui.ctx(), &before);
-                self.set_cursor_chars(ui.ctx(), moving_first(ca, cb));
+                self.set_selection(ui.ctx(), moving_first(ca, cb));
                 self.last_selection = Some((cb, ca));
                 if self.vim_enabled {
                     self.vim.set_cursor(text, ca);
@@ -248,18 +248,7 @@ impl NoteEditor {
     /// back. The state after it is the one the text box has when Ctrl+Z is pressed, so it needs no point of its own (a point
     /// with another cursor would make the first Ctrl+Z a step that changes nothing).
     fn record_before(&self, ctx: &egui::Context, before: &str) {
-        let mut state = egui::text_edit::TextEditState::load(ctx, self.id).unwrap_or_default();
-        let was = state.cursor.char_range().unwrap_or(egui::text::CCursorRange::one(CCursor::new(0)));
-        let mut undoer = state.undoer();
-        undoer.add_undo(&(was, before.to_string()));
-        state.set_undoer(undoer);
-        state.store(ctx, self.id);
-    }
-
-    fn set_cursor_chars(&self, ctx: &egui::Context, range: egui::text::CCursorRange) {
-        let mut state = egui::text_edit::TextEditState::load(ctx, self.id).unwrap_or_default();
-        state.cursor.set_char_range(Some(range));
-        state.store(ctx, self.id);
+        self.sel().record_before(ctx, before);
     }
 
     /// Show the current match: unfold what hides it (EDIT-073), put it into the selection of the text box and remember
@@ -271,9 +260,7 @@ impl NoteEditor {
         let Some(m) = self.find.current_range().filter(|m| m.end <= text.len() && text.is_char_boundary(m.start) && text.is_char_boundary(m.end)) else { return false };
         let (a, b) = (markdown::byte_to_char(text, m.start), markdown::byte_to_char(text, m.end));
         if std::mem::take(&mut self.find.select) {
-            let mut state = egui::text_edit::TextEditState::load(ui.ctx(), self.id).unwrap_or_default();
-            state.cursor.set_char_range(Some(moving_first(a, b)));
-            state.store(ui.ctx(), self.id);
+            self.set_selection(ui.ctx(), moving_first(a, b));
             self.last_selection = Some((a, b));
         }
         if self.reveal_for_find(rel, fold, text, &m) {
@@ -296,13 +283,9 @@ impl NoteEditor {
     }
 
     /// Scroll the current match to a comfortable place (a third of the way down) unless it is in the middle part of the view.
-    pub(super) fn find_scroll_to(&mut self, ui: &Ui, galley: &Galley, pos: Pos2) {
+    pub(super) fn find_scroll_to(&mut self, ui: &Ui, shown: &View) {
         let Some(m) = self.find_scroll.take() else { return };
-        let text = &galley.job.text;
-        if m.start > text.len() || !text.is_char_boundary(m.start) {
-            return;
-        }
-        let r = galley.pos_from_cursor(CCursor::new(markdown::byte_to_char(text, m.start))).translate(pos.to_vec2());
+        let Some(r) = shown.byte_rect(m.start) else { return };
         let view = ui.clip_rect();
         let h = view.height();
         if r.min.y >= view.min.y + h * 0.1 && r.max.y <= view.max.y - h * 0.15 {
@@ -311,37 +294,39 @@ impl NoteEditor {
         ui.scroll_to_rect(Rect::from_min_max(r.min, Pos2::new(r.max.x, r.max.y + h / 3.0)), Some(egui::Align::Center));
     }
 
-    /// The matches in the rows of the view, as shapes for behind the text (EDIT-136). `skip` are byte ranges that are drawn
-    /// some other way (a table shown as a grid): their matches are counted and not painted.
-    pub(super) fn find_shapes(&self, ui: &Ui, galley: &Galley, index: &crate::galley_index::GalleyIndex, pos: Pos2, skip: &[Range<usize>]) -> Vec<Shape> {
-        let text = &galley.job.text;
+    /// The matches in the rows of the view, as shapes for behind the text (EDIT-136). `skip` are byte ranges of the note that are
+    /// drawn some other way (a table shown as a grid): their matches are counted and not painted. `note_len` is the note's length:
+    /// the matches are those of that text.
+    pub(super) fn find_shapes(&self, ui: &Ui, view: &View, note_len: usize, skip: &[Range<usize>]) -> Vec<Shape> {
+        let (galley, pos, text) = (view.galley(), view.pos(), view.text());
         let p = theme::palette();
         let mut shapes = Vec::new();
         // the range of “In selection”, faintly (EDIT-137)
-        if let Some(r) = self.find.within.as_ref().filter(|r| r.end <= text.len() && text.is_char_boundary(r.start) && text.is_char_boundary(r.end)) {
+        if let Some(r) = self.find.within.as_ref().and_then(|r| view.to_slice_bytes(r.clone())).filter(|r| text.is_char_boundary(r.start) && text.is_char_boundary(r.end)) {
             let (a, b) = (markdown::byte_to_char(text, r.start), markdown::byte_to_char(text, r.end));
             for rect in find_bar::match_rects(galley, pos, a, b) {
                 shapes.push(Shape::rect_filled(rect, 2.0, p.accent.gamma_multiply(0.12)));
             }
         }
         let matches = self.find.matches();
-        if matches.is_empty() || self.find.text_len() != Some(text.len()) {
+        if matches.is_empty() || self.find.text_len() != Some(note_len) {
             return shapes;
         }
-        let view = ui.clip_rect();
-        let chars = index.chars_between(view.min.y - pos.y, view.max.y - pos.y);
-        let (lo, hi) = (markdown::char_to_byte(text, chars.start), markdown::char_to_byte(text, chars.end.min(text.chars().count())));
-        let first = matches.partition_point(|m| m.end <= lo);
-        let last = matches.partition_point(|m| m.start < hi);
+        let clip = ui.clip_rect();
+        let (chars, bytes) = (view.visible_chars(clip), view.visible_bytes(clip));
+        let first = matches.partition_point(|m| m.end <= bytes.start);
+        let last = matches.partition_point(|m| m.start < bytes.end);
         let current = self.find.current_range();
-        let (mut at_byte, mut at_char) = (lo, chars.start);
+        let base = view.base();
+        let (mut at_byte, mut at_char) = (bytes.start - base.byte, chars.start - base.char);
         for m in &matches[first.min(last)..last] {
             if skip.iter().any(|s| s.start <= m.start && m.start < s.end) {
                 continue;
             }
-            let a = at_char + text[at_byte..m.start].chars().count();
-            let b = a + text[m.start..m.end].chars().count();
-            (at_byte, at_char) = (m.start, a);
+            let Some(ms) = view.to_slice_bytes(m.clone()) else { continue };
+            let a = at_char + text[at_byte..ms.start].chars().count();
+            let b = a + text[ms.clone()].chars().count();
+            (at_byte, at_char) = (ms.start, a);
             let is_current = current.as_ref() == Some(m);
             let fill = if is_current { p.find_current_bg } else { p.find_match_bg };
             for r in find_bar::match_rects(galley, pos, a, b) {

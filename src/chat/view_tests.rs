@@ -35,6 +35,8 @@ struct H {
     entries: Vec<ChatAccountEntry>,
     chat: Option<ChatRef>,
     text: Vec<String>,
+    /// the texts of the last frame and where they are
+    painted: Vec<(String, Rect)>,
     /// the filled rectangles the last frame painted
     fills: Vec<(Rect, egui::Color32)>,
     dir: test_dir::TestDir,
@@ -48,6 +50,16 @@ struct H {
     opened: Vec<String>,
     /// the vault the box's `[[` list reads (CHAT-540), none open by default
     vault: Option<crate::vault::Vault>,
+    /// the acts that the person confirmed in the question before an account ends (CHAT-575)
+    ended: Vec<super::state::waiting::Removal>,
+    /// the rooms that the person asked to see from the question about held messages (CHAT-583)
+    shown: Vec<ChatRef>,
+    /// the vault's settings that the notes of the check are taken with (the address books, CHAT-526)
+    settings: crate::vault_state::VaultSettings,
+    /// how often the window took the notes for a check of a file (CHAT-526)
+    snapshots: usize,
+    /// a smaller limit of the list of known contacts than the real one (CHAT-526: the list that is cut)
+    contact_limit: Option<usize>,
 }
 
 impl H {
@@ -62,7 +74,27 @@ impl H {
         st.sync_accounts(&entries);
         // (the tests of the box that do not look at the hold send at once: those of CHAT-509 turn it on)
         st.composer.settings.undo_seconds = 0;
-        H { ctx, t: 0.0, st, entries, chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![], vault: None }
+        H {
+            ctx,
+            t: 0.0,
+            st,
+            entries,
+            chat,
+            text: vec![],
+            painted: vec![],
+            fills: vec![],
+            dir,
+            copied: None,
+            width: 1100.0,
+            account_attachments: true,
+            opened: vec![],
+            vault: None,
+            ended: vec![],
+            shown: vec![],
+            settings: Default::default(),
+            snapshots: 0,
+            contact_limit: None,
+        }
     }
 
     fn demo(tag: &str, room: Option<&str>) -> H {
@@ -83,7 +115,30 @@ impl H {
         let chat = Some(ChatRef { account: e.id.clone(), room: "!a".into() });
         let mut st = st;
         st.composer.settings.undo_seconds = 0;
-        (H { ctx, t: 0.0, st, entries: vec![e], chat, text: vec![], fills: vec![], dir, copied: None, width: 1100.0, account_attachments: true, opened: vec![], vault: None }, script)
+        (
+            H {
+                ctx,
+                t: 0.0,
+                st,
+                entries: vec![e],
+                chat,
+                text: vec![],
+                painted: vec![],
+                fills: vec![],
+                dir,
+                copied: None,
+                width: 1100.0,
+                account_attachments: true,
+                opened: vec![],
+                vault: None,
+                ended: vec![],
+                shown: vec![],
+                settings: Default::default(),
+                snapshots: 0,
+                contact_limit: None,
+            },
+            script,
+        )
     }
 
     fn frame(&mut self, events: Vec<Event>) -> Vec<Ask> {
@@ -92,9 +147,21 @@ impl H {
         self.st.clock = self.t;
         self.st.poll();
         self.st.tick_hold();
+        // (and the notes of the vault for the check of a file, as the window offers them: only when a check is about to start)
+        let (vault, settings, snapshots, limit) = (self.vault.as_ref(), &self.settings, &mut self.snapshots, self.contact_limit);
+        self.st.files.offer_contacts(|| {
+            *snapshots += 1;
+            vault.map(|v| {
+                let all = crate::personal_data::KnownSource::of_vault(v, settings);
+                match limit {
+                    Some(max) => all.with_limit(max),
+                    None => all,
+                }
+            })
+        });
         self.st.tick_files();
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 4000.0))), time: Some(self.t), events, ..Default::default() };
-        let tab = TabCtx { chat: self.chat.clone(), vault: self.vault.as_ref(), account_attachments: self.account_attachments };
+        let tab = TabCtx { chat: self.chat.clone(), vault: self.vault.as_ref(), account_attachments: self.account_attachments, links: Default::default() };
         let mut asks = vec![];
         let mut out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| asks = view::show(ui, &mut self.st, &self.entries, &tab));
@@ -102,6 +169,8 @@ impl H {
             super::composer::ui::identity_dialog(ui.ctx(), &mut self.st);
             super::composer::edit::delete_dialog(ui.ctx(), &mut self.st);
             super::composer::ui::quit_dialog(ui.ctx(), &mut self.st);
+            self.ended.extend(super::waiting_ui::dialogs(ui.ctx(), &mut self.st));
+            self.shown.extend(super::held_ui::dialogs(ui.ctx(), &mut self.st));
             self.opened.extend(super::composer::confirm_ui::dialog(ui.ctx(), &mut self.st));
         });
         out.textures_delta.clear();
@@ -110,6 +179,7 @@ impl H {
                 self.copied = Some(t.clone());
             }
         }
+        self.painted = crate::reader::tests::shapes_text(&out.shapes);
         self.text.clear();
         self.fills.clear();
         for s in &out.shapes {
@@ -287,7 +357,7 @@ fn chat_107_pictures_come_in_lazily_a_missing_one_says_why_and_a_file_is_saved_l
     assert_eq!(h.st.saves.len(), 1, "the picker was asked");
     let key = h.st.saves.keys().next().unwrap().clone();
     let dest = h.dir.join("report.pdf");
-    h.st.complete_save(&key, &dest);
+    h.st.complete_save(&key, &dest, None);
     assert_eq!(std::fs::read(&dest).unwrap(), b"%PDF-1.4 a made-up report");
     assert!(h.st.messages.iter().any(|m| m.starts_with("Saved ")));
     // decrypted media is in memory only: the one file on disk is the one saved by choice
@@ -432,17 +502,20 @@ fn chat_101_the_window_keeps_drawing_while_the_source_is_slow() {
     let e = fake::entry();
     let mut h = H::with("chat-slow", vec![e.clone()], Some(ChatRef { account: e.id, room: DEV.into() }), Duration::from_millis(800));
     h.frame(vec![]);
+    // The answer needs the four waits of the made-up source (3.2 s in all): a frame that waited for the source would
+    // show it when it returns. So frames that return without it are frames that did not wait. Counted, not timed (DEV-130).
     let start = Instant::now();
-    let mut slowest = Duration::ZERO;
-    while !h.has("Merged. The release candidate is on its way.") && start.elapsed() < Duration::from_secs(20) {
-        let t = Instant::now();
+    let mut drawn_without_the_answer = 0;
+    while !h.has("Merged. The release candidate is on its way.") && start.elapsed() < Duration::from_secs(120) {
         h.frame(vec![]);
-        slowest = slowest.max(t.elapsed());
+        if !h.has("Merged. The release candidate is on its way.") {
+            drawn_without_the_answer += 1;
+        }
         std::thread::sleep(Duration::from_millis(20));
     }
     assert!(h.has("Merged. The release candidate is on its way."), "the answer came in the end");
     assert!(start.elapsed() >= Duration::from_millis(800), "it took its time");
-    assert!(slowest < Duration::from_millis(500), "no frame waited for the source: {slowest:?}");
+    assert!(drawn_without_the_answer >= 1, "frames were drawn while the source was slow, none waited for it");
 }
 
 /// The sidebar pane drawn alone.
@@ -768,7 +841,7 @@ fn chat_461_the_right_click_menu_of_a_room_in_the_tab_list_has_each_entry_and_as
     assert!(asks.contains(&Ask::OpenFolder(dir)), "{asks:?}");
     open(&mut h);
     let asks = h.click(&format!("ctx-settings:{DEV}"));
-    assert!(asks.contains(&Ask::Accounts), "Settings → Matrix: {asks:?}");
+    assert!(asks.contains(&Ask::Accounts), "Settings → Add-ons → Matrix: {asks:?}");
     open(&mut h);
     let asks = h.click(&format!("ctx-auto:{DEV}"));
     assert!(asks.contains(&Ask::Auto { chat, on: false }), "{asks:?}");
@@ -910,6 +983,51 @@ fn chat_435_the_search_of_a_room_lists_loaded_and_archived_messages_and_a_click_
     h.frame(vec![]);
     h.frame(vec![]);
     assert!(h.rect_starting("note-hit:").is_none());
+}
+
+// spec: CHAT-582, EXT-464
+#[test]
+fn chat_582_the_search_of_a_room_reaches_every_hit_sixty_at_a_time() {
+    use super::archive::search::{NoteHit, LIMIT};
+    let mut h = H::demo("chat-search-pages", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    let chat = h.chat.clone().unwrap();
+    let total = 2 * LIMIT + 10;
+    h.st.archive.note_hits = (0..total)
+        .map(|i| NoteHit {
+            path: std::path::PathBuf::from("Chat").join("Dev.md"),
+            line: i,
+            anchor: format!("m-{i:016x}"),
+            stamp: format!("2001-01-01 {:02}:{:02}", 23 - i / 60, 59 - i % 60),
+            sec: 0,
+            sender: "Carla Ruiz".into(),
+            snippet: format!("zebrafish {i}"),
+        })
+        .collect();
+    (h.st.archive.search_open, h.st.archive.search) = (true, "zebrafish".into());
+    h.st.archive.note_query = Some((chat.clone(), "zebrafish".into()));
+    let shown = |h: &H| h.st.rects.iter().filter(|r| r.0.starts_with("note-hit:")).map(|r| r.0.clone()).collect::<Vec<_>>();
+    h.settle("the first page", |h| h.rect("search-more").is_some());
+    let first = shown(&h);
+    assert_eq!(first.len(), LIMIT);
+    assert!(h.has_part(&format!("{total} found")), "{:?}", h.text);
+    // the wheel over the hits, down to their end, brings the pages that are left
+    for _ in 0..200 {
+        let at = h.rect_starting("note-hit:").map(|_| h.rect("search-box").unwrap().center() + Vec2::new(0.0, 90.0)).unwrap();
+        h.frame(vec![Event::PointerMoved(at), wheel(-40.0)]);
+        if shown(&h).len() == total {
+            break;
+        }
+    }
+    h.frame(vec![]);
+    let all = shown(&h);
+    assert_eq!(all.len(), total);
+    assert_eq!(all[..LIMIT], first[..], "the rows shown stay");
+    // another text starts at the first page again
+    h.st.archive.search = "zebra".into();
+    h.st.archive.note_query = Some((chat.clone(), "zebra".into()));
+    h.frame(vec![]);
+    assert_eq!(shown(&h).len(), LIMIT);
 }
 
 // spec: CHAT-400, CHAT-414
@@ -1895,29 +2013,32 @@ fn chat_509_closing_the_window_with_held_messages_asks_and_discard_sends_nothing
     h.frame(vec![]);
     assert!(h.st.may_close(), "the send queue has it");
     // the fallback: no answer within the time
-    h.st.in_flight = 1;
+    h.st.accounts[0].in_flight = 1;
     assert!(!h.st.may_close());
     h.t += super::composer::hold::LEAVE_AFTER + 1.0;
     h.st.clock = h.t;
     assert!(h.st.may_close(), "after the fallback time the window closes anyway");
 }
 
-// spec: CHAT-509
+// spec: CHAT-509, CHAT-575
 #[test]
-fn chat_509_removing_an_account_discards_its_held_messages_and_says_so() {
-    let (mut h, s) = written("chat-509-signout", Encryption::Encrypted, "gone with it");
+fn chat_509_an_account_that_drops_out_of_the_settings_does_not_lose_its_held_messages_and_says_so() {
+    let (mut h, s) = written("chat-509-signout", Encryption::Encrypted, "kept for the account");
     h.st.composer.settings.undo_seconds = 5;
     h.settle_box();
     h.click("composer-send");
     h.settle_box();
     assert_eq!(h.st.hold.len(), 1);
     h.st.sync_accounts(&[]);
-    assert!(h.st.hold.is_empty());
-    assert!(h.st.messages.iter().any(|m| m.contains("1 held message for") && m.contains("was discarded")), "{:?}", h.st.messages);
+    assert!(h.st.hold.is_empty(), "it left the hold");
+    // (it used to be discarded with "N held messages were discarded": the list also shrinks when the settings file is edited, damaged or rolled back)
+    assert!(h.st.messages.iter().any(|m| m.contains("1 message for") && m.contains("was not sent: this account is not in the settings any more")), "{:?}", h.st.messages);
+    assert!(!h.st.messages.iter().any(|m| m.contains("discarded")), "{:?}", h.st.messages);
+    assert_eq!(h.st.waiting_entries().len(), 1, "it waits, and is shown");
     h.t += 60.0;
     h.st.clock = h.t;
     h.st.tick_hold();
-    assert!(sent_texts(&s).is_empty());
+    assert!(sent_texts(&s).is_empty(), "nothing is sent by itself");
 }
 
 /// An own message that has not reached the server.
@@ -2237,11 +2358,20 @@ fn chat_522_the_buttons_and_the_keys_press_the_bar_on_the_text_of_the_box() {
 }
 
 #[cfg(test)]
+mod box_layout;
+#[cfg(test)]
 mod changes;
 #[cfg(test)]
+mod doubt;
+#[cfg(test)]
 mod files;
+mod held;
 #[cfg(test)]
 mod links;
+#[cfg(test)]
+mod private;
+#[cfg(test)]
+mod waiting;
 /// The timeline of `written`'s room with an own message, one of somebody else's and an own one that is a file.
 fn with_own_messages(tag: &str, typed: &str) -> (H, Script) {
     let (mut h, s) = written(tag, Encryption::Encrypted, typed);
@@ -2718,4 +2848,43 @@ fn chat_537_the_hover_bar_of_a_message_in_the_thread_panel_reacts_on_the_thread_
     let sent = reactions_sent(&s);
     assert_eq!(sent.len(), 1, "{sent:?}");
     assert_eq!((sent[0].0.clone(), sent[0].1.as_str(), sent[0].2.as_str()), (TimelineId::thread("!a", "$theirs:x"), "$theirs:x", "👍"));
+}
+
+// spec: TXT-009
+#[test]
+fn txt_009_a_drag_over_a_chat_message_copies_it_and_its_menu_has_copy_and_select_all() {
+    const BODY: &str = "Agreed, the plan covers the migration too.";
+    let mut h = H::demo("chat-select", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    let r = h.painted.iter().find(|(t, _)| t == BODY).expect("the message is painted").1;
+    let (from, to) = (r.left_center() + Vec2::new(0.5, 0.0), r.right_center() + Vec2::new(4.0, 0.0));
+    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    for events in [vec![Event::PointerMoved(from)], vec![button(from, true)], vec![Event::PointerMoved(from.lerp(to, 0.5))], vec![Event::PointerMoved(to)], vec![button(to, false)], vec![], vec![Event::Copy], vec![]] {
+        h.frame(events);
+    }
+    assert_eq!(h.copied.as_deref(), Some(BODY));
+    h.click_at(r.center(), PointerButton::Secondary, Modifiers::NONE);
+    assert!(h.has("Copy") && h.has("Select all"), "{:?}", h.text);
+}
+
+// spec: TXT-005, TXT-009
+#[test]
+fn txt_009_select_all_of_a_message_takes_the_quoted_reply_and_a_files_name() {
+    let mut h = H::demo("chat-select-all", Some(DEV));
+    h.settle("the last message", |h| h.has("Merged. The release candidate is on its way."));
+    h.settle_pictures();
+    for (shown, parts) in [("Agreed, the plan covers the migration too.", &["Ben Weber", "Release plan", "Agreed"][..]), ("📄 report.pdf", &["report.pdf", "2 MB"][..])] {
+        let at = h.painted.iter().find(|(t, _)| t == shown).unwrap_or_else(|| panic!("{shown}: {:?}", h.text)).1.center();
+        h.click_at(at, PointerButton::Secondary, Modifiers::NONE);
+        let entry = h.painted.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+        h.click_at(entry, PointerButton::Primary, Modifiers::NONE);
+        h.copied = None;
+        h.frame(vec![Event::Copy]);
+        h.frame(vec![]);
+        let copied = h.copied.clone().expect("copied");
+        for part in parts {
+            assert!(copied.contains(part), "{part}: {copied:?}");
+        }
+    }
 }

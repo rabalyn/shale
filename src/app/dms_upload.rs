@@ -29,7 +29,7 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let settings = &self.vdata.settings.paperless;
         if !settings.is_configured() {
-            self.toast("Paperless: there is no server for this vault yet (Settings → Paperless)");
+            self.toast_setting("Paperless: there is no server for this vault yet (Settings → Add-ons → Paperless)", "paperless.server");
             return;
         }
         let base = settings.url.clone();
@@ -41,14 +41,14 @@ impl ShaleApp {
             }
         };
         if crate::secrets::paperless_secret(&base).is_none() {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so nothing is sent");
+            self.toast_setting("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent", "paperless.server");
             return;
         }
         let request = Request { rel: rel.to_path_buf(), abs, local };
         if consent::given(&root) {
             self.dms_upload_next(request, details, ctx);
         } else {
-            self.modal = Some(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Consent { details } })));
+            self.open_modal(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Consent { details } })));
         }
     }
 
@@ -57,7 +57,7 @@ impl ShaleApp {
         let Some(text) = self.notes.get(note).map(|d| d.text.clone()) else { return };
         let tab = self.tabbar.tabs.get(self.tabbar.active).filter(|t| t.view == View::Note(note.to_path_buf())).or_else(|| self.tabbar.tabs.iter().find(|t| t.view == View::Note(note.to_path_buf())));
         let sel = tab.map_or(text.len()..text.len(), |t| t.editor.selection_bytes(ctx, &text));
-        let found = match &self.vault {
+        let found = match self.vault.as_ref() {
             Some(v) => upload_ui::linked(v, &text, note, sel),
             None => return,
         };
@@ -69,6 +69,10 @@ impl ShaleApp {
 
     /// The consent is there: the details dialog, or the upload at once with the file's name as the title (DMS-049).
     fn dms_upload_next(&mut self, request: Request, details: bool, ctx: &Context) {
+        // the details dialog is not opened over a dialog that holds something, and the list fetch is not started for it (#1519)
+        if details && self.refuse_for_dialog() {
+            return;
+        }
         let title = upload_ui::default_title(&request.rel);
         if !details {
             self.dms_upload_go(request, UploadMeta { title: Some(title), ..UploadMeta::default() }, ctx);
@@ -81,9 +85,9 @@ impl ShaleApp {
                 let c = ctx.clone();
                 form.fetch_lists(&self.busy, &base, token, move || c.request_repaint());
             }
-            None => form.problem = Some("There is no token on this computer yet (Settings → Paperless)".to_string()),
+            None => form.problem = Some("There is no token on this computer yet (Settings → Add-ons → Paperless)".to_string()),
         }
-        self.modal = Some(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Details(Box::new(form)) })));
+        self.open_modal(Modal::PaperlessUpload(Box::new(Ask { request, stage: Stage::Details(Box::new(form)) })));
     }
 
     /// Start the upload as a background job with Cancel (DMS-055).
@@ -91,12 +95,17 @@ impl ShaleApp {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let base = self.vdata.settings.paperless.url.clone();
         let Some(token) = crate::secrets::paperless_secret(&base) else {
-            self.toast("Paperless: there is no token on this computer yet (Settings → Paperless), so nothing is sent");
+            self.toast_setting("Paperless: there is no token on this computer yet (Settings → Add-ons → Paperless), so nothing is sent", "paperless.server");
             return;
         };
+        // text of the file that is only in memory is saved first, else nothing is sent (DATA-039)
+        if let Err(why) = self.save_before_send(std::slice::from_ref(&request.rel)) {
+            self.toast(format!("Paperless: {why}"));
+            return;
+        }
         let title = meta.title.clone().unwrap_or_else(|| upload_ui::default_title(&request.rel));
         let c = ctx.clone();
-        match upload_ui::start(&self.busy, &base, token, request.abs.clone(), meta.clone(), move || c.request_repaint()) {
+        match upload_ui::start(&self.busy, &base, token, root.clone(), request.abs.clone(), meta.clone(), move || c.request_repaint()) {
             Some(job) => self.dms.uploads.push(Running { request, vault: root, base, title, meta, job }),
             None => self.toast("This file is being uploaded already"),
         }
@@ -104,18 +113,25 @@ impl ShaleApp {
 
     /// Every frame: take in the uploads that have ended (DMS-052, DMS-053) and show a question that waited for a free window.
     pub(crate) fn dms_upload_tick(&mut self, ctx: &Context) {
+        // the origin and the link of an upload that is done are written as soon as the files of the vault are free (SYNC-147)
+        for (r, id, sha256) in std::mem::take(&mut self.dms.uploaded) {
+            self.dms_uploaded(r, id, sha256);
+        }
+        if !self.dms.uploaded.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
         let mut waiting = Vec::new();
         for r in std::mem::take(&mut self.dms.uploads) {
             match r.job.try_recv() {
                 Err(TryRecvError::Empty) => waiting.push(r),
                 Err(TryRecvError::Disconnected) => self.toast("Paperless: the upload stopped without an answer"),
                 Ok(Err(panic)) => self.toast(format!("Paperless: {panic}")),
-                Ok(Ok(Err(e))) => self.toast(format!("Paperless: “{}” was not uploaded: {e}", r.title)),
+                Ok(Ok(Err(e))) => self.toast_note(format!("Paperless: “{}” was not uploaded: {e}", r.title), r.request.rel.clone()),
                 Ok(Ok(Ok((Uploaded::Duplicate { id, title }, _)))) => {
                     let meta = r.meta.clone();
                     self.dms.asks.push(Ask { request: r.request, stage: Stage::Duplicate { id, title, meta } });
                 }
-                Ok(Ok(Ok((Uploaded::Done { id }, sha256)))) => self.dms_uploaded(&r, id, &sha256),
+                Ok(Ok(Ok((Uploaded::Done { id }, sha256)))) => self.dms_uploaded(r, id, sha256),
             }
         }
         if !waiting.is_empty() {
@@ -124,37 +140,52 @@ impl ShaleApp {
         self.dms.uploads = waiting;
         if self.modal.is_none() && !self.dms.asks.is_empty() {
             let ask = self.dms.asks.remove(0);
-            self.modal = Some(Modal::PaperlessUpload(Box::new(ask)));
+            self.open_modal(Modal::PaperlessUpload(Box::new(ask)));
         }
     }
 
     /// The server has the file as document `id`: its origin is recorded and the Paperless link is put next to the local one, the local
     /// file stays (DMS-052); the toast says how it ended with the address of the document (DMS-053).
-    fn dms_uploaded(&mut self, r: &Running, id: u64, sha256: &str) {
+    ///
+    /// The origin is a file of the vault and the link is a change of a note: both are written under the lock on the vault's files, tried
+    /// once; when it is busy the upload waits here (it is done on the server) and is finished in a later frame (SYNC-147, #1367).
+    fn dms_uploaded(&mut self, r: Running, id: u64, sha256: String) {
         let url = pick::document_url(&r.base, id);
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()).filter(|root| *root == r.vault) else {
             // the vault was closed or changed: nothing is written into the one that is open now
-            self.toast(format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title));
+            let text = format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title);
+            self.say(crate::messages::Message::new(text).link(crate::i18n::tr("message-open-paperless"), crate::messages::Target::Web(url.to_string())));
             return;
         };
-        let recorded = origin::record(&root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), sha256));
+        let Some(tree) = self.try_hold_sync_tree() else {
+            self.dms.uploaded.push((r, id, sha256));
+            return;
+        };
+        let recorded = origin::record(&tree, &root, upload_ui::origin_of(&r.request.rel, &r.base, id, crate::time::now(), &sha256));
         let mut linked = false;
+        let mut failed = None;
         if let Some((note, local)) = &r.request.local {
             let replacement = upload_ui::linked_text(local, &r.base, id, &r.title);
             let seen = self.notes.get(note).map(|d| d.text.clone()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(note)).map(|n| n.text.clone())).unwrap_or_default();
-            self.edit_note_text(note, &seen, |t| {
-                linked = t.contains(local.as_str());
-                linked.then(|| t.replacen(local.as_str(), &replacement, 1))
-            });
+            failed = self
+                .edit_note_text_held(&tree, note, &seen, |t| {
+                    linked = t.contains(local.as_str());
+                    linked.then(|| t.replacen(local.as_str(), &replacement, 1))
+                })
+                .err();
         }
+        drop(tree);
         let mut said = format!("Paperless: “{}” is uploaded as document {id}: {url}", r.title);
-        if r.request.local.is_some() && !linked {
+        if let Some(why) = &failed {
+            // the change was made for a text that is gone and was not written
+            said.push_str(&format!(" (its link could not be put in the note: {why})"));
+        } else if r.request.local.is_some() && !linked {
             said.push_str(" (its link is not in the note any more)");
         }
         if let Err(e) = recorded {
             said.push_str(&format!(" (its origin could not be recorded: {e})"));
         }
-        self.toast(said);
+        self.say(crate::messages::Message::new(said).link(crate::i18n::tr("message-open-paperless"), crate::messages::Target::Web(url.to_string())));
     }
 
     /// The dialog of an upload (DMS-049, DMS-050, DMS-054). True while it stays open.
@@ -290,7 +321,7 @@ fn details_form(ui: &mut Ui, f: &mut Form) {
         Some(_) => {}
         None if f.loading() => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 ui.label("Reading the lists of the server…");
             });
         }

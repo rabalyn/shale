@@ -80,31 +80,19 @@ impl SocialState {
     }
 }
 
-/// The pictures pasted into the window this frame, taken out of the events so nothing else pastes
-/// them: a clipboard picture, or a pasted text that is only an `<img>` tag while the clipboard
-/// holds a picture (a picture copied in a browser).
-pub fn take_pasted(ctx: &egui::Context, clipboard_image: impl Fn() -> Option<Result<egui::ColorImage, String>>) -> Vec<Result<Arc<egui::ColorImage>, String>> {
-    let mut out = vec![];
-    ctx.input_mut(|i| {
-        i.events.retain(|e| match e {
-            egui::Event::PasteImage(img) => {
-                out.push(Ok(img.clone()));
-                false
-            }
-            egui::Event::Paste(t) if crate::media::is_lone_img_tag(t) => match clipboard_image() {
-                Some(img) => {
-                    out.push(img.map(Arc::new));
-                    false
-                }
-                None => true,
-            },
-            _ => true,
-        });
-    });
-    out
-}
-
 /// The files of this frame's drop (window system), as paths.
 pub fn dropped_now(ctx: &egui::Context) -> Vec<PathBuf> {
     ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect())
+}
+
+impl super::state::SocialState {
+    /// Files that a paste copied into the vault join the post of `tab` as dropped ones do (MEDIA-033). False when that post is gone or can no
+    /// longer be changed.
+    pub fn queue_pictures(&mut self, tab: u64, account: &str, files: Vec<PathBuf>) -> bool {
+        let open = self.compose.as_ref().is_some_and(|c| c.tab == tab && c.account == account && c.stage == super::compose::Stage::Edit);
+        if open {
+            self.intake.queued.extend(files);
+        }
+        open
+    }
 }

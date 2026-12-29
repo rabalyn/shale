@@ -118,3 +118,90 @@ fn sync_085_connecting_asks_first_for_a_new_host_and_goes_on_after_the_yes() {
     let _ = connect_asking(&git, &vault, "https://127.0.0.1:1/ada/notes.git", ssh, &history, &tree, &cancel);
     assert_eq!(scan.calls(), calls);
 }
+
+// ----- `known_hosts` that another program saves, that is not UTF-8, that cannot be read, that is a link (DATA-032, #1433) -----
+
+fn a_key(host: &str) -> hostkey::HostKey {
+    hostkey::HostKey { line: format!("{host} ssh-ed25519 AAAAC3Nz-{host}"), fingerprint: "SHA256:x".into(), kind: "ED25519".into() }
+}
+
+// spec: DATA-032, SYNC-085
+#[test]
+fn data_032_known_hosts_that_another_program_saves_meanwhile_keeps_its_lines_and_gets_the_key() {
+    use crate::vault::race_tests::{hidden_in, saves, their_moments};
+    for plain in [false, true] {
+        let dir = test_dir::TestDir::new(&format!("hostkey-race-{plain}"));
+        let ssh = dir.join(".ssh");
+        std::fs::create_dir_all(&ssh).unwrap();
+        if !plain && !shale_fsio::exchange_supported(&ssh) {
+            continue;
+        }
+        let known_hosts = ssh.join("known_hosts");
+        std::fs::write(&known_hosts, "old ssh-ed25519 AAAA-old\n").unwrap();
+        // the break: in `trust` replace the `write_file_bytes(...)` call by `crate::fsutil::write_atomic_follow(known_hosts, &text)` (answer `Written`, the unchecked write): their line is gone
+        let armed = their_moments(&known_hosts, &[saves("old ssh-ed25519 AAAA-old\ntheirs ssh-ed25519 AAAA-theirs\n")], plain, 0);
+        hostkey::trust(&known_hosts, &[a_key("mine")]).unwrap();
+        drop(armed);
+        assert_eq!(std::fs::read_to_string(&known_hosts).unwrap(), "old ssh-ed25519 AAAA-old\ntheirs ssh-ed25519 AAAA-theirs\nmine ssh-ed25519 AAAAC3Nz-mine\n", "plain {plain}");
+        assert!(hidden_in(&ssh).is_empty(), "no hidden file, plain {plain}");
+    }
+}
+
+// spec: DATA-032, SYNC-085
+#[test]
+fn data_032_known_hosts_that_is_saved_at_every_try_is_left_as_it_was_saved_and_the_error_says_nothing_was_written() {
+    use crate::vault::race_tests::{saves, their_moments, Theirs};
+    let dir = test_dir::TestDir::new("hostkey-race-tries");
+    let ssh = dir.join(".ssh");
+    std::fs::create_dir_all(&ssh).unwrap();
+    if !shale_fsio::exchange_supported(&ssh) {
+        return;
+    }
+    let known_hosts = ssh.join("known_hosts");
+    std::fs::write(&known_hosts, "a ssh-ed25519 AAAA-a\n").unwrap();
+    let theirs: Vec<Theirs> = (0..crate::vault::NOTE_TRIES).map(|i| saves(&format!("saved {i}\n"))).collect();
+    // the break: in `trust` read `for _ in 0..1` or end the function with `Ok(())` after the loop (no error, and the tries are not the constant)
+    let armed = their_moments(&known_hosts, &theirs, false, 0);
+    let e = hostkey::trust(&known_hosts, &[a_key("mine")]).unwrap_err();
+    drop(armed);
+    assert!(e.contains("Nothing was written"), "{e}");
+    assert_eq!(std::fs::read_to_string(&known_hosts).unwrap(), format!("saved {}\n", crate::vault::NOTE_TRIES - 1));
+}
+
+// spec: DATA-032, SYNC-085
+#[test]
+fn data_032_known_hosts_that_is_not_utf8_keeps_every_byte_and_one_that_cannot_be_read_is_not_replaced() {
+    let dir = test_dir::TestDir::new("hostkey-bytes");
+    let known_hosts = dir.join("known_hosts");
+    let old: &[u8] = b"caf\xe9 ssh-ed25519 AAAA-latin1\n";
+    std::fs::write(&known_hosts, old).unwrap();
+    // the break: in `trust` read with `crate::fsutil::read_to_string(&target).unwrap_or_default()` (the file counts as empty and is replaced by the new key only)
+    hostkey::trust(&known_hosts, &[a_key("mine")]).unwrap();
+    assert_eq!(std::fs::read(&known_hosts).unwrap(), [old, b"mine ssh-ed25519 AAAAC3Nz-mine\n"].concat());
+    // a path that is a folder cannot be read: an error, nothing is written into or beside it
+    let unreadable = dir.join("folder");
+    std::fs::create_dir(&unreadable).unwrap();
+    // the break: in `trust` answer every read error with `None` (as a missing file): the replace of a folder then fails later or, for another kind of error, writes
+    let e = hostkey::trust(&unreadable, &[a_key("mine")]).unwrap_err();
+    assert!(e.contains("could not read"), "{e}");
+    assert!(std::fs::read_dir(&unreadable).unwrap().next().is_none());
+}
+
+// spec: DATA-032, SYNC-085
+#[cfg(unix)]
+#[test]
+fn data_032_known_hosts_that_is_a_link_is_followed_and_its_mode_stays() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = test_dir::TestDir::new("hostkey-link");
+    let real = dir.join("dotfiles/known_hosts");
+    std::fs::create_dir_all(real.parent().unwrap()).unwrap();
+    std::fs::write(&real, "old ssh-ed25519 AAAA-old\n").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let link = dir.join("known_hosts");
+    std::os::unix::fs::symlink(&real, &link).unwrap();
+    // the break: in `trust` do not resolve the link (`let target = known_hosts.to_path_buf()`): the replace refuses the link, or replaces it by a plain file
+    hostkey::trust(&link, &[a_key("mine")]).unwrap();
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays a link");
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "old ssh-ed25519 AAAA-old\nmine ssh-ed25519 AAAAC3Nz-mine\n");
+    assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
+}

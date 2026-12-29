@@ -4,6 +4,9 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[path = "rs_scan/cut.rs"]
+mod cut;
+
 /// The calls that start a program: `Command::new(…)`, and `program::confined(…)` and `program::unconfined(…)` which wrap it (BUILD-043).
 const STARTS: [&str; 3] = ["Command::new(", "program::confined(", "program::unconfined("];
 
@@ -40,9 +43,11 @@ fn shell_start(line: &str) -> Option<String> {
     SHELL_FLAGS.iter().chain(SHELL_LINES.iter()).find(|f| l.contains(*f)).map(|f| format!("{f} is a shell command line"))
 }
 
-/// The production code of a source file: what comes before its `#[cfg(test)]` module.
-fn production(text: &str) -> &str {
-    text.split("#[cfg(test)]").next().unwrap_or("")
+/// The production code of a source file: the text with every test-only item cut where it ends
+/// (`tests/rs_scan/cut.rs`), strings and line numbers as written. The code after a test helper or a
+/// test module is production code (#1420).
+fn production(text: &str) -> String {
+    cut::cut_tests(text, false)
 }
 
 /// Whether a file under `src/` is test code as a whole (`x_tests.rs`, `tests.rs`, `tests/…`, `ui_test_support.rs`).
@@ -130,4 +135,20 @@ fn sec_005_the_scan_finds_a_shell_and_leaves_argument_lists_alone() {
     let bad = shell_starts(&files);
     assert_eq!(bad.len(), 1, "only the production code of a.rs: {bad:?}");
     assert!(bad[0].starts_with("src/a.rs:1:"));
+}
+
+// spec: SEC-005
+#[test]
+fn sec_005_a_shell_after_a_test_only_item_is_found() {
+    // #1420: the scan ended a file at its first `#[cfg(test)]`; without the fix the line named in each case is not reported
+    for (text, line) in [
+        ("#[cfg(test)]\nfn helper() {}\nfn run() { Command::new(\"sh\"); }\n", 3),
+        ("#[cfg(test)]\nuse std::fs::File;\nfn run() { Command::new(\"bash\"); }\n", 3),
+        ("#[cfg(test)]\nthread_local! {\n    static A: u8 = 1;\n}\nfn run() { Command::new(\"cmd\"); }\n", 5),
+        ("#[cfg(test)]\nmod tests {\n    fn t() { Command::new(\"sh\"); }\n}\nfn run() { Command::new(\"sh\"); }\n", 5),
+    ] {
+        let bad = shell_starts(&[("src/a.rs".to_string(), text.to_string())]);
+        assert_eq!(bad.len(), 1, "{text:?}: {bad:?}");
+        assert!(bad[0].starts_with(&format!("src/a.rs:{line}:")), "{bad:?}");
+    }
 }

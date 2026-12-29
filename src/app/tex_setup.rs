@@ -1,6 +1,6 @@
 //! The guided setup of the LaTeX export in the window (TEX-017): opening it (by itself from the
-//! export dialog, from a "Set up…" hint, from Settings → LaTeX), its dialog, the test page, the way
-//! back to where the person came from, and the files dropped on it or on Settings → LaTeX, which
+//! export dialog, from a "Set up…" hint, from Settings → Add-ons → LaTeX), its dialog, the test page, the way
+//! back to where the person came from, and the files dropped on it or on Settings → Add-ons → LaTeX, which
 //! never reach the vault's own drop handling.
 
 use super::{Modal, ShaleApp};
@@ -36,13 +36,16 @@ impl ShaleApp {
             self.toast("Open a vault first: the templates are kept in it.");
             return;
         }
+        if self.refuse_for_dialog() {
+            return;
+        }
         self.bind_tex_sets();
         self.tex.sets.dirty = true;
         self.tex.sets.refresh();
         self.tex.open_setup(&self.cfg.tex, at, ret);
         self.vdata.state.latex_export.setup_seen = true;
         self.save_config();
-        self.modal = Some(Modal::TexSetup);
+        self.open_modal(Modal::TexSetup);
     }
 
     /// Where the export dialog sends the person: the step of a "Set up…" button that was pressed, or
@@ -101,6 +104,13 @@ impl ShaleApp {
                 return;
             }
         };
+        let addon = match self.tex.latex.clone() {
+            Ok(addon) => addon,
+            Err(_) => {
+                self.tex.setup.outcome = Some(failed("The test page is compiled by the LaTeX add-on: install it and switch it on in Settings → Add-ons.".into()));
+                return;
+            }
+        };
         let (Some(set), Some(vault)) = (self.tex.chosen_set().cloned(), self.vault.as_ref()) else {
             self.tex.setup.outcome = Some(failed("There are no templates to make a test page with.".into()));
             return;
@@ -108,7 +118,7 @@ impl ShaleApp {
         match setup::test_page(vault, &set) {
             Ok((_, doc)) => {
                 let ctx = ctx.clone();
-                self.tex.setup.job = Some(dialog::spawn_compile(engine, set, Arc::new(doc), move || ctx.request_repaint()));
+                self.tex.setup.job = Some(dialog::spawn_compile(engine, addon, set, Arc::new(doc), move || ctx.request_repaint()));
             }
             Err(e) => self.tex.setup.outcome = Some(failed(e)),
         }
@@ -125,7 +135,7 @@ impl ShaleApp {
         self.tex.setup = Default::default();
         match ret {
             Return::Nothing => return,
-            Return::Settings => return self.open_settings(crate::app::SettingsTab::Latex),
+            Return::Settings => return self.open_addon_page(crate::settings::addon_tabs::LATEX.id(), None),
             Return::Export(rel) => self.open_export_dialog(&rel),
             Return::ExportFolder(dir) => self.open_export_folder_dialog(&dir),
         }
@@ -144,12 +154,12 @@ impl ShaleApp {
     pub(crate) fn tex_drop_target(&self) -> Option<TexDrop> {
         match &self.modal {
             Some(Modal::TexSetup) => Some(TexDrop::Setup),
-            Some(Modal::Settings { tab: crate::app::SettingsTab::Latex, .. }) => Some(TexDrop::Settings),
+            Some(Modal::Settings { tab: crate::app::SettingsTab::Addon(key), .. }) if *key == crate::settings::addon_tabs::LATEX => Some(TexDrop::Settings),
             _ => None,
         }
     }
 
-    /// Take dropped files for the setup or for Settings → LaTeX; a toast says when nothing was taken, and which logo a dropped file became.
+    /// Take dropped files for the setup or for Settings → Add-ons → LaTeX; a toast says when nothing was taken, and which logo a dropped file became.
     pub(crate) fn tex_drop(&mut self, target: TexDrop, ctx: &egui::Context, paths: &[PathBuf]) {
         self.bind_tex_sets();
         let told = match target {
@@ -161,7 +171,7 @@ impl ShaleApp {
         }
     }
 
-    /// What a drag over the window says while the setup or Settings → LaTeX takes the files.
+    /// What a drag over the window says while the setup or Settings → Add-ons → LaTeX takes the files.
     pub(crate) fn tex_drop_hint(&self, target: TexDrop) -> &'static str {
         match (target, self.tex.setup.step) {
             (TexDrop::Setup, Step::Logo) => "Drop the logo here (a PDF or a PNG file)",

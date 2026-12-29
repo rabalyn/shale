@@ -62,7 +62,7 @@ fn vault_061_the_scan_makes_text_files_a_kind_of_their_own_that_is_no_note_and_n
 
 // spec: VAULT-062
 #[test]
-fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_bytes_and_other_encodings_are_not() {
+fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_bytes_are_not() {
     let plain = text_of(decode("héllo\nwörld\n".as_bytes(), 14));
     assert_eq!((plain.text.as_str(), plain.line_count(), plain.truncated), ("héllo\nwörld\n", 2, false));
     let marked = text_of(decode(b"\xef\xbb\xbfabc", 6));
@@ -80,7 +80,7 @@ fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_
     }
     assert_eq!(decode(b"abc\0def", 7), Loaded::NotText, "a NUL byte");
     assert_eq!(decode(b"\xff\xfe\0\0a\0\0\0", 8), Loaded::NotText, "a UTF-32 mark");
-    assert_eq!(decode(b"caf\xe9\n", 5), Loaded::NotText, "Latin-1 is no valid UTF-8");
+    assert_eq!(text_of(decode(b"caf\xe9 \x93x\x94\n", 9)).text, "café “x”\n", "not UTF-8 is read as Windows-1252 (VAULT-062)");
     assert_eq!(decode(b"\xfe\xff\xd8\x00a", 5), Loaded::NotText, "a lone surrogate");
     // a NUL after the first 8 KiB is no sign of a binary: it is shown as a picture of itself
     let mut late = vec![b'a'; SNIFF_BYTES];
@@ -89,7 +89,7 @@ fn vault_062_utf8_with_or_without_a_mark_and_utf16_with_a_mark_are_text_and_nul_
     // a cut file may end in the middle of a character
     let cut = &"aé".as_bytes()[..2];
     assert_eq!(text_of(decode(cut, 10)).text, "a", "cut at a character");
-    assert_eq!(decode(cut, cut.len() as u64), Loaded::NotText, "a whole file that ends so is not text");
+    assert_eq!(text_of(decode(cut, cut.len() as u64)).text, "a\u{c3}", "a whole file that ends so is Windows-1252 text");
 }
 
 // spec: VAULT-062
@@ -123,12 +123,12 @@ fn edit_204_a_file_over_the_limit_shows_its_start_up_to_a_whole_line_and_says_so
     assert_eq!(f.bytes, text.len() as u64, "the size on disk is known");
     assert!(f.text.len() <= MAX_BYTES && f.text.len() > MAX_BYTES - 100 && f.text.ends_with('\n'), "{}", f.text.len());
     assert!(text.starts_with(&f.text), "the start of the file");
-    assert!(super::ui::status(&f).starts_with("Only the first 2.0 MiB of this file (") && super::ui::status(&f).contains("MiB) are shown, "), "{}", super::ui::status(&f));
+    assert!(super::ui::status(&f, None).starts_with("Only the first 2.0 MiB of this file (") && super::ui::status(&f, None).contains("MiB) are shown, "), "{}", super::ui::status(&f, None));
     // exactly at the limit nothing is cut
     std::fs::write(d.join("fit.log"), "y".repeat(MAX_BYTES)).unwrap();
     let fit = text_of(file::read(&d.join("fit.log")));
     assert!((fit.truncated, fit.text.len()) == (false, MAX_BYTES));
-    assert!(super::ui::status(&fit).starts_with("Read-only · 1 line · 2.0 MiB"));
+    assert!(super::ui::status(&fit, None).starts_with("Read-only · 1 line · 2.0 MiB"));
     // a file of one endless line keeps its start
     std::fs::write(d.join("one.log"), "z".repeat(MAX_BYTES + 10)).unwrap();
     let one = text_of(file::read(&d.join("one.log")));
@@ -273,7 +273,7 @@ fn edit_204_highlighting_has_a_size_and_time_budget_and_falls_back_to_plain_text
 fn pdf_046_an_embedded_text_file_is_written_as_a_fenced_block_with_its_language_and_its_name_above() {
     let (v, _d) = vault_with("text-export", &[("Host.md", b"x"), ("code/app.py", b"a = 1\nb = 2\nc = 3\n"), ("log.txt", b"one\ntwo\n"), ("bin.json", b"{\0}")]);
     let host = "# H\n\n![[app.py#L2-L3]]\n\ntext\n\n![[app.py]]\n\n![[log.txt]]\n\n![[bin.json]]\n\n![[app.py#L9]]\n\n- ![[app.py]] in a list\n\n```\n![[app.py]]\n```\n";
-    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), host);
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), host, crate::markdown::export_scope::Scope::All);
     let expect = "\n*app.py, lines 2-3*\n\n```py\nb = 2\nc = 3\n```\n";
     assert!(out.contains(expect), "{out}");
     assert!(out.contains("*app.py*\n\n```py\na = 1\nb = 2\nc = 3\n```"), "the whole file: {out}");
@@ -290,7 +290,7 @@ fn pdf_046_an_embedded_text_file_is_written_as_a_fenced_block_with_its_language_
 fn pdf_046_a_file_with_backticks_cannot_end_its_block_and_write_markdown_after_it() {
     let hostile = "ok\n```\n# Injected\n![[Secret]]\n````\n[x](javascript:alert(1))\n";
     let (v, _d) = vault_with("text-export-fence", &[("Host.md", b"x"), ("evil.txt", hostile.as_bytes()), ("a_b&c.rs", b"fn a() {}")]);
-    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), "![[evil.txt]]\n\n![[a_b&c.rs]]\n");
+    let out = crate::markdown::export_embeds::expand(&v, Path::new("Host.md"), "![[evil.txt]]\n\n![[a_b&c.rs]]\n", crate::markdown::export_scope::Scope::All);
     assert!(out.contains("\n`````\nok\n```\n# Injected\n![[Secret]]\n````\n[x](javascript:alert(1))\n`````"), "the fence is longer than any run in the file: {out}");
     assert!(out.contains("*a\\_b\\&c.rs*"), "the name is plain words: {out}");
 }
@@ -310,6 +310,7 @@ fn vault_061_dropped_text_and_code_files_are_copied_as_they_are_and_are_text_fil
     assert!(notes.is_empty(), "{notes:?}");
     assert_eq!(items.iter().map(|i| i.kind().to_string()).collect::<Vec<_>>(), vec!["Files"], "the files are kept as files (a note that links them), not read as markdown");
     let o = crate::import::Options {
+        reuse: Default::default(),
         folder: "In".into(),
         tags: vec![],
         keep_original: false,
@@ -322,7 +323,7 @@ fn vault_061_dropped_text_and_code_files_are_copied_as_they_are_and_are_text_fil
         mail_free: String::new(),
         social_free: String::new(),
     };
-    let made = crate::import::import(&mut v, &items, &o);
+    let made = crate::import::import(crate::git::TreeGuard::shared_test(), &mut v, &items, &o);
     assert!(made.errors.is_empty(), "{:?}", made.errors);
     let after = Vault::open(&d).unwrap();
     for (name, text) in files {

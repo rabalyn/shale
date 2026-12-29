@@ -103,7 +103,10 @@ pub fn classify(error: &str) -> Problem {
         Problem::SshKey
     } else if has(&["host key verification failed", "remote host identification has changed"]) {
         Problem::HostKey
-    } else if has(&["ssl certificate", "certificate verify failed", "unable to get local issuer", "self-signed", "self signed", "ssl: no alternative certificate"]) && !has(&["authentication failed"]) {
+    // "certificate verification failed" is what a git with GnuTLS says (Debian, Ubuntu)
+    } else if has(&["ssl certificate", "certificate verify failed", "certificate verification failed", "unable to get local issuer", "self-signed", "self signed", "ssl: no alternative certificate", "error setting certificate"])
+        && !has(&["authentication failed"])
+    {
         Problem::Certificate
     } else if has(&["text/html", "<html", "<!doctype html", "unable to update url base from redirection", "-http-push failed"]) {
         Problem::LoginPage
@@ -134,6 +137,8 @@ pub fn classify(error: &str) -> Problem {
         "name or service not known",
         "connection reset",
         "could not resolve hostname",
+        // through the connection broker (SEC-071) git's curl says the proxy could not make the connection
+        "cannot complete socks5 connection",
     ]) {
         Problem::NoNetwork
     } else if has(&["repository not found", "not found", "does not appear to be a git repository", "returned error: 404", "does not exist"]) {
@@ -155,7 +160,14 @@ impl Problem {
             Problem::KeyLocked => "Your SSH key is protected by a passphrase, and your ssh-agent does not hold it, so it cannot be used.".into(),
             Problem::NoAgent => "Your SSH key is protected by a passphrase, and no ssh-agent is running to unlock it.".into(),
             Problem::HostKey => "Shale could not check the server's SSH key: it is new to this computer or not the one this computer remembers, so Shale stopped.".into(),
-            Problem::Certificate => "The server's certificate could not be checked (it may be self-signed or expired). Shale does not go on without a valid certificate.".into(),
+            Problem::Certificate => {
+                let words = "The server's certificate could not be checked (it may be self-signed or expired). Shale does not go on without a valid certificate.";
+                // a system without a certificate store that Shale knows says so (SEC-101): the same hint as a curl that fails the check
+                match crate::sandbox::policies::etc::certificate_hint() {
+                    Some(hint) => format!("{words} {hint}"),
+                    None => words.into(),
+                }
+            }
             Problem::LoginPage => "A login page answered instead of git: a proxy or single sign-on in front of the server wants a sign-in first.".into(),
             Problem::Other(e) => format!("The sync did not work: {e}"),
         }

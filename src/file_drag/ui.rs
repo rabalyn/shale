@@ -7,7 +7,6 @@ use crate::app::{Action, ShaleApp, View};
 use crate::mail::compose_ui::{Compose, Field};
 use crate::panels::TreeDrag;
 use crate::theme;
-use crate::vault::rel_to_string;
 use eframe::egui::{self, CornerRadius, Key, Modifiers, Pos2, Rect, Stroke, Ui};
 use egui::text::{CCursor, CCursorRange};
 use std::path::Path;
@@ -65,7 +64,7 @@ impl ShaleApp {
         let Some(drag) = egui::DragAndDrop::payload::<TreeDrag>(ctx) else { return false };
         let Some(p) = ctx.input(|i| i.pointer.latest_pos()) else { return false };
         let Some((target, area)) = self.file_target_at(ctx, p) else { return false };
-        let Some(vault) = &self.vault else { return false };
+        let Some(vault) = self.vault.as_ref() else { return false };
         let from = if target == Target::Editor { self.note_in_editor().map(Path::to_path_buf) } else { None };
         let decision = decide(vault, std::slice::from_ref(&drag.0), target, from.as_deref());
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
@@ -108,8 +107,8 @@ impl ShaleApp {
                 }
             }
         }
-        for rel in &decision.attach {
-            self.mail.attach_from_vault(&rel_to_string(rel));
+        if !decision.attach.is_empty() {
+            self.attach_vault_files(&decision.attach);
         }
     }
 
@@ -133,7 +132,7 @@ impl ShaleApp {
             self.toast(NO_NOTE);
             return;
         };
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         let d = decide(vault, &[rel.to_path_buf()], Target::Editor, Some(&note));
         match d.hint {
             Some(hint) => self.toast(hint),
@@ -150,13 +149,11 @@ impl ShaleApp {
 
     /// Attach the file `rel` to the mail being written: the menu entry (MAIL-249).
     pub(crate) fn attach_from_list(&mut self, rel: &Path) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         let d = decide(vault, &[rel.to_path_buf()], Target::Mail, None);
         match d.hint {
             Some(hint) => self.toast(hint),
-            None => d.attach.iter().for_each(|a| {
-                self.mail.attach_from_vault(&rel_to_string(a));
-            }),
+            None => self.attach_vault_files(&d.attach),
         }
     }
 }

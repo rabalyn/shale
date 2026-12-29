@@ -299,6 +299,12 @@ pub fn generation() -> u64 {
     GENERATION.load(Ordering::Acquire)
 }
 
+/// Tests: nothing waits for the worker and it is not at a block: every block that was asked for is coloured.
+#[cfg(test)]
+pub(crate) fn idle() -> bool {
+    !queue().lock().unwrap_or_else(|e| e.into_inner()).running
+}
+
 /// What to do when the worker has a result: repaint the window. Set once at start.
 pub fn set_repaint(f: impl Fn() + Send + Sync + 'static) {
     let _ = REPAINT.set(Box::new(f));

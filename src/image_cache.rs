@@ -210,7 +210,7 @@ mod tests {
     // spec: SOC-013
     #[test]
     fn a_picture_is_fetched_once_without_a_login_into_a_file_named_by_its_address_and_the_second_ask_is_free() {
-        if std::process::Command::new("curl").arg("--version").output().is_err() {
+        if !crate::test_net::curl_usable() {
             return;
         }
         let (base, handle) = crate::http_curl::tests::mock_http(1, |_, _, headers, _| {

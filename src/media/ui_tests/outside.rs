@@ -403,7 +403,7 @@ fn copy_into_the_vault_on_the_caption_copies_the_file_keeps_the_width_and_is_one
     // the cursor stands where it stood in the text, and the note is saved by the usual save
     let at = egui::text_edit::TextEditState::load(fx.hl.ctx(), id).and_then(|st| st.cursor.char_range()).map(|r| r.primary.index.0).unwrap();
     assert!(text.chars().skip(at).collect::<String>().starts_with("ter the picture"), "the cursor moved with the text: {at}");
-    fx.app.flush_all();
+    let _ = fx.app.flush_all();
     assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(fx.dir.join("Player.md")).unwrap()), text);
     assert!(fx.app.vault.as_ref().unwrap().files.iter().any(|f| f.rel == copy.strip_prefix(&fx.dir).unwrap()), "the vault knows the new file");
     // one Ctrl+Z brings the outside link back

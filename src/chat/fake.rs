@@ -895,15 +895,16 @@ impl FakeSource {
                     // the edit or the deletion that the send queue gave up on is dropped: the message is as it was before (#863)
                     ChatCommand::DiscardChange { timeline, item, .. } => {
                         if let Some(before) = wedged.remove(&item) {
-                            let open: Vec<TimelineId> = counts.keys().cloned().collect();
-                            for u in restate(&data, &starts, &mut mine, &mut changed, &open, &timeline.room, before) {
+                            for u in restate(&data, &starts, &mut mine, &mut changed, &counts.keys().cloned().collect::<Vec<_>>(), &timeline.room, before) {
                                 send(u);
                             }
                         }
                     }
-                    // the made-up server has no one to tell that the person types or has read
-                    ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } => {}
+                    // the made-up server has no one to tell that the person types or has read, and it holds nothing back (CHAT-583)
+                    ChatCommand::Typing { .. } | ChatCommand::MarkRead { .. } | ChatCommand::Held { .. } => {}
                     ChatCommand::ResolveIdentity { .. } => resolved_identity = true,
+                    // the made-up source has no add-on and no store: it never knows (the path of a message in doubt follows at once)
+                    ChatCommand::StoredIds { ask, .. } => send(ChatUpdate::StoredIds { ask, answer: super::StoredAnswer::Never }),
                     // the made-up server has no edits and no keys that come later: nothing to report
                     ChatCommand::ArchiveRefresh { room, .. } | ChatCommand::ArchiveCatchUp { room, .. } => send(ChatUpdate::ArchiveEvents { room, events: vec![], failed: vec![] }),
                 }
@@ -979,7 +980,7 @@ impl ChatSource for FakeSource {
     }
 }
 
-/// A made-up client for the settings' sign-in (CHAT-151): it answers the commands of Settings → Matrix the way the real
+/// A made-up client for the settings' sign-in (CHAT-151): it answers the commands of Settings → Add-ons → Matrix the way the real
 /// one does, without a server or a thread, so that the settings can be shown and tried without an account
 /// (`--view chat-settings`) and every kind of answer is built by code that always compiles. At `Restore` it brings back
 /// three accounts: one that is fine, one whose saved sign-in cannot be restored and one whose session the server ended.
@@ -1010,7 +1011,7 @@ fn end(s: &mut DemoClient, account: &str, signed_out: bool) {
             let row = s.accounts.remove(i);
             s.events.push_back(if signed_out { AccountEvent::SignedOut(row) } else { AccountEvent::Forgotten(row) });
         }
-        None => s.events.push_back(AccountEvent::Failed { command: if signed_out { "sign out" } else { "forget locally" }.into(), message: "There is no such account on this computer.".into() }),
+        None => s.events.push_back(AccountEvent::Failed { command: if signed_out { backend::AccountCommand::SignOut } else { backend::AccountCommand::ForgetLocally }, message: "There is no such account on this computer.".into() }),
     }
 }
 
@@ -1024,7 +1025,7 @@ impl backend::RealBackend for DemoBackend {
     fn account(&self, cmd: backend::AccountCmd) {
         use backend::{AccountCmd, AccountEvent, SignInStep};
         let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        let failed = |command: &str, message: &str| AccountEvent::Failed { command: command.into(), message: message.into() };
+        let failed = |command: backend::AccountCommand, message: &str| AccountEvent::Failed { command, message: message.into() };
         match cmd {
             AccountCmd::Restore => {
                 let (ada, ben, cara) = (demo_row("@ada:demo.test"), demo_row("@ben:demo.test"), demo_row("@cara:demo.test"));
@@ -1040,9 +1041,9 @@ impl backend::RealBackend for DemoBackend {
             AccountCmd::SignIn { target, legacy } => {
                 let target = target.trim().to_string();
                 if target.is_empty() {
-                    s.events.push_back(failed("sign in", "Type a user ID or a server."));
+                    s.events.push_back(failed(backend::AccountCommand::SignIn, "Type a user ID or a server."));
                 } else if s.waiting {
-                    s.events.push_back(failed("sign in", "A sign-in is already waiting for the browser. Finish or cancel it first."));
+                    s.events.push_back(failed(backend::AccountCommand::SignIn, "A sign-in is already waiting for the browser. Finish or cancel it first."));
                 } else {
                     s.events.push_back(AccountEvent::Progress(SignInStep::Discovering));
                     let url = "https://auth.demo.test/authorize?client_id=demo&response_type=code".to_string();
@@ -1059,13 +1060,12 @@ impl backend::RealBackend for DemoBackend {
             }
             AccountCmd::CancelSignIn => {
                 if std::mem::take(&mut s.waiting) {
-                    s.events.push_back(failed("sign in", "The sign-in was cancelled."));
+                    s.events.push_back(failed(backend::AccountCommand::SignIn, "The sign-in was cancelled."));
                 }
             }
             AccountCmd::SignOut { account } => end(&mut s, &account, true),
             AccountCmd::ForgetLocally { account } => end(&mut s, &account, false),
             // the made-up client has no store: nothing was cached, nothing is given back
-            #[cfg(feature = "matrix")]
             AccountCmd::ClearMediaCache { account } => s.events.push_back(AccountEvent::MediaCacheCleared { account, result: Ok(0) }),
             // the made-up client has no strategy and no receipts
             AccountCmd::Policy(_) => {}
@@ -1570,6 +1570,8 @@ mod tests {
                 | ChatCommand::Delete { .. }
                 | ChatCommand::Typing { .. }
                 | ChatCommand::MarkRead { .. }
+                | ChatCommand::StoredIds { .. }
+                | ChatCommand::Held { .. }
                 | ChatCommand::ResolveIdentity { .. } => unreachable!("not in the list of reads"),
             }
             s.command(c.clone());
@@ -1707,8 +1709,8 @@ mod tests {
         let mut s = source(Duration::from_millis(300));
         let start = Instant::now();
         s.command(ChatCommand::OpenRoom { room: DEV.into() });
+        // the call and the poll returned with nothing there yet: they did not wait for the answer (no time bound, DEV-130)
         assert!(s.poll().is_empty());
-        assert!(start.elapsed() < Duration::from_millis(100), "command and poll never wait");
         let got = collect(&mut s, |g| g.iter().any(|u| matches!(u, ChatUpdate::Timeline { .. })));
         assert!(start.elapsed() >= Duration::from_millis(300), "the answer came after the delay");
         assert!(got.iter().any(|u| matches!(u, ChatUpdate::Rooms(_))));
@@ -1731,7 +1733,7 @@ mod tests {
         assert_eq!(all.iter().map(|a| a.user_id.as_str()).collect::<Vec<_>>(), ["@ada:demo.test", "@ben:demo.test", "@cara:demo.test"]);
         // nothing typed; then the account service waits for the browser until it is cancelled, once
         client.account(AccountCmd::SignIn { target: "  ".into(), legacy: false });
-        assert!(matches!(&client.poll_accounts()[..], [AccountEvent::Failed { command, .. }] if command == "sign in"));
+        assert!(matches!(&client.poll_accounts()[..], [AccountEvent::Failed { command, .. }] if *command == backend::AccountCommand::SignIn));
         client.account(AccountCmd::SignIn { target: "@dan:demo.test".into(), legacy: false });
         client.account(AccountCmd::SignIn { target: "@dan:demo.test".into(), legacy: false });
         let steps = client.poll_accounts();
@@ -1753,7 +1755,7 @@ mod tests {
         client.account(AccountCmd::ForgetLocally { account: "matrix:@ada:demo.test".into() });
         client.account(AccountCmd::SignOut { account: ben.id.clone() });
         let ended = client.poll_accounts();
-        assert!(matches!(&ended[..], [AccountEvent::SignedOut(b), AccountEvent::Forgotten(_), AccountEvent::Failed { command, .. }] if b.id == ben.id && command == "sign out"), "{ended:?}");
+        assert!(matches!(&ended[..], [AccountEvent::SignedOut(b), AccountEvent::Forgotten(_), AccountEvent::Failed { command, .. }] if b.id == ben.id && *command == backend::AccountCommand::SignOut), "{ended:?}");
         assert!(woken.load(std::sync::atomic::Ordering::SeqCst) >= 9, "every answer wakes the window");
         // its source is the made-up account's
         let mut src = client.connect(&entry());

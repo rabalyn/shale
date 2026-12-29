@@ -17,9 +17,15 @@ struct W {
 
 impl W {
     fn new(tag: &str) -> W {
+        W::with_mark(tag, "")
+    }
+
+    /// The window of a vault whose folder note starts with `mark` (a byte order mark that another program put there, or nothing).
+    fn with_mark(tag: &str, mark: &str) -> W {
         let root = test_dir::TestDir::new(&format!("include-books-{tag}"));
+        let folder_note = format!("{mark}{FRONT}");
         for (name, text) in [
-            (FOLDER_NOTE, FRONT),
+            (FOLDER_NOTE, folder_note.as_str()),
             ("Guide/Intro.md", "# Intro\n"),
             ("Guide/outer.bib", "@book{c, title = {C}}\n"),
             ("Guide/Thesis/Thesis.md", "---\ntitle: The Thesis\nbibliography: refs.bib\n---\nThesis words.\n"),
@@ -33,7 +39,7 @@ impl W {
         }
         let app = ShaleApp::build(Options { screenshot: None, vault: Some(root.to_path_buf()), view: None, keys: None }, false);
         let mut w = W { app, root };
-        Headless::new().settle(&mut w.app);
+        Headless::new_held().settle(&mut w.app);
         w
     }
 
@@ -74,6 +80,19 @@ fn book_026_the_box_writes_the_property_into_the_folder_note_and_the_default_rem
     assert_eq!(w.file(), FRONT, "exactly the note as it was");
 }
 
+// spec: BOOK-026, DATA-026
+#[test]
+fn data_026_the_box_writes_into_a_folder_note_with_a_byte_order_mark_keeps_the_mark_once_and_the_property_in_the_one_block() {
+    let mut w = W::with_mark("mark", "\u{feff}");
+    // the break: in `set_note_value_checked` read the text with `fsutil::read_to_string` (the property is put above the mark, in a second block, and the stamp is over the text with the mark: a conflict); or `write_form` of `save_checked` without the file's mark
+    w.box_is(true);
+    let on = w.file();
+    assert_eq!(on, format!("\u{feff}{}", FRONT.replace("created: 2026-01-02T03:04:05+01:00\n---", "created: 2026-01-02T03:04:05+01:00\nprint-include-books: true\n---")), "one line more, one mark, the rest as it was");
+    assert_eq!(on.matches('\u{feff}').count(), 1);
+    w.box_is(false);
+    assert_eq!(w.file(), format!("\u{feff}{FRONT}"), "back to exactly the note as it was, mark included");
+}
+
 // spec: BOOK-026, BOOK-025
 #[test]
 fn book_026_the_numbers_on_the_screen_follow_the_box_at_once() {
@@ -85,7 +104,7 @@ fn book_026_the_numbers_on_the_screen_follow_the_box_at_once() {
     assert_eq!(w.chapter_number().1.as_deref(), Some("1"));
     // a change of the folder note by hand shows as well: the book key covers the folder note
     let on = FRONT.replace("---\nGuide", "print-include-books: true\n---\nGuide");
-    w.app.notes.get_mut(Path::new(FOLDER_NOTE)).unwrap().text = on.clone();
+    w.app.notes.get_mut(Path::new(FOLDER_NOTE)).unwrap().text = on.clone().into();
     w.app.vault.as_mut().unwrap().set_note_text(Path::new(FOLDER_NOTE), &on);
     assert_eq!(w.chapter_number().1.as_deref(), Some("2.1"));
 }

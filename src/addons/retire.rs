@@ -13,11 +13,15 @@ use super::layout_note::parse::Existing;
 use super::layout_note::section::Resolved;
 use super::layout_note::LayoutExt;
 use super::shared;
+use crate::git::TreeGuard;
 use crate::vault::Vault;
 use shale_source_protocol::{KeyValue, LayoutKey, LayoutProposal, ListedNote, NoteLayout, RetireMode, VaultList, VaultListed, VaultRetire, VaultRetired};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
+
+/// How often a replace reads the note again when it was changed between the read and the write.
+const REPLACE_ROUNDS: usize = 3;
 
 /// The notes of one page of `vault/list`.
 const PAGE: usize = 200;
@@ -37,9 +41,9 @@ pub struct Retirer {
     index: Option<Index>,
 }
 
-fn to_trash(root: &Path, path: &Path) -> Result<(), String> {
+fn to_trash(tree: &TreeGuard, root: &Path, path: &Path) -> Result<(), String> {
     let rel = path.strip_prefix(root).map_err(|_| format!("{} is not in the vault", path.display()))?;
-    crate::vault::move_to_trash(root, rel).map(|_| ()).map_err(|e| format!("could not move {} to the trash: {e}", rel.display()))
+    crate::vault::move_to_trash(tree, root, rel).map(|_| ()).map_err(|e| format!("could not move {} to the trash: {e}", rel.display()))
 }
 
 fn millis(t: std::io::Result<std::time::SystemTime>) -> Option<i64> {
@@ -168,7 +172,7 @@ impl Retirer {
 
     /// Move every file of the item's folders that another note links to into the shared folder (ZAM-119, ZAM-120, ADDON-032):
     /// the links to it, the item's own included, now name the new place. What is left in the folders is only the item's.
-    fn keep(&mut self, note: &Path, dirs: &[PathBuf]) -> Result<(), String> {
+    fn keep(&mut self, tree: &TreeGuard, note: &Path, dirs: &[PathBuf]) -> Result<(), String> {
         if dirs.is_empty() {
             return Ok(());
         }
@@ -187,38 +191,55 @@ impl Retirer {
         }
         let month = super::layout::current_month();
         for file in shared_files {
-            shared::move_to_shared(vault, &file, &addons, month)?;
+            shared::move_to_shared(tree, vault, &file, &addons, month)?;
         }
         Ok(())
     }
 
     /// Carry out one `vault/retire`: `found` says whether the host had the note.
-    pub fn retire(&mut self, r: &VaultRetire) -> Result<VaultRetired, String> {
+    pub fn retire(&mut self, tree: &TreeGuard, r: &VaultRetire) -> Result<VaultRetired, String> {
         let identity = self.identity(&r.account, &r.id)?;
         let Some(note) = self.find(&identity)? else { return Ok(VaultRetired { found: false }) };
         let dirs = self.file_dirs(&note)?;
-        self.keep(&note, &dirs)?;
+        self.keep(tree, &note, &dirs)?;
         match &r.mode {
             RetireMode::Trash => {
                 for d in &dirs {
-                    to_trash(&self.root, d)?;
+                    to_trash(tree, &self.root, d)?;
                 }
-                to_trash(&self.root, &note)?;
+                to_trash(tree, &self.root, &note)?;
                 self.index = None;
             }
             RetireMode::Replace => {
                 let parts = r.text.as_ref().ok_or("replace needs the anonymized parts")?;
-                // (read after the move: the rewrite of the links changed the note)
-                let text = crate::fsutil::read_to_string(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
-                let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
-                anonymize(&self.layout, &mut existing, &r.replace_pairs, &self.family_dirs());
                 // (the people the add-on sends as links are their names here: no note of a family is looked for, EXT-117)
                 let parts = LayoutProposal { files: vec![], too_big: vec![], ..link::resolve(parts, &mut |_| None) };
-                let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
                 let rel = note.strip_prefix(&self.root).map_err(|_| format!("{} is not in the vault", note.display()))?.to_path_buf();
-                self.vault()?.edit_note(&rel, |_| Some(merged.text.clone())).map_err(|e| format!("could not write {}: {e}", rel.display()))?;
+                let family_dirs = self.family_dirs();
+                // the text just before the write is the one that was merged, else the note is read and merged again: an edit made meanwhile is
+                // never replaced without being merged (#1390)
+                for round in 0..REPLACE_ROUNDS {
+                    // (read after the move: the rewrite of the links changed the note)
+                    let (text, _) = crate::vault::read_note_file(&note).map_err(|e| format!("could not read {}: {e}", note.display()))?;
+                    let mut existing = Existing::parse(&self.layout, &text).ok_or_else(|| format!("{} has no front matter", note.display()))?;
+                    anonymize(&self.layout, &mut existing, &r.replace_pairs, &family_dirs);
+                    let merged = merge(&self.layout, &parts, Some(&existing), &Resolved::default(), &Options { replace: Some(crate::today::today_string()), ..Options::default() });
+                    let mut changed = false;
+                    self.vault()?
+                        .edit_note(tree, &rel, |old| {
+                            changed = old != text;
+                            (!changed).then(|| merged.text.clone())
+                        })
+                        .map_err(|e| format!("could not write {}: {e}", rel.display()))?;
+                    if !changed {
+                        break;
+                    }
+                    if round + 1 == REPLACE_ROUNDS {
+                        return Err(format!("{} changed while it was replaced: nothing was written", rel.display()));
+                    }
+                }
                 for d in &dirs {
-                    to_trash(&self.root, d)?;
+                    to_trash(tree, &self.root, d)?;
                 }
             }
             RetireMode::Other(m) => return Err(format!("{m:?} is not a mode of this protocol version")),
@@ -273,7 +294,8 @@ fn drop_file_links(line: &str, names: &BTreeSet<String>) -> String {
         let after = &rest[at + 2..];
         let Some(end) = after.find("]]") else { break };
         let target = &after[..end];
-        let (path, alias) = target.split_once('|').map_or((target, None), |(p, a)| (p, Some(a.trim())));
+        let (path, alias) = crate::markdown::wiki_split(target);
+        let alias = alias.map(str::trim);
         if (path.contains("/data/") && path.contains(" files/")) || path.contains("shared/data/") || alias.is_some_and(|a| names.contains(a)) {
             let from = if rest[..at].ends_with('!') { at - 1 } else { at };
             out.push_str(&rest[..from]);
@@ -346,6 +368,12 @@ fn anonymize(layout: &NoteLayout, e: &mut Existing, pairs: &[[String; 2]], dirs:
             out.push(if in_block { replaced } else { drop_file_links(&replaced, &names) });
         }
         s.text = out.join("\n");
+    }
+    // the person's blocks are their text too, and the run exists to take personal data out (OWN-016); they are the one text of the person's a writer changes
+    for b in e.sections.iter_mut().flat_map(|s| s.blocks.iter_mut()).chain(e.title_blocks.iter_mut()) {
+        let mut v: Vec<String> = b.split('\n').map(String::from).collect();
+        lines(&mut v, true);
+        *b = v.join("\n");
     }
 }
 
@@ -477,13 +505,13 @@ mod tests {
         let files = w.file("addons/Zammad/data/2026/10/20260001 Printer files/shot.png", b"png bytes");
         w.file("addons/Zammad/data/2026/10/20260002 Keep files/other.png", b"other");
         let mut r = w.retirer();
-        let go = |r: &mut Retirer, id: &str| r.retire(&retire("Work", id, RetireMode::Trash, None, vec![])).unwrap();
+        let go = |r: &mut Retirer, id: &str| r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", id, RetireMode::Trash, None, vec![])).unwrap();
         assert!(go(&mut r, "1").found);
         assert!(!w.dir.join(&note).exists() && !files.exists() && !files.parent().unwrap().exists(), "the note and its files folder are gone");
         assert!(trashed(&w.dir, "20260001 Printer.md") && trashed(&w.dir, "shot.png"), "they are in the trash");
         assert!(w.dir.join("addons/Zammad/data/2026/10/20260002 Keep files/other.png").exists(), "another item's files stay");
         assert!(!go(&mut r, "1").found, "nothing is an error");
-        assert!(!r.retire(&retire("Other", "2", RetireMode::Trash, None, vec![])).unwrap().found, "another account's item is not this one");
+        assert!(!r.retire(crate::git::TreeGuard::shared_test(), &retire("Other", "2", RetireMode::Trash, None, vec![])).unwrap().found, "another account's item is not this one");
         assert!(go(&mut r, "2").found);
     }
 
@@ -496,7 +524,7 @@ mod tests {
         w.file(rel, b"png bytes");
         w.file("Own.md", format!("# Own\n\n![[{rel}]]\n").as_bytes());
         let mut r = w.retirer();
-        assert!(r.retire(&retire("Work", "1", RetireMode::Trash, None, vec![])).unwrap().found);
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "1", RetireMode::Trash, None, vec![])).unwrap().found);
         assert!(!w.dir.join(&note).exists());
         let hash = crate::digest::sha256_hex(b"png bytes");
         let shared_rel = crate::addons::shared::shared_dir(Path::new("addons"), super::super::layout::current_month()).join(crate::addons::shared::shared_name(&hash, Path::new("shot.png")));
@@ -513,18 +541,18 @@ mod tests {
         let note = w.add("Work", 2, "Printer of Max");
         let abs = w.dir.join(&note);
         let text = std::fs::read_to_string(&abs).unwrap();
-        std::fs::write(&abs, format!("{text}Max Mustermann called. See [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png]]\n")).unwrap();
+        std::fs::write(&abs, crate::own::line::typed_at_end(&text, "Max Mustermann called. See [[Max Mustermann]] and ![[addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png]]\n")).unwrap();
         w.file("addons/Zammad/data/2026/10/20260002 Printer of Max files/shot.png", b"png bytes");
         let mut parts = item(2, "Printer of Person-1");
         parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer of Person-1".into()) }];
         parts.sections = vec![section("1", "Person-1 wrote this")];
         let mut r = w.retirer();
         let pairs = vec![["Max Mustermann".to_string(), "Person-1".to_string()], ["Max".to_string(), "Person-1".to_string()]];
-        assert!(r.retire(&retire("Work", "2", RetireMode::Replace, Some(parts), pairs)).unwrap().found);
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "2", RetireMode::Replace, Some(parts), pairs)).unwrap().found);
         let after = std::fs::read_to_string(&abs).unwrap();
         assert!(after.contains("title: Printer of Person-1\n") && after.contains("\n# Printer of Person-1\n") && after.contains("Person-1 wrote this") && !after.contains("The printer is broken"), "{after}");
         assert!(after.contains(&format!("zammad-anonymized: {}\n", crate::today::today_string())) && !after.contains("zammad-hash"), "{after}");
-        assert!(after.ends_with("## My notes\nPerson-1 called. See Person-1 and (file removed)\n"), "the person's part is anonymized too: {after}");
+        assert!(crate::own::line::without_line(&after).ends_with("## My notes\nPerson-1 called. See Person-1 and (file removed)\n"), "the person's part is anonymized too: {after}");
         assert!(!after.contains("Max"), "{after}");
         assert!(!w.dir.join("addons/Zammad/data/2026/10/20260002 Printer of Max files").exists(), "the files went to the trash");
         // a later proposal for the item leaves the frozen note alone
@@ -547,8 +575,9 @@ mod tests {
                 continue;
             }
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
-            // the tests clean up after themselves; the spool removes the blobs it made (they are no note and no file of the vault)
-            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "zammad_fixture.rs" || name == "spool.rs" {
+            // the tests clean up after themselves; the spool removes the blobs it made (they are no note and no file of the vault); the device
+            // state removes its own documents and the old files it took over, all in Shale's data folder (EXT-487, EXT-489)
+            if !name.ends_with(".rs") || name.ends_with("_tests.rs") || name == "zammad_fixture.rs" || name == "spool.rs" || name.starts_with("device_state") {
                 continue;
             }
             let text = std::fs::read_to_string(&p).unwrap();
@@ -568,11 +597,11 @@ mod tests {
         let mut layout = zammad_layout();
         layout.identity_keys.push("zammad-extra".into());
         let mut r = Retirer::new(&w.dir, "addons", "Zammad", layout);
-        assert!(r.retire(&retire("Work", "1", RetireMode::Trash, None, vec![])).unwrap_err().contains("identity keys"));
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "1", RetireMode::Trash, None, vec![])).unwrap_err().contains("identity keys"));
         // a mode this version does not know is refused
         let mut ok = w.retirer();
         w.file("addons/Zammad/x.md", b"---\nzammad-account: Work\nzammad-id: 1\n---\n# x\n");
-        assert!(ok.retire(&retire("Work", "1", RetireMode::Other("shred".into()), None, vec![])).unwrap_err().contains("not a mode"));
+        assert!(ok.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "1", RetireMode::Other("shred".into()), None, vec![])).unwrap_err().contains("not a mode"));
     }
 
     // spec: EXT-117, ZAM-048
@@ -589,7 +618,7 @@ mod tests {
         let mut r = w.retirer();
         r.set_others(vec!["Zammad-Kontakte".into()]);
         let pairs = vec![["Julia Agent".to_string(), "Person-1".to_string()], ["Julia".to_string(), "Person-1".to_string()], ["Max".to_string(), "Person-2".to_string()]];
-        assert!(r.retire(&retire("Work", "7", RetireMode::Replace, Some(parts), pairs)).unwrap().found);
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "7", RetireMode::Replace, Some(parts), pairs)).unwrap().found);
         let after = std::fs::read_to_string(&abs).unwrap();
         assert!(!after.contains("Zammad-Kontakte") && !after.contains("Julia") && !after.contains("Max"), "no link, no path and no name stays: {after}");
         assert!(after.contains("customer: \"Person-1\"\n") && after.contains("people: [\"Person-1\", \"Person-2\"]\n"), "{after}");
@@ -608,7 +637,7 @@ mod tests {
         parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer".into()) }];
         let mut r = w.retirer();
         r.set_others(vec!["Zammad-Kontakte".into()]);
-        assert!(r.retire(&retire("Work", "8", RetireMode::Replace, Some(parts), vec![["Max".to_string(), "Person-2".to_string()]])).unwrap().found);
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "8", RetireMode::Replace, Some(parts), vec![["Max".to_string(), "Person-2".to_string()]])).unwrap().found);
         let after = std::fs::read_to_string(&abs).unwrap();
         assert!(after.contains("See [[Notes/Person-2 Mustermann|Person-2 Mustermann]] and [[addons/Zammad-Kontakte-old/a|b]] and "), "the pairs still apply to the person's own links: {after}");
     }
@@ -630,10 +659,10 @@ mod tests {
         // the id 7 is a user of the family `contact` and a ticket of the main family: the family says which one is retired
         let mut r = Retirer::new(&dir, "addons", "Zammad-Kontakte", contact_layout());
         r.set_others(vec!["Zammad".into()]);
-        assert!(r.retire(&VaultRetire { family: Some("contact".into()), ..retire("Work", "7", RetireMode::Trash, None, vec![]) }).unwrap().found);
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &VaultRetire { family: Some("contact".into()), ..retire("Work", "7", RetireMode::Trash, None, vec![]) }).unwrap().found);
         assert!(!dir.join(contact).exists() && dir.join(ticket).exists(), "the ticket of the same number is not touched");
         assert!(trashed(&dir, "Julia Agent.md"));
-        assert!(!r.retire(&retire("Work", "7", RetireMode::Trash, None, vec![])).unwrap().found, "gone");
+        assert!(!r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "7", RetireMode::Trash, None, vec![])).unwrap().found, "gone");
         // a listing of the family names its identity keys, and the scan of the ticket's family skips the contact folder
         let mut tickets = Retirer::new(&dir, "addons", "Zammad", zammad_layout());
         tickets.set_others(vec!["Zammad-Kontakte".into()]);

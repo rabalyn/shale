@@ -94,6 +94,21 @@ impl Output {
         clock_card(shared.clone(), stop.clone(), std::time::Duration::from_millis(10));
         Output { _keep: Box::new(Clock(stop)), shared }
     }
+
+    /// Tests: an output that plays into nothing on the time of the window's frames (`engine::FrameCard`, DEV-130), in place of
+    /// [`Output::without_device`]'s wall clock.
+    #[cfg(test)]
+    pub fn on_frame_time() -> Output {
+        struct Card(Arc<Shared>);
+        impl Drop for Card {
+            fn drop(&mut self) {
+                self.0.detach_frame_card();
+            }
+        }
+        let shared = Shared::new(48_000, 2);
+        shared.attach_frame_card();
+        Output { _keep: Box::new(Card(shared.clone())), shared }
+    }
 }
 
 #[cfg(test)]

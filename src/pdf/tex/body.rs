@@ -3,13 +3,14 @@
 //! made as vector PDF, embedded PDFs) collected for the work folder. Headings are the writer's
 //! (`writer.rs`): what a heading becomes depends on the kind.
 
-use super::inline::{cell, inline, lead, picture_file, Look};
+use super::inline::{cell, inline, lead, Look};
 use super::sets::tex_escape;
 use super::thesis::Thesis;
 use crate::drawing::Scene;
 use crate::markdown::citations::Kind;
 use crate::markdown::LinkSpan;
-use crate::pdf::blocks::{Block, Item, ListLine, QuoteLine};
+use crate::media::picture_file::picture_file;
+use crate::pdf::blocks::{Block, Item, ListLine, ParaLine, QuoteLine};
 use crate::pdf::export::ExportOptions;
 use crate::table::Col;
 use crate::thesis::view::CaptionAt;
@@ -82,8 +83,8 @@ impl<'a> Body<'a> {
     }
 
     /// The lines of a paragraph, a line break between them (the reading view keeps them too).
-    fn lines(&self, lines: &[String]) -> String {
-        lines.iter().map(|l| inline(&self.look, l)).collect::<Vec<_>>().join(" \\newline\n")
+    fn lines(&self, lines: &[ParaLine]) -> String {
+        lines.iter().map(|l| inline(&self.look, &l.text)).collect::<Vec<_>>().join(" \\newline\n")
     }
 
     fn quote(&self, lines: &[QuoteLine]) -> String {
@@ -137,7 +138,7 @@ impl<'a> Body<'a> {
             let counts = match l.item {
                 Item::Number(_) => Some(true),
                 Item::Bullet => Some(false),
-                Item::Task(_) => None,
+                Item::Task(_) | Item::Present(_) => None,
             };
             if open.last().is_some_and(|(i, numbered)| *i == l.indent && counts.is_some_and(|c| c != *numbered)) {
                 let (_, numbered) = open.pop().unwrap_or_default();
@@ -158,6 +159,9 @@ impl<'a> Body<'a> {
             let text = lead(inline(&self.look, &l.text));
             match l.item {
                 Item::Task(done) => out.push_str(&format!("\\item[\\shaletask{{{}}}] {text}\n", if done { "×" } else { "" })),
+                // present: the green tick of the success callout; absent: the name in grey, never struck through (EDIT-469)
+                Item::Present(true) => out.push_str(&format!("\\item[\\shalecalliconsuccess] {text}\n")),
+                Item::Present(false) => out.push_str(&format!("\\item[\\shaletask{{}}] {{\\color{{gray}}{text}}}\n")),
                 _ => out.push_str(&format!("\\item {text}\n")),
             }
         }
@@ -285,6 +289,10 @@ impl<'a> Body<'a> {
         let column = self.opts.column();
         let kind = vault.file(&rel).map(|f| f.kind).unwrap_or(FileKind::Other);
         let frame = |file: &str, extra: &str, share: f32| format!("\\includegraphics[{extra}width={:.3}\\linewidth,height=0.8\\textheight,keepaspectratio]{{{file}}}", share.clamp(0.02, 1.0));
+        // a diagram of an add-on's format: its page as a picture file of the work folder (EXT-393)
+        if let Some(shown) = self.diagram_picture(link, (&rel, &abs), column) {
+            return shown;
+        }
         if kind == FileKind::Drawing {
             let Ok(scene) = Scene::read_file(&abs) else { return Err(self.placeholder(&format!("not readable: {}", link.target))) };
             let Some(b) = scene.bounds() else { return Err(self.placeholder(&format!("empty drawing: {}", link.target))) };
@@ -364,6 +372,28 @@ impl<'a> Body<'a> {
             Some(label) => format!("\\begin{{equation}}\n{label}\n{}\n\\end{{equation}}\n\n", crate::math::latex_of(tex)),
             None => format!("\\[\n{}\n\\]\n\n", crate::math::latex_of(tex)),
         }
+    }
+
+    /// The page of a diagram that a usable format of an add-on claims (EXT-393) as an `\includegraphics` of a PNG of the work folder, named by a digest of the page (a diagram used twice is one
+    /// file). None when no usable format claims the file: it is then what it always was. A diagram that fails is a line in the place of it and a warning of the export.
+    fn diagram_picture(&self, link: &LinkSpan, (rel, abs): (&std::path::Path, &std::path::Path), column: f32) -> Option<Result<Vec<String>, String>> {
+        use crate::diagram_embed::{drawn, Drawn};
+        let made = match drawn(rel, abs, link.heading.as_deref()) {
+            Drawn::Unclaimed => return None,
+            Drawn::Failed(why) => Err(why),
+            Drawn::Made(p) => Ok((p.size_in(link.embed_width(), link.embed_ask().height, column), format!("{}.png", p.name), p.png.clone())),
+        };
+        Some(match made {
+            Ok((size, name, png)) => {
+                self.look.files.borrow_mut().keep_diagram(&name, png);
+                Ok(vec![format!("\\includegraphics[width={:.3}\\linewidth,height=0.8\\textheight,keepaspectratio]{{{name}}}", (size.x / column).clamp(0.02, 1.0))])
+            }
+            Err(why) => {
+                let note = crate::vault::rel_to_string(self.look.rel);
+                self.look.files.borrow_mut().warnings.push(format!("{note}: {why}"));
+                Err(self.placeholder(&format!("not shown: {}", link.target)))
+            }
+        })
     }
 
     /// A line of red italic text in place of a file that could not be used.

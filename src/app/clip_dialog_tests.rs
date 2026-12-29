@@ -28,7 +28,20 @@ impl W {
     /// Press Import in the dialog that is open.
     fn confirm(&mut self) {
         let Some(Modal::Import(mut d)) = self.app.modal.take() else { panic!("no Import dialog") };
-        assert!(self.app.import_action(&mut d, crate::import::dialog::ImportAction::Import), "the import is done");
+        // the window only tries the files of the vault (SYNC-151): while a job of the window has them (the snapshot of the file history after the vault was
+        // opened), the dialog says so and stays, and the person presses Import again; the test does the same when the files are free
+        let busy = crate::i18n::tr("import-tree-busy");
+        let mut done = false;
+        poll_until("the files of the vault are free", || {
+            d.error = None;
+            done = self.app.import_action(&mut d, crate::import::dialog::ImportAction::Import);
+            if !done && d.error.as_deref() == Some(busy.as_str()) {
+                self.hl.frame(&mut self.app, vec![]);
+                return false;
+            }
+            true
+        });
+        assert!(done, "the import is done: {:?}", d.error);
     }
 
     fn notes_in(&self, folder: &str) -> usize {

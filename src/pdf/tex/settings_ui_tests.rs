@@ -1,4 +1,4 @@
-//! Settings → LaTeX (TEX-023, CFG-044) driven through the whole window, headless: the controls are
+//! Settings → Add-ons → LaTeX (TEX-023, CFG-044) driven through the whole window, headless: the controls are
 //! there, nothing is downloaded before the person agrees, a removal asks first, and the progress of
 //! a job is shown. The engine and the install are fakes (a detection written into the state, a
 //! temporary data folder); the jobs themselves are the real ones.
@@ -16,14 +16,26 @@ pub(super) struct T {
     pub app: ShaleApp,
     pub hl: Headless,
     pub dir: test_dir::TestDir,
+    _addons: test_dir::TestDir,
 }
 
 pub(super) fn found(system: Result<Engine, &str>, managed: Result<Engine, &str>, bytes: Option<u64>) -> Detection {
     Detection { system: system.map_err(String::from), managed: managed.map_err(String::from), managed_bytes: bytes }
 }
 
+/// An absolute folder of this system made of `parts`: a TeX with a relative folder is refused, and `/usr/bin` is relative on Windows.
+fn on_the_root(parts: &[&str]) -> PathBuf {
+    let root = PathBuf::from(if cfg!(windows) { r"C:\" } else { "/" });
+    parts.iter().fold(root, |path, part| path.join(part))
+}
+
+/// Where the programs of the TeX of the computer are in these tests.
+fn system_bin() -> PathBuf {
+    on_the_root(&["usr", "bin"])
+}
+
 pub(super) fn good(kind: Kind, missing: &[&str]) -> Engine {
-    let mut e = Engine::new(kind, PathBuf::from(if kind == Kind::System { "/usr/bin" } else { "/data/texlive/bin/x86_64-linux" }));
+    let mut e = Engine::new(kind, if kind == Kind::System { system_bin() } else { on_the_root(&["data", "texlive", "bin", "x86_64-linux"]) });
     e.kernel = "2025-11-01".into();
     e.missing = missing.iter().map(|s| s.to_string()).collect();
     e
@@ -40,13 +52,18 @@ impl T {
         // the window opens the first note of the vault; these tests start on a note without words that the checks look for
         app.open(std::path::Path::new("Blank.md"), false);
         app.tex.detection = Some(detection);
+        // the LaTeX add-on is there (the helper of the add-on in process, on the fake TeX of the test) and the window does not look at the add-ons: a test of the missing add-on says so
+        let data = app.tex.data.clone().expect("the test data folder");
+        app.tex.latex = Ok(super::test_addon::addon(&data));
+        app.tex.latex_fixed = true;
         // the guided setup does not open by itself unless a test asks for it (TEX-017)
         app.vdata.state.latex_export.setup_seen = true;
-        app.open_settings(SettingsTab::Latex);
-        let mut t = T { app, hl: Headless::new(), dir };
+        let _addons = crate::extension::app::testkit::install_first_party(&mut app, tag, &["latex"]);
+        app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
+        let mut t = T { app, hl: Headless::new(), dir, _addons };
         // the LaTeX page with its forms is longer than the 900 points of the usual window since the
         // dialogs have more room between their lines and items (NAV-042); it would scroll
-        t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
+        t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
         t.hl.frames(&mut t.app, 4);
         t
     }
@@ -170,7 +187,7 @@ fn nav_048_the_sections_of_the_latex_page_have_the_section_gap_above_their_headi
 #[test]
 fn a_usable_tex_is_shown_with_its_kind_kernel_and_folder_and_a_system_tex_with_missing_packages_is_flagged() {
     let mut t = T::new("system", found(Ok(good(Kind::System, &[])), Err("not installed"), None));
-    assert!(t.shows("Using the TeX of this computer (LaTeX kernel 2025-11-01)") && t.shows("/usr/bin"), "{:?}", t.painted());
+    assert!(t.shows("Using the TeX of this computer (LaTeX kernel 2025-11-01)") && t.shows(&system_bin().display().to_string()), "{:?}", t.painted());
     assert!(!t.shows("It misses"));
     t.app.tex.detection = Some(found(Ok(good(Kind::System, &["roboto", "xcharter"])), Err("not installed"), None));
     t.app.cfg.tex.engine = TexChoice::System;
@@ -353,7 +370,8 @@ fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
     // the window opens the first note of the vault; these tests start on a note without words that the checks look for
     app.open(std::path::Path::new("Blank.md"), false);
     assert!(app.tex.detection.is_none());
-    app.open_settings(SettingsTab::Latex);
+    let _addons = crate::extension::app::testkit::install_first_party(&mut app, "first-look", &["latex"]);
+    app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
     let mut hl = Headless::new();
     for _ in 0..3000 {
         hl.frames(&mut app, 1);
@@ -466,4 +484,24 @@ fn the_look_for_tex_is_a_task_that_ends_with_the_look_and_never_runs_twice() {
         std::thread::sleep(Duration::from_millis(5));
     }
     assert!(t.app.tex.detection.is_some() && !t.app.busy.is_running(&TEX_PROBE), "the task is gone when the answer is in");
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_settings_latex_shows_the_note_of_the_missing_add_on_and_turns_the_test_and_the_test_page_off() {
+    let mut t = T::new("no-addon-settings", found(Ok(good(Kind::System, &[])), Err("not installed"), None));
+    assert!(!t.shows("need the LaTeX add-on"), "no note while the add-on is there");
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    // the test compile needs the add-on: nothing starts
+    t.click("Test");
+    assert!(t.app.tex.task.is_none(), "no job was started");
+    // an add-on that is installed and switched off: the other words
+    t.app.tex.latex = super::export_ui_tests::no_add_on(true);
+    assert!(t.shows("which is switched off"), "{:?}", t.painted());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    // the button of the note asks the window to open the page of the add-on
+    t.click("Click here to open the install and setup of LaTeX");
+    t.hl.frames(&mut t.app, 3);
+    assert!(t.app.tex.open_addon_asked.is_none(), "the window took the request");
 }

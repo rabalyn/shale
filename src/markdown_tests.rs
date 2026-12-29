@@ -1019,11 +1019,11 @@ fn edit_189_a_math_fence_of_four_backticks_holds_a_fence_of_three() {
 // spec: SEC-046
 #[test]
 fn sec_046_a_line_of_open_brackets_and_code_spans_is_scanned_in_linear_time() {
-    let limit = std::time::Duration::from_secs(5);
+    // a guard against a hang, not a speed limit: a quadratic scan of this line takes minutes (DEV-130)
     let one = |text: String| {
         let started = std::time::Instant::now();
         let links = find_links(&text);
-        assert!(started.elapsed() < limit, "{:?} for {} bytes", started.elapsed(), text.len());
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "{:?} for {} bytes", started.elapsed(), text.len());
         links
     };
     // many `[[` and one `]]` at the end: one link at most
@@ -1085,4 +1085,206 @@ mod edit_192 {
         assert!(malformed_labels("---\ntype: email\n---\n![[a.png]]{#fig: b}\n").is_empty(), "other people's text");
         assert!(malformed_labels("no braces\n").is_empty());
     }
+}
+
+/// A note long enough for the memo of its scans (`text_memo`): front matter, a fence, a wrapper and prose.
+fn memo_note(tail: &str) -> String {
+    format!("---\ntitle: A note\ntags: [a, b]\n---\n# Heading\n\n```rust\nlet x = 1;\n```\n\n<div align=\"center\">\n\ncentred paragraph\n\n</div>\n\n{}{tail}\n", "some prose that makes the note longer. ".repeat(8))
+}
+
+/// The answer of a scan made from nothing: a thread of its own has no memo.
+fn fresh<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> T {
+    std::thread::spawn(f).join().unwrap()
+}
+
+// spec: PERF-030
+#[test]
+fn perf_030_an_unchanged_text_is_not_scanned_again_and_a_changed_one_is() {
+    let text = memo_note("end");
+    let first = (fenced_code_lines(&text), front_matter_entries(&text), align_blocks(&text));
+    let made = scans_made();
+    for _ in 0..5 {
+        assert_eq!((fenced_code_lines(&text), front_matter_entries(&text), align_blocks(&text)), first);
+    }
+    assert_eq!(scans_made(), made, "the same text: nothing scanned");
+    // a key typed in the body: the fenced lines and the wrappers are made again, the front matter is not
+    let typed = memo_note("end.");
+    let t2 = typed.clone();
+    assert_eq!((fenced_code_lines(&typed), front_matter_entries(&typed), align_blocks(&typed)), fresh(move || (fenced_code_lines(&t2), front_matter_entries(&t2), align_blocks(&t2))));
+    let after = scans_made();
+    assert_eq!(after, (made.0 + 1, made.1, made.2 + 1), "only what a key changes is scanned");
+    // a key in the front matter makes its entries again
+    let edited = typed.replace("A note", "A notes");
+    assert_eq!(front_matter_entries(&edited).iter().find(|(k, _, _)| k == "title").map(|e| e.1.clone()), Some(vec!["A notes".to_string()]));
+    assert_eq!(scans_made().1, made.1 + 1);
+    // a fence typed in makes the lines after it code, and the memo does not say otherwise
+    let fenced = typed.replace("centred paragraph", "```\ncentred paragraph");
+    let want = fenced.clone();
+    assert_eq!(fenced_code_lines(&fenced), fresh(move || fenced_code_lines(&want)));
+    assert_ne!(fenced_code_lines(&fenced), fenced_code_lines(&typed));
+    // an unclosed front matter has no entries, as before
+    let open = format!("---\ntitle: never closed\n{}", "x\n".repeat(200));
+    assert!(front_matter_entries(&open).is_empty());
+}
+
+proptest! {
+    #![proptest_config(config_with(48))]
+
+    // spec: PERF-030
+    #[test]
+    fn perf_030_the_memo_never_answers_for_another_text(a in md_text(), b in md_text()) {
+        let (a, b) = (format!("{a}{}", " pad".repeat(60)), format!("{b}{}", " pad".repeat(60)));
+        let (a2, b2) = (a.clone(), b.clone());
+        let want = fresh(move || ((fenced_code_lines(&a2), front_matter_entries(&a2), align_blocks(&a2)), (fenced_code_lines(&b2), front_matter_entries(&b2), align_blocks(&b2))));
+        // in turn, so that the memo holds one and is asked for the other
+        for _ in 0..2 {
+            prop_assert_eq!((fenced_code_lines(&a), front_matter_entries(&a), align_blocks(&a)), want.0.clone());
+            prop_assert_eq!((fenced_code_lines(&b), front_matter_entries(&b), align_blocks(&b)), want.1.clone());
+        }
+    }
+}
+
+// spec: PERF-034, PERF-054
+#[test]
+fn perf_034_a_text_that_may_hold_no_token_has_none() {
+    let none = ["plain prose\n", "mail me at ada@example.org today\n", "no brackets, @mention here\n", "a {brace} and a # hash\n", "email me @ noon"];
+    for text in none {
+        assert!(!citations::may_hold_tokens(text, false), "{text:?}");
+        assert!(citations::scan(text, None).is_empty(), "{text:?}");
+    }
+    // what the scan finds, the test lets through
+    let has = |_: &str| true;
+    let has: &dyn Fn(&str) -> bool = &has;
+    for (text, bib) in [("see [@smith2020]\n", false), ("see @fig:a here\n", false), ("![[a.png|A]]{#fig:a}\n", false), ("as @smith2020 says\n", true), ("# Method {#sec:m}\n", false), ("see [-@smith]\n", true)] {
+        let found = !citations::scan(text, bib.then_some(has)).is_empty();
+        assert!(!found || citations::may_hold_tokens(text, bib), "{text:?}");
+    }
+    assert!(citations::may_hold_tokens("as @smith2020 says\n", true), "a bare key may be in a bibliography");
+    assert!(!citations::may_hold_tokens("as @smith2020 says\n", false), "and is nothing without one");
+}
+
+// spec: PERF-054
+#[test]
+fn perf_054_an_at_outside_every_bracket_holds_no_citation_without_a_bibliography() {
+    for (text, want) in [
+        ("write to anna@example.com, see [the page](https://example.com)\n", false),
+        ("[[Note]]\nand @mention here\n", false),
+        ("[see `]` and @a]\n", true),
+        ("[see [[x]] and @a]\n", true),
+        ("[see \\] and @a]\n", true),
+        ("$$\n[ @a ]\n$$\n", true),
+        ("[see @a, p. 3]\n", true),
+        ("[a [b] @c]\n", true),
+        ("[-@a]\n", true),
+        ("an unclosed [ and then @a\n", true),
+        ("[x] ] ] @a\n", false),
+    ] {
+        assert_eq!(citations::may_hold_tokens(text, false), want, "{text:?}");
+        assert!(!want || citations::may_hold_tokens(text, true), "{text:?}");
+        if !want {
+            assert!(citations::scan(text, None).is_empty(), "no token where the gate says none: {text:?}");
+        }
+    }
+    assert!(citations::may_hold_tokens("anna@example.com\n", true), "with a bibliography a bare key may be one");
+}
+
+proptest! {
+    #![proptest_config(config_with(1500))]
+
+    // spec: PERF-054
+    #[test]
+    fn perf_054_the_gate_never_says_no_where_the_scan_finds_something(parts in proptest::collection::vec(proptest::sample::select(vec!["[", "]", "(", ")", "@", "a", " ", "\\", "$", "<", ">", "`", "[[", "]]", "](", "\n", "@a", "[@a]", "{#fig:x}", "://", "mailto:", "```\n", "$$\n"]), 0..40)) {
+        let text: String = parts.concat();
+        let has = |_: &str| true;
+        let has: &dyn Fn(&str) -> bool = &has;
+        for (bib, with) in [(false, None), (true, Some(has))] {
+            if !citations::scan(&text, with).is_empty() {
+                prop_assert!(citations::may_hold_tokens(&text, bib), "{text:?} bib {bib}");
+            }
+        }
+    }
+}
+
+// spec: PERF-053
+#[test]
+fn perf_053_the_byte_of_a_char_is_where_the_chars_iterator_puts_it() {
+    let texts = [String::new(), "a".into(), "ä".into(), "x".repeat(63), "x".repeat(64), "x".repeat(65), "äö€😀".repeat(40), format!("{}😀{}", "a".repeat(63), "ü".repeat(70)), format!("{}€", "é".repeat(32)), "ab\ncd\r\n".repeat(50)];
+    for text in &texts {
+        let count = text.chars().count();
+        for ch in 0..=count + 2 {
+            let want = text.char_indices().nth(ch).map_or(text.len(), |(b, _)| b);
+            assert_eq!(char_to_byte(text, ch), want, "char {ch} of {} chars", count);
+        }
+    }
+}
+
+// spec: PERF-076
+#[test]
+fn perf_076_a_note_without_fence_or_angle_bracket_has_no_fenced_line_and_no_wrapper() {
+    let plain = "one\n\ntwo `code` and ~ tilde\r\n".repeat(30);
+    assert_eq!(fenced_code_lines(&plain), vec![false; plain.matches('\n').count() + 1]);
+    assert!(align_blocks(&plain).is_empty());
+    // the same answers as the line by line scan for texts with fences and wrappers
+    let mixed = "a\n```\ncode\n```\n<DIV align=\"center\">\ntext\n</div>\n~~~\nx\n~~~\n".repeat(10);
+    let fenced = fenced_code_lines(&mixed);
+    assert_eq!(fenced.len(), mixed.matches('\n').count() + 1);
+    assert_eq!(fenced.iter().filter(|f| **f).count(), 10 * 6);
+    assert_eq!(align_blocks(&mixed).len(), 10);
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_a_backslash_before_the_bar_is_no_part_of_the_target_or_the_heading() {
+    let t = "| [[Plan\\|the plan]] | [[Plan#Head\\|x]] ![[a.png\\|300]] ![[b.png\\|words\\|200]] [[ Plan \\|y]] |";
+    let l = find_links(t);
+    assert_eq!(l.iter().map(|l| l.target.as_str()).collect::<Vec<_>>(), ["Plan", "Plan", "a.png", "b.png", "Plan"]);
+    assert_eq!(l.iter().map(|l| &t[l.target_range.clone()]).collect::<Vec<_>>(), ["Plan", "Plan", "a.png", "b.png", "Plan"]);
+    assert_eq!(l[1].heading.as_deref(), Some("Head"));
+    assert_eq!(l[0].alias.as_deref(), Some("the plan"));
+    assert_eq!(l[2].embed_width(), Some(300.0));
+    assert_eq!(l[3].embed_width(), Some(200.0));
+    assert_eq!(crate::caption::text(&l[3]), "words");
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_a_link_given_words_in_a_table_row_gets_an_escaped_bar() {
+    let t = "| a |\r\n|---|\r\n| [[Plan]] |\r\n\r\n> | a | b |\r\n> | - | - |\r\n> | [[Plan]] | x |\r\n\r\n[[Plan]]\r\n";
+    let want = "| a |\r\n|---|\r\n| [[New\\|Plan]] |\r\n\r\n> | a | b |\r\n> | - | - |\r\n> | [[New\\|Plan]] | x |\r\n\r\n[[New|Plan]]\r\n";
+    assert_eq!(relink_to(t, "Plan", "New").as_deref(), Some(want));
+}
+
+// spec: LINK-085, ADDON-033
+#[test]
+fn link_085_a_move_that_adds_the_name_to_a_link_in_a_table_row_escapes_the_bar() {
+    let shown = |t: &str| {
+        let l = find_links(t).remove(0);
+        let (range, new) = replace_target_showing(t, &l, "h", "old.png");
+        format!("{}{new}{}", &t[..range.start], &t[range.end..])
+    };
+    assert_eq!(shown("a | b\n--|--\n[[old.png]] | x"), "a | b\n--|--\n[[h\\|old.png]] | x");
+    assert_eq!(shown("| ![[old.png\\|300]] |"), "| ![[h\\|old.png\\|300]] |");
+    assert_eq!(shown("![[old.png|300]]"), "![[h|old.png|300]]");
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_a_row_of_a_table_is_told_from_other_lines() {
+    let t = "a | b\n:-|-:\n1 | [[x]]\n\n[[a|b]] no table\n\n| head |\n|------|\n";
+    let row = |needle: &str| in_table_row(t, t.find(needle).unwrap());
+    assert!(row("a | b") && row("1 |") && row("| head"));
+    assert!(!row("[[a|b]]"));
+    assert_eq!(fit_to_row(t, t.find("1 |").unwrap(), "![[p|w\\|300]]"), "![[p\\|w\\|300]]");
+    assert_eq!(fit_to_row(t, t.find("[[a").unwrap(), "[[p|w]]"), "[[p|w]]");
+}
+
+// spec: LINK-085
+#[test]
+fn link_085_every_part_that_takes_a_link_apart_reads_the_escaped_bar() {
+    let value = "[[Folder/Plan\\|the plan]]";
+    assert_eq!(crate::bibliography::resolve::target_of("[[refs.bib\\|x]]"), "refs.bib");
+    assert_eq!(crate::contacts::matching::parse_link(value), Some(("Folder/Plan".to_string(), "the plan".to_string())));
+    assert_eq!(crate::chat::composer::markdown::link_target("Plan\\|x"), "Plan");
+    assert_eq!(crate::search_all::deps::link_key("Folder/Plan\\|x"), "plan");
+    assert_eq!(crate::query_block::base_embed("![[a.base#View\\|300]]"), Some(("a.base".to_string(), Some("View".to_string()))));
 }

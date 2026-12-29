@@ -39,11 +39,6 @@ impl WorkDir {
     pub fn write(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         crate::fsutil::create_new(&self.0.join(name), bytes)
     }
-
-    /// Put new content into a file that is there.
-    pub(crate) fn replace(&self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
-        crate::fsutil::write_atomic(&self.0.join(name), bytes)
-    }
 }
 
 impl Drop for WorkDir {

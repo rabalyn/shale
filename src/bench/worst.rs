@@ -112,7 +112,7 @@ fn typing(fx: &mut Fixtures) -> Body {
 }
 
 fn views(rig: &mut Rig, note: &Path) {
-    for v in [View::Graph, View::Tasks, View::mail(), View::calendar(), View::social(None)] {
+    for v in [View::graph(), View::Tasks, View::mail(), View::calendar(), View::social(None)] {
         rig.app.show_view(v, false);
         rig.fr.settle(&mut rig.app, 2);
     }

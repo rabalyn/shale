@@ -14,9 +14,16 @@ pub const PAPERLESS_CHECK: Key = Key::new("paperless-check");
 /// What the window knows of the Paperless settings.
 #[derive(Default)]
 pub struct DmsState {
+    /// the prefix Paperless has in the registry of link sources; none while it is not listed
+    pub(crate) listed: Option<String>,
     pub form: Option<Form>,
     /// the downloads that run, each with the placeholder link that waits in a note (DMS-040)
     pub downloads: Vec<super::fetch::Running>,
+    /// downloads that have arrived and wait for the lock on the vault's files: the file is kept (the temporary file stays) and written in a
+    /// later frame (SYNC-147, #1367)
+    pub(crate) arrived: Vec<(super::fetch::Running, super::seam::Blob)>,
+    /// uploads that are done and whose origin and link wait for the lock on the vault's files: the document id and the checksum
+    pub(crate) uploaded: Vec<(super::upload_ui::Running, u64, String)>,
     /// the previews of Paperless links that were read, and the reads that run (DMS-059)
     pub(crate) previews: super::links::Previews,
     /// the dialog "Rewrite Paperless links" while it is open (DMS-060)
@@ -25,6 +32,30 @@ pub struct DmsState {
     pub uploads: Vec<super::upload_ui::Running>,
     /// questions that came while another dialog was open: a file that the server has already (DMS-050); shown when none is
     pub asks: Vec<super::upload_ui::Ask>,
+}
+
+impl DmsState {
+    /// Downloads wait for a note and uploads for their file and note: they follow to the new paths, below the vault folder `root`.
+    pub(crate) fn moved(&mut self, root: &Path, remap: &dyn Fn(&Path) -> Option<PathBuf>) {
+        let downloads = self.downloads.iter_mut().chain(self.arrived.iter_mut().map(|(r, _)| r));
+        for r in downloads {
+            if let Some(to) = remap(&r.note) {
+                r.note = to;
+            }
+        }
+        let uploads = self.uploads.iter_mut().map(|r| &mut r.request).chain(self.uploaded.iter_mut().map(|(r, _, _)| &mut r.request));
+        for request in uploads.chain(self.asks.iter_mut().map(|a| &mut a.request)) {
+            if let Some(to) = remap(&request.rel) {
+                request.abs = root.join(&to);
+                request.rel = to;
+            }
+            if let Some((note, _)) = &mut request.local {
+                if let Some(to) = remap(note) {
+                    *note = to;
+                }
+            }
+        }
+    }
 }
 
 /// The typed values of one vault's page.

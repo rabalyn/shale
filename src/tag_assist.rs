@@ -8,7 +8,7 @@ use crate::link_assist::{down_key, up_key};
 use crate::markdown;
 use crate::theme;
 use crate::vault::Vault;
-use eframe::egui::{self, Key, Modifiers, Ui, Vec2};
+use eframe::egui::{self, Key, Modifiers, Ui};
 use egui::text::{CCursor, CCursorRange};
 
 /// How many tags the list shows at most.
@@ -70,13 +70,18 @@ pub(crate) fn front_matter_line(text: &str, line_start: usize) -> bool {
     if line_start == 0 || !(text.starts_with("---\n") || text.starts_with("---\r\n")) {
         return false;
     }
-    for (off, l) in markdown::lines_with_offsets(text).into_iter().skip(1) {
-        if off >= line_start {
-            return true;
+    // the lines are read one by one and only down to `line_start`, not all of the note (PERF-073)
+    let mut off = 0;
+    for (n, l) in text.split('\n').enumerate() {
+        if n > 0 {
+            if off >= line_start {
+                return true;
+            }
+            if l.strip_suffix('\r').unwrap_or(l).trim() == "---" {
+                return false;
+            }
         }
-        if l.trim() == "---" {
-            return false;
-        }
+        off += l.len() + 1;
     }
     false
 }
@@ -116,6 +121,13 @@ pub(crate) struct Candidate {
     pub back: usize,
 }
 
+/// Write the pick `item` over `range` of `text`; the char where the cursor goes.
+pub(crate) fn complete(text: &mut String, range: std::ops::Range<usize>, item: &Candidate) -> usize {
+    let start = range.start;
+    text.replace_range(range, &item.insert);
+    markdown::byte_to_char(text, start + item.insert.len()) - item.back
+}
+
 /// What a completion list is a list of: tags (EDIT-120), or the keys and labels of a thesis (EDIT-124).
 /// [`ListAssist`] does the keys, the popup and the pick for all of them.
 pub(crate) trait Source {
@@ -125,6 +137,10 @@ pub(crate) trait Source {
     fn query(&self, text: &str, cursor: usize) -> Option<(usize, String)>;
     /// every candidate, read once when the list opens (not on every key)
     fn load(&self) -> Vec<Candidate>;
+    /// [`Self::load`] for a list that depends on the text it opens in: `start` is where the name being typed starts
+    fn load_in(&self, _text: &str, _start: usize) -> Vec<Candidate> {
+        self.load()
+    }
     /// the candidates that match `query`, the best first
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate>;
     fn colour(&self) -> egui::Color32;
@@ -135,6 +151,11 @@ pub(crate) trait Source {
     /// what to say instead of a list when nothing can be listed and the place wants an answer
     fn notice(&self, _text: &str, _start: usize, _typed: &str) -> Option<String> {
         None
+    }
+    /// does the list open with nothing typed (an empty name) and then leave Enter and Tab to the text (a new line, an indent) until an
+    /// entry is chosen with the arrows or a letter is typed? (EDIT-310)
+    fn enter_waits(&self) -> bool {
+        false
     }
 }
 
@@ -164,6 +185,89 @@ impl Source for Tags<'_> {
     }
 }
 
+/// What a template note adds to the lists and to the text (#1207, EDIT-295 to EDIT-298). The `templates` feature supplies it
+/// (a feature is not named from here), and the window sets it for a note below `templates/notes/` ([`TemplateLists::set`]).
+pub(crate) trait TemplateAid {
+    /// the lists of a template note, one [`Source`] each: they are mutually exclusive by where the cursor is
+    fn sources(&self) -> Vec<&dyn Source>;
+    /// the `{{…}}` in `window` of `text` that are no placeholder (EDIT-298), as byte ranges of `text`
+    fn unknown(&self, text: &str, window: std::ops::Range<usize>) -> Vec<std::ops::Range<usize>>;
+    /// what the mark of such a range says when the pointer rests on it (an i18n message)
+    fn unknown_hint(&self) -> String;
+}
+
+/// The lists of a template note of one text box: none until the window gives it a [`TemplateAid`]. The same holds the lists of the
+/// front matter of any note (#1295), which another feature supplies the same way.
+#[derive(Default)]
+pub(crate) struct TemplateLists {
+    aid: Option<std::sync::Arc<dyn TemplateAid>>,
+    /// what the aid was made for
+    key: Option<std::path::PathBuf>,
+    lists: Vec<ListAssist>,
+}
+
+impl TemplateLists {
+    /// The note is a template note of the vault at `root` (none: it is not). The aid is made again only when that changes.
+    pub(crate) fn set(&mut self, root: Option<&std::path::Path>, make: fn(&std::path::Path) -> std::sync::Arc<dyn TemplateAid>) {
+        self.set_with(root, || make(root.unwrap_or(std::path::Path::new(""))));
+    }
+
+    /// The aid is the one for `key` (none: no aid); `make` makes it when `key` is not the one it was made for.
+    pub(crate) fn set_with(&mut self, key: Option<&std::path::Path>, make: impl FnOnce() -> std::sync::Arc<dyn TemplateAid>) {
+        if self.key.as_deref() == key {
+            return;
+        }
+        self.key = key.map(std::path::Path::to_path_buf);
+        self.aid = key.map(|_| make());
+        self.lists = self.aid.as_ref().map(|a| a.sources().iter().map(|_| ListAssist::default()).collect()).unwrap_or_default();
+    }
+
+    pub(crate) fn aid(&self) -> Option<&std::sync::Arc<dyn TemplateAid>> {
+        self.aid.as_ref()
+    }
+
+    /// Before the text box: the keys of the open list.
+    pub(crate) fn take_keys(&mut self, ui: &mut Ui, layer: egui::Id) {
+        for l in &mut self.lists {
+            l.take_keys(ui, layer);
+        }
+    }
+
+    /// After the text box: open, filter and draw the list the cursor is in, and complete the pick. True when the text changed.
+    pub(crate) fn after_in(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, output: &crate::editor::BoxOut, typing: bool) -> bool {
+        let Some(aid) = self.aid.clone() else { return false };
+        let mut changed = false;
+        for (list, source) in self.lists.iter_mut().zip(aid.sources()) {
+            changed |= list.after_in(ui, id, text, source, output, typing);
+            if changed {
+                break;
+            }
+        }
+        changed
+    }
+
+    /// Do the keys choose in one of the lists (KEY-089)?
+    pub(crate) fn takes_keys(&self) -> bool {
+        self.lists.iter().any(ListAssist::takes_keys)
+    }
+
+    /// Is a list open?
+    pub(crate) fn is_open(&self) -> bool {
+        self.lists.iter().any(ListAssist::is_open)
+    }
+
+    /// The labels of the open list (tests).
+    #[cfg(test)]
+    pub(crate) fn open_labels(&self) -> Vec<String> {
+        self.lists.iter().filter(|l| l.active).flat_map(|l| l.items.iter().map(|c| c.label.clone())).collect()
+    }
+
+    /// Is an entry being picked by the keyboard this frame?
+    pub(crate) fn picking(&self) -> bool {
+        self.lists.iter().any(|l| l.pick.is_some())
+    }
+}
+
 /// State of a completion list of one text box.
 #[derive(Default, Debug)]
 pub(crate) struct ListAssist {
@@ -180,16 +284,28 @@ pub(crate) struct ListAssist {
     ranked_for: Option<String>,
     /// this frame: the entry picked by the keyboard
     pub(crate) pick: Option<usize>,
+    /// the list opened with nothing typed and no entry is chosen yet: no entry is marked and Enter is no pick (`Source::enter_waits`): Enter and Tab are no pick
+    waiting: bool,
+    /// this frame: an arrow key moved the mark, the list scrolls to it
+    moved: bool,
     /// a sentence shown instead of a list (no bibliography): there is nothing to pick
     pub(crate) notice: Option<String>,
     /// this frame: the link of the notice was clicked
     pub(crate) notice_clicked: bool,
+    /// the label of the entry just written, for a list with an entry that is more than its text
+    pub(crate) took: Option<String>,
 }
 
 impl ListAssist {
+    /// Are there entries the keys choose in (KEY-089)?
+    pub(crate) fn takes_keys(&self) -> bool {
+        self.notice.is_none() && self.active && !self.items.is_empty()
+    }
+
     /// Before the text box: ↑↓ (Ctrl+J/K) choose, Enter or Tab pick, Esc closes.
     pub(crate) fn take_keys(&mut self, ui: &mut Ui, layer: egui::Id) {
         self.pick = None;
+        self.moved = false;
         self.notice_clicked = false;
         if self.notice.is_some() {
             if crate::overlay::take_esc(ui.ctx(), layer) {
@@ -207,11 +323,15 @@ impl ListAssist {
         ui.input_mut(|i| {
             if down_key(i) {
                 self.sel = (self.sel + 1) % n;
+                self.waiting = false;
+                self.moved = true;
             }
             if up_key(i) {
                 self.sel = (self.sel + n - 1) % n;
+                self.waiting = false;
+                self.moved = true;
             }
-            if i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab) {
+            if !self.waiting && (i.consume_key(Modifiers::NONE, Key::Enter) || i.consume_key(Modifiers::NONE, Key::Tab)) {
                 self.pick = Some(self.sel.min(n - 1));
             }
             if esc {
@@ -229,7 +349,14 @@ impl ListAssist {
     /// After the text box (`id` is its id): open, filter and draw the list, and complete the pick.
     /// True when the text changed.
     pub(crate) fn after(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, source: &dyn Source, output: &egui::text_edit::TextEditOutput, typing: bool) -> bool {
-        let resp = &output.response.response;
+        let sel = crate::editor::Sel { id, base: crate::editor::Base::WHOLE };
+        let clip = ui.clip_rect();
+        self.after_in(ui, id, text, source, &crate::editor::BoxOut::of(output, sel, clip), typing)
+    }
+
+    /// As [`Self::after`] for the text box of the note editor, which may show a part of its text (EDIT-240).
+    pub(crate) fn after_in(&mut self, ui: &mut Ui, id: egui::Id, text: &mut String, source: &dyn Source, output: &crate::editor::BoxOut, typing: bool) -> bool {
+        let resp = output.response;
         let area = id.with(source.area());
         let shown = self.active || self.notice.is_some();
         let on_list = shown && ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(area))).is_some_and(|(p, r)| r.contains(p));
@@ -237,9 +364,9 @@ impl ListAssist {
             ui.ctx().memory_mut(|m| m.request_focus(id));
             ui.ctx().request_repaint();
         }
-        let stored = || egui::text_edit::TextEditState::load(ui.ctx(), id).and_then(|st| st.cursor.char_range()).filter(|r| r.is_empty()).map(|r| r.primary.index.0);
-        let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| if on_list { stored() } else { None });
-        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, markdown::char_to_byte(text, c))) } else { None };
+        let stored = || output.sel.get(ui.ctx()).filter(|r| r.is_empty()).map(|r| r.primary.index.0);
+        let cursor = output.cursor_range.filter(|r| r.is_empty()).map(|r| r.primary.index.0).or_else(|| if on_list { stored().filter(|c| output.on_screen(*c)) } else { None });
+        let query = if (resp.has_focus() || on_list) && typing { cursor.and_then(|c| source.query(text, output.byte_of(text, c))) } else { None };
         // a dismissed name stays closed until the cursor leaves it
         if query.is_none() {
             self.dismissed = None;
@@ -254,18 +381,19 @@ impl ListAssist {
         };
         if !self.active {
             // the candidates are read once when the list opens, not on every key
-            self.all = source.load();
+            self.all = source.load_in(text, start);
             self.sel = 0;
             self.ranked_for = None;
         }
         self.start = Some(start);
         if self.ranked_for.as_deref() != Some(name.as_str()) {
             self.items = source.rank(&name, &self.all);
+            self.waiting = name.is_empty() && source.enter_waits();
             self.ranked_for = Some(name);
             self.sel = 0;
         }
         self.active = !self.items.is_empty();
-        let below = |c: usize| output.galley_pos + output.galley.pos_from_cursor(CCursor::new(c)).left_bottom().to_vec2() + Vec2::new(0.0, 4.0);
+        let below = |c: usize| output.below(c);
         if !self.active {
             // nothing to list: a place that wants an answer says why
             if let Some(why) = source.notice(text, start, self.ranked_for.as_deref().unwrap_or_default()) {
@@ -287,11 +415,9 @@ impl ListAssist {
         let Some(item) = picked.and_then(|i| self.items.get(i).cloned()) else { return false };
         let cur = markdown::char_to_byte(text, cursor.unwrap_or(0));
         let end = cur + source.tail(text, cur);
-        text.replace_range(start..end, &item.insert);
-        let c = markdown::byte_to_char(text, start + item.insert.len()) - item.back;
-        let mut state = egui::text_edit::TextEditState::load(ui.ctx(), id).unwrap_or_default();
-        state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(c))));
-        state.store(ui.ctx(), id);
+        let c = complete(text, start..end, &item);
+        self.took = Some(item.label.clone());
+        output.sel.set(ui.ctx(), CCursorRange::one(CCursor::new(c)));
         self.active = false;
         self.ranked_for = None;
         // what was written may open the next list (`> [!` after the menu's "Callout")
@@ -305,19 +431,27 @@ impl ListAssist {
         egui::Area::new(area).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(200.0);
-                for (i, c) in self.items.iter().enumerate() {
-                    let mut job = egui::text::LayoutJob::default();
-                    let font = egui::TextStyle::Body.resolve(ui.style());
-                    job.append(&c.label, 0.0, egui::TextFormat { font_id: font.clone(), color: colour, ..Default::default() });
-                    if !c.detail.is_empty() {
-                        job.append(&format!("  {}", c.detail), 0.0, egui::TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: theme::palette().muted, ..Default::default() });
+                // a long list scrolls (EDIT-310); a short one is as high as its entries
+                let height = ui.text_style_height(&egui::TextStyle::Body) * 14.0;
+                egui::ScrollArea::vertical().max_height(height).show(ui, |ui| {
+                    for (i, c) in self.items.iter().enumerate() {
+                        let mut job = egui::text::LayoutJob::default();
+                        let font = egui::TextStyle::Body.resolve(ui.style());
+                        job.append(&c.label, 0.0, egui::TextFormat { font_id: font.clone(), color: colour, ..Default::default() });
+                        if !c.detail.is_empty() {
+                            job.append(&format!("  {}", c.detail), 0.0, egui::TextFormat { font_id: egui::FontId::new(font.size * 0.85, font.family.clone()), color: theme::palette().muted, ..Default::default() });
+                        }
+                        // a long entry is cut to the width of the list, not stretched over the page
+                        job.wrap = egui::text::TextWrapping { max_width: 480.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
+                        let shown = ui.selectable_label(i == self.sel && !self.waiting, job);
+                        if self.moved && i == self.sel {
+                            shown.scroll_to_me(None);
+                        }
+                        if shown.clicked() {
+                            clicked = Some(i);
+                        }
                     }
-                    // a long entry is cut to the width of the list, not stretched over the page
-                    job.wrap = egui::text::TextWrapping { max_width: 480.0, max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-                    if ui.selectable_label(i == self.sel, job).clicked() {
-                        clicked = Some(i);
-                    }
-                }
+                });
                 ui.label(egui::RichText::new("↑↓ or Ctrl+J/K to move · Enter, Tab or click to pick · Esc to close").small().color(theme::palette().faint));
             });
         });
@@ -340,6 +474,33 @@ impl ListAssist {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `front_matter_line` as it was: all the lines of the note found first.
+    fn front_matter_line_of_all_lines(text: &str, line_start: usize) -> bool {
+        if line_start == 0 || !(text.starts_with("---\n") || text.starts_with("---\r\n")) {
+            return false;
+        }
+        for (off, l) in markdown::lines_with_offsets(text).into_iter().skip(1) {
+            if off >= line_start {
+                return true;
+            }
+            if l.trim() == "---" {
+                return false;
+            }
+        }
+        false
+    }
+
+    // spec: PERF-073
+    #[test]
+    fn perf_073_a_line_of_the_front_matter_is_found_as_it_was_found_from_all_the_lines() {
+        let texts = ["---\ntags: [a]\n---\nbody\n#x", "---\r\ntags: [a]\r\n---\r\nbody\r\n", "---\n---\nbody", "---\ntags:\n- a\n- b", "no front matter\n---\ntags: x\n---\n", "---\ntitle: ä\n  ---  \ntags: [ö]\n", "---", "---\n", ""];
+        for text in texts {
+            for line_start in 0..text.len() + 3 {
+                assert_eq!(front_matter_line(text, line_start), front_matter_line_of_all_lines(text, line_start), "{text:?} at {line_start}");
+            }
+        }
+    }
 
     fn q(text: &str) -> Option<(usize, String)> {
         tag_query(text, text.len())

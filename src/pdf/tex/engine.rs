@@ -2,11 +2,12 @@
 //! Shale installs itself (`install.rs`, TEX-002). Detection runs programs (a probe document, `biber`,
 //! `kpsewhich`), so it belongs in a background job and never in a frame.
 
-use super::compile::WorkDir;
-use super::proc;
 use super::tool_policy::{self, Tool};
 pub use crate::exe_paths::{exe_name, find_in_path, folder_bytes, path_with};
+use crate::proc_run as proc;
+use crate::program::Link;
 use crate::sandbox::Policy;
+use crate::work_dir::WorkDir;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -79,8 +80,12 @@ pub struct Engine {
     pub kernel: String,
     /// The TeX Live packages (of `assets/tex/packages.txt`) whose files it lacks.
     pub missing: Vec<String>,
+    /// The TeX trees the add-on's sandbox may read for this TeX ([`super::confine::tex_trees`]), asked of `kpsewhich` by the look for the TeX, so that making a compile runs no
+    /// program (EXT-268).
+    pub tex_trees: Vec<String>,
     /// Whether the compile runs the programs in the sandbox of the system where there is one (SEC-037). Off in
     /// a test build unless a test turns it on: the stand-ins of the tests keep their notes outside the work folder.
+    #[cfg(test)]
     pub confine: bool,
     /// Tests: the programs run through this command (the TeX of the container, `tex-env.sh exec`).
     #[cfg(test)]
@@ -95,8 +100,10 @@ impl Engine {
             bin_dir,
             kernel: String::new(),
             missing: vec![],
-            // pattern-ok: a deliberate seam: a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see confined_command)
-            confine: !cfg!(test),
+            tex_trees: vec![],
+            // a test engine runs stand-ins that keep their notes outside the work folder, so it is unconfined unless a test sets `confine` (see `start`)
+            #[cfg(test)]
+            confine: false,
             #[cfg(test)]
             wrapper: vec![],
         }
@@ -108,27 +115,36 @@ impl Engine {
         self.bin_dir.parent().filter(|p| p.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent).map(Path::to_path_buf)
     }
 
-    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX:
-    /// no shell, the engine's folder first in `PATH` so that programs find each other, and in the sandbox of the system
-    /// (SEC-060) that reads the system and the TeX trees, writes nothing and has no network. A program that writes
-    /// or connects is started with [`Engine::tool`].
-    pub fn command(&self, program: &str) -> Command {
-        self.tool(program, &Tool::default())
+    /// The command that runs one of the TeX programs (`kpsewhich`, `tlmgr`, `luaotfload-tool`) for a look at the TeX: no shell, the engine's folder first in `PATH` so that programs find each
+    /// other, and in the sandbox of the system (SEC-060) that reads the system and the TeX trees, with the folders `tool` writes in.
+    pub fn tool(&self, program: &str, tool: &Tool) -> Command {
+        let c = self.start(program, &self.policy_of(tool));
+        Self::with_tmp(c, tool)
     }
 
-    /// Like [`Engine::command`], with the folders it writes in and the ports it connects to (SEC-060).
-    pub fn tool(&self, program: &str, tool: &Tool) -> Command {
-        let policy = tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref());
-        let mut c = self.start(program, &policy);
+    /// [`Engine::tool`] for a program that downloads from the mirror of `tool` (`tlmgr`): it has no network and downloads
+    /// through the connection broker of this run, which reaches what `link` grants (SEC-106). An error when the broker
+    /// does not start: nothing runs then. On Windows the program connects itself ([`tool_policy::BROKERED`]).
+    pub fn downloading_tool(&self, program: &str, tool: &Tool, link: &Link) -> Result<Command, String> {
+        #[cfg(test)]
+        if !self.confine || !self.wrapper.is_empty() {
+            return Ok(self.tool(program, tool));
+        }
+        let Some(mirror) = tool.mirror.filter(|_| tool_policy::BROKERED) else { return Ok(self.tool(program, tool)) };
+        let mut c = through_broker(self.file_of(program).as_os_str(), &self.policy_of(tool), mirror, link)?;
+        self.set_path(&mut c);
+        Ok(Self::with_tmp(c, tool))
+    }
+
+    fn policy_of(&self, tool: &Tool) -> Policy {
+        tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref())
+    }
+
+    fn with_tmp(mut c: Command, tool: &Tool) -> Command {
         if let Some(tmp) = tool.tmp {
             c.env("TMPDIR", tmp).env("TEMP", tmp).env("TMP", tmp);
         }
         c
-    }
-
-    /// Like [`Engine::command`], inside the sandbox of `policy` (SEC-037, SEC-060).
-    pub fn confined_command(&self, program: &str, policy: &Policy) -> Command {
-        self.start(program, policy)
     }
 
     fn start(&self, program: &str, policy: &Policy) -> Command {
@@ -138,20 +154,48 @@ impl Engine {
             c.args(rest).arg(program);
             return c;
         }
-        let file = if self.bin_dir.as_os_str().is_empty() { PathBuf::from(program) } else { self.bin_dir.join(program) };
+        let file = self.file_of(program);
         // a test engine runs stand-ins that keep their notes outside the work folder, so it is not confined unless a test says so
         #[cfg(test)]
         let mut c = if self.confine { crate::program::confined(file, policy) } else { crate::program::unconfined(file, crate::program::Why::TestOnly) };
         #[cfg(not(test))]
         let mut c = crate::program::confined(file, policy);
-        // SEC-083: no empty or relative entry in the `PATH` of a TeX run, whose folder is the document's
+        self.set_path(&mut c);
+        c
+    }
+
+    fn file_of(&self, program: &str) -> PathBuf {
+        if self.bin_dir.as_os_str().is_empty() {
+            PathBuf::from(program)
+        } else {
+            self.bin_dir.join(program)
+        }
+    }
+
+    /// SEC-083: no empty or relative entry in the `PATH` of a TeX run, whose folder is the document's.
+    fn set_path(&self, c: &mut Command) {
         if self.bin_dir.as_os_str().is_empty() {
             c.env("PATH", crate::program::clean_path(&std::env::var_os("PATH").unwrap_or_default()));
         } else {
             c.env("PATH", path_with(&self.bin_dir));
         }
-        c
     }
+}
+
+/// `program` in the sandbox of `policy` with no network of its own, downloading from `mirror` with the `curl` of
+/// this computer through the broker of this run (SEC-106). Keep the command until the program has ended: the broker
+/// ends with it. An error (the curl is too old, the broker does not start) means that nothing runs.
+pub(super) fn through_broker(program: &OsStr, policy: &Policy, mirror: &str, link: &Link) -> Result<Command, String> {
+    let exe = std::env::current_exe().map_err(|e| format!("the connection broker cannot be started: Shale's own program is not found ({e})"))?;
+    through_broker_with(&exe, program, policy, mirror, link)
+}
+
+/// [`through_broker`] with the broker's program given (a test points at one that is not there).
+pub(super) fn through_broker_with(broker: &Path, program: &OsStr, policy: &Policy, mirror: &str, link: &Link) -> Result<Command, String> {
+    crate::sandbox::curl::installed_version_ok()?;
+    let (mut c, endpoint) = crate::program::confined_net_with(broker, program, policy, link)?;
+    tool_policy::download_env(&mut c, &endpoint, mirror);
+    Ok(c)
 }
 
 /// What is looked for, to see whether a TeX has what the templates need: the TeX Live package
@@ -305,6 +349,12 @@ pub fn missing_packages(kpsewhich_output: &str) -> Vec<String> {
     CHECKED.iter().filter(|(_, file)| !found.contains(file)).map(|(pkg, _)| pkg.to_string()).collect()
 }
 
+/// Point the font cache of a LuaTeX run (luaotfload stops with "no writeable cache path" without one it can write in)
+/// at `var`, a folder the run's sandbox may write in (SEC-060): a private cache, the TeX as it is is left alone.
+pub fn private_font_cache(cmd: &mut Command, var: &Path) {
+    cmd.env("TEXMFVAR", var).env("TEXMFCACHE", var);
+}
+
 /// Look at a TeX: its kernel date (a probe document), `biber`, and the packages the templates
 /// need. `Err` says in words why it cannot be used; missing packages are not an error here.
 pub fn probe(mut engine: Engine) -> Result<Engine, String> {
@@ -316,7 +366,8 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     std::fs::create_dir_all(&tmp).map_err(|e| format!("no temporary folder ({e})"))?;
     let here = [work.path().to_path_buf()];
     let mut cmd = engine.tool("lualatex", &Tool { write: &here, tmp: Some(&tmp), ..Tool::default() });
-    cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path()).env("TEXMFVAR", work.path().join("var")).env("TEXMFCACHE", work.path().join("var"));
+    cmd.args(["-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", r"\typeout{SHALE-KERNEL \fmtversion}\stop"]).current_dir(work.path());
+    private_font_cache(&mut cmd, &work.path().join("var"));
     let run = proc::run(cmd, PROBE_TIMEOUT, None, |_| {}).map_err(|e| format!("lualatex could not be started ({e})"))?;
     let kernel = parse_kernel(&run.tail_text()).ok_or_else(|| format!("lualatex did not tell its LaTeX kernel ({})", run.tail.last().map_or("no output", String::as_str)))?;
     if kernel.as_str() < MIN_KERNEL {
@@ -332,6 +383,8 @@ pub fn probe(mut engine: Engine) -> Result<Engine, String> {
     }
     // the packages
     engine.missing = missing_in(&engine, work.path())?;
+    // where the add-on's helper may read the TeX trees: asked here, in the job, and not when a compile is made
+    engine.tex_trees = super::confine::tex_trees(&engine, work.path());
     Ok(engine)
 }
 

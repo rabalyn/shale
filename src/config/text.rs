@@ -40,6 +40,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("new_notes_next_to_current", "true: a note made from a red link goes next to the current note; false: into the vault's top folder."),
     ("update_links_on_rename", "true: renaming a note changes the links to it in other notes."),
     ("dark_canvas", "true: drawings are drawn on a dark canvas."),
+    ("language", "The language of the window: \"system\" (the language of the computer; English when Shale has none for it), \"en\", \"de\", or the name of a file in the i18n folder next to this file without .ftl (Settings > Appearance)."),
     ("theme", "The colours of the window. A theme is a built-in one or an Alacritty theme file in the themes folder next to this file (Settings > Appearance)."),
     ("theme.name", "The theme by name, such as \"Shale\", \"Dracula\" or the name of a file in the themes folder. An unknown name gives Shale."),
     ("theme.follow_system", "true: the theme follows the system's light or dark mode, using light and dark below instead of name."),
@@ -71,6 +72,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("readable_width", "true: the text of a note stays in a comfortable column; false: it uses the full width."),
     ("show_left", "true: the left panel (files, search) is shown."),
     ("show_right", "true: the right sidebar is shown."),
+    ("forge_icon_placed", "true: the Forges icon was brought to the ribbon once; Shale does not bring it back after it was taken off."),
     ("sidebars", "Where the icons of the window are: the ribbon on the left and the views of the right sidebar."),
     ("sidebars.ribbon", "The icons of the ribbon, top to bottom, by id. Empty: the default order."),
     ("sidebars.right", "The views of the right sidebar, top to bottom. None: one view with all panels."),
@@ -89,6 +91,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("format_toolbar", "true: the formatting toolbar is shown above the text of a note."),
     ("thesis_toolbar", "true: the thesis bar (citations, references, labels, markers, parts, captions and the formula builder) is shown under the formatting toolbar for every note; false: only for a note with bibliography, thesis-part, float-numbering or latex-template in its properties, or on a tab that switched it on."),
     ("toolbar_size", "The size of the toolbar's buttons in percent of the base size, 80 to 200."),
+    ("toolbar_buttons", "The buttons of the formatting toolbar's row, by name: bold, italic, strikethrough, highlight, inline_code, highlight_colour, font_colour, heading, bullet_list, numbered_list, task, quote, align_left, align_center, align_right, link, insert, clear. No key: the standard row. What is not in the row is in its ⋯ menu."),
     ("link_preview_width", "The width of the link preview (Shift+K in vim-style editing) in points; dragging its edges changes it. At least 240, at most the window."),
     ("link_preview_height", "The height of the link preview in points; dragging its edges changes it. At least 160, at most the window."),
     ("peek_hover_delay_ms", "How long the pointer rests on a link to a note, in a note, the reading view or a drawing, until the preview of the note opens, in milliseconds (default 1000); 0 turns it off."),
@@ -96,8 +99,12 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("settings_tab_width", "The width of the tab list of the Settings window in points; dragging its border changes it. At least 60, at most half of the window. Left out: as wide as the longest tab name."),
     ("left_sidebar_width", "The width of the left sidebar in points; dragging its border changes it (at least 170, at most 520). Left out: 260."),
     ("right_sidebar_width", "The width of the right sidebar in points; dragging its border changes it (at least 200, at most 560). Left out: 290."),
+    ("addon_tree_width", "The width of the tree beside the reading pane in the view of an add-on (the Zammad tickets) in points; dragging the border between them changes it (at least 240, and the pane keeps at least 320). Left out: about a third of the view."),
     ("font_colours", "The font colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
     ("highlight_colours", "The highlight colours of the toolbar's palette, each as [red, green, blue] (0 to 255)."),
+    ("note_type_colours", "The colours you chose for the note types of the graph (Settings, Graph), one table per type; a type without one has the colour of the colour scheme. A colour stays here while the add-on of its type is off or removed."),
+    ("note_type_colours.id", "The type: person, note, drawing, board, mail, event, clipping, chat, missing, other, or <add-on id>/<type id> for the type of an add-on."),
+    ("note_type_colours.colour", "The colour as [red, green, blue] (0 to 255)."),
     ("live_preview", "true: the editor draws every line but the cursor's rendered (Markdown preview)."),
     ("preview_raw_lines", "How many lines before and after the cursor line stay raw in the preview."),
     ("table_cell_edit", "true: a click on the grid of a table edits that cell in place."),
@@ -115,17 +122,28 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("calendars.color", "The colour of the calendar's events, as #rrggbb."),
     ("calendars.enabled", "true: the calendar is shown."),
     ("calendars.sync_minutes", "CalDAV: load the calendar again every this many minutes; 0: only at the start and by hand."),
-    ("calendars.type", "\"local\" (an .ics file on this computer) or \"caldav\" (a server)."),
+    ("calendars.type", "\"local\" (an .ics file on this computer), \"caldav\" (a server) or \"addon\" (a calendar that an add-on offers)."),
     ("calendars.file", "local: the path of the .ics file."),
+    ("calendars.addon", "addon: the id of the add-on that offers the calendar, such as \"caldav\"."),
+    ("calendars.account", "addon: the id of the add-on's account the calendar belongs to."),
+    ("calendars.collection", "addon: the add-on's own name for the calendar (its address on the server for CalDAV)."),
     ("calendars.url", "caldav: the address of the calendar on the server."),
     ("calendars.username", "caldav: the user name."),
     ("calendars.password", "caldav: the password. It is kept in the system keyring when there is one and then not written here."),
+    ("logins", "The logins registry: a server and a user name that more than one add-on may use (Settings > Add-ons > Logins). The password is in the system keyring, never here."),
+    ("logins.id", "A short name made when the login was made; accounts and the keyring use it, so do not change it."),
+    ("logins.name", "What the login is called in the windows."),
+    ("logins.url", "The address of the server."),
+    ("logins.user", "The user name; empty for a server that needs no login."),
     ("week_starts_monday", "true: calendar weeks start on Monday; false: on Sunday."),
-    ("input_log", "Troubleshooting: true records every key and typed text to a file. It is not recorded in password fields."),
+    ("calendar_own_addresses", "Extra addresses of yours for each CalDAV account, as \"user@host\" = [\"shared@example.com\"]. An event counts as declined only when every address of yours that is invited declined."),
+    ("calendar_own_addresses.*", "The other addresses of yours at this CalDAV account (\"user@host\"), such as [\"shared@example.com\"]."),
+    ("recent_actions", "Troubleshooting: true keeps the last few minutes of actions (keys pressed, clicks, which windows opened) in memory for a bug report, without note text or typed text. They are never written to disk and never sent by Shale; Settings → Help can copy them."),
+    ("input_log", "Troubleshooting: true records the keys pressed, the mouse and what the window shows to a file (JSON Lines), not the text you type or the names of your notes. Nothing is recorded in password fields."),
     ("vim_mode", "true: notes are edited the way Vim does (normal, insert and visual mode)."),
     ("cursor_shape", "The text cursor while typing: bar (before the character), bar_after, block or underline."),
     ("normal_cursor_shape", "The text cursor in vim's normal mode: bar, bar_after, block or underline."),
-    ("cursor_blink", "true: the text cursor blinks; false: it stays on."),
+    ("cursor_blink", "true: the text cursor blinks, and stands still, shown, after 10 seconds without a key or a click; false: it stays on."),
     ("esc_cursor", "Vim-style editing: where Esc from insert mode puts the cursor. stay: on the character right after the typing; step_back: one character back, as in Vim."),
     ("mail_accounts", "The e-mail accounts (IMAP) of the mail view. Passwords are kept in the system keyring, never here."),
     ("mail_accounts.id", "A name that identifies the account (letters, digits, - and _); it is the account's folder in the mail store."),
@@ -247,6 +265,8 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("updates.last_check", "When the last check for a new release succeeded, in seconds since 1970 (0: never)."),
     ("updates.install_on_start", "A downloaded version that is installed at the next start (empty: none)."),
     ("updates.release_notes", "true: the first start of a new version opens its release notes, and those of the versions skipped on the way, in a tab; false: they open only when you ask in Settings > Updates. A fresh install and a return to an older version never open them."),
+    ("dismissed_hints", "The hints that you dismissed for good on this computer, by id (such as the line of the template menu that offers to set up an add-on). Settings > Templates lists them and shows one again."),
+    ("addons_move_yes", "The vaults whose source folders (the chat archive, the mail and social imports, the web clips) Shale may move into the addons folder on this computer, by their full path. Shale writes a vault here when you press Move in its question, or Move now in Settings > Vault; without the line it asks before it moves anything. It is never kept inside the vault. Remove a line and Shale asks again."),
     ("enabled_addons", "The add-ons that are switched on, by id, such as [\"zammad\"] (Settings > Add-ons). An add-on that is not in the list never starts; one that is starts only when something needs it, and stops again when it is idle. The id of an add-on that is not installed stays in the list."),
     ("focus_timer", "The focus timer (Settings > Focus timer): a pomodoro-style timer that runs presets of work and break phases."),
     ("focus_timer.sound", "true: a sound plays when a phase ends (each phase says which); false: none."),
@@ -266,6 +286,7 @@ const DESCRIPTIONS: &[(&str, &str)] = &[
     ("notifications.tasks", "Open tasks that are due today or overdue."),
     ("notifications.tasks.enabled", "Notify about tasks that are due today or overdue (true) or not (false). Looked at once when a vault is opened and once a day."),
     ("notifications.tasks.min_minutes", "The least time between two notifications about tasks, in minutes (0 to 1440). Tasks that come in sooner are held and become one notification; 0 notifies every time."),
+    ("notifications.message_seconds", "How long a short message and a notification card stay in the corner, in seconds (2 to 60; 8 by default), or 0: until you close them. While the pointer is on one, its time stands."),
     ("notifications.system", "When Shale also tells the operating system's notification service about a notification (a desktop notification; a click on it opens the item): off, background (only while Shale's window does not have the focus; the default) or always. It shows the source, the place, the sender and the title, never message text. Do not disturb holds it too."),
     ("notifications.sounds", "The sounds that play with notifications, one group per source (tasks, calendar, feeds, mail). The focus timer plays its own sounds, set under focus_timer."),
     ("notifications.sounds.tasks", "The sound that plays with a notification of tasks that are due."),
@@ -619,6 +640,7 @@ mod tests {
                 ..Default::default()
             },
             vaults: serde_json::from_str(r#"[{"name":"V","path":"/v"},{"name":"w","path":"/w"}]"#).unwrap(),
+            toolbar_buttons: Some(vec!["bold".into()]),
             fonts: crate::fonts::FontsCfg {
                 same_everywhere: false,
                 all: crate::fonts::FontChoice { family: Some("Sans".into()), size: 17.0 },
@@ -633,14 +655,24 @@ mod tests {
             calendars: vec![
                 CalendarSource { id: "a".into(), name: "Home".into(), color: "#ff0000".into(), enabled: true, sync_minutes: 15, kind: SourceKind::Local { file: "/x/a.ics".into() } },
                 CalendarSource { id: "b".into(), name: "Work".into(), color: "#00ff00".into(), enabled: false, sync_minutes: 5, kind: SourceKind::Caldav { url: "https://dav".into(), username: "u".into(), password: "p".into() } },
+                CalendarSource {
+                    id: "c".into(),
+                    name: "Team".into(),
+                    color: "#0000ff".into(),
+                    enabled: true,
+                    sync_minutes: 10,
+                    kind: SourceKind::Addon { addon: "caldav".into(), account: "c".into(), collection: "https://dav.example.com/cal/team/".into() },
+                },
             ],
+            logins: vec![crate::logins::Login { id: "work".into(), name: "Work".into(), url: "https://dav.example.com".into(), user: "ada".into() }],
             mail_accounts: vec![MailAccount { id: "m1".into(), name: "Mail".into(), host: "imap.example.com".into(), user: "ada".into(), signature: "Ada\nLovelace".into(), ..MailAccount::default() }],
             clipper: crate::clip::ClipperConfig { vault: Some("/w".into()), folder: "webclipper".into(), rev: 2 },
             settings_tab_width: Some(150),
             enabled_addons: vec!["zammad".into()],
+            dismissed_hints: vec!["templates.sink-hint".into()],
+            addons_move_yes: vec!["/w/vault".into()],
             keyboard_layout: Some("de".into()),
-            left_sidebar_width: Some(280),
-            right_sidebar_width: Some(310),
+            widths: crate::config::WidthsCfg { left_sidebar_width: Some(280), right_sidebar_width: Some(310), addon_tree_width: Some(333) },
             mail_encryption_consent: Some("2026-11-14 12:00".into()),
             social_accounts: vec![SocialAccountEntry {
                 account: Account { scopes: Some("read write".into()), post_language: Some("de".into()), ..Account::new(Network::Mastodon, "https://m.test", "ada@m.test", "Ada") },
@@ -654,6 +686,7 @@ mod tests {
             social_last: Some(("a".into(), "home".into())),
             media_volume: 0.8,
             outside_files: crate::media::intake::OutsideFiles::Link,
+            note_type_colours: vec![crate::config::TypeColour { id: "person".into(), colour: [230, 159, 0] }],
             media_libraries: vec![Library { name: "Videos".into(), path: "/media/ada/Videos".into() }, Library { name: "Pictures".into(), path: "/home/ada/Pictures".into() }],
             focus_timer: crate::focus_timer::FocusTimerConfig {
                 presets: vec![crate::focus_timer::Preset {
@@ -675,11 +708,43 @@ mod tests {
         };
         c.keybindings.insert("some.action".into(), vec!["Ctrl+K".into()]);
         c.keybindings.insert("cleared".into(), vec![]);
+        c.calendar.calendar_own_addresses.insert("ada@example.com".into(), vec!["shared@example.com".into()]);
         c
     }
 
     fn as_json(c: &Config) -> Value {
         serde_json::to_value(c).unwrap()
+    }
+
+    /// The paths (tables separated by dots) of the lists in `v` that hold objects, not looking inside a list.
+    fn lists_of_objects(v: &Value, at: &str, out: &mut Vec<String>) {
+        let Value::Object(m) = v else { return };
+        for (k, v) in m {
+            let path = if at.is_empty() { k.clone() } else { format!("{at}.{k}") };
+            match v {
+                Value::Array(a) if a.iter().any(Value::is_object) => out.push(path),
+                other => lists_of_objects(other, &path, out),
+            }
+        }
+    }
+
+    // spec: CFG-095
+    #[test]
+    fn cfg_095_every_list_of_objects_has_a_decision() {
+        use crate::config::merge::{LISTS, ONE_VALUE};
+        let mut found = Vec::new();
+        lists_of_objects(&as_json(&full()), "", &mut found);
+        assert!(found.len() >= 10, "the sample holds the lists: {found:?}");
+        // the break: in `merge.rs` delete the line of `calendars` from `LISTS` (a list of the sample has no decision)
+        let undecided: Vec<&String> = found.iter().filter(|p| !LISTS.iter().any(|l| l.path == p.as_str()) && !ONE_VALUE.iter().any(|(path, _)| path == p)).collect();
+        assert!(undecided.is_empty(), "a list of objects was added to the settings: decide in `config/merge.rs` whether its entries have an identity (`LISTS`) or the list is one value (`ONE_VALUE`, with the reason): {undecided:?}");
+        // and no decision is left over for a list that is gone
+        for l in LISTS.iter().filter(|l| !l.key.is_empty()) {
+            assert!(found.iter().any(|p| p == l.path), "{} is in LISTS but the sample has no such list", l.path);
+        }
+        for (path, why) in ONE_VALUE {
+            assert!(found.iter().any(|p| p == path) && !why.is_empty(), "{path} is in ONE_VALUE but the sample has no such list");
+        }
     }
 
     // spec: CFG-009, CFG-020, CFG-030, CFG-069, CFG-070, UPD-001, FOCUS-001

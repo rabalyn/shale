@@ -24,7 +24,7 @@
 //! - `view` (the tab), `item_ui` (one timeline item), `sidebar_pane`, `accounts_ui` (settings).
 //!
 //! Read-only toward every real server except for the commands that the person starts in the box and the menus
-//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `RetryChange`, `DiscardChange`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`), which only
+//! ([`ChatCommand::Send`], `SendFile`, `Cancel`, `Retry`, `RetryChange`, `DiscardChange`, `Edit`, `Delete`, `Reply`, `SendThread`, `React`, `Typing`, `MarkRead`, `ResolveIdentity`, `SetNotifyMode`, `SetFavourite`, `Held`), which only
 //! `matrix/chat_send.rs` carries out (CHAT-501, #847).
 
 pub mod accounts_ui;
@@ -32,6 +32,7 @@ pub mod archive;
 pub mod backend;
 pub mod composer;
 pub mod fake;
+pub mod held_ui;
 pub mod item_ui;
 pub mod jump;
 pub mod media;
@@ -45,9 +46,11 @@ pub mod state;
 pub mod timeline;
 pub mod trust;
 pub mod trust_ui;
+pub mod undelivered;
 pub mod view;
 #[cfg(test)]
 mod view_tests;
+pub mod waiting_ui;
 
 use notify::NotifyMode;
 use serde::{Deserialize, Serialize};
@@ -532,6 +535,8 @@ pub enum ChatCommand {
     /// mark a room as a favourite, or take the mark off (CHAT-543, #1043): the one other write of the room menus; the real source
     /// sets Matrix's `m.favourite` tag. Answered by the changed list of rooms (CHAT-542), or `FavouriteFailed`
     SetFavourite { room: String, on: bool },
+    /// the person's answer about messages of a room that waited too long (CHAT-583): `send` true allows them, false removes them
+    Held { room: String, send: bool, set: u64 },
     /// take back a message that has not reached the server (CHAT-510): `item` is the `event_id` of its local echo
     Cancel { room: String, item: String },
     /// try a message that failed again (CHAT-510)
@@ -566,6 +571,20 @@ pub enum ChatCommand {
     /// a person whose device or identity stopped a send: stop trusting them, or trust their new identity (CHAT-516),
     /// after the person confirmed it in a dialog that names them
     ResolveIdentity { user: String, action: IdentityAction },
+    /// ask the source which of these message IDs the account's add-on has stored, and tell it which it may forget (EXT-414, #1545). The source answers **every** such command
+    /// with one [`ChatUpdate::StoredIds`], one request at a time for the account. It reads no server. With nothing to ask the answer is still given (the window ignores it).
+    StoredIds { ask: Vec<String>, forget: Vec<String> },
+}
+
+/// The answer of a source to a question about stored IDs (EXT-414).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoredAnswer {
+    /// the IDs of the question that the account's store knows
+    Stored(Vec<String>),
+    /// not known now: the account is not open, the add-on did not answer in time, its store could not be read. The window asks again until its limit.
+    NotNow,
+    /// the connection that is open has no `chat-stored`: it will never tell; the path of an unanswered message follows at once. Only a connection that is open says it.
+    Never,
 }
 
 /// A file to send (CHAT-528): its name (never its path, CHAT-527), its type and its bytes, which were read after the
@@ -686,10 +705,13 @@ pub enum ChatUpdate {
         room: String,
         why: String,
     },
-    /// the account's client was built again (the key recipient strategy changed, CHAT-516): the window asks for its open
-    /// timelines again
-    #[cfg(feature = "matrix")]
-    Restarted,
+    /// so many messages of a room wait because they are older than a day (CHAT-583); 0: the question is over
+    Held {
+        room: String,
+        count: u32,
+        /// the number of the set counted (CHAT-583)
+        set: u64,
+    },
     /// a message was saved in the send queue, which is stored: it goes out even if Shale is closed now (CHAT-509, CHAT-510)
     Queued {
         room: String,
@@ -736,6 +758,65 @@ pub enum ChatUpdate {
     },
     /// something went wrong that the person should hear about
     Error(String),
+    /// A notice that tells what became of a command (`Queued`, `NotSent`, `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`) of **an earlier connection** to the
+    /// account: the add-on of the source that is gone told it late (#1532, EXT-165). It is not a confirmation of anything this source was given: nothing is counted
+    /// and no kept message leaves the file for it. A refusal in it returns its text only when the window still holds that message as given to an earlier connection;
+    /// else the text is already in its box, or waits (CHAT-565, CHAT-575). Nothing else is ever wrapped.
+    Earlier(Box<ChatUpdate>),
+    /// A message, an edit or a file was handed to the add-on and the add-on stopped **before it answered** (#1541, EXT-325): it is not known whether it took it, and the SDK may
+    /// have stored a message already, which then goes out after the restart. The inside is the failure (`NotSent`, `NotSentIn`, `EditNotSent` or `FileNotSent`) that a refusal
+    /// would have been; the window puts the text back into its box as for a refusal but keeps the entry as "may have been sent" and says so, never "not sent". From an older
+    /// connection it comes as `Earlier(Unanswered(..))`. Nothing else is ever wrapped.
+    Unanswered(Box<ChatUpdate>),
+    /// The connection to the account's add-on is over (it stopped or was started again, #1532, EXT-308), and a new one follows with a new number. What the window handed
+    /// over to the source is in doubt, except the newest `held_messages` messages and edits and `held_files` files, which the source still holds and gives to the next
+    /// connection: the window freezes the others (as when the source is replaced, CHAT-565) and counts only the held ones as unconfirmed. Told once for each connection that
+    /// was opened; never for a source that had not opened.
+    ConnectionOver {
+        held_messages: usize,
+        held_files: usize,
+    },
+    /// The outcome inside it (`Queued`, `NotSent`, `NotSentIn`, `FileQueued`, `FileNotSent` or `EditNotSent`) is about exactly the message, edit or file that was given with
+    /// this `send_id` (EXT-414, #1545): the add-on returned the ID Shale made. It is **innermost**: `Earlier` and `Unanswered` go outside it, always in this order
+    /// (`Earlier(Unanswered(Identified(..)))`); [`ChatUpdate::open_outcome`] opens them, so no reader depends on the nesting. A source that did not send an ID never makes it.
+    Identified {
+        send_id: String,
+        update: Box<ChatUpdate>,
+    },
+    /// The answer to a [`ChatCommand::StoredIds`]: the IDs that were asked, and what is known of them.
+    StoredIds {
+        ask: Vec<String>,
+        answer: StoredAnswer,
+    },
+}
+
+/// An outcome with its wrappers opened ([`ChatUpdate::open_outcome`]).
+pub struct OpenedOutcome {
+    /// it came from an earlier connection (`Earlier`)
+    pub earlier: bool,
+    /// the add-on stopped before it answered (`Unanswered`)
+    pub unanswered: bool,
+    /// the ID of the message, edit or file it is about
+    pub send_id: Option<String>,
+    pub update: ChatUpdate,
+}
+
+impl ChatUpdate {
+    /// Opens `Earlier`, `Unanswered` and `Identified` (in this order, each at most once) and gives what is inside.
+    pub fn open_outcome(self) -> OpenedOutcome {
+        let (earlier, u) = match self {
+            ChatUpdate::Earlier(inner) => (true, *inner),
+            u => (false, u),
+        };
+        let (unanswered, u) = match u {
+            ChatUpdate::Unanswered(inner) => (true, *inner),
+            u => (false, u),
+        };
+        match u {
+            ChatUpdate::Identified { send_id, update } => OpenedOutcome { earlier, unanswered, send_id: Some(send_id), update: *update },
+            update => OpenedOutcome { earlier, unanswered, send_id: None, update },
+        }
+    }
 }
 
 /// A connection to one account. Both methods return at once (CHAT-101): the window calls them on
@@ -743,6 +824,15 @@ pub enum ChatUpdate {
 /// what that thread sent back; it calls the [`Waker`] it was made with when it has something.
 pub trait ChatSource: Send {
     fn command(&mut self, cmd: ChatCommand);
+    /// A message, reply, thread message, edit or file with the random ID Shale made for it (EXT-414, #1545). A source whose add-on knows the ID gives it on and returns it on
+    /// the outcome as [`ChatUpdate::Identified`]. The default hands the command on **without** the ID, so a source that does not know it behaves as before.
+    fn command_with_id(&mut self, cmd: ChatCommand, _send_id: String) {
+        self.command(cmd);
+    }
+    /// Whether this source gives the ID on and returns it (EXT-414): the window makes IDs only for such a source and waits for the answer about them. False by default.
+    fn takes_ids(&self) -> bool {
+        false
+    }
     /// What arrived since the last call, in order.
     fn poll(&mut self) -> Vec<ChatUpdate>;
 }
@@ -770,8 +860,7 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::Trust(t) => f.debug_tuple("Trust").field(t).finish(),
             ChatUpdate::NotifyModeFailed { room, why } => f.debug_struct("NotifyModeFailed").field("room", room).field("why", why).finish(),
             ChatUpdate::FavouriteFailed { room, why } => f.debug_struct("FavouriteFailed").field("room", room).field("why", why).finish(),
-            #[cfg(feature = "matrix")]
-            ChatUpdate::Restarted => f.write_str("Restarted"),
+            ChatUpdate::Held { room, count, set } => f.debug_struct("Held").field("room", room).field("count", count).field("set", set).finish(),
             ChatUpdate::Queued { room } => f.debug_struct("Queued").field("room", room).finish(),
             ChatUpdate::NotSent { room, message, why } => f.debug_struct("NotSent").field("room", room).field("message", message).field("why", why).finish(),
             ChatUpdate::NotSentIn { timeline, reply, message, why } => f.debug_struct("NotSentIn").field("timeline", timeline).field("reply", reply).field("message", message).field("why", why).finish(),
@@ -781,6 +870,11 @@ impl std::fmt::Debug for ChatUpdate {
             ChatUpdate::EditNotSent { timeline, item, message, why } => f.debug_struct("EditNotSent").field("timeline", timeline).field("item", item).field("message", message).field("why", why).finish(),
             ChatUpdate::DeleteFailed { room, item, why } => f.debug_struct("DeleteFailed").field("room", room).field("item", item).field("why", why).finish(),
             ChatUpdate::Error(e) => f.debug_tuple("Error").field(e).finish(),
+            ChatUpdate::Identified { send_id, update } => f.debug_struct("Identified").field("send_id", send_id).field("update", update).finish(),
+            ChatUpdate::StoredIds { ask, answer } => f.debug_struct("StoredIds").field("ask", &ask.len()).field("answer", answer).finish(),
+            ChatUpdate::Earlier(u) => f.debug_tuple("Earlier").field(u).finish(),
+            ChatUpdate::Unanswered(u) => f.debug_tuple("Unanswered").field(u).finish(),
+            ChatUpdate::ConnectionOver { held_messages, held_files } => f.debug_struct("ConnectionOver").field("held_messages", held_messages).field("held_files", held_files).finish(),
         }
     }
 }

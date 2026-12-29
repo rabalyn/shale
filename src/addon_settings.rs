@@ -21,6 +21,7 @@ use crate::registry::{Error, Key, Registry};
 use serde_json::{Map, Value};
 use std::sync::{Arc, Mutex};
 
+pub mod rows;
 pub mod schema;
 
 /// The name of add-on `id` as the page shows it: the id with a capital letter and spaces (`git-sync` is "Git sync").
@@ -28,6 +29,32 @@ pub fn name_of(id: &str) -> String {
     let spaced = id.replace(['-', '_'], " ");
     let mut chars = spaced.chars();
     chars.next().map(|c| c.to_uppercase().chain(chars).collect()).unwrap_or_default()
+}
+
+/// The longest name an add-on writes itself with in a title or a button.
+const MAX_WRITTEN_NAME: usize = 40;
+
+/// The name add-on `id` writes itself with in titles and buttons (EXT-232): the `name` of its manifest, which is text from outside
+/// (one line, no invisible or control character, at most 40 characters), else [`name_of`]. Not for a place that asks for a
+/// permission or an account: an add-on can give itself the name of another.
+pub fn written_name(manifest_name: Option<&str>, id: &str) -> String {
+    let mut name: String = crate::remote_text::plain_name(manifest_name.unwrap_or_default()).chars().take(MAX_WRITTEN_NAME).collect();
+    name.truncate(name.trim_end().len());
+    if name.is_empty() {
+        name_of(id)
+    } else {
+        name
+    }
+}
+
+/// The name in the texts of an add-on's page (EXT-232): the `name` of its manifest, else the one made from the id. Never the name of a folder.
+pub fn shown_name(manifest_name: Option<&str>, id: &str) -> String {
+    manifest_name.map(str::trim).filter(|n| !n.is_empty()).map_or_else(|| name_of(id), str::to_string)
+}
+
+/// The name the pages show for add-on `id`: the `name` of its manifest, else the id as written (the importers' list and Settings → Add-ons).
+pub fn addon_name(manifest_name: Option<&str>, id: &str) -> String {
+    manifest_name.map(str::trim).filter(|n| !n.is_empty()).unwrap_or(id).to_string()
 }
 
 /// What a field holds.
@@ -42,10 +69,12 @@ pub enum Kind {
     Text,
     /// one of these words
     Choice(Vec<String>),
+    /// a list of rows of flat fields (EXT-152)
+    Rows(rows::Rows),
 }
 
 /// One setting of a section.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Field {
     /// 1 to 48 characters of `a-z`, `0-9`, `-` and `_`, starting with a letter or digit
     pub name: String,
@@ -66,6 +95,7 @@ impl Field {
             (Kind::Bool, Value::Bool(_)) | (Kind::Text, Value::String(_)) => v.clone(),
             (Kind::Int { min, max }, Value::Number(n)) => n.as_i64().map(|i| Value::from(i.clamp(*min, *max))).unwrap_or_else(|| self.default.clone()),
             (Kind::Choice(words), Value::String(s)) if words.contains(s) => v.clone(),
+            (Kind::Rows(rows), Value::Array(_)) => rows.fix(v, &self.default),
             _ => self.default.clone(),
         }
     }
@@ -106,6 +136,7 @@ impl Section {
                 (Kind::Bool, Value::Bool(_)) | (Kind::Text, Value::String(_)) => true,
                 (Kind::Int { .. }, Value::Number(n)) => n.as_i64().is_some(),
                 (Kind::Choice(words), Value::String(s)) => words.contains(s),
+                (Kind::Rows(rows), list @ Value::Array(_)) => rows.fits(list),
                 _ => false,
             };
             if !fits || f.fix(Some(&f.default)) != f.default {
@@ -132,9 +163,34 @@ static LIVE: Mutex<Option<Arc<Registry<Section>>>> = Mutex::new(None);
 
 /// The registered sections: none are built in, the add-on state of the window publishes the ones of the installed add-ons.
 pub fn sections() -> Arc<Registry<Section>> {
+    #[cfg(test)]
+    if let Some(mine) = HERE.with(|here| here.borrow().clone()) {
+        return mine;
+    }
     // (the registry of nothing is one, the same for every call, so a caller can tell that nothing was published in between)
     static NONE: std::sync::OnceLock<Arc<Registry<Section>>> = std::sync::OnceLock::new();
     LIVE.lock().ok().and_then(|g| g.clone()).unwrap_or_else(|| Arc::clone(NONE.get_or_init(Arc::default)))
+}
+
+#[cfg(test)]
+thread_local!(static HERE: std::cell::RefCell<Option<Arc<Registry<Section>>>> = const { std::cell::RefCell::new(None) });
+
+/// The sections of [`publish_in_this_test`], until this is dropped.
+#[cfg(test)]
+pub(crate) struct Published;
+
+#[cfg(test)]
+impl Drop for Published {
+    fn drop(&mut self) {
+        HERE.with(|here| *here.borrow_mut() = None);
+    }
+}
+
+/// `reg` as the registered sections for this test's thread only, as the window publishes them.
+#[cfg(test)]
+pub(crate) fn publish_in_this_test(reg: Registry<Section>) -> Published {
+    HERE.with(|here| *here.borrow_mut() = Some(Arc::new(reg)));
+    Published
 }
 
 /// Make `reg` the registered sections: what the settings file is written with from now on.

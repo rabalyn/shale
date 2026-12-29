@@ -1,6 +1,6 @@
 //! The controls of the archive (CHAT-414): the menu of a message, the bar of a selection, the line
 //! that says where the last save went, the room's menu (archive automatically, search), the search
-//! box, the consent prompt, and the archive's part of Settings → Matrix. They only draw and say what
+//! box, the consent prompt, and the archive's part of Settings → Add-ons → Matrix. They only draw and say what
 //! was clicked; the window does it (`app/chat_archive.rs`).
 
 use super::consent;
@@ -11,6 +11,7 @@ use crate::chat::notify::NotifyMode;
 use crate::chat::notify_ui;
 use crate::chat::state::ChatState;
 use crate::chat::{ChatAccountEntry, ChatRef, EventItem};
+use crate::link_pages::{rest_line, Rest};
 use crate::theme;
 use eframe::egui::{self, Color32, Rect, RichText, Ui};
 use std::collections::HashSet;
@@ -176,6 +177,39 @@ pub fn saved_strip(ui: &mut Ui, saved: &(PathBuf, String), rects: &mut Vec<(Stri
         }
     });
     out
+}
+
+/// The lines above the timeline about saves: the one of the last save, and one for each save of this room that waits, with its Cancel (CHAT-414, CHAT-580). The note that
+/// was asked to be opened is returned.
+pub fn strips(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut Vec<(String, Rect)>) -> Option<PathBuf> {
+    let mut open = None;
+    if let Some(saved) = st.archive.saved.clone() {
+        match saved_strip(ui, &saved, rects) {
+            Some(Strip::Open(p)) => open = Some(p),
+            Some(Strip::Dismiss) => st.archive.saved = None,
+            None => {}
+        }
+    }
+    let waiting: Vec<(usize, String)> = st.archive.pending.iter().enumerate().filter(|(_, p)| p.req.chat == *chat).map(|(i, p)| (i, p.line())).collect();
+    for (i, line) in waiting {
+        if waiting_strip(ui, &line, rects) {
+            st.archive.cancel(i);
+            break;
+        }
+    }
+    open
+}
+
+/// "Saving 3 messages waits for the sync to finish   Cancel": the line of a save that waits (CHAT-580). True: Cancel was clicked.
+pub fn waiting_strip(ui: &mut Ui, line: &str, rects: &mut Vec<(String, Rect)>) -> bool {
+    let mut cancel = false;
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(line).size(12.5).color(theme::palette().muted));
+        let r = crate::clickable::pointer(ui.small_button("Cancel"));
+        rects.push(("waiting-cancel".into(), r.rect));
+        cancel = r.clicked();
+    });
+    cancel
 }
 
 /// "1 file" or "3 files".
@@ -355,13 +389,23 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
             st.archive.search_open = false;
         }
     });
-    let from_notes: Vec<search::NoteHit> = st.archive.note_query.as_ref().filter(|q| q.0 == *chat).map(|_| st.archive.note_hits.clone()).unwrap_or_default();
+    st.archive.search_reach.follow(chat, &st.archive.search);
+    let from_notes: &[search::NoteHit] = if st.archive.note_query.as_ref().is_some_and(|q| q.0 == *chat) { &st.archive.note_hits } else { &[] };
     let loaded = search::search(st, &st.archive.search, Some(chat));
     let counts = (loaded.len(), from_notes.len());
-    let hits = search::room_hits(loaded, &from_notes);
+    let (hits, total) = search::room_hits(loaded, from_notes, search::LIMIT + st.archive.search_reach.further);
     if !st.archive.search.trim().is_empty() {
-        ui.label(muted(format!("{} found: {} in the messages loaded in this window, {} in the saved notes of this room", hits.len(), counts.0, counts.1)).size(12.0));
+        ui.label(muted(format!("{total} found: {} in the messages loaded in this window, {} in the saved notes of this room", counts.0, counts.1)).size(12.0));
     }
+    let rest = if total > hits.len() {
+        Rest::More
+    } else if total > search::LIMIT {
+        Rest::All
+    } else {
+        Rest::Unknown
+    };
+    let mut gesture = std::mem::take(&mut st.archive.search_reach.gesture);
+    let mut further = false;
     egui::ScrollArea::vertical().max_height(180.0).id_salt(("chat-search", &chat.account)).show(ui, |ui| {
         for h in &hits {
             let (stamp, _) = h.when();
@@ -382,7 +426,17 @@ pub fn search_panel(ui: &mut Ui, st: &mut ChatState, chat: &ChatRef, rects: &mut
                 }
             });
         }
+        let (at, ask) = rest_line(ui, &mut gesture, rest, hits.len());
+        if let Some(at) = at {
+            rects.push(("search-more".into(), at));
+        }
+        further = ask;
     });
+    st.archive.search_reach.gesture = gesture;
+    if further {
+        st.archive.search_reach.further += search::LIMIT;
+        ui.ctx().request_repaint();
+    }
     ui.separator();
     clicked
 }
@@ -472,6 +526,61 @@ pub fn prompt(ctx: &egui::Context, st: &mut ChatState, entries: &[ChatAccountEnt
     let p = st.archive.prompt.as_ref()?;
     let (account, typed) = (p.account.clone(), p.typed.clone());
     ask.map(|a| (account, typed, st.archive.prompt.take().and_then(|p| p.then), a))
+}
+
+/// The window with the question about the text below deleted messages (OWN-016): one window for the whole batch, each message with its note and the person's text as it
+/// is in the note now, and Keep or Delete for each. Closing it, or Later, answers nothing: it is never Delete, and what was shown is put off (by note and block id, not by
+/// number). What was answered is returned with the note and the block id it was asked for, never an index of a list that may have changed.
+pub fn questions_window(ctx: &egui::Context, st: &mut super::state::ArchiveState) -> Vec<(PathBuf, String, super::questions::Reply)> {
+    use super::questions::Reply;
+    if !st.questions_open {
+        return vec![];
+    }
+    let (mut replies, mut later, mut open) = (vec![], false, true);
+    egui::Window::new("Your text below deleted messages")
+        .id(egui::Id::unique(("chat", "archive-questions")))
+        .order(egui::Order::Foreground)
+        .collapsible(false)
+        .resizable(false)
+        .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+        .open(&mut open)
+        .show(ctx, |ui| {
+            ui.set_max_width(520.0);
+            ui.label("This message was deleted. Your text below it may contain parts of it. Delete your text too?");
+            theme::hint(ui, super::questions::WHAT_DELETE_DOES);
+            for q in &st.questions {
+                ui.push_id((q.note.clone(), q.anchor.clone()), |ui| {
+                    ui.separator();
+                    ui.label(RichText::new(crate::vault::rel_to_string(&q.note)).strong());
+                    for b in &q.blocks {
+                        ui.add(egui::Label::new(RichText::new(b.as_str()).monospace()).wrap());
+                    }
+                    // an answer that waits for the sync to be done: the entry says so and takes no second answer
+                    if let Some(a) = st.answers.iter().find(|a| a.question.note == q.note && a.question.anchor == q.anchor) {
+                        ui.label(muted(if a.reply == Reply::Keep { "Keep: waiting until the sync is done" } else { "Delete: waiting until the sync is done" }));
+                        return;
+                    }
+                    ui.horizontal(|ui| {
+                        if ui.button("Keep").clicked() {
+                            replies.push((q.note.clone(), q.anchor.clone(), Reply::Keep));
+                        }
+                        if ui.button("Delete").clicked() {
+                            replies.push((q.note.clone(), q.anchor.clone(), Reply::Delete));
+                        }
+                    });
+                });
+            }
+            ui.separator();
+            if ui.button("Later").clicked() {
+                later = true;
+            }
+        });
+    if later || !open {
+        st.questions_open = false;
+        let put_off: Vec<(PathBuf, String)> = st.questions.iter().filter(|q| !q.kept).map(|q| (q.note.clone(), q.anchor.clone())).collect();
+        st.questions_later.extend(put_off);
+    }
+    replies
 }
 
 #[cfg(test)]

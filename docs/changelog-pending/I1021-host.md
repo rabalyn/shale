@@ -1,0 +1,3 @@
+### Internal
+
+- **The host side of a chat add-on**: Shale can now talk to a chat add-on over the add-on protocol: it maps the chat window's commands and updates to the protocol and back, builds the timelines and their day dividers from the add-on's batches, hands an add-on its own session only (never another add-on), keeps the room list searchable while the add-on is stopped (rooms and topics only, never a message), asks you before a chat add-on may reach a new server, and moves an existing Matrix install to the add-on by rename. The chat window does not use it yet; that comes with the move of Matrix into an add-on (#1021).

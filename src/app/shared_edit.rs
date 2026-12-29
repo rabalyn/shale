@@ -4,7 +4,7 @@
 //! answer. The decisions are pure and in [`crate::media::shared_edit`].
 
 use super::{ShaleApp, View};
-use crate::drawing::DrawingDoc;
+use crate::git::TreeGuard;
 use crate::media::shared_edit::{self, Batch, Question, Reply, Verdict};
 use crate::vault::rel_to_string;
 use eframe::egui;
@@ -87,38 +87,43 @@ impl ShaleApp {
     }
 
     /// Do what the answer says for the open drawing `file`.
-    fn finish_shared_edit(&mut self, file: &Path, reply: Reply) {
+    pub(crate) fn finish_shared_edit(&mut self, file: &Path, reply: Reply) {
         match reply {
             Reply::All => {
                 self.shared_edit.approved.insert(file.to_path_buf());
-                self.save_drawing(file);
+                // the window never waits here: busy, the drawing stays dirty and the autosave saves it, with the answer remembered (SYNC-160)
+                if let Some(tree) = self.try_hold_sync_tree() {
+                    self.save_drawing(&tree, file);
+                }
             }
             Reply::Copy(note) => self.save_copy_for_note(file, &note),
             Reply::Cancel => {
                 // the file stays as it was (VAULT-063): the buffer takes what is on disk
-                self.reload_drawing(file);
-                self.toast(format!("“{}” is shared by several notes and was not changed", rel_to_string(file)));
+                self.reload_drawing_dropping_edits(file);
+                self.toast_note(format!("“{}” is shared by several notes and was not changed", rel_to_string(file)), file.to_path_buf());
             }
         }
     }
 
     /// "Make a copy for this note" (VAULT-064): the edited drawing goes into a new file, only the link
     /// of `note` follows it, and the shared file keeps its bytes; the copy opens.
-    fn save_copy_for_note(&mut self, file: &Path, note: &Path) {
+    pub(in crate::app) fn save_copy_for_note(&mut self, file: &Path, note: &Path) {
         let text = match self.drawings.get(file).map(|d| d.file_text()) {
             Some(Ok(t)) => t,
-            Some(Err(e)) => return self.toast(format!("Could not make a copy of “{}”: {e}", rel_to_string(file))),
+            Some(Err(e)) => return self.toast_note(format!("Could not make a copy of “{}”: {e}", rel_to_string(file)), file.to_path_buf()),
             None => return,
         };
+        // one hold for the save of the note, the copy and the link (SYNC-160): busy, nothing is made, the drawing stays dirty and the question comes again
+        let Some(tree) = self.hold_sync_tree() else { return self.toast_note(format!("Could not make a copy of “{}”: the sync is still changing files", rel_to_string(file)), file.to_path_buf()) };
         // the note's own unsaved edits are written first, so its link is rewritten in what the person sees
-        self.save_note(note);
-        let dest = match self.write_copy(&text, note, file) {
+        self.save_note(&tree, note);
+        let dest = match self.write_copy(&tree, &text, note, file) {
             Ok(d) => d,
-            Err(e) => return self.toast(format!("Could not make a copy of “{}”: {e}", rel_to_string(file))),
+            Err(e) => return self.toast_note(format!("Could not make a copy of “{}”: {e}", rel_to_string(file)), file.to_path_buf()),
         };
         let rewrite = self.vault.as_ref().and_then(|v| v.retargeted_note_text(note, file, &dest));
         let linked = match rewrite {
-            Some((old, new)) => self.change_note(note, &|t| {
+            Some((old, new)) => self.change_note_held(&tree, note, &|t| {
                 if *t == old {
                     t.clone_from(&new);
                     true
@@ -128,20 +133,22 @@ impl ShaleApp {
             }),
             None => false,
         };
-        self.reload_drawing(file);
+        self.reload_drawing_dropping_edits(file);
         self.open(&dest, false);
         if linked {
-            self.toast(format!("Saved a copy for “{}” as “{}”; the other notes keep “{}”", rel_to_string(note), rel_to_string(&dest), rel_to_string(file)));
+            let text = format!("Saved a copy for “{}” as “{}”; the other notes keep “{}”", rel_to_string(note), rel_to_string(&dest), rel_to_string(file));
+            let message = crate::messages::Message::new(text).link(rel_to_string(note), crate::messages::Target::Note(note.to_path_buf()));
+            self.say(message.link(rel_to_string(&dest), crate::messages::Target::Note(dest.clone())).link(rel_to_string(file), crate::messages::Target::Note(file.to_path_buf())));
         } else {
-            self.toast(format!("Saved the copy as “{}”, but the link in “{}” could not be changed", rel_to_string(&dest), rel_to_string(note)));
+            self.toast_note(format!("Saved the copy as “{}”, but the link in “{}” could not be changed", rel_to_string(&dest), rel_to_string(note)), note.to_path_buf());
         }
     }
 
     /// Write the copy of the drawing `file` for `note` as a new file (never over one) and index it.
-    fn write_copy(&mut self, text: &str, note: &Path, file: &Path) -> Result<PathBuf, String> {
-        let _tree = self.hold_sync_tree().ok_or("the sync is still changing files")?;
+    fn write_copy(&mut self, tree: &TreeGuard, text: &str, note: &Path, file: &Path) -> Result<PathBuf, String> {
         let sources: Vec<PathBuf> = crate::source_folders::source_folders(&self.vdata, &self.cfg).into_iter().map(|f| f.folder.split('/').collect()).collect();
         let v = self.vault.as_mut().ok_or("no vault is open")?;
+        tree.covers(&v.root).map_err(|e| e.to_string())?;
         let dest = shared_edit::copy_path(&v.root, note, file, &sources);
         let abs = v.abs_checked(&dest).map_err(|e| e.to_string())?;
         if let Some(dir) = abs.parent() {
@@ -150,17 +157,6 @@ impl ShaleApp {
         crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
         v.rescan();
         Ok(dest)
-    }
-
-    /// The open drawing `rel` as it is on disk, its unwritten edit dropped.
-    fn reload_drawing(&mut self, rel: &Path) {
-        let Some(v) = self.vault.as_ref() else { return };
-        let doc = match crate::fsutil::read_to_string(v.abs(rel)) {
-            Ok(t) => DrawingDoc::new(rel.to_path_buf(), &t),
-            Err(e) => DrawingDoc::unreadable(rel.to_path_buf(), &e.to_string()),
-        };
-        self.scenes.put(rel, doc.scene.clone());
-        self.drawings.insert(rel.to_path_buf(), doc);
     }
 
     /// The notes that link to the file `rel`, when deleting it must name them first (VAULT-065);

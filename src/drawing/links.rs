@@ -25,7 +25,7 @@ pub enum ElementLink {
 impl ElementLink {
     fn action(&self, new_tab: bool) -> DrawingAction {
         DrawingAction::Editor(match self {
-            ElementLink::Note { target, heading } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab },
+            ElementLink::Note { target, heading } => EditorAction::OpenLink { target: target.clone(), heading: heading.clone(), new_tab, at: None },
             ElementLink::Url(url) => EditorAction::OpenUrl(url.clone()),
         })
     }
@@ -123,11 +123,6 @@ pub fn rewrite_link_texts(rel: &std::path::Path, file_text: &str, edit: &dyn Fn(
     }
 }
 
-/// Screen rect of the link mark of an element with world bounds `b`.
-fn mark_rect(view: &View, b: Rect) -> Rect {
-    Rect::from_center_size(view.to_screen(Pos2::new(b.max.x, b.min.y)), Vec2::splat(18.0))
-}
-
 /// What `relink_text` changes in one element: its shown text and the copies of it that the file keeps.
 struct TextEdit {
     id: String,
@@ -195,7 +190,7 @@ impl DrawingDoc {
 
     /// Every element with a link: (id, link, mark rect on screen), topmost last.
     pub(super) fn links_on_screen(&self, view: &View) -> Vec<(String, ElementLink, Rect)> {
-        self.scene.live().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, mark_rect(view, e.bounds())))).collect()
+        self.scene.shown().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, link_mark_rect(view, e.bounds())))).collect()
     }
 
     /// The link whose mark is under `p` (screen), topmost first.
@@ -207,7 +202,7 @@ impl DrawingDoc {
     /// inside its box (there is nothing to select, and canvas cards are often unfilled).
     pub(super) fn link_at(&self, wp: Pos2, tol: f32) -> Option<ElementLink> {
         let e = if self.read_only.is_some() {
-            let live: Vec<&Element> = self.scene.live().collect();
+            let live: Vec<&Element> = self.scene.shown().collect();
             live.into_iter().rev().filter(|e| container_of(e).is_none() && !e.is_linear()).find(|e| e.bounds().expand(tol).contains(wp))?
         } else {
             let id = self.topmost_hit(wp, tol)?;
@@ -227,8 +222,7 @@ impl DrawingDoc {
                 ElementLink::Url(url) => (crate::theme::palette().link, url.clone()),
             };
             let hot = hover.is_some_and(|p| r.contains(p));
-            painter.circle_filled(r.center(), r.width() / 2.0, if hot { colour } else { colour.gamma_multiply(0.85) });
-            painter.text(r.center(), Align2::CENTER_CENTER, "↗", FontId::proportional(12.0), Color32::WHITE);
+            paint_link_mark(painter, r, colour, hot);
             if hot {
                 on_mark = true;
                 // a note that is there: the pointer's stay on the mark opens the preview below it (EDIT-168)
@@ -268,15 +262,15 @@ impl DrawingDoc {
         }
         self.ui_rects.clear();
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        self.ui_rects.push(("canvas".into(), rect));
+        self.ui_rects.push("canvas", rect);
         let painter = ui.painter_at(rect);
-        painter.rect_filled(rect, CornerRadius::ZERO, if dark { Color32::from_rgb(18, 18, 18) } else { Color32::WHITE });
-        self.fit_once(rect);
-        self.wheel(ui, rect, &resp);
+        painter.rect_filled(rect, CornerRadius::ZERO, canvas_background(dark));
+        self.camera.fit_once(rect, || self.scene.bounds());
+        self.camera.wheel(ui, rect, &resp);
         if resp.dragged() {
-            self.offset += resp.drag_delta() / self.zoom;
+            self.camera.pan(resp.drag_delta());
         }
-        let view = View { origin: rect.min, offset: self.offset, zoom: self.zoom };
+        let view = self.camera.view(rect);
         paint_grid(&painter, rect, &view, dark);
         // tidy labels and connections in memory only: the file is never written
         self.sync_labels(ui.ctx());
@@ -284,7 +278,7 @@ impl DrawingDoc {
         let pics = crate::drawing::pictures::textures(ui.ctx(), &self.scene, vault, &self.rel);
         paint_scene(&painter, &self.scene, &view, dark, None, &pics);
         let on_mark = self.paint_links(ui, &painter, &view, &resp, vault);
-        let tol = 6.0 / self.zoom;
+        let tol = 6.0 / self.camera.zoom;
         if resp.clicked() {
             if let Some(sp) = resp.interact_pointer_pos() {
                 action = self.follow_click(ui, &view, sp, tol);
@@ -304,14 +298,14 @@ impl DrawingDoc {
         // what this is, and the way to an editable copy
         let w = 520.0_f32.min(rect.width() - 20.0);
         let r = Rect::from_min_size(Pos2::new(rect.center().x - w / 2.0, rect.min.y + 10.0), Vec2::new(w, 44.0));
-        Self::blocker(ui, r, "read-only-block");
+        blocker(ui, r, "read-only-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
-        Self::panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(dark).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 let why = self.read_only.clone().unwrap_or_default();
                 ui.label(egui::RichText::new(why).color(if dark { crate::theme::palette().text } else { Color32::from_gray(60) }));
                 let b = ui.button("Convert to drawing…");
-                self.ui_rects.push(("convert".into(), b.rect));
+                self.ui_rects.push("convert", b.rect);
                 if b.on_hover_text("Make an editable Excalidraw drawing next to it (the canvas file is not changed)").clicked() {
                     action = Some(DrawingAction::ConvertCanvas);
                 }

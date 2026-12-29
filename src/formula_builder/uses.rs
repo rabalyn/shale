@@ -56,7 +56,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn embed(note: &str, line: usize) -> Embed {
-        Embed { rel: PathBuf::from(note), line, col: 0, range: 0..1, text: String::new() }
+        Embed { rel: PathBuf::from(note), line, col: 0, range: 0..1, text: String::new(), front: 0 }
     }
 
     // spec: EDIT-152

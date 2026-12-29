@@ -164,3 +164,9 @@ The provider is a mock. Its refresh tokens are not remembered across a restart (
 still answers a refresh, with a token for a stranger, which Dovecot refuses); the real
 `invalid_grant` answer is tested against Shale's own pretend provider (`src/mail/oauth_fake_tests.rs`).
 It is no test of Google's or Microsoft's behaviour: only of the protocol.
+
+## A second copy (the large seeding, #1448)
+
+`SHALE_MAIL_ENV_PROJECT` (compose project, default `shale-mail-env`, must begin with `shale-mail-`), `SHALE_MAIL_ENV_PORT_OFFSET` (added to every published port, default 0) and
+`SHALE_MAIL_ENV_DATA` (an absolute folder on disk for `/srv/vmail` instead of the volume) give a copy that shares nothing with the normal stack; `scripts/perf-memory/seed/seed.py mail` fills such a folder
+and writes `stack.env`. (`oauth-token` and the OAuth2 account still use the normal stack's port 18080.) The folder is written open for the container's user and holds `.seeded`, so the stack's own seed leaves it alone.

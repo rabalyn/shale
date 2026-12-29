@@ -29,6 +29,17 @@ pub fn git_dir(vault: &Path) -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// The folder outside the vault that the vault's `.git` leads to (a `.git` file or a link: a linked worktree, a submodule), its
+/// common git directory counted too; None when all of the repository is inside the vault (SYNC-203). Only for words: nothing
+/// is granted by it, the `.git` file comes with the vault.
+pub(super) fn leads_outside(vault: &Path) -> Option<PathBuf> {
+    let real = |p: &Path| std::fs::canonicalize(p).map(crate::fsutil::plain_path).ok();
+    let root = real(vault)?;
+    let git = real(&git_dir(vault)?)?;
+    let common = crate::fsutil::read_to_string(git.join("commondir")).ok().and_then(|c| real(&git.join(c.trim())));
+    [Some(git), common].into_iter().flatten().find(|f| !f.starts_with(&root))
+}
+
 /// What names this very `.git` (not only its path): see [`crate::fsutil::entry_identity`]. None
 /// counts as not known.
 fn identity_of(path: &Path) -> Option<String> {

@@ -14,7 +14,7 @@ struct Collect(String, usize);
 impl<'a> Device<'a> for Collect {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, _: DrawProps<'a>, _: &DrawMode) {
         for g in run.glyphs() {
             match g.as_unicode() {
@@ -72,7 +72,7 @@ struct Placed(Vec<(String, f64, f64)>);
 impl<'a> Device<'a> for Placed {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, p: DrawProps<'a>, _: &DrawMode) {
         let text: String = run
             .glyphs()

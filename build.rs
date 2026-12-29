@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 /// What Shale writes into a vault it opens; never bundled (the same names as `NOT_COPIED` in
 /// `src/userguide.rs`, which a test in `tests/userguide_delivery.rs` compares).
-const NOT_BUNDLED: [&str; 3] = [".shale/state.json", ".shale/tag-words.json", ".trash"];
+const NOT_BUNDLED: [&str; 4] = [".shale/state.json", ".shale/state-private.json", ".shale/tag-words.json", ".trash"];
 
 /// The settings the bundled guide carries instead of the guide's own `.shale/settings.json` (DEV-018): the guide's has the
 /// publishing rules and the address of Shale's website, which a sample vault or a copy of the guide must not have.

@@ -13,11 +13,24 @@ set -eu
 cd "$(dirname "$0")"
 HERE=$(pwd)
 WORK="$HERE/.work"
+[ -z "${SHALE_ZAMMAD_ENV_DIR:-}" ] || WORK="$SHALE_ZAMMAD_ENV_DIR/.work"
 # zammad-docker-compose at the commit of Zammad 7.2.2
 REF=b51cba16ab6d753efcb6676a30afaf97753b72cb
 PORT=18095
 PROJECT=shale-zammad-env
 ENGINE=${SHALE_ZAMMAD_ENV_ENGINE:-podman}
+# A second copy for the large seeding of the memory measurement (#1448): SHALE_ZAMMAD_ENV_PROJECT (must begin with shale-zammad-: `reset` deletes the
+# project's volumes), SHALE_ZAMMAD_ENV_PORT (on 127.0.0.1) and SHALE_ZAMMAD_ENV_DIR (the folder of .work/, with the tokens and the clone of the compose
+# project). Without them nothing differs from before.
+PROJECT=${SHALE_ZAMMAD_ENV_PROJECT:-$PROJECT}
+PORT=${SHALE_ZAMMAD_ENV_PORT:-$PORT}
+case $PROJECT in
+  *[!a-z0-9_-]*) echo "SHALE_ZAMMAD_ENV_PROJECT must be lower case letters, digits, - and _" >&2; exit 2 ;;
+  shale-zammad-?*) ;;
+  *) echo "SHALE_ZAMMAD_ENV_PROJECT must begin with shale-zammad- (reset deletes the project's volumes)" >&2; exit 2 ;;
+esac
+case $PORT in '' | *[!0-9]*) echo "SHALE_ZAMMAD_ENV_PORT must be a port number" >&2; exit 2 ;; esac
+case ${SHALE_ZAMMAD_ENV_DIR:-/} in /*) ;; *) echo "SHALE_ZAMMAD_ENV_DIR must be an absolute path" >&2; exit 2 ;; esac
 
 if [ -n "${SHALE_ZAMMAD_ENV_COMPOSE:-}" ]; then
   COMPOSE=$SHALE_ZAMMAD_ENV_COMPOSE

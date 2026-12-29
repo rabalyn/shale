@@ -57,15 +57,29 @@ fn target(root: &Path, show_dialog: bool) -> Target {
 }
 
 // spec: CLIP-036
+// spec: CLIP-012, SYNC-145 (unix: a link to a folder needs no right there; Windows asks for one)
+#[cfg(unix)]
+#[test]
+fn clip_012_a_clip_for_a_vault_reached_through_a_link_is_written_into_it() {
+    let dir = test_dir::TestDir::new("clip-link");
+    let (vault, link) = (dir.join("v"), dir.join("link"));
+    std::fs::create_dir_all(&vault).unwrap();
+    std::os::unix::fs::symlink(&vault, &link).unwrap();
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&link)).hold();
+    let picture = json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]});
+    let written = write_clip(&tree, &link, ADDONS, "Clips", &clip("L", "<img src=\"https://e.org/1.png\">", picture), NOW).expect("the clip is written");
+    assert!(written.images.len() == 1 && vault.join(&written.images[0]).is_file(), "with its picture");
+}
+
 #[test]
 fn clip_036_the_note_has_front_matter_with_the_address_the_title_the_time_and_the_type() {
     let vault = TestDir::new("clip-front");
-    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A \"title\"", "<p>text</p>", json!({})), NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("A \"title\"", "<p>text</p>", json!({})), NOW).unwrap();
     let note = read(vault.path(), &written.note);
     assert!(note.starts_with("---\ntype: \"web-clip\"\nurl: \"https://example.org/a?x=1\"\ntitle: \"A \\\"title\\\"\"\ndate: 20"), "{note}");
     assert!(note.contains("\n---\n\n# A \"title\"\n\ntext\n") || note.contains("\n---\n\n# A \"title\"\n\ntext"), "{note}");
     assert!(!note.contains("selection"));
-    let selection = write_clip(vault.path(), ADDONS, "Clips", &clip("S", "<p>x</p>", json!({"scope": "selection"})), NOW).unwrap();
+    let selection = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("S", "<p>x</p>", json!({"scope": "selection"})), NOW).unwrap();
     assert!(read(vault.path(), &selection.note).contains("\nselection: true\n"));
 }
 
@@ -74,7 +88,7 @@ fn clip_036_the_note_has_front_matter_with_the_address_the_title_the_time_and_th
 fn clip_012_a_hostile_title_makes_a_safe_name_in_the_clip_folder() {
     let vault = TestDir::new("clip-names");
     for title in ["../../evil", "", "   ", "a/b\\c:d*e?", &"long ".repeat(100), "CON", ".hidden", "x\ny"] {
-        let written = write_clip(vault.path(), ADDONS, "Clips/Web", &clip(title, "<p>t</p>", json!({})), NOW).unwrap();
+        let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips/Web", &clip(title, "<p>t</p>", json!({})), NOW).unwrap();
         assert_eq!(written.note.parent().unwrap(), notes_of("Clips/Web"), "{title}");
         let name = written.note.file_name().unwrap().to_string_lossy().into_owned();
         assert!(name.starts_with("20") && name.ends_with(".md") && name.len() <= 127, "{title}: {name}");
@@ -87,8 +101,8 @@ fn clip_012_a_hostile_title_makes_a_safe_name_in_the_clip_folder() {
 #[test]
 fn clip_012_a_second_clip_of_the_same_page_is_a_second_note() {
     let vault = TestDir::new("clip-twice");
-    let a = write_clip(vault.path(), ADDONS, "Clips", &clip("Same", "<p>one</p>", json!({})), NOW).unwrap();
-    let b = write_clip(vault.path(), ADDONS, "Clips", &clip("Same", "<p>two</p>", json!({})), NOW).unwrap();
+    let a = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("Same", "<p>one</p>", json!({})), NOW).unwrap();
+    let b = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("Same", "<p>two</p>", json!({})), NOW).unwrap();
     assert_ne!(a.note, b.note);
     assert!(read(vault.path(), &a.note).contains("one") && read(vault.path(), &b.note).contains("two"));
     assert!(b.note.to_string_lossy().ends_with(" 2.md"), "{:?}", b.note);
@@ -99,14 +113,14 @@ fn clip_012_a_second_clip_of_the_same_page_is_a_second_note() {
 fn clip_012_a_bad_folder_or_a_missing_vault_is_a_reason_to_wait() {
     let vault = TestDir::new("clip-cannot");
     let c = clip("T", "<p>t</p>", json!({}));
-    assert!(matches!(write_clip(vault.path(), ADDONS, "../out", &c, NOW), Err(Cannot::Folder(_))));
-    assert!(matches!(write_clip(vault.path(), ADDONS, "~/x", &c, NOW), Err(Cannot::Folder(_))));
-    assert_eq!(write_clip(&vault.path().join("gone"), ADDONS, "Clips", &c, NOW), Err(Cannot::NoVault));
+    assert!(matches!(write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "../out", &c, NOW), Err(Cannot::Folder(_))));
+    assert!(matches!(write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "~/x", &c, NOW), Err(Cannot::Folder(_))));
+    assert_eq!(write_clip(crate::git::TreeGuard::shared_test(), &vault.path().join("gone"), ADDONS, "Clips", &c, NOW), Err(Cannot::NoVault));
     assert!(!vault.path().join("gone").exists());
     // a folder that is a file cannot be made
     fs::create_dir(vault.path().join(ADDONS)).unwrap();
     fs::write(vault.path().join(ADDONS).join("Clips"), "x").unwrap();
-    assert!(matches!(write_clip(vault.path(), ADDONS, "Clips", &c, NOW), Err(Cannot::Folder(_))));
+    assert!(matches!(write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW), Err(Cannot::Folder(_))));
 }
 
 // spec: CLIP-057, CLIP-012
@@ -114,7 +128,7 @@ fn clip_012_a_bad_folder_or_a_missing_vault_is_a_reason_to_wait() {
 fn clip_057_a_clip_with_an_empty_folder_goes_to_the_default_folder_and_never_to_the_top_of_the_vault() {
     let vault = TestDir::new("clip-top");
     for folder in ["", "/", "."] {
-        let written = write_clip(vault.path(), ADDONS, folder, &clip("Top", "<p>t</p>", json!({})), NOW).unwrap();
+        let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, folder, &clip("Top", "<p>t</p>", json!({})), NOW).unwrap();
         assert_eq!(written.note.parent().unwrap(), notes_of("Clips"), "{folder:?}");
     }
     assert!(files(vault.path()).is_empty(), "no note in the top folder");
@@ -135,7 +149,7 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
             {"src": "https://e.org/bad.png", "mime": "image/png", "data": "AAAA"},
         ]}),
     );
-    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     assert_eq!(written.images.len(), 1);
     let image = &written.images[0];
     let name = image.file_name().unwrap().to_string_lossy().into_owned();
@@ -149,7 +163,9 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
     assert!(note.contains(&format!("![[{path}|A x pic]] ![[{path}|again]] [vec](https://e.org/vec.svg) [bad](https://e.org/bad.png) inline ..")), "{note}");
     // the same picture twice in a clip is one file; a second clip has its own files folder with the same name
     assert_eq!(fs::read_dir(vault.path().join(image.parent().unwrap())).unwrap().count(), 1);
-    let again = write_clip(vault.path(), ADDONS, "Clips", &clip("More", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]})), NOW).unwrap();
+    let again =
+        write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("More", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]})), NOW)
+            .unwrap();
     assert_eq!(again.images[0].file_name(), image.file_name());
     assert_ne!(again.images[0].parent(), image.parent());
     assert_eq!(fs::read_dir(vault.path().join(image.parent().unwrap())).unwrap().count(), 1);
@@ -160,7 +176,7 @@ fn clip_046_47_48_a_picture_is_a_file_named_by_its_hash_and_a_failed_one_is_a_li
 fn clip_047_an_image_that_stays_a_link_keeps_its_alt_and_its_address() {
     let vault = TestDir::new("clip-image-link");
     let html = "<img src=\"https://e.org/a.png\" alt=\"A cat\"><img src=\"javascript:x\" alt=\"js\"><img src=\"https://e.org/b.png\">";
-    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("L", html, json!({})), NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("L", html, json!({})), NOW).unwrap();
     assert!(written.images.is_empty());
     let note = read(vault.path(), &written.note);
     assert!(note.contains("[A cat](https://e.org/a.png)js[image](https://e.org/b.png)"), "{note}");
@@ -174,7 +190,7 @@ fn clip_047_an_unsaved_picture_in_a_link_is_not_written_in_the_text_of_the_link(
     let html = "<p><a href=\"https://e.org/shaman\"><img src=\"https://e.org/shaman.jpg\" alt=\"Shaman\"><span>Shaman Guide</span></a> \
                 <a href=\"https://e.org/saved\"><img src=\"https://e.org/1.png\" alt=\"Saved\"><span>Saved Guide</span></a></p>";
     let c = clip("Cards", html, json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
-    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     let note = read(vault.path(), &written.note);
     let path = written.images[0].to_string_lossy().replace('\\', "/");
     assert!(note.contains(&format!("[Shaman Guide](https://e.org/shaman) [![[{path}|Saved]]Saved Guide](https://e.org/saved)")), "{note}");
@@ -196,12 +212,35 @@ fn clip_009_every_file_of_the_spool_becomes_a_note_and_the_spool_is_empty_after(
     let vault = dir.path().join("vault");
     fs::create_dir(&vault).unwrap();
     let spool = spool_with(dir.path(), &[message("One", "<p>1</p>", json!({})), message("Two", "<p>2</p>", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(5)}]}))]);
-    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!(report.imported.len(), 2);
     assert!(report.quarantined.is_empty() && report.for_dialog.is_empty() && report.waiting.is_none() && report.requests.is_empty());
     assert!(files(&spool).is_empty());
     assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 2);
     assert_eq!(report.imported.iter().map(|w| w.images.len()).sum::<usize>(), 1);
+}
+
+// spec: SYNC-151, CLIP-009
+#[test]
+fn sync_151_a_clip_waits_in_the_spool_while_the_files_of_its_vault_are_busy_and_is_written_once_when_they_are_free() {
+    let dir = TestDir::new("clip-spool-busy");
+    let vault = dir.path().join("vault");
+    fs::create_dir(&vault).unwrap();
+    let spool = spool_with(dir.path(), &[message("One", "<p>1</p>", json!({}))]);
+    let lock = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&vault));
+    let held = lock.hold();
+    // the job is told to stop at once, as when the program ends: it gives up the wait
+    // the break: write the clip without `hold_in_steps` in `import_spool`
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(true));
+    assert!(report.imported.is_empty() && report.waiting.is_some(), "{:?}", report.waiting);
+    assert_eq!(files(&spool).len(), 1, "the clip stays in the spool");
+    assert!(!vault.join(notes_of("Clips")).exists(), "no folder was made");
+    drop(held);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
+    assert_eq!(report.imported.len(), 1);
+    assert!(files(&spool).is_empty());
+    assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 1, "written once");
+    assert!(!lock.is_held(), "the lock is let go");
 }
 
 // spec: CLIP-009
@@ -212,12 +251,12 @@ fn clip_009_the_setting_and_the_action_decide_whether_a_clip_waits_for_the_dialo
     fs::create_dir(&vault).unwrap();
     let spool = spool_with(dir.path(), &[message("Save", "<p>1</p>", json!({"action": "save"})), message("Dialog", "<p>2</p>", json!({"action": "dialog"}))]);
     // the setting is off: save is written at once, dialog still waits
-    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((report.imported.len(), report.for_dialog.len()), (1, 1));
     assert_eq!(report.for_dialog[0].clip.title, "Dialog");
     assert_eq!(files(&spool).len(), 1, "a clip for the dialog stays in the spool until it is confirmed");
     // the setting is on: both wait, nothing is written
-    let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW);
+    let again = import_spool(&spool, &|| Some(target(&vault, true)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((again.imported.len(), again.for_dialog.len()), (0, 1));
     assert_eq!(files(&vault.join(notes_of("Clips"))).len(), 1);
 }
@@ -239,7 +278,7 @@ fn clip_010_a_bad_file_is_quarantined_and_never_blocks_the_good_ones() {
             fs::set_permissions(f, fs::Permissions::from_mode(0o600)).unwrap();
         }
     }
-    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let report = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((report.imported.len(), report.quarantined.len()), (1, 3));
     assert!(files(&spool).is_empty());
     let kept = files(&spool.join(QUARANTINE));
@@ -250,7 +289,7 @@ fn clip_010_a_bad_file_is_quarantined_and_never_blocks_the_good_ones() {
         assert_eq!(fs::metadata(f).unwrap().permissions().mode() & 0o777, 0o600);
     }
     // a second run does not read them again
-    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW), Default::default());
+    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false)), Default::default());
     // a name that is taken is not overwritten
     fs::write(spool.join("0-garbage.json"), b"{").unwrap();
     quarantine(&spool, &spool.join("0-garbage.json")).unwrap();
@@ -263,14 +302,14 @@ fn clip_012_a_clip_that_cannot_land_stays_in_the_spool_and_lands_when_it_can() {
     let dir = TestDir::new("clip-waits");
     let vault = dir.path().join("vault");
     let spool = spool_with(dir.path(), &[message("Late", "<p>1</p>", json!({}))]);
-    let none = import_spool(&spool, &|| None, NOW);
+    let none = import_spool(&spool, &|| None, NOW, &std::sync::atomic::AtomicBool::new(false));
     assert!(none.waiting.is_some() && none.imported.is_empty());
-    let missing = import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    let missing = import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     assert!(missing.waiting.unwrap().contains("missing"));
     assert_eq!(files(&spool).len(), 1);
     assert!(!vault.exists());
     fs::create_dir(&vault).unwrap();
-    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW).imported.len(), 1);
+    assert_eq!(import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false)).imported.len(), 1);
     assert!(files(&spool).is_empty());
 }
 
@@ -279,7 +318,7 @@ fn clip_012_a_clip_that_cannot_land_stays_in_the_spool_and_lands_when_it_can() {
 fn clip_009_a_target_request_is_left_in_the_spool() {
     let dir = TestDir::new("clip-request");
     let spool = spool_with(dir.path(), &[br#"{"version":1,"type":"set_target","vault":"abc","folder":"Clips","rev":0}"#.to_vec()]);
-    let report = import_spool(&spool, &|| None, NOW);
+    let report = import_spool(&spool, &|| None, NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((report.requests.len(), report.quarantined.len(), report.waiting.is_none()), (1, 0, true));
     assert_eq!(files(&spool).len(), 1);
 }
@@ -295,7 +334,7 @@ fn clip_063_a_request_file_that_does_not_parse_is_quarantined_and_a_good_one_is_
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(spool.join("0-broken.json"), fs::Permissions::from_mode(0o600)).unwrap();
     }
-    let report = import_spool(&spool, &|| None, NOW);
+    let report = import_spool(&spool, &|| None, NOW, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!(report.quarantined.len(), 1);
     assert_eq!(report.requests.len(), 1);
     assert_eq!(report.requests[0].1, super::SetTarget { vault: "abc".into(), folder: "Web".into(), rev: 3 });
@@ -306,7 +345,7 @@ fn clip_063_a_request_file_that_does_not_parse_is_quarantined_and_a_good_one_is_
 #[test]
 fn clip_068_a_clip_note_writes_its_header_once_as_front_matter_like_an_imported_post() {
     let vault = TestDir::new("clip-shape");
-    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A: \"quoted\" #title", "<p>text</p>", json!({"scope": "selection"})), NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("A: \"quoted\" #title", "<p>text</p>", json!({"scope": "selection"})), NOW).unwrap();
     let note = read(vault.path(), &written.note);
     // the front matter is the one record of the header, read by the reader every note goes through
     let values = crate::markdown::front_matter_values(&note);
@@ -332,7 +371,7 @@ fn clip_049_the_poster_of_a_video_is_a_picture_in_the_vault_and_the_video_stays_
     let vault = TestDir::new("clip-video");
     let html = "<video src=\"https://e.org/v.mp4\" title=\"Talk\" alt=\"65\"><img src=\"https://e.org/poster.png\"></video>";
     let c = clip("V", html, json!({"images": [{"src": "https://e.org/poster.png", "mime": "image/png", "data": png(3)}]}));
-    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     assert_eq!(written.images.len(), 1);
     let note = read(vault.path(), &written.note);
     let path = written.images[0].to_string_lossy().replace('\\', "/");
@@ -349,7 +388,7 @@ fn clip_073_the_spool_is_read_in_the_order_the_files_arrived_not_by_name() {
     let titles = |dir: &Path| -> Vec<String> {
         let vault = dir.join("vault");
         fs::create_dir_all(&vault).unwrap();
-        let report = import_spool(dir.join("spool").as_path(), &|| Some(target(&vault, true)), NOW);
+        let report = import_spool(dir.join("spool").as_path(), &|| Some(target(&vault, true)), NOW, &std::sync::atomic::AtomicBool::new(false));
         report.for_dialog.iter().map(|p| p.clip.title.clone()).collect()
     };
     // give the files times in the order of the names, then against it: the order follows the times
@@ -371,7 +410,7 @@ fn clip_066_a_vault_gets_the_note_and_the_pictures_and_nothing_else() {
     let vault = dir.path().join("vault");
     fs::create_dir(&vault).unwrap();
     let spool = spool_with(dir.path(), &[message("P", "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(2)}]}))]);
-    import_spool(&spool, &|| Some(target(&vault, false)), NOW);
+    import_spool(&spool, &|| Some(target(&vault, false)), NOW, &std::sync::atomic::AtomicBool::new(false));
     let mut top: Vec<String> = fs::read_dir(&vault).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     top.sort();
     assert_eq!(top, ["addons"], "the pictures are below the clip folder, not in z_media/");
@@ -387,7 +426,7 @@ fn clip_083_a_small_picture_keeps_the_size_the_page_drew_it_at_and_a_large_one_d
                 <img src=\"https://e.org/i.png\" alt=\"tall\" width=\"18\" height=\"33\"> <img src=\"https://e.org/i.png\" alt=\"none\"> <img src=\"https://e.org/i.png\" alt=\"bad\" width=\"18px\" height=\"18\"></p>\
                 <p><img src=\"https://e.org/gone.png\" alt=\"Gone\" width=\"18\" height=\"18\"></p>";
     let c = clip("Icons", html, json!({"images": [{"src": "https://e.org/i.png", "mime": "image/png", "data": png(1)}]}));
-    let written = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     // the same picture is one file, whatever size it is drawn at
     assert_eq!(written.images.len(), 1);
     let path = written.images[0].to_string_lossy().replace('\\', "/");
@@ -403,7 +442,7 @@ fn clip_083_a_small_picture_keeps_the_size_the_page_drew_it_at_and_a_large_one_d
 fn clip_081_the_title_is_not_repeated_when_the_note_starts_with_the_same_heading() {
     let vault = TestDir::new("clip-title");
     let note_of = |title: &str, html: &str| {
-        let written = write_clip(vault.path(), ADDONS, "Clips", &clip(title, html, json!({})), NOW).unwrap();
+        let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip(title, html, json!({})), NOW).unwrap();
         read(vault.path(), &written.note)
     };
     let same = note_of("Shaman Guide", "<h1>Shaman  guide</h1><p>text</p>");
@@ -423,18 +462,18 @@ fn clip_081_the_title_is_not_repeated_when_the_note_starts_with_the_same_heading
 #[test]
 fn addon_017_the_note_goes_to_the_month_of_the_capture_time_below_the_clip_folder_and_keeps_its_name() {
     let vault = TestDir::new("clip-month");
-    let written = write_clip(vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
+    let written = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
     assert_eq!(written.note.parent().unwrap(), notes_of("Clips"));
     let (y, m, d) = crate::time::civil_from_days(crate::time::utc_to_local(NOW).0);
     assert_eq!(written.note.file_name().unwrap().to_string_lossy(), format!("{y:04}-{m:02}-{d:02} A page.md"));
     // another capture time is another month, in the same clip folder
     let later = NOW + 60 * 86_400;
-    let other = write_clip(vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), later).unwrap();
+    let other = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("A page", "<p>t</p>", json!({})), later).unwrap();
     let (y2, m2) = crate::addons::layout::month_of(later);
     assert_eq!(other.note.parent().unwrap(), Path::new(ADDONS).join("Clips").join(format!("{y2:04}")).join(format!("{m2:02}")));
     assert_ne!(other.note.parent(), written.note.parent());
     // the addons folder is the vault's setting, and the clip folder is relative to it
-    let own = write_clip(vault.path(), "Zusatz", "Web/Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
+    let own = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), "Zusatz", "Web/Clips", &clip("A page", "<p>t</p>", json!({})), NOW).unwrap();
     assert_eq!(own.note.parent().unwrap(), Path::new("Zusatz").join(notes_of("Web/Clips").strip_prefix(ADDONS).unwrap()));
 }
 
@@ -447,8 +486,8 @@ fn addon_018_the_pictures_go_to_data_month_and_the_files_folder_of_the_note_name
         "<img src=\"https://e.org/1.png\"><img src=\"https://e.org/2.png\">",
         json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}, {"src": "https://e.org/2.png", "mime": "image/png", "data": png(2)}]}),
     );
-    let one = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
-    let two = write_clip(vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let one = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
+    let two = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW).unwrap();
     let dir_of = |w: &super::import::Written| Path::new(ADDONS).join("Clips/data").join(month()).join(format!("{} files", w.note.file_stem().unwrap().to_string_lossy()));
     assert_eq!(one.images.len(), 2);
     for (w, n) in [(&one, ""), (&two, " 2")] {
@@ -474,12 +513,12 @@ fn addon_006_a_clip_path_that_fails_the_check_on_use_writes_nothing_and_names_th
     fs::create_dir(&outside).unwrap();
     // the clip folder: a name the rules refuse (text check)
     for folder in ["../x", "C:/x", "a/../../b"] {
-        let Err(Cannot::Folder(why)) = write_clip(&vault, ADDONS, folder, &c, NOW) else { panic!("{folder}") };
+        let Err(Cannot::Folder(why)) = write_clip(crate::git::TreeGuard::shared_test(), &vault, ADDONS, folder, &c, NOW) else { panic!("{folder}") };
         assert!(why.contains("Clip folder"), "{why}");
     }
     // the addons folder: the vault root, `.shale` and a name that leaves the vault
     for addons in [".", ".shale", "../out", ""] {
-        let Err(Cannot::Folder(why)) = write_clip(&vault, addons, "Clips", &c, NOW) else { panic!("{addons:?}") };
+        let Err(Cannot::Folder(why)) = write_clip(crate::git::TreeGuard::shared_test(), &vault, addons, "Clips", &c, NOW) else { panic!("{addons:?}") };
         assert!(why.contains("Addons folder"), "{why}");
     }
     // a link that leads out of the addons folder, in the clip folder, in the month or in data/: checked on use
@@ -489,7 +528,7 @@ fn addon_006_a_clip_path_that_fails_the_check_on_use_writes_nothing_and_names_th
         let _ = fs::remove_dir_all(vault.join(ADDONS));
         fs::create_dir_all(vault.join(ADDONS).join(Path::new(link).parent().unwrap())).unwrap();
         std::os::unix::fs::symlink(&outside, vault.join(ADDONS).join(link)).unwrap();
-        let Err(Cannot::Folder(why)) = write_clip(&vault, ADDONS, "Clips", &c, NOW) else { panic!("{link}") };
+        let Err(Cannot::Folder(why)) = write_clip(crate::git::TreeGuard::shared_test(), &vault, ADDONS, "Clips", &c, NOW) else { panic!("{link}") };
         assert!(why.contains("Clip folder") || why.contains("Addons folder"), "{link}: {why}");
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0, "{link}: nothing was written outside");
     }
@@ -497,7 +536,7 @@ fn addon_006_a_clip_path_that_fails_the_check_on_use_writes_nothing_and_names_th
     #[cfg(unix)]
     {
         let spool = spool_with(dir.path(), &[message("Late", "<p>1</p>", json!({}))]);
-        let report = import_spool(&spool, &|| Some(Target { root: vault.clone(), addons: ADDONS.into(), folder: "Clips".into(), show_dialog: Some(false) }), NOW);
+        let report = import_spool(&spool, &|| Some(Target { root: vault.clone(), addons: ADDONS.into(), folder: "Clips".into(), show_dialog: Some(false) }), NOW, &std::sync::atomic::AtomicBool::new(false));
         assert!(report.imported.is_empty() && report.waiting.as_deref().is_some_and(|w| w.contains("Clip folder")), "{report:?}");
         assert_eq!(files(&spool).len(), 1);
         assert_eq!(fs::read_dir(&outside).unwrap().count(), 0);
@@ -510,7 +549,7 @@ fn addon_026_a_path_over_the_limit_shortens_only_the_title_part_of_the_note_name
     let vault = TestDir::new("clip-fit");
     let title = "A very long title of a web page that does not fit into a note path with a limit";
     let c = clip(title, "<p>t</p>", json!({}));
-    let full = write_clip_limited(vault.path(), ADDONS, "Clips", &c, NOW, None).unwrap();
+    let full = write_clip_limited(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW, None).unwrap();
     let fits = |w: &super::import::Written, limit: usize| {
         let units = |p: &Path| vault.path().join(p).to_string_lossy().encode_utf16().count();
         units(&w.note) < limit && w.images.iter().all(|i| units(i) < limit)
@@ -521,7 +560,7 @@ fn addon_026_a_path_over_the_limit_shortens_only_the_title_part_of_the_note_name
     let root_len = vault.path().to_string_lossy().encode_utf16().count();
     let limit = root_len + 150;
     let c = clip(title, "<img src=\"https://e.org/1.png\">", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(1)}]}));
-    let short = write_clip_limited(vault.path(), ADDONS, "Clips", &c, NOW, Some(limit)).unwrap();
+    let short = write_clip_limited(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &c, NOW, Some(limit)).unwrap();
     let name = short.note.file_name().unwrap().to_string_lossy().into_owned();
     let (y, m, d) = crate::time::civil_from_days(crate::time::utc_to_local(NOW).0);
     assert!(name.starts_with(&format!("{y:04}-{m:02}-{d:02} A very")) && name.len() < full.note.file_name().unwrap().len(), "{name}");
@@ -564,16 +603,44 @@ fn clip_090_a_picture_whose_bytes_are_anywhere_in_the_vault_is_linked_and_a_new_
     let vault = TestDir::new("clip-dedup");
     let image = |alt: &str| format!("<p><img src=\"https://e.org/1.png\" alt=\"{alt}\"></p>");
     let extra = json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": noisy_png(1)}]});
-    let first = write_clip(vault.path(), ADDONS, "Clips", &clip("One", &image("Logo"), extra.clone()), NOW).unwrap();
+    let first = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Clips", &clip("One", &image("Logo"), extra.clone()), NOW).unwrap();
     assert_eq!(first.images.len(), 1, "a new picture is written into the clip's own folder (CLIP-091)");
     // another clip folder: the same bytes are linked, not written again (vault-wide, not per clip folder)
-    let second = write_clip(vault.path(), ADDONS, "Other", &clip("Two", &image("Same logo"), extra), NOW).unwrap();
+    let second = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Other", &clip("Two", &image("Same logo"), extra), NOW).unwrap();
     assert!(second.images.is_empty(), "nothing was written: {:?}", second.images);
     let path = first.images[0].to_string_lossy().replace('\\', "/");
     let note = read(vault.path(), &second.note);
     assert!(note.contains(&format!("![[{path}|Same logo]]")), "the alt text is the text of the link to the existing file (CLIP-092): {note}");
     assert!(!vault.path().join(ADDONS).join("Other").join("data").exists(), "no files folder was made");
     // another picture is new again
-    let third = write_clip(vault.path(), ADDONS, "Other", &clip("Three", &image("Other"), json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": noisy_png(2)}]})), NOW).unwrap();
+    let third = write_clip(crate::git::TreeGuard::shared_test(), vault.path(), ADDONS, "Other", &clip("Three", &image("Other"), json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": noisy_png(2)}]})), NOW).unwrap();
     assert_eq!(third.images.len(), 1);
+}
+
+// spec: CLIP-046, CLIP-091
+#[test]
+fn clip_091_a_picture_name_that_another_file_holds_is_not_taken_for_the_same_picture_and_a_free_numbered_name_is_used() {
+    use super::import::render_body;
+    use crate::media::dedup::Reuse;
+    let vault = TestDir::new("clip-name-taken");
+    let c = clip("T", "<p><img src=\"https://e.org/1.png\" alt=\"x\"></p>", json!({"images": [{"src": "https://e.org/1.png", "mime": "image/png", "data": png(7)}]}));
+    let media = Path::new("z_media/pics");
+    let (_, first) = render_body(Some(crate::git::TreeGuard::shared_test()), vault.path(), &c, media, &Reuse::Never).unwrap();
+    assert_eq!(first.len(), 1);
+    let own = vault.path().join(&first[0]);
+    assert!(fs::read(&own).unwrap().starts_with(b"\x89PNG"));
+    // the person edits the file: other bytes under the picture's name
+    fs::write(&own, b"my own words, not a picture").unwrap();
+    // the break: in `put_picture` take the file at the name for the same picture whatever it holds (answer `AlreadyExists` with `Ok(rel)`): the link points at the edited file
+    let (body, second) = render_body(Some(crate::git::TreeGuard::shared_test()), vault.path(), &c, media, &Reuse::Never).unwrap();
+    assert_eq!(second.len(), 1);
+    assert_ne!(second[0], first[0], "a free numbered name: {second:?}");
+    assert!(second[0].to_string_lossy().ends_with("-2.png"), "{second:?}");
+    assert_eq!(fs::read(&own).unwrap(), b"my own words, not a picture", "their file is left as it is");
+    assert!(fs::read(vault.path().join(&second[0])).unwrap().starts_with(b"\x89PNG"));
+    assert!(body.contains(&second[0].to_string_lossy().replace('\\', "/")), "the note links the new file: {body}");
+    // the same picture again is the file that was made for it, not a third
+    let (_, third) = render_body(Some(crate::git::TreeGuard::shared_test()), vault.path(), &c, media, &Reuse::Never).unwrap();
+    assert_eq!(third, second);
+    assert_eq!(files(&vault.path().join(media)).len(), 2);
 }

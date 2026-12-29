@@ -223,7 +223,7 @@ fn book_029_the_folder_export_of_the_command_line_reads_print_include_books_of_t
     let plain = std::fs::read_to_string(&index).unwrap();
     let printed = |name: &str| {
         let file = d.join("out").join(name);
-        crate::pdf::book_export::export_folder(d.path(), Path::new("Guide"), &file, false, None).unwrap();
+        crate::pdf::book_export::export_folder(d.path(), Path::new("Guide"), &file, false, None, None).unwrap();
         crate::pdf::thesis_tests::drawn(&std::fs::read(&file).unwrap())
     };
     // without the property the book of its own is left out

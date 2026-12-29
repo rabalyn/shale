@@ -16,16 +16,19 @@
 //!    it, where a temporary file of a bad path would land).
 //! 4. **No temporary files** (`.shale-tmp-*`) are left anywhere.
 //! 5. No unsaved buffer is for a note that could not be read.
+//!
+//! Text files (`.txt`, one of them in Windows-1252) take part (#1369, EDIT-315): typing, text that their character set cannot hold, saving, an
+//! outside change, trash and rename, in the same checks. Before the end every buffer that could not be saved as it is gets Save as UTF-8.
 
 use super::*;
 use crate::vault::Stamp;
 use std::collections::BTreeMap;
 
 /// xorshift64*: small, fixed, no dependency.
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
-    fn next(&mut self) -> u64 {
+    pub(super) fn next(&mut self) -> u64 {
         let mut x = self.0;
         x ^= x >> 12;
         x ^= x << 25;
@@ -34,7 +37,7 @@ impl Rng {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
-    fn below(&mut self, n: usize) -> usize {
+    pub(super) fn below(&mut self, n: usize) -> usize {
         (self.next() % n.max(1) as u64) as usize
     }
 
@@ -81,7 +84,7 @@ enum Holder {
 }
 
 /// Every file under `root` (the trash and `.shale` too): path and content.
-fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+pub(super) fn all_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     fn walk(root: &Path, rel: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
         let mut entries: Vec<_> = std::fs::read_dir(root.join(rel)).unwrap().map(|e| e.unwrap()).collect();
         entries.sort_by_key(|e| e.file_name());
@@ -111,7 +114,14 @@ fn holders(app: &ShaleApp, root: &Path) -> BTreeMap<u64, Vec<Holder>> {
             m.entry(t).or_default().push(Holder::File(p, Stamp::of_bytes(&bytes)));
         }
     }
-    for d in app.notes.values().filter(|d| d.dirty) {
+    // (a buffer without edits whose file is nowhere is the only holder of its text too, DATA-044)
+    let only = |p: &Path| app.vault.as_ref().is_some_and(|v| v.unplaced.contains(p));
+    for (_, d) in app.notes.iter().filter(|(p, d)| d.dirty || only(p)) {
+        if let Some(t) = token(d.text.as_bytes()) {
+            m.entry(t).or_default().push(Holder::Mem);
+        }
+    }
+    for (_, d) in app.text_tabs.iter().filter_map(|(p, t)| Some((p, t.doc.as_ref()?))).filter(|(p, d)| d.dirty || only(p)) {
         if let Some(t) = token(d.text.as_bytes()) {
             m.entry(t).or_default().push(Holder::Mem);
         }
@@ -120,6 +130,7 @@ fn holders(app: &ShaleApp, root: &Path) -> BTreeMap<u64, Vec<Holder>> {
 }
 
 struct Sim {
+    seed: u64,
     app: ShaleApp,
     sandbox: test_dir::TestDir,
     root: PathBuf,
@@ -138,8 +149,16 @@ impl Sim {
         }
         std::fs::create_dir_all(sandbox.join("outside")).unwrap();
         crate::fsutil::write_atomic(&sandbox.join("outside/sentinel"), b"do not touch\n").unwrap();
-        let mut sim =
-            Sim { app: ShaleApp::build(Options { screenshot: None, vault: Some(root.clone()), view: None, keys: None }, false), sandbox, root, rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1), next: 1, log: vec![], locked: vec![] };
+        let mut sim = Sim {
+            seed,
+            app: ShaleApp::build(Options { screenshot: None, vault: Some(root.clone()), view: None, keys: None }, false),
+            sandbox,
+            root,
+            rng: Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1),
+            next: 1,
+            log: vec![],
+            locked: vec![],
+        };
         sim.app.cfg.date_prefix_new_notes = false;
         for stem in STEMS.iter().take(4) {
             let folder = FOLDERS[sim.rng.below(FOLDERS.len())];
@@ -147,8 +166,91 @@ impl Sim {
             let p = sim.root.join(folder).join(format!("{stem}.md"));
             crate::fsutil::write_atomic(&p, text.as_bytes()).unwrap();
         }
+        // two text files: one UTF-8, one in Windows-1252
+        for (name, latin) in [("Text1.txt", false), ("Text2.txt", true)] {
+            let folder = FOLDERS[sim.rng.below(FOLDERS.len())];
+            let bytes = sim.text_bytes(latin);
+            crate::fsutil::write_atomic(&sim.root.join(folder).join(name), &bytes).unwrap();
+        }
         sim.app.vault.as_mut().unwrap().rescan();
         sim
+    }
+
+    /// The bytes of a text file with a new token; `latin`: with a letter that is one byte in Windows-1252 and no UTF-8.
+    fn text_bytes(&mut self, latin: bool) -> Vec<u8> {
+        let n = self.next;
+        self.next += 1;
+        let mut bytes = format!("<{n}> text").into_bytes();
+        if latin {
+            bytes.extend_from_slice(b" caf\xe9");
+        }
+        bytes.extend_from_slice(format!("\n<{n}> END\n").as_bytes());
+        bytes
+    }
+
+    fn texts_on_disk(&self) -> Vec<PathBuf> {
+        all_files(&self.root).into_iter().map(|f| f.0).filter(|p| p.extension().is_some_and(|e| e == "txt") && !p.starts_with(".trash") && !p.starts_with(".shale")).collect()
+    }
+
+    /// Open the text file `rel` in a tab with its buffer; false when it has none (it is read-only).
+    fn open_text(&mut self, rel: &Path) -> bool {
+        self.app.open(rel, false);
+        let abs = self.root.join(rel);
+        let tab = self.app.text_tabs.entry(rel.to_path_buf()).or_default();
+        if tab.doc.is_none() {
+            tab.take_disk(&abs);
+        }
+        tab.doc.is_some()
+    }
+
+    /// One random step on a text file. Returns the versions it replaces on purpose.
+    fn text_step(&mut self) -> Vec<u64> {
+        let mut allowed = vec![];
+        let texts = self.texts_on_disk();
+        let Some(rel) = self.rng.pick(&texts).cloned() else { return allowed };
+        match self.rng.below(9) {
+            // type something that can be saved, or something that the file's character set cannot hold (it stays unsaved)
+            0..=3 => {
+                if self.open_text(&rel) {
+                    let n = self.next;
+                    self.next += 1;
+                    let unencodable = self.rng.below(3) == 0;
+                    let text = if unencodable { format!("<{n}> \u{141}\n<{n}> END\n") } else { format!("<{n}> typed\n<{n}> END\n") };
+                    let doc = self.app.text_tabs.get_mut(&rel).and_then(|t| t.doc.as_mut()).unwrap();
+                    if doc.dirty || self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(&rel)) {
+                        allowed.extend(token(doc.text.as_bytes()));
+                    }
+                    self.log.push(format!("type text {} <{n}>{}", rel.display(), if unencodable { " (Ł)" } else { "" }));
+                    doc.text = text;
+                    doc.dirty = true;
+                    doc.last_edit = Instant::now() - Duration::from_secs(5);
+                }
+            }
+            4 | 5 => {
+                self.log.push("autosave".into());
+                self.app.autosave();
+            }
+            // another program writes the file
+            6 => {
+                let old = crate::fsutil::read(self.root.join(&rel)).ok();
+                allowed.extend(old.as_deref().and_then(token));
+                let bytes = self.text_bytes(false);
+                // another program is not held back by the folder that Shale's write fails in
+                self.unlock_all();
+                self.log.push(format!("outside write text {}", rel.display()));
+                crate::fsutil::write_atomic(&self.root.join(&rel), &bytes).unwrap();
+            }
+            7 => {
+                self.log.push(format!("trash text {}", rel.display()));
+                self.app.trash(&rel);
+            }
+            _ => {
+                let name = format!("{}.txt", STEMS[self.rng.below(STEMS.len())]);
+                self.log.push(format!("rename text {} -> {name}", rel.display()));
+                let _ = self.app.rename(&rel, &name);
+            }
+        }
+        allowed
     }
 
     fn content(&mut self) -> String {
@@ -221,6 +323,11 @@ impl Sim {
             self.log.push(format!("lock {}", d.display()));
             self.lock(&d);
         }
+        if self.rng.below(100) < 25 {
+            allowed = self.text_step();
+            self.unlock_all();
+            return allowed;
+        }
         match op {
             // create
             0..=5 => {
@@ -231,7 +338,7 @@ impl Sim {
                     // the new note gets text the way typing does
                     let t = self.content();
                     let doc = self.app.notes.get_mut(&rel).unwrap();
-                    doc.text = t;
+                    doc.text = t.into();
                     doc.dirty = true;
                     doc.last_edit = Instant::now() - Duration::from_secs(5);
                 }
@@ -242,11 +349,11 @@ impl Sim {
                     if self.open_doc(&rel) && self.app.notes[&rel].unreadable.is_none() {
                         let t = self.content();
                         let doc = self.app.notes.get_mut(&rel).unwrap();
-                        if doc.dirty {
+                        if doc.dirty || self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(&rel)) {
                             allowed.extend(token(doc.text.as_bytes()));
                         }
                         self.log.push(format!("type {} {}", rel.display(), t.lines().next().unwrap()));
-                        doc.text = t.clone();
+                        doc.text = t.clone().into();
                         doc.dirty = true;
                         doc.last_edit = Instant::now() - Duration::from_secs(5);
                         self.app.vault.as_mut().unwrap().set_note_text(&rel, &t);
@@ -259,7 +366,7 @@ impl Sim {
             }
             41..=46 => {
                 self.log.push("flush".into());
-                self.app.flush_all();
+                let _ = self.app.flush_all();
             }
             47..=54 => {
                 self.log.push("rescan".into());
@@ -377,14 +484,15 @@ impl Sim {
     fn run(&mut self, steps: usize) {
         for i in 0..steps {
             let before = holders(&self.app, &self.root);
-            let bases: HashMap<PathBuf, Stamp> = self.app.notes.iter().map(|(p, d)| (p.clone(), d.base)).collect();
+            let mut bases: HashMap<PathBuf, Stamp> = self.app.notes.iter().map(|(p, d)| (p.clone(), d.base)).collect();
+            bases.extend(self.app.text_tabs.iter().filter_map(|(p, t)| Some((p.clone(), t.doc.as_ref()?.base))));
             let from = self.log.len();
             let allowed = self.step();
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.check(&before, &bases, &allowed)));
             let checked = checked.unwrap_or_else(|_| Err("the check itself failed".into()));
             if let Err(e) = checked {
                 let ops = self.log[from.saturating_sub(12)..].join("\n  ");
-                panic!("step {i}: {e}\nlast operations:\n  {ops}");
+                panic!("seed {}, step {i}: {e}\nlast operations:\n  {ops}", self.seed);
             }
         }
     }
@@ -392,12 +500,46 @@ impl Sim {
     /// With every problem gone, one flush must save everything that is still unsaved.
     fn settle(&mut self) {
         self.unlock_all();
-        self.app.flush_all();
-        self.app.flush_all();
-        let dirty: Vec<_> = self.app.notes.iter().filter(|(_, d)| d.dirty).map(|(p, _)| p.clone()).collect();
-        assert!(dirty.is_empty(), "still unsaved after the problems are gone: {dirty:?}");
+        // a text that its character set cannot hold is saved as UTF-8, as the person is offered
+        for doc in self.app.text_tabs.values_mut().filter_map(|t| t.doc.as_mut()).filter(|d| d.dirty) {
+            doc.use_utf8();
+        }
+        let first = self.app.flush_all();
+        let second = self.app.flush_all();
+        // (a buffer without an edit that is the only copy of its text stays unsaved until the person saves it somewhere, DATA-044)
+        let edited = |p: &PathBuf| {
+            let app = &self.app;
+            app.notes.get(p).is_some_and(|d| d.dirty) || app.drawings.get(p).is_some_and(|d| d.dirty) || app.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty)
+        };
+        let dirty: Vec<PathBuf> = self.app.dirty_buffers().into_iter().filter(edited).collect();
+        assert!(dirty.is_empty(), "{}", self.why_unsaved(&dirty, &format!("{first:?}, then {second:?}")));
         let before = holders(&self.app, &self.root);
         self.check(&before, &HashMap::new(), &[]).unwrap();
+    }
+}
+
+impl Sim {
+    /// What a failed [`Sim::settle`] says: which seed, why each buffer was not saved, how it stands to its file, and what happened last.
+    fn why_unsaved(&self, dirty: &[PathBuf], flushed: &str) -> String {
+        let mut out = format!("seed {}: still unsaved after the problems are gone: {dirty:?}\nflush_all: {flushed}\n", self.seed);
+        for rel in dirty {
+            let abs = self.root.join(rel);
+            let disk = crate::fsutil::read(&abs).map(|b| Stamp::of_bytes(&b)).map_err(|e| e.kind());
+            let folder = abs.parent().map(|p| p.is_dir());
+            let unplaced = self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(rel));
+            out.push_str(&format!("{}: file on disk {disk:?}, its folder there {folder:?}, unplaced {unplaced}\n", rel.display()));
+            if let Some(d) = self.app.notes.get(rel) {
+                out.push_str(&format!("  note: save_error {:?}, unreadable {:?}, base {:?}, text {:?}\n", d.save_error, d.unreadable, d.base, *d.text));
+            }
+            if let Some(d) = self.app.text_tabs.get(rel).and_then(|t| t.doc.as_ref()) {
+                out.push_str(&format!("  text file: save_error {:?}, base {:?}, text {:?}\n", d.save_error, d.base, d.text));
+            }
+        }
+        let job = &self.app.move_job;
+        out.push_str(&format!("move job running {}, holds the files {}; lock of the files held {}\n", job.running(), job.holds_tree(), self.app.sync.tree.is_held()));
+        let said: Vec<&String> = self.app.toasts.iter().map(|t| &t.0).collect();
+        out.push_str(&format!("messages: {said:?}\nlast operations:\n  {}", self.log[self.log.len().saturating_sub(40)..].join("\n  ")));
+        out
     }
 }
 
@@ -422,4 +564,22 @@ fn random_vault_operations_never_lose_data() {
         steps += 1000;
     }
     assert!(steps >= 1000 * seeds);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_the_fuzz_check_sees_a_dropped_clean_buffer_without_a_file() {
+    let mut sim = Sim::new(1735);
+    let rel = sim.app.create_note(Path::new(""), "Zed", false).unwrap();
+    let text = sim.content();
+    let doc = sim.app.notes.get_mut(&rel).unwrap();
+    (doc.text, doc.dirty, doc.last_edit) = (text.into(), true, Instant::now() - Duration::from_secs(5));
+    sim.app.flush_all().unwrap();
+    std::fs::remove_file(sim.root.join(&rel)).unwrap();
+    sim.app.vault.as_mut().unwrap().unplaced.insert(rel.clone());
+    let before = holders(&sim.app, &sim.root);
+    sim.check(&before, &HashMap::new(), &[]).unwrap();
+    sim.app.notes.remove(&rel);
+    // break: `|| only(p)` in `holders`
+    assert!(sim.check(&before, &HashMap::new(), &[]).is_err());
 }

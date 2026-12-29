@@ -10,14 +10,14 @@ fn b(s: &str) -> Binding {
 
 // spec: EXT-067
 #[test]
-fn ext_067_the_scopes_of_mail_and_chat_are_registered_from_inside_the_binary_under_core_keys() {
+fn ext_067_the_scopes_of_mail_chat_and_the_forge_tree_are_registered_from_inside_the_binary_under_core_keys() {
     let keys: Vec<String> = sources().iter().map(|(k, _)| k.to_string()).collect();
-    assert_eq!(keys, ["shale/mail_view", "shale/chat_box"]);
+    assert_eq!(keys, ["shale/mail_view", "shale/chat_box", "shale/forge_tree"]);
     assert_eq!(SourceScope::MAIL_VIEW.key(), &Key::core("mail_view").unwrap());
     assert_eq!(SourceScope::of_key(SourceScope::CHAT_BOX.key()), Some(SourceScope::CHAT_BOX));
     assert_eq!((Scope::MAIL_VIEW, Scope::CHAT_BOX), (Scope::Source(SourceScope::MAIL_VIEW), Scope::Source(SourceScope::CHAT_BOX)));
     assert_eq!((Scope::MAIL_VIEW.label(), Scope::CHAT_BOX.label()), ("Mail view", "Chat input box (text box has the keyboard)"));
-    assert_eq!(Scope::ALL.iter().filter(|s| s.source_desc().is_some()).count(), 2, "the list of the keybindings shows both");
+    assert_eq!(Scope::ALL.iter().filter(|s| s.source_desc().is_some()).count(), 3, "the list of the keybindings shows all three");
     assert!(Scope::Global.source_desc().is_none());
 }
 
@@ -44,7 +44,7 @@ fn ext_067_a_scope_registers_without_a_core_enum_and_a_clash_is_refused() {
     let mut reg = builtin();
     let desc = |addon: &str, name: &str| ScopeDesc { key: Key::new(addon, name).unwrap(), ..sources().at(0).map(|(_, d)| d.clone()).unwrap() };
     register(&mut reg, desc("zammad-extra", "tickets")).unwrap();
-    assert_eq!(reg.len(), 3);
+    assert_eq!(reg.len(), sources().len() + 1);
     assert!(register(&mut reg, desc("zammad-extra", "tickets")).is_err(), "a key twice");
     assert!(register(&mut reg, desc("shale", "chat_box")).is_err(), "the key of a built-in scope");
     let mut nameless = desc("third", "none");
@@ -79,7 +79,7 @@ fn action_desc(addon: &str, name: &str) -> actions::ActionDesc {
 
 // spec: EXT-067
 #[test]
-fn ext_067_the_actions_of_mail_and_chat_are_registered_from_inside_the_binary_under_core_keys() {
+fn ext_067_the_actions_of_mail_chat_and_the_forge_tree_are_registered_from_inside_the_binary_under_core_keys() {
     let keys: Vec<String> = actions::actions().iter().map(|(k, _)| k.to_string()).collect();
     assert!(keys.iter().all(|k| k.starts_with("shale/")), "{keys:?}");
     assert!(keys.contains(&"shale/mail_reply".to_string()) && keys.contains(&"shale/chat_bold".to_string()) && keys.contains(&"shale/mail_button_reply_all".to_string()));
@@ -88,16 +88,17 @@ fn ext_067_the_actions_of_mail_and_chat_are_registered_from_inside_the_binary_un
     // none is a variant of the core's enum any more: the handle is the whole action
     assert!(matches!(Action::MAIL_REPLY, Action::Source(_)) && matches!(Action::CHAT_BOLD, Action::Source(_)));
     assert!(!matches!(Action::Save, Action::Source(_)), "the actions of the core stay variants");
-    // the list of the keymap shows them where the rows of the table were: the chat keys after note.replace, the mail keys last
+    // the list of the keymap shows them where the rows of the table were: the chat keys after note.replace, the key of the forge tree and the mail keys last
     let all: Vec<&str> = defs().map(|d| d.id).collect();
     assert_eq!(all.len(), crate::keys::DEFS.len() + keys.len());
     let at = |id: &str| all.iter().position(|i| *i == id).unwrap();
     assert_eq!(at("chat.bold"), at("note.replace") + 1);
     assert_eq!(at("chat.link") + 1, at("normal.alternate_view"));
-    assert_eq!(at("list.filter_form") + 1, at("mail.reply_all"));
+    assert_eq!((at("list.filter_form") + 1, at("list.filter_form") + 2), (at("forge.star"), at("mail.reply_all")));
     assert_eq!(all.last(), Some(&"mail.menu"));
-    assert_eq!(all.iter().filter(|id| id.starts_with("mail.") || id.starts_with("chat.")).count(), keys.len());
-    assert!(!crate::keys::DEFS.iter().any(|d| d.id.starts_with("mail.") || d.id.starts_with("chat.")), "the table of the core has none");
+    let of_a_source = |id: &str| ["mail.", "chat.", "forge."].iter().any(|p| id.starts_with(p));
+    assert_eq!(all.iter().filter(|id| of_a_source(id)).count(), keys.len());
+    assert!(!crate::keys::DEFS.iter().any(|d| of_a_source(d.id)), "the table of the core has none");
 }
 
 // spec: EXT-067

@@ -35,7 +35,7 @@ fn site_001_a_vault_with_no_chosen_note_writes_the_hello_world_page_and_nothing_
     assert!(has(&e, "hugo.toml") && has(&e, "data/backlinks.json"), "still a complete site");
     let page = text(&e, "content/_index.md");
     assert!(page.contains("Hello from Shale") && page.contains("published with Shale") && page.contains("No notes are chosen for publishing yet.") && page.contains(" UTC."), "{page}");
-    assert!(page.contains("open Settings → Publishing in Shale") && page.contains("`publish: true` in a note") && page.contains(&format!("]({})", super::plan::HELLO_GUIDE)), "{page}");
+    assert!(page.contains("open Settings → Add-ons → Publishing in Shale") && page.contains("`publish: true` in a note") && page.contains(&format!("]({})", super::plan::HELLO_GUIDE)), "{page}");
     // the link names a note of the guide that exists
     let file = super::plan::HELLO_GUIDE.rsplit('/').next().unwrap().replace("%20", " ");
     assert!(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/userguide").join(&file).is_file(), "{file} is not in the user guide");
@@ -723,7 +723,7 @@ fn site_036_off_vault_media_are_copied_when_they_resolve_here_and_a_placeholder_
     assert_eq!(e.media, other.media);
 }
 
-// spec: SITE-036, SEC-040
+// spec: SITE-036, SITE-096, SITE-106, SEC-040
 #[test]
 fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_says_so() {
     let f = Fixture::with("s040", "\"all_notes\": true", &[("N.md", "![[@Media/a/pic.png|200]] ![](<FILE_LINK>)\n")]);
@@ -740,6 +740,9 @@ fn sec_040_files_from_outside_the_vault_are_not_published_unless_the_setting_say
     assert!(e.media.is_empty(), "nothing from outside the vault is copied: {:?}", e.media);
     let b = body(&page(&e, "n.md"));
     assert_eq!(b.matches("*(media not available: ").count(), 2, "{b}");
+    // turned off, an outside file keeps the placeholder that names it, not the words of an embed that is not written (SITE-106, SITE-096)
+    assert!(b.contains("media not available: pic.png") && b.contains("media not available: Own.png"), "{b}");
+    assert!(!b.contains("Embedded file not available"), "{b}");
     assert_eq!(e.warnings.len(), 2, "{:?}", e.warnings);
     assert!(e.warnings.iter().all(|w| w.contains("not published") && w.contains("outside the vault")), "{:?}", e.warnings);
     // with the setting on they are copied (SITE-036)
@@ -922,6 +925,28 @@ fn site_085_a_comment_is_in_no_file_of_the_site_but_a_percent_sign_in_code_is() 
     }
 }
 
+// spec: EDIT-317
+#[test]
+fn edit_317_the_site_says_the_doubtful_comments_of_a_note() {
+    // the `<!--` of line 3 is never closed: it is text, so the comment below it is a comment, and the site says so (once, with no text of the note)
+    let f = Fixture::with("e317", "\"all_notes\": true", &[("N.md", "# N\n\nTail <!-- never closed\n\n%%SITESECRET%% shown?\n")]);
+    let e = f.export();
+    assert!(!everything(&e).contains("SITESECRET"), "the comment under an opener that is text is a comment");
+    let said: Vec<&String> = e.warnings.iter().filter(|w| w.contains(", line ")).collect();
+    assert_eq!(said.len(), 1, "{:?}", e.warnings);
+    assert!(said[0].starts_with("“N.md”, line 3") && said[0].contains("never closed") && !said[0].contains("SITESECRET"), "{said:?}");
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_the_site() {
+    use crate::block_cuts_tests::cross_note::*;
+    let f = Fixture::with("e316", "\"all_notes\": true", &[("E.md", E), ("E2.md", E2), ("H1.md", HOST_ONE), ("H2.md", HOST_TWO)]);
+    let e = f.export();
+    let (one, two) = (body(&page(&e, "h1.md")), body(&page(&e, "h2.md")));
+    check("the site", &|w| one.contains(w), &|w| two.contains(w));
+}
+
 // spec: LINK-009
 #[test]
 fn link_009_a_block_with_an_id_gets_an_anchor_and_a_link_to_it_goes_there() {
@@ -1056,4 +1081,115 @@ fn site_097_publishing_copies_the_files_a_note_links_also_when_they_lie_outside_
     let mut media = e.media.clone();
     media.sort();
     assert_eq!(media, ["static/media/files/Other/files/c.pdf", "static/media/files/addons/shared/b.png", "static/media/files/z_media/2026/12/a.pdf"], "each file once, the unlinked one not at all");
+}
+
+// spec: OWN-020, SITE-001
+#[test]
+fn own_020_no_file_of_the_site_holds_a_version_of_the_person_not_even_in_an_embedding_note_and_a_marker_without_a_partner_leaves_the_note_out_and_says_so() {
+    let f = Fixture::with(
+        "own020",
+        "\"all_notes\": true",
+        &[
+            ("A.md", "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET ![[pic.png]]\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n"),
+            ("B.md", "# B\n\nbefore\n\n![[A#h]]\n\n![[A]]\n"),
+            ("C.md", "# C\n\n<!-- shale: mine -->\nSECRET\n"),
+            ("pic.png", "png"),
+        ],
+    );
+    let e = f.export();
+    let all = everything(&e);
+    assert!(!all.contains("SECRET") && !all.contains("shale: check") && !all.contains("shale: mine"), "a version of the person's is in the site");
+    assert!(all.contains("text of a"), "the rest of the note is");
+    assert!(e.warnings.iter().any(|w| w.contains("1 of your versions was not exported")), "{:?}", e.warnings);
+    assert!(e.warnings.iter().any(|w| w.contains("“C.md” is left out") && w.contains("line 3")), "the note is named: {:?}", e.warnings);
+    assert!(!e.notes.iter().any(|(n, _)| n == "C.md"), "and it is not in the site");
+}
+
+// spec: DATA-034, SITE-003
+#[test]
+fn data_034_a_note_that_could_not_be_read_is_not_a_page_and_the_result_says_so() {
+    let f = Fixture::with("data034", "\"all_notes\": true", &[("Good.md", "# Good\n"), ("Bad.md", &format!("{}\n", crate::vault::PANIC_MARKER))]);
+    let e = f.export();
+    assert_eq!(written_notes(&e), ["Good.md"]);
+    let said: Vec<&String> = e.warnings.iter().filter(|w| w.contains("Bad.md")).collect();
+    assert_eq!(said.len(), 1, "named once: {:?}", e.warnings);
+    assert!(said[0].contains("is not published") && said[0].contains(crate::vault::READ_FAILED_WHY), "{said:?}");
+}
+
+// spec: SITE-002, #1488
+#[test]
+fn site_002_notes_that_cannot_be_read_are_not_published_and_the_result_says_so_in_one_line() {
+    let f = Fixture::with("s1488", "\"all_notes\": true", &[("Plan.md", "# Plan\n\nwords\n")]);
+    f.bytes("Bad.md", crate::markdown::export_unreadable_tests::DAMAGED);
+    let one = super::plan::build(&f.vault()).unwrap();
+    assert_eq!(written_notes(&one), ["Plan.md"]);
+    // (removing `chosen.unreadable_words` in `plan::build_with` leaves the note out without a word)
+    let said: Vec<&String> = one.warnings.iter().filter(|w| w.contains("“Bad.md”")).collect();
+    assert_eq!(said.len(), 1, "{:?}", one.warnings);
+    assert!(said[0].contains(&f.vault().notes[std::path::Path::new("Bad.md")].unreadable.clone().unwrap()), "{said:?}");
+    // many: one line, and not all of them by name
+    for n in ["B2", "B3", "B4", "B5"] {
+        f.bytes(&format!("{n}.md"), crate::markdown::export_unreadable_tests::DAMAGED);
+    }
+    let many = super::plan::build(&f.vault()).unwrap();
+    let lines: Vec<&String> = many.warnings.iter().filter(|w| w.contains("could not be read")).collect();
+    assert_eq!(lines.len(), 1, "{:?}", many.warnings);
+    assert!(lines[0].starts_with("5 notes") && lines[0].contains("and 2 more"), "{lines:?}");
+}
+
+// spec: SITE-002, #1488
+#[test]
+fn site_002_a_vault_whose_chosen_notes_are_all_unreadable_gives_an_empty_site_that_still_says_why() {
+    let f = Fixture::with("s1488-all", "\"all_notes\": true", &[]);
+    f.bytes("Bad.md", crate::markdown::export_unreadable_tests::DAMAGED);
+    let e = super::plan::build(&f.vault()).unwrap();
+    assert!(e.notes.is_empty() && e.empty_because.is_some());
+    // (removing `refused` from the `empty_site` call in `plan::build_with` drops the words)
+    assert_eq!(e.warnings.iter().filter(|w| w.contains("“Bad.md”")).count(), 1, "{:?}", e.warnings);
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_publish_that_is_stopped_does_not_wait_for_a_diagram() {
+    use crate::diagram_embed::{test_source::FakeSource, use_service, Bounds, Limits, Service};
+    use std::sync::atomic::Ordering;
+    let f = Fixture::with("s393stop", "\"all_notes\": true", &[("Plan.fake", "page"), ("Note.md", "![[Plan.fake]]\n")]);
+    let source = FakeSource::new();
+    source.hold.store(true, Ordering::SeqCst);
+    let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let _own = use_service(service);
+    let cancel = crate::busy::Cancel::default();
+    cancel.cancel();
+    let (hold, done) = (source.clone(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    let finished = done.clone();
+    // (lets a fetch go that nothing ends, so that the test fails instead of hanging: counted turns, no time)
+    let watcher = std::thread::spawn(move || {
+        let mut turns = 0;
+        while !finished.load(Ordering::SeqCst) && turns < 2_000_000 {
+            if hold.fetched() > 0 {
+                turns += 1;
+            }
+            std::thread::yield_now();
+        }
+        hold.hold.store(false, Ordering::SeqCst);
+    });
+    let export = super::plan::build_with(&f.vault(), false, &cancel);
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    // break: no `refuse_stopped` in `build_with` (the site without the diagram would count as made)
+    assert!(export.is_err(), "a stopped export makes no site");
+    // break: `env.cancel` in `diagram_target`
+    assert!(source.fetched() == 0 || source.saw_cancel.load(Ordering::SeqCst) == 1, "the fetch was not told to stop: {}", source.fetched());
+}
+
+// spec: EDIT-469, EDIT-472
+#[test]
+fn edit_469_an_attendee_list_on_the_site_has_its_count_and_no_task() {
+    let f = Fixture::with("att", "\"all_notes\": true", &[("N.md", "> [!attendees]\n> - [x] Ada\n> - [ ] Ben\n")]);
+    let e = f.export();
+    let b = body(&page(&e, "n.md"));
+    assert!(b.contains("data-callout=\"attendees\"") && b.contains("1 of 2 present"), "{b}");
+    assert!(b.contains("\u{2705} Ada") && b.contains("\u{2b1c} Ben"), "{b}");
+    assert!(!b.contains("[x]") && !b.contains("[ ]") && !b.contains("~~"), "{b}");
 }

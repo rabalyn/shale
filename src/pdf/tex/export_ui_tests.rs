@@ -43,8 +43,34 @@ fn has(t: &T, key: &str) -> bool {
     dialog(t).rects.iter().any(|(k, _)| k == key)
 }
 
+/// Make the window tall enough for the dialog, then frames until it holds still: the book it lays out is read (Export is off until then), the TeX
+/// can export, and no control moved for several frames. The dialog is centred and sizes itself over a few frames, so a line or the reading order that
+/// appears moves every control (by 20 points a frame, for a while): a click at a place taken from the frame before would miss (BOOK-030, BOOK-033).
+fn settle(t: &mut T) {
+    // the dialog of a book is taller than the window of the tests: its footer, with Export, would be off the screen and a click would miss
+    t.hl.set_size(eframe::egui::Vec2::new(1500.0, 2400.0));
+    let (mut last, mut still) = (None, 0);
+    for _ in 0..400 {
+        t.hl.frames(&mut t.app, 1);
+        let now = match &t.app.modal {
+            Some(Modal::Export(d)) if d.book.as_ref().is_none_or(|b| b.can_export()) && d.tex.as_ref().is_none_or(|x| !d.latex() || x.can_export(d.busy())) => Some(d.rects.clone()),
+            _ => None,
+        };
+        still = if now.is_some() && now == last { still + 1 } else { 0 };
+        if still >= 8 {
+            return;
+        }
+        last = now;
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn click(t: &mut T, key: &str) {
-    t.hl.frames(&mut t.app, 2);
+    settle(t);
+    // the pointer over the control first: what it shows or hides on a hover moves the controls, and the click goes where the control is then
+    let at = rect(t, key).center();
+    t.hl.frame(&mut t.app, vec![eframe::egui::Event::PointerMoved(at)]);
+    t.hl.frames(&mut t.app, 3);
     let r = rect(t, key);
     t.hl.click(&mut t.app, r.center(), PointerButton::Primary);
     t.hl.frames(&mut t.app, 2);
@@ -93,7 +119,27 @@ fn until(t: &mut T, what: &str, done: impl Fn(&T) -> bool) {
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    panic!("timed out waiting for: {what}");
+    let state = match &t.app.modal {
+        Some(Modal::Export(d)) => format!(
+            "the export dialog: error {:?}, failure {:?}, working {}, toasts {:?}",
+            d.error,
+            d.tex.as_ref().and_then(|x| x.failure.as_ref().map(|f| format!("{} {:?}", f.headline, f.problems))),
+            d.tex.as_ref().is_some_and(|x| x.working()),
+            t.app.toasts
+        ),
+        Some(_) => "another dialog is open instead of the export dialog".to_string(),
+        None => "no dialog".to_string(),
+    };
+    panic!("timed out waiting for: {what}; {state}");
+}
+
+/// Export to a file that is there already (DATA-016, #1387): the first press says so and starts nothing, the second replaces it. Only the tests of the
+/// fake LaTeX use it, and they are Unix only.
+#[cfg(unix)]
+fn export_over(t: &mut T) {
+    click(t, "export");
+    assert!(matches!(&t.app.modal, Some(Modal::Export(d)) if d.error.as_deref().is_some_and(|e| e.contains("is there already") && e.contains("Press Export again"))), "the first press asks");
+    click(t, "export");
 }
 
 fn usable() -> super::engine::Detection {
@@ -294,7 +340,7 @@ fn a_vault_without_sets_says_where_to_import_one_and_export_stays_off() {
     let mut t = T::new("dlg-nosets", usable());
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(t.shows("This vault has no template sets yet: import one in Settings → LaTeX → Template sets."), "{:?}", t.painted());
+    assert!(t.shows("This vault has no template sets yet: import one in Settings → Add-ons → LaTeX → Template sets."), "{:?}", t.painted());
     assert!(!dialog(&t).tex.as_ref().unwrap().can_export(&t.app.busy));
     click(&mut t, "export");
     assert!(t.app.modal.is_some() && dialog(&t).tex.as_ref().unwrap().job.is_none(), "Export does nothing without a kind");
@@ -371,7 +417,7 @@ fn without_a_tex_the_status_says_so_and_export_is_off_while_looking_it_is_off_to
     put_set(&t);
     open_on(&mut t, "Plan.md", "# Plan\n");
     click(&mut t, "engine:latex");
-    assert!(t.shows("No TeX: install it in Settings → LaTeX"), "{:?}", t.painted());
+    assert!(t.shows("No TeX: install it in Settings → Add-ons → LaTeX"), "{:?}", t.painted());
     assert!(t.shows("no lualatex in PATH"), "and why: {:?}", t.painted());
     click(&mut t, "export");
     assert!(t.app.modal.is_some() && dialog(&t).tex.as_ref().unwrap().job.is_none() && !t.dir.join("exports/Plan.pdf").exists(), "Export is disabled");
@@ -524,6 +570,32 @@ fn a_managed_tex_live_that_misses_packages_says_so_with_an_install_button_and_a_
     assert!(!has(&t, "install-packages") && !t.shows("The managed TeX Live misses"), "{:?}", t.painted());
 }
 
+// spec: DATA-040, TEX-052
+#[test]
+fn data_040_no_latex_document_is_made_while_somebody_changes_the_files() {
+    let mut t = T::new("dlg-one-state", managed_missing(&[]));
+    put_set(&t);
+    open_on(&mut t, "Plan.md", "# Plan\n");
+    click(&mut t, "engine:latex");
+    let mut d = match t.app.modal.take() {
+        Some(Modal::Export(d)) => d,
+        _ => panic!("the dialog"),
+    };
+    t.app.sync.tree_wait = Some(std::time::Duration::from_millis(20));
+    let held = t.app.sync.tree.try_hold().expect("the files are free");
+    let why = t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap_err();
+    assert_eq!(why, crate::one_state::busy_words());
+    assert!(d.tex.as_ref().unwrap().job.is_none());
+    drop(held);
+    // nor while a pull of the sync has not finished (SYNC-200)
+    let git = t.app.vault.as_ref().unwrap().root.join(".git");
+    std::fs::create_dir_all(&git).unwrap();
+    std::fs::write(git.join(crate::git::MERGE_NOTE), "{}").unwrap();
+    let why = t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap_err();
+    assert_eq!(why, crate::i18n::tr("pull-pending"));
+    assert!(d.tex.as_ref().unwrap().job.is_none());
+}
+
 // spec: TEX-052
 #[test]
 fn a_board_export_waits_for_a_package_the_managed_tex_live_lacks_and_starts_no_compile() {
@@ -554,6 +626,145 @@ fn a_board_export_waits_for_a_package_the_managed_tex_live_lacks_and_starts_no_c
     assert!(t.shows("The managed TeX Live misses: ulem"));
     let d = dialog(&t);
     assert!(d.tex.as_ref().unwrap().can_export(d.busy()));
+}
+
+/// The book of the owner's thesis sample: the book note `<name>/<name>.md`, named like its folder, with the title page
+/// fields of the tuda thesis (the reviewers too, unless `reviewer` is false) and two chapters (BOOK-030, BOOK-031).
+fn put_thesis_book(t: &mut T, name: &str, reviewer: bool) {
+    let note = format!(
+        "---\nlatex-template: tuda/thesis\ntitle: Die schiefe Ebene\nsubtitle: Ein Versuch\nauthor: Ada Example\n{}department: phys\norder: [01 Einleitung, 02 Versuch]\n---\n",
+        if reviewer { "reviewer: Prof. Babbage\n" } else { "" }
+    );
+    for (file, text) in [(format!("{name}.md"), note.as_str()), ("01 Einleitung.md".to_string(), "# Einleitung\n\nAlpha body text\n"), ("02 Versuch.md".to_string(), "# Versuch\n\nBeta body text\n")] {
+        std::fs::create_dir_all(t.dir.join(name)).unwrap();
+        std::fs::write(t.dir.join(name).join(file), text).unwrap();
+    }
+    t.app.vault.as_mut().unwrap().rescan();
+}
+
+/// The dialog opened on the note `<name>/<file>`.
+fn open_in(t: &mut T, name: &str, file: &str) {
+    t.app.open_export_dialog(&Path::new(name).join(file));
+    t.hl.frames(&mut t.app, 3);
+}
+
+// spec: BOOK-030, BOOK-013
+#[test]
+fn book_030_the_dialog_of_a_note_that_makes_its_folder_a_book_exports_the_book_and_has_a_box_for_only_the_note() {
+    let mut t = T::new("dlg-booknote", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+    let d = dialog(&t);
+    // the folder's dialog: the book, its reading order, the template the note names
+    assert!(d.book.as_ref().is_some_and(|b| b.plan.is_ok()) && d.rel == Path::new("Schiefe Ebene"), "the book of the folder");
+    assert_eq!((d.engine, d.tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "thesis"));
+    let nb = d.note_book.clone().expect("the dialog knows the note makes a book");
+    assert!(!nb.only_note);
+    assert_eq!(nb.says(), "This note makes its folder a book: the export is the book “Die schiefe Ebene” with 2 chapters, in the reading order below. Tick the box to export only this note.");
+    assert!(has(&t, "note-book") && has(&t, "only-note") && has(&t, "order") && has(&t, "folder-kinds"), "{:?}", dialog(&t).rects.iter().map(|r| &r.0).collect::<Vec<_>>());
+    // "Only this note": the note's own dialog, on the same engine, with the box to go back
+    click(&mut t, "only-note");
+    let d = dialog(&t);
+    assert!(d.book.is_none() && d.rel == Path::new("Schiefe Ebene").join("Schiefe Ebene.md"), "the single note");
+    assert_eq!((d.engine, d.tex.as_ref().unwrap().kind.as_str(), d.note_book.as_ref().map(|n| n.only_note)), (ExportEngine::Latex, "thesis", Some(true)));
+    assert!(d.note_book.as_ref().unwrap().says().starts_with("This note is the note of the book “Die schiefe Ebene”, which has 2 chapters. Only this note is exported"));
+    assert!(has(&t, "only-note") && !has(&t, "order") && !has(&t, "folder-kinds"));
+    click(&mut t, "only-note");
+    let d = dialog(&t);
+    assert!(d.book.is_some() && d.note_book.as_ref().is_some_and(|n| !n.only_note), "back to the book");
+    // a chapter of the book and a note of the top folder have no such box
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    assert!(dialog(&t).note_book.is_none() && dialog(&t).book.is_none() && !has(&t, "only-note"));
+    open_on(&mut t, "Plan.md", "---\nlatex-template: tuda/pub\n---\n# Plan\n");
+    assert!(dialog(&t).note_book.is_none() && dialog(&t).book.is_none() && !has(&t, "only-note"), "a note of the vault's top folder is no book note");
+}
+
+// spec: BOOK-031, TEX-018
+#[test]
+fn book_031_a_chapter_on_its_own_starts_with_the_template_and_the_title_page_of_its_book_and_its_own_properties_win() {
+    let mut t = T::new("dlg-chapter", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    assert!(t.shows("from the book “Die schiefe Ebene”"), "{:?}", t.painted());
+    let d = dialog(&t);
+    assert_eq!(d.engine, ExportEngine::Latex, "the book's template makes it a LaTeX export");
+    let tex = d.tex.as_ref().unwrap();
+    assert_eq!((tex.current_set().unwrap().id.as_str(), tex.kind.as_str(), tex.template_warning.as_deref()), ("tuda", "thesis", None));
+    for (key, want) in [("title", "Die schiefe Ebene"), ("subtitle", "Ein Versuch"), ("author", "Ada Example"), ("reviewer", "Prof. Babbage"), ("department", "phys")] {
+        assert_eq!(tex.values[key], want, "{key}");
+        assert_eq!(tex.inherited_from(key), Some("Die schiefe Ebene"), "{key} says where it came from");
+        assert!(has(&t, &format!("from-book:{key}")), "{key}: the dialog shows it");
+    }
+    // a field the book does not give is empty and says nothing
+    assert_eq!(tex.values["institute"], "");
+    assert_eq!(tex.inherited_from("institute"), None);
+    // the chapter's own properties win; the rest still comes from the book
+    std::fs::write(t.dir.join("Schiefe Ebene/01 Einleitung.md"), "---\ntitle: Nur die Einleitung\nauthor: Bob Own\n---\n# Einleitung\n\nAlpha body text\n").unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    assert_eq!((tex.values["title"].as_str(), tex.values["author"].as_str(), tex.values["reviewer"].as_str()), ("Nur die Einleitung", "Bob Own", "Prof. Babbage"));
+    assert_eq!((tex.inherited_from("title"), tex.inherited_from("author"), tex.inherited_from("reviewer")), (None, None, Some("Die schiefe Ebene")));
+    // a value the person types is theirs: it no longer says it comes from the book
+    dialog_mut(&mut t).tex.as_mut().unwrap().values.insert("reviewer".into(), "Prof. Turing".into());
+    assert_eq!(dialog(&t).tex.as_ref().unwrap().inherited_from("reviewer"), None);
+    // the template of the chapter's own property wins over the book's
+    std::fs::write(t.dir.join("Schiefe Ebene/02 Versuch.md"), "---\nlatex-template: tuda/report\n---\n# Versuch\n").unwrap();
+    t.app.vault.as_mut().unwrap().rescan();
+    open_in(&mut t, "Schiefe Ebene", "02 Versuch.md");
+    assert_eq!(dialog(&t).tex.as_ref().unwrap().kind, "report");
+}
+
+// spec: BOOK-031
+#[test]
+fn book_031_the_kind_list_of_a_chapter_marks_its_kinds_with_the_fields_of_its_book() {
+    let mut t = T::new("dlg-chapter-marks", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+    let tex = dialog(&t).tex.as_ref().unwrap();
+    let kind = tex.current_kind().unwrap();
+    // the book note names tuda/thesis and gives title, author, reviewer and department: the chapter is made for it and misses nothing
+    assert_eq!(tex.fit_of("thesis", kind), Some(super::fit::Fit::MadeFor));
+    let pub_kind = &tex.current_set().unwrap().kinds.iter().find(|(id, _)| id == "pub").unwrap().1;
+    assert_eq!(tex.fit_of("pub", pub_kind), Some(super::fit::Fit::MadeForOther("tuda/thesis".into())), "title and author come from the book, so nothing is missing");
+}
+
+// spec: BOOK-030, TEX-017
+#[test]
+fn book_030_set_up_from_the_dialog_of_a_book_note_goes_back_to_it_with_its_box() {
+    let mut t = T::new("dlg-booknote-setup", usable());
+    put_thesis_book(&mut t, "Schiefe Ebene", true);
+    open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+    click(&mut t, "setup:sets");
+    t.hl.frames(&mut t.app, 4);
+    assert!(matches!(t.app.modal, Some(Modal::TexSetup)), "the guided setup is open");
+    assert_eq!(t.app.tex.setup.ret, super::setup::Return::Export(Path::new("Schiefe Ebene").join("Schiefe Ebene.md")));
+    t.click("Cancel");
+    t.hl.frames(&mut t.app, 6);
+    let d = dialog(&t);
+    assert!(d.book.is_some() && d.latex() && d.note_book.as_ref().is_some_and(|n| !n.only_note), "the book note's dialog is back, on the LaTeX engine");
+    assert!(has(&t, "only-note"));
+}
+
+// spec: TEX-114, BOOK-030, BOOK-031
+#[test]
+fn tex_114_a_book_and_a_chapter_without_the_reviewers_stop_in_the_dialog_in_words_and_start_no_tex() {
+    let mut t = T::new("dlg-required-book", usable());
+    put_set(&t);
+    put_thesis_book(&mut t, "Ohne Gutachter", false);
+    for file in ["Ohne Gutachter.md", "01 Einleitung.md"] {
+        open_in(&mut t, "Ohne Gutachter", file);
+        assert!(dialog(&t).tex.as_ref().unwrap().values["reviewer"].is_empty(), "{file}: nobody gave the reviewers");
+        assert!(t.shows("Reviewers (separated by \\and) *"), "the box is marked as required: {:?}", t.painted());
+        click(&mut t, "export");
+        let e = dialog(&t).error.clone().unwrap_or_else(|| panic!("{file}: the dialog says why it did not start"));
+        assert!(e.starts_with("“Reviewers (separated by") && e.contains("is empty") && e.contains("`reviewer:`"), "{file}: {e}");
+        assert!(dialog(&t).tex.as_ref().unwrap().job.is_none() && !dialog(&t).busy().is_running(&super::dialog::TEX_EXPORT) && !dialog(&t).book.as_ref().is_some_and(|b| b.working()), "{file}: no job");
+        assert!(!t.dir.join("exports").join("Ohne Gutachter.pdf").exists());
+    }
 }
 
 /// A LuaLaTeX that keeps the document it was given and makes a PDF.
@@ -594,7 +805,7 @@ mod fake {
         assert!(t.shows("The managed TeX Live misses: geometry") && !state.join("main.tex").exists());
         click(&mut t, "install-packages");
         // it runs as a job of the window, with its progress shown in the dialog
-        assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == super::super::settings_ui::TaskKind::Packages), "a job of Settings → LaTeX");
+        assert!(t.app.tex.task.as_ref().is_some_and(|k| k.kind == super::super::settings_ui::TaskKind::Packages), "a job of Settings → Add-ons → LaTeX");
         assert!(dialog(&t).tex.as_ref().unwrap().installing.is_some() && has(&t, "installing") && !has(&t, "install-packages"), "{:?}", t.painted());
         assert!(!dialog(&t).tex.as_ref().unwrap().can_export(dialog(&t).busy()), "no export while it installs");
         until(&mut t, "the packages are installed and TeX was looked at again", |t| t.app.tex.task.is_none() && t.app.tex.detection.is_some() && dialog(t).tex.as_ref().unwrap().installing.is_none());
@@ -691,7 +902,7 @@ mod fake {
         assert_eq!((dialog(&t).engine, dialog(&t).tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "pub"));
         // the built-in export is remembered too
         click(&mut t, "engine:builtin");
-        click(&mut t, "export");
+        export_over(&mut t);
         assert!(!t.app.vdata.state.latex_export.latex && t.app.vdata.state.latex_export.kind == "pub");
         t.app.open_export_dialog(Path::new("Report.md"));
         t.hl.frames(&mut t.app, 3);
@@ -748,6 +959,53 @@ mod fake {
         assert!(!export(&mut t, "C.md", false).contains("department_logo"), "the box is off");
     }
 
+    // spec: BOOK-030, BOOK-013, BOOK-014
+    #[test]
+    fn book_030_the_book_note_exports_all_its_chapters_and_only_this_note_exports_the_title_page_alone() {
+        let mut t = T::new("dlg-booknote-run", usable());
+        put_set(&t);
+        let (f, keep) = recording_tex("booknote-run");
+        t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
+        put_thesis_book(&mut t, "Schiefe Ebene", true);
+        open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+        click(&mut t, "export");
+        until(&mut t, "the book is exported", |t| t.app.modal.is_none());
+        assert!(std::fs::read(t.dir.join("exports").join("Schiefe Ebene.pdf")).unwrap().starts_with(b"%PDF-1.5 fake"));
+        let tex = std::fs::read_to_string(keep.join("main.tex")).unwrap();
+        for want in ["{tudapub}", "\\title{Die schiefe Ebene}", "\\reviewer{Prof. Babbage}", "Alpha body text", "Beta body text"] {
+            assert!(tex.contains(want), "the book has {want:?}:\n{tex}");
+        }
+        assert_eq!(tex.matches("\\chapter{").count(), 2, "a chapter for each note:\n{tex}");
+        assert!(tex.find("Alpha body text").unwrap() < tex.find("Beta body text").unwrap(), "in the order of the note");
+        // "Only this note": the note's own export, whose body is empty
+        std::fs::remove_file(keep.join("main.tex")).unwrap();
+        open_in(&mut t, "Schiefe Ebene", "Schiefe Ebene.md");
+        click(&mut t, "only-note");
+        export_over(&mut t);
+        until(&mut t, "the note is exported", |t| t.app.modal.is_none());
+        let alone = std::fs::read_to_string(keep.join("main.tex")).unwrap();
+        assert!(alone.contains("\\title{Die schiefe Ebene}") && alone.contains("\\reviewer{Prof. Babbage}"), "the title page:\n{alone}");
+        assert!(!alone.contains("Alpha body text") && !alone.contains("Beta body text") && !alone.contains("\\chapter{"), "no chapter of the book:\n{alone}");
+    }
+
+    // spec: BOOK-031
+    #[test]
+    fn book_031_a_chapter_exported_on_its_own_has_the_title_page_of_its_book_and_the_chapter_alone() {
+        let mut t = T::new("dlg-chapter-run", usable());
+        put_set(&t);
+        let (f, keep) = recording_tex("chapter-run");
+        t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
+        put_thesis_book(&mut t, "Schiefe Ebene", true);
+        open_in(&mut t, "Schiefe Ebene", "01 Einleitung.md");
+        click(&mut t, "export");
+        until(&mut t, "the chapter is exported", |t| t.app.modal.is_none());
+        let tex = std::fs::read_to_string(keep.join("main.tex")).unwrap();
+        for want in ["{tudapub}", "\\title{Die schiefe Ebene}", "\\subtitle{Ein Versuch}", "\\author{Ada Example}", "\\reviewer{Prof. Babbage}", "\\department{phys}", "Alpha body text"] {
+            assert!(tex.contains(want), "{want:?} in\n{tex}");
+        }
+        assert!(!tex.contains("Beta body text"), "the chapter alone:\n{tex}");
+    }
+
     // spec: BOOK-013, BOOK-014, BOOK-016
     #[test]
     fn a_folder_is_written_as_one_book_compiled_as_a_job_and_saved_and_its_engine_is_remembered() {
@@ -793,7 +1051,7 @@ mod fake {
         open_on_folder(&mut t);
         assert_eq!((dialog(&t).engine, dialog(&t).tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "report"));
         click(&mut t, "engine:builtin");
-        click(&mut t, "export");
+        export_over(&mut t);
         until(&mut t, "the built-in book is done", |t| t.app.modal.is_none());
         assert!(!t.app.vdata.state.latex_export.latex);
         open_on_folder(&mut t);
@@ -827,7 +1085,7 @@ mod fake {
         assert_eq!((dialog(&t).engine, dialog(&t).tex.as_ref().unwrap().kind.as_str()), (ExportEngine::Latex, "report"));
     }
 
-    // spec: TEX-016
+    // spec: TEX-016, TEX-114
     #[test]
     fn a_required_field_that_is_empty_stops_the_export_and_names_it_without_starting_a_job() {
         let mut t = T::new("dlg-required", usable());
@@ -905,7 +1163,7 @@ mod fake {
         let marker_dir = test_dir::TestDir::new("dlg-cancel");
         let marker = marker_dir.join("marker");
         let f = crate::pdf::tex::compile_tests::fake::Fake::new("cancel");
-        crate::pdf::tex::compile_tests::fake::script(&f.dir.join("bin"), "lualatex", &format!("touch '{0}.started'; sleep 30; touch '{0}'", marker.display()));
+        crate::pdf::tex::compile_tests::fake::script(&f.dir.join("bin"), "lualatex", &format!("touch '{0}.started'; sleep 600; touch '{0}'", marker.display()));
         t.app.tex.detection = Some(found(Ok(f.engine()), Err("not installed"), None));
         open_on(&mut t, "Plan.md", "---\nauthor: Ada\n---\n# Plan\n");
         click(&mut t, "engine:latex");
@@ -925,8 +1183,9 @@ mod fake {
         // Cancel stops the work and closes the dialog (JOB-010): the task leaves the list once LuaLaTeX is gone
         click(&mut t, "cancel");
         assert!(t.app.modal.is_none(), "the dialog is closed");
+        // (the pretend LuaLaTeX runs for ten minutes: it is still running whatever a loaded machine does before the Cancel, and the
+        // task can only end before that when it was killed, DEV-130)
         until(&mut t, "the task has ended", |t| t.app.busy.list().is_empty());
-        std::thread::sleep(Duration::from_millis(500));
         assert!(!marker.exists(), "the compile was killed, not waited for");
         assert!(!t.dir.join("exports/Plan.pdf").exists());
     }
@@ -1123,13 +1382,191 @@ fn save_the_tex_says_when_the_folder_cannot_be_made_and_a_note_names_its_templat
     std::fs::write(dir.join("in-the-way"), "a file").unwrap();
     let failure =
         Failure { headline: "x".into(), problems: vec![], log_tail: String::new(), document: std::sync::Arc::new(Document { tex: "\\documentclass{x}".into(), ..Document::default() }), set_dir: dir.join("set"), missing: Box::default() };
-    let e = save_tex(&failure, &dir.join("in-the-way/out.pdf")).unwrap_err();
+    let (blocked, out) = (dir.join("in-the-way/out.pdf"), dir.join("out.pdf"));
+    let e = save_tex(&failure, crate::vault::ExportPlace::Outside(&blocked)).unwrap_err();
     assert!(e.starts_with("The folder") && e.contains("could not be made"), "{e}");
-    let ok = save_tex(&failure, &dir.join("out.pdf")).unwrap();
+    let ok = save_tex(&failure, crate::vault::ExportPlace::Outside(&out)).unwrap();
     assert_eq!(ok, dir.join("out-tex"));
     assert_eq!(std::fs::read_to_string(ok.join("main.tex")).unwrap(), "\\documentclass{x}");
     let props = |text: &str| crate::markdown::front_matter_values(text);
     assert_eq!(note_choice(&props("---\nlatex-template: tuda / thesis\n---\n")), Some(("tuda".to_string(), "thesis".to_string())));
     assert_eq!(note_choice(&props("---\nlatex-template: tuda\n---\n")), None, "a set with no kind is no choice");
     assert_eq!(note_choice(&props("---\nauthor: x\n---\n")), None);
+}
+
+/// The LaTeX add-on that is not installed (`off`: switched off), as the window keeps it (EXT-275).
+pub(super) fn no_add_on(off: bool) -> super::addon::Ready {
+    let missing = if off { crate::extension::engine::catalog::Missing::Off { addon: "latex".into(), addon_name: "LaTeX".into() } } else { crate::extension::engine::catalog::Missing::NotInstalled };
+    Err(crate::latex_engine::note_of(&missing))
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_the_export_dialog_with_the_engine_latex_shows_the_note_of_the_missing_add_on_and_the_button_opens_its_page() {
+    let mut t = T::new("dlg-no-addon", usable());
+    put_set(&t);
+    open_on(&mut t, "Plan.md", "# Plan\n");
+    click(&mut t, "engine:latex");
+    assert!(!has(&t, "latex-addon"), "no note while the add-on is there");
+    t.app.tex.latex = no_add_on(false);
+    t.hl.frames(&mut t.app, 3);
+    assert!(has(&t, "latex-addon") && t.shows("need the LaTeX add-on, which is not installed"), "the note and its button: {:?}", t.painted());
+    assert!(dialog(&t).tex.as_ref().is_some_and(|x| !x.can_export(&crate::busy::Busy::default())), "Export is off until the add-on is there");
+    // Export does nothing, and the choices stay
+    click(&mut t, "export");
+    assert!(matches!(&t.app.modal, Some(Modal::Export(_))) && !dialog(&t).tex.as_ref().unwrap().working());
+    // an add-on that is installed and switched off: the other words, the same button
+    t.app.tex.latex = no_add_on(true);
+    t.hl.frames(&mut t.app, 3);
+    assert!(t.shows("which is switched off"), "{:?}", t.painted());
+    // the built-in engine does not need it
+    click(&mut t, "engine:builtin");
+    assert!(!has(&t, "latex-addon"));
+    click(&mut t, "engine:latex");
+    // the button opens the page of the add-on in Settings
+    click(&mut t, "latex-addon");
+    t.hl.frames(&mut t.app, 3);
+    assert!(matches!(&t.app.modal, Some(Modal::Settings { .. })), "Settings opens on the page of the add-on");
+}
+
+/// The dialog of an export of `Plan.md`, a book or a board with `LaTeX` chosen, and a source for `.fake` diagrams that stands for the add-on's helper.
+fn diagram_export(tag: &str, what: &str) -> (T, Box<ExportDialog>, std::sync::Arc<crate::diagram_embed::test_source::FakeSource>, crate::diagram_embed::UseService) {
+    let mut t = T::new(tag, managed_missing(&[]));
+    put_set(&t);
+    let source = crate::diagram_embed::test_source::FakeSource::new();
+    let service = crate::diagram_embed::Service::new(crate::diagram_embed::Bounds::STANDARD, crate::diagram_embed::Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let own = crate::diagram_embed::use_service(service);
+    std::fs::write(t.dir.join("Plan.fake"), b"page").unwrap();
+    let embed = "![[Plan.fake]]\n\n![[Plan.fake]]\n";
+    match what {
+        "note" => open_on(&mut t, "Plan.md", &format!("---\nauthor: Ada\n---\n# Plan\n\n{embed}")),
+        "book" => {
+            std::fs::create_dir_all(t.dir.join("Book")).unwrap();
+            std::fs::write(t.dir.join("Book/index.md"), "---\ntitle: The Book\nauthor: Ada\n---\nIntro\n").unwrap();
+            std::fs::write(t.dir.join("Book/One.md"), format!("# One\n\n{embed}")).unwrap();
+            t.app.vault.as_mut().unwrap().rescan();
+            t.app.open_export_folder_dialog(Path::new("Book"));
+            t.hl.frames(&mut t.app, 3);
+        }
+        _ => {
+            std::fs::write(t.dir.join("Alpha.md"), format!("---\nstatus: todo\n---\n{embed}")).unwrap();
+            std::fs::write(t.dir.join("Sprint.md"), "---\ntype: board\nauthor: Ada\n---\n# Sprint\n\n## Todo\nquery: status:todo\n").unwrap();
+            t.app.vault.as_mut().unwrap().rescan();
+            t.app.open_export_dialog(Path::new("Sprint.md"));
+            t.hl.frames(&mut t.app, 3);
+        }
+    }
+    click(&mut t, "engine:latex");
+    let d = match t.app.modal.take() {
+        Some(Modal::Export(d)) => d,
+        _ => panic!("the dialog"),
+    };
+    (t, d, source, own)
+}
+
+/// The window's part of each frame until the document went to the compiler.
+fn until_compiling(t: &mut T, d: &mut ExportDialog) {
+    let ctx = eframe::egui::Context::default();
+    crate::ui_test_support::poll_until("the document goes to the compiler", || {
+        let _ = t.app.tex_export_tick(d, &ctx);
+        let tex = d.tex.as_ref().unwrap();
+        tex.job.is_some() || tex.failure.is_some() || d.error.is_some()
+    });
+    assert_eq!(d.error, None);
+}
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_a_latex_export_of_a_note_a_book_or_a_board_does_not_wait_for_the_diagram_helper_on_the_window_thread() {
+    use std::sync::atomic::Ordering;
+    for what in ["note", "book", "board"] {
+        let (mut t, mut d, source, _own) = diagram_export(&format!("dlg-diagram-{what}"), what);
+        source.hold.store(true, Ordering::SeqCst);
+        // break: `drawn` asking the helper itself inside `Prepared::during` (the call would not return while the helper is held)
+        t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+        let tex = d.tex.as_ref().unwrap();
+        assert!(tex.working() && tex.job.is_none() && source.hold.load(Ordering::SeqCst), "{what}");
+        assert!(!tex.can_export(d.busy()), "{what}");
+        crate::ui_test_support::poll_until("the helper is asked", || source.fetched() == 1);
+        source.hold.store(false, Ordering::SeqCst);
+        until_compiling(&mut t, &mut d);
+        assert_eq!(source.fetched(), 1, "{what}: two embeds of one page are asked for once");
+    }
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_the_fetch_of_diagrams_for_a_latex_export_can_be_cancelled() {
+    use std::sync::atomic::Ordering;
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-cancel", "note");
+    source.hold.store(true, Ordering::SeqCst);
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    crate::ui_test_support::poll_until("the helper is asked", || source.fetched() == 1);
+    // the dialog is closed (break: no `cancel` when the fetch is dropped, or a fetch that does not look at it)
+    drop(d);
+    crate::ui_test_support::poll_until("the call to the helper is cancelled", || source.saw_cancel.load(Ordering::SeqCst) == 1);
+    crate::ui_test_support::poll_until("the task ends", || !t.app.busy.is_running(&super::dialog::TEX_EXPORT));
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_diagram_that_fails_is_asked_for_once_in_a_latex_export() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-failed", "note");
+    source.set(crate::diagram_embed::test_source::Mode::Broken);
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    // break: `Prepared::fetch` not keeping a failure (the document would ask again and again)
+    until_compiling(&mut t, &mut d);
+    assert_eq!(source.fetched(), 1);
+}
+
+// spec: DATA-040, EXT-393
+#[test]
+fn data_040_a_diagram_that_changes_while_it_is_fetched_is_fetched_again_before_the_document_is_made() {
+    use std::sync::atomic::Ordering;
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-changed", "note");
+    source.hold.store(true, Ordering::SeqCst);
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    crate::ui_test_support::poll_until("the helper is asked", || source.fetched() == 1);
+    std::fs::write(t.dir.join("Plan.fake"), b"page, changed").unwrap();
+    source.hold.store(false, Ordering::SeqCst);
+    // break: `Prepared::take` not comparing the stamp of the file
+    until_compiling(&mut t, &mut d);
+    assert_eq!(source.fetched(), 2);
+}
+
+// spec: EXT-393
+#[test]
+fn ext_393_a_latex_export_of_a_diagram_that_keeps_changing_ends_and_writes_nothing() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-keeps-changing", "note");
+    *source.grows.lock().unwrap() = Some(t.dir.join("Plan.fake"));
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    let ctx = eframe::egui::Context::default();
+    // break: no end of the refetch rounds (the export would fetch again and again)
+    crate::ui_test_support::poll_until("the export gives up", || {
+        let _ = t.app.tex_export_tick(&mut d, &ctx);
+        d.error.is_some() || source.fetched() > 6
+    });
+    assert!(d.error.as_deref().is_some_and(|e| e.starts_with("Plan.fake keeps changing")), "{:?} after {}", d.error, source.fetched());
+    let tex = d.tex.as_ref().unwrap();
+    assert!(source.fetched() == 3 && tex.job.is_none() && !tex.working(), "{}", source.fetched());
+}
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_busy_files_after_the_fetch_keep_the_fetched_diagrams_for_the_next_try() {
+    let (mut t, mut d, source, _own) = diagram_export("dlg-diagram-busy", "note");
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    let held = t.app.sync.tree.try_hold().expect("the files are free");
+    let ctx = eframe::egui::Context::default();
+    crate::ui_test_support::poll_until("the busy files are said", || {
+        let _ = t.app.tex_export_tick(&mut d, &ctx);
+        d.error.is_some()
+    });
+    drop(held);
+    d.error = None;
+    // break: `prepared` taken out of the dialog before the lock is held
+    t.app.start_tex_export(&mut d, &eframe::egui::Context::default()).unwrap();
+    assert!(d.tex.as_ref().unwrap().job.is_some(), "the document went to the compiler without a second fetch");
+    assert_eq!(source.fetched(), 1);
 }

@@ -7,7 +7,7 @@ use super::*;
 use std::path::Path;
 
 fn has_curl() -> bool {
-    std::process::Command::new("curl").arg("--version").output().is_ok()
+    crate::test_net::curl_usable()
 }
 
 fn doc(name: &str) -> std::path::PathBuf {

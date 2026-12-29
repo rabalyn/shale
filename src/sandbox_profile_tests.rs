@@ -263,7 +263,7 @@ fn ext_069_the_macos_profile_of_a_helper_has_the_network_only_when_the_manifest_
 // the text is tested here; a program started under it is tested on a Mac by `macos_run::*` (SEC-B13)
 #[test]
 fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services() {
-    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_NETWORK_MACH_SERVICES, MDNS_SOCKET};
+    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, MDNS_SOCKET};
     let rules = |t: &str| t.lines().filter(|l| l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
     let none = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
     assert_eq!(rules(&none).len(), 1, "one rule: {none}");
@@ -271,24 +271,42 @@ fn ext_079_the_macos_profile_of_a_helper_looks_up_only_the_listed_mach_services(
     for (name, why) in HELPER_MACH_SERVICES {
         assert!(none.contains(&format!("(global-name \"{name}\")")) && !why.is_empty(), "{name} is looked up, and its reason is written down");
     }
-    for (name, why) in HELPER_NETWORK_MACH_SERVICES {
-        assert!(!none.contains(name), "{name} is for a helper with the network only");
-        assert!(!why.is_empty());
-    }
     assert!(!none.contains(MDNS_SOCKET), "the resolver's socket is for the network only");
     let net = sbpl::profile(&mac_extension_policy(true, &[443])).unwrap();
-    assert_eq!(rules(&net).len(), 1, "{net}");
-    for (name, _) in HELPER_MACH_SERVICES.iter().chain(HELPER_NETWORK_MACH_SERVICES) {
-        assert!(net.contains(&format!("(global-name \"{name}\")")), "{name}");
-    }
+    assert_eq!(rules(&net), rules(&none), "the network adds no Mach service (a run resolves names through the resolver's socket alone): {net}");
     assert!(net.contains(&format!("(allow network-outbound (literal \"{MDNS_SOCKET}\"))")), "{net}");
     // the services of the framework side are not in it
-    for never in ["SecurityServer", "cfprefsd", "trustd", "windowserver", "pasteboard", "coreservices"] {
+    for never in ["SecurityServer", "cfprefsd", "trustd", "windowserver", "pasteboard", "coreservices", "configd", "dnssd"] {
         assert!(!net.to_lowercase().contains(&never.to_lowercase()), "{never}");
     }
     // every other program keeps the broad rules as before
     let other = sbpl::profile(&Policy { network: true, ..Policy::default() }).unwrap();
     assert!(other.contains("(allow mach-lookup)\n") && other.contains("(allow network*)"), "{other}");
+}
+
+// spec: EXT-079, EXT-178
+// the text is tested here; the Matrix helper under it is tested on a Mac by `extension::shipped_helpers_tests::ext_079_the_tls_check_*` and `ext_178_*`
+#[test]
+fn ext_079_a_helper_that_checks_tls_itself_also_looks_up_the_listed_trust_services_and_no_other() {
+    use crate::sandbox::sbpl::{HELPER_MACH_SERVICES, HELPER_TLS_MACH_SERVICES};
+    let rules = |t: &str| t.lines().filter(|l| l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    let plain = sbpl::profile(&mac_extension_policy(false, &[])).unwrap();
+    let tls = sbpl::profile(&Policy { macos_tls: true, ..mac_extension_policy(false, &[]) }).unwrap();
+    assert_eq!(rules(&tls).len(), 1, "one rule: {tls}");
+    assert!(!tls.contains("(allow mach-lookup)\n"), "never every service: {tls}");
+    for (name, why) in HELPER_MACH_SERVICES.iter().chain(HELPER_TLS_MACH_SERVICES) {
+        assert!(tls.contains(&format!("(global-name \"{name}\")")) && !why.is_empty(), "{name} is looked up, and its reason is written down");
+    }
+    for (name, _) in HELPER_TLS_MACH_SERVICES {
+        assert!(!plain.contains(name), "a helper that does no TLS of its own has no trust service: {name}");
+    }
+    // the trust services only: the rest of the framework side stays out
+    for never in ["SecurityServer", "cfprefsd", "windowserver", "pasteboard", "coreservices", "configd", "dnssd"] {
+        assert!(!tls.to_lowercase().contains(&never.to_lowercase()), "{never}");
+    }
+    // everything else of the profile is the plain helper's
+    let without = |t: &str| t.lines().filter(|l| !l.contains("mach-lookup")).map(str::to_string).collect::<Vec<_>>();
+    assert_eq!(without(&tls), without(&plain));
 }
 
 /// Programs started under the real macOS profile (SEC-B13). On macOS every program died at its start (`deny(1) file-read-data /`, then
@@ -367,7 +385,7 @@ mod macos_run {
     fn sec_060_curl_runs_under_the_macos_profile_of_its_policy_and_reaches_a_server_on_this_computer() {
         let dir = test_dir::TestDir::new("macos-curl");
         let curl_program = Path::new("/usr/bin/curl");
-        let fetch = |url: &'static str| Fetch { url, follows: false, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
+        let fetch = |url: &'static str| Fetch { url, output_dir: None, timeout: Duration::from_secs(20), max_bytes: None, read_also: &[] };
         let out = start(curl_program, &curl(&fetch("https://example.org/")), &["--version"], &dir);
         assert!(out.status.success() && text(&out.stdout).starts_with("curl "), "curl --version: {:?} {}", out.status, text(&out.stderr));
         // a server on 127.0.0.1 that answers once; it ends at its limit, so a curl that never connects is a failure and not a hang
@@ -457,7 +475,7 @@ mod macos_run {
         let cat = Path::new("/bin/cat");
         let out = start(cat, &policies::pandoc_query(cat), &[&secret.to_string_lossy()], &dir);
         assert!(!out.status.success() && !text(&out.stdout).contains("CANARY"), "a file outside the policy is not read: {}", text(&out.stderr));
-        let out = start(cat, &policies::media(cat, &secret), &[&secret.to_string_lossy()], &dir);
+        let out = start(cat, &policies::media(cat, &secret, policies::MediaRun::Probe), &[&secret.to_string_lossy()], &dir);
         assert!(out.status.success() && text(&out.stdout).contains("SHALE-CANARY-9b1c"), "a file the policy names is read: {} {}", text(&out.stdout), text(&out.stderr));
     }
 
@@ -516,4 +534,80 @@ mod macos_run {
             assert!(out.status.success() && text(&out.stdout).starts_with("ffmpeg"), "ffmpeg -version: {:?} {}", out.status, text(&out.stderr));
         }
     }
+}
+
+// spec: EXT-482
+#[test]
+fn ext_482_a_pinned_folder_is_written_in_and_never_removed_or_renamed() {
+    let out = Path::new("/data").join("shale").join("addon-run").join("matrix").join("out");
+    let text = sbpl::profile(&Policy { write: vec![out.clone()], pinned: vec![out], ..Policy::default() }).unwrap();
+    let (allow, deny) = (text.find("(allow file-write*").expect("written"), text.find("(deny file-write-unlink (literal ").expect("pinned"));
+    assert!(allow < deny, "the last rule that matches wins: {text}");
+}
+
+/// A policy with `path` in one of its lists, by the number of the list.
+#[cfg(unix)]
+fn with_path(list: usize, path: std::path::PathBuf) -> Policy {
+    let mut policy = Policy { read: vec!["/System".into()], write: vec!["/dev/null".into()], ..Policy::default() };
+    [&mut policy.read, &mut policy.write, &mut policy.pinned, &mut policy.unix_sockets, &mut policy.listen_sockets][list].push(path);
+    policy
+}
+
+// spec: SEC-061
+#[cfg(unix)]
+#[test]
+fn sec_061_a_start_whose_profile_cannot_be_written_is_one_that_the_sandbox_denies_and_never_a_plain_one() {
+    use std::ffi::{OsStr, OsString};
+    use std::os::unix::ffi::OsStringExt;
+    let dir = test_dir::TestDir::new("sbpl-refused");
+    let odd = dir.join("line\nbreak");
+    std::fs::create_dir(&odd).unwrap();
+    let link = dir.join("plain-name");
+    std::os::unix::fs::symlink(&odd, &link).unwrap();
+    let not_text = std::path::PathBuf::from(OsString::from_vec(b"/work/\xff".to_vec()));
+    // in every list of the policy, through a link to such a folder, and a name that is not text
+    let cases = (0..5).map(|list| with_path(list, odd.clone())).chain([with_path(0, link), with_path(1, not_text), with_path(1, "/work/bell\u{7}".into())]);
+    for policy in cases {
+        let (launch, why) = sbpl::start(OsStr::new("/usr/bin/git"), &policy);
+        assert!(launch.wrapped, "{policy:?}");
+        assert_eq!(launch.program, OsStr::new(sbpl::SANDBOX_EXEC));
+        assert_eq!(launch.args, ["-p", sbpl::DENY_ALL, "/usr/bin/git"].map(OsString::from));
+        let why = why.expect("a reason");
+        assert!(why.contains("name of the folder") && why.contains("Rename the folder"), "{why}");
+        assert!(!why.chars().any(char::is_control), "{why:?}");
+    }
+    assert_eq!(sbpl::DENY_ALL, "(version 1)\n(deny default)\n");
+    // a program whose own name cannot be written is not named to `sandbox-exec`
+    let (launch, _) = sbpl::start(odd.join("tool").as_os_str(), &with_path(0, odd.clone()));
+    assert_eq!(launch.args.last().unwrap(), OsStr::new("/var/empty/not-started"));
+    // every other start gets its profile
+    let policy = with_path(0, dir.join("plain"));
+    let (launch, why) = sbpl::start(OsStr::new("git"), &policy);
+    assert!(launch.wrapped && why.is_none());
+    assert!(launch.args[1].to_str().unwrap().contains("(allow process-exec)"), "{:?}", launch.args);
+}
+
+// spec: SEC-061
+#[test]
+fn sec_061_a_refused_start_raises_its_own_notice_once_without_a_control_character() {
+    let notice = Notice::new();
+    notice.unconfined_start("tar".as_ref(), "why not");
+    assert!(notice.take().is_some());
+    notice.refused_start("/opt/odd\n/to\rol".as_ref(), "the words of the reason");
+    let text = notice.take().expect("an earlier notice does not hide it");
+    assert_eq!(text, "to\u{fffd}ol was not started: the words of the reason");
+    notice.refused_start("other".as_ref(), "again");
+    assert_eq!(notice.take(), None, "once a run");
+}
+
+// spec: SEC-061
+#[cfg(target_os = "macos")]
+#[test]
+fn sec_061_a_program_whose_folder_the_profile_cannot_name_does_not_run() {
+    let dir = test_dir::TestDir::new("sbpl-not-run");
+    let odd = dir.join("line\nbreak");
+    std::fs::create_dir(&odd).unwrap();
+    let made = odd.join("made");
+    let status = crate::program::confined("/usr/bin/touch", &Policy { write: vec![odd], ..Policy::default() }).arg(&made).status().expect("sandbox-exec starts");
+    assert!(!status.success() && !made.exists(), "{status:?}");
 }

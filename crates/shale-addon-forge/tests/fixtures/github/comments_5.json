@@ -1,0 +1,46 @@
+[
+ {
+  "id": 7704257377,
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "body": "Comment 1 on 5. Pane render keyring label sync issue image render sandbox pane token note keyring pane token issue note issue sandbox search editor pane label note sandbox issue branch token cache pane markdown vault note table cache commit cache editor keyring folder sandbox pane index markdown commit image.",
+  "created_at": "2026-12-14T15:30:33Z",
+  "updated_at": "2026-12-14T15:30:33Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/5#issuecomment-7704257377",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  }
+ },
+ {
+  "id": 7704258167,
+  "user": {
+   "login": "labowner",
+   "avatar_url": "https://avatars.example.invalid/u/1"
+  },
+  "body": "Comment 2 on 5. Editor helper render label tree branch cache protocol markdown sidebar link vault table helper render image token folder issue branch vault vault layout keyring pane editor table issue tree search tree keyring helper table sandbox sidebar markdown keyring note keyring token sandbox folder commit layout image editor commit helper editor cache branch search markdown.",
+  "created_at": "2026-12-14T15:30:35Z",
+  "updated_at": "2026-12-14T15:30:35Z",
+  "html_url": "https://github.com/labowner/forge-lab/issues/5#issuecomment-7704258167",
+  "reactions": {
+   "total_count": 0,
+   "+1": 0,
+   "-1": 0,
+   "laugh": 0,
+   "hooray": 0,
+   "confused": 0,
+   "heart": 0,
+   "rocket": 0,
+   "eyes": 0
+  }
+ }
+]

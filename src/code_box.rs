@@ -164,14 +164,14 @@ pub fn copy_button(ui: &Ui, id: Id, right: f32, y: f32, shown: bool, code: impl 
 /// row of a folded block. The opening line of each block that has a button, and where the button is.
 pub fn buttons(ui: &Ui, frame: &Frame, at: &Painted, cursor: Option<usize>) -> Vec<(usize, Rect)> {
     let mut out = Vec::new();
-    let text = at.galley.job.text.as_str();
-    let lines = &at.index.lines;
+    let text = at.view.text();
+    let lines = &at.view.index().lines;
     let hover = ui.input(|i| i.pointer.hover_pos());
     let clip = ui.clip_rect();
-    let (top, bottom) = (clip.min.y - at.pos.y, clip.max.y - at.pos.y);
+    let (top, bottom) = (clip.min.y - at.view.pos().y, clip.max.y - at.view.pos().y);
     let row_of = |line: usize, offset: usize| {
-        let r = at.galley.pos_from_cursor(CCursor::new(lines[line].0 + offset));
-        Rect::from_min_max(at.pos + r.min.to_vec2(), at.pos + r.max.to_vec2())
+        let r = at.view.galley().pos_from_cursor(CCursor::new(lines[line].0 + offset));
+        Rect::from_min_max(at.view.pos() + r.min.to_vec2(), at.view.pos() + r.max.to_vec2())
     };
     for b in frame.blocks.iter().filter(|b| b.kind == FoldKind::Code) {
         if b.header >= lines.len() || frame.view.is_hidden(b.header) {
@@ -179,7 +179,7 @@ pub fn buttons(ui: &Ui, frame: &Frame, at: &Painted, cursor: Option<usize>) -> V
         }
         let folded = frame.view.is_hidden(b.header + 1);
         let last = if folded { b.header } else { (b.end - 1).min(lines.len() - 1) };
-        if at.index.span_of_char(lines[last].0 + lines[last].1).1 < top || at.index.span_of_char(lines[b.header].0).0 > bottom {
+        if at.view.index().span_of_char(lines[last].0 + lines[last].1).1 < top || at.view.index().span_of_char(lines[b.header].0).0 > bottom {
             continue;
         }
         let head = row_of(b.header, 0);
@@ -187,7 +187,7 @@ pub fn buttons(ui: &Ui, frame: &Frame, at: &Painted, cursor: Option<usize>) -> V
         if tail.max.y < clip.min.y || head.min.y > clip.max.y {
             continue;
         }
-        let bounds = Rect::from_min_max(Pos2::new(at.pos.x - 4.0, head.min.y), Pos2::new(at.area.right() - 2.0, tail.max.y.max(head.max.y) + 3.0));
+        let bounds = Rect::from_min_max(Pos2::new(at.view.pos().x - 4.0, head.min.y), Pos2::new(at.area.right() - 2.0, tail.max.y.max(head.max.y) + 3.0));
         let shown = folded || hover.is_some_and(|p| bounds.contains(p)) || cursor.is_some_and(|l| (b.header..b.end).contains(&l));
         let right = bounds.right() - 8.0 - badge_galley(ui, &b.title, at.base).size().x - 6.0;
         let code = || code_of(&text.split('\n').collect::<Vec<_>>(), b.header).unwrap_or_default();

@@ -28,10 +28,11 @@ use super::{personal, plan, write};
 use crate::busy::Cancel;
 use crate::git::{self, history, lfs, Git};
 use crate::media::outside::Library;
+use crate::one_state::{self, Side};
 use crate::personal_data::Finding;
 use crate::publish_rules::rules;
 use crate::vault::Vault;
-use crate::vault_state::PublishSettings;
+use crate::vault_state::{PublishSettings, VaultSettings};
 use process::{ok, run};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -74,7 +75,7 @@ impl Failure {
             Failure::Personal(found) => {
                 let list: Vec<String> = found.iter().map(|f| format!("  {}", f.words())).collect();
                 format!(
-                    "The notes to publish hold what looks like personal data:\n{}\nCheck them, then publish again with --personal-data-checked; or exclude the notes in Settings → Publishing (or add them to exclude_notes in .shale/settings.json).",
+                    "The notes to publish hold what looks like personal data:\n{}\nCheck them, then publish again with --personal-data-checked; or exclude the notes in Settings → Add-ons → Publishing (or add them to exclude_notes in .shale/settings.json).",
                     list.join("\n")
                 )
             }
@@ -151,6 +152,8 @@ pub struct Request<'a> {
     pub take_over: bool,
     /// The person checked the personal data in the notes (SITE-092): the check is not made.
     pub checked: bool,
+    /// Where the publish runs, for the reading of the vault (DATA-040).
+    pub side: Side<'a>,
 }
 
 /// The publish repository of the vault with this ID (SITE-063).
@@ -191,7 +194,7 @@ pub fn check_branch(branch: &str) -> Result<(), String> {
 pub fn target(s: &PublishSettings) -> Result<(String, String), String> {
     let url = s.url.trim();
     if url.is_empty() {
-        return Err("No address is set to publish to (Settings → Publishing).".into());
+        return Err("No address is set to publish to (Settings → Add-ons → Publishing).".into());
     }
     git::check_url(url)?;
     let branch = if s.branch.trim().is_empty() { DEFAULT_BRANCH } else { s.branch.trim() };
@@ -213,24 +216,29 @@ fn target_line(url: &str, branch: &str) -> String {
 
 /// The address and branch of the vault's publish settings when this computer has not confirmed
 /// them yet (SEC-030): the settings travel with the vault, so a vault from elsewhere can name an
-/// address of its own. None: confirmed, or nothing to publish to (the publish says why). A vault
-/// whose ID cannot be read or made counts as not confirmed.
-pub fn unconfirmed_target(vault: &Path, base: &Path) -> Option<(String, String)> {
-    let settings = rules::read_settings(vault).ok()?;
+/// address of its own. `Ok(None)`: confirmed, or nothing to publish to (the publish says why). A vault
+/// whose ID cannot be read or made counts as not confirmed. `Err`: the ID would have to be written and
+/// the vault's files are busy; nothing is known then, so the caller must not publish. Never waits.
+pub fn unconfirmed_target(vault: &Path, base: &Path) -> Result<Option<(String, String)>, String> {
+    let Ok(settings) = rules::read_settings(vault) else { return Ok(None) };
     if !settings.publish.enabled {
-        return None;
+        return Ok(None);
     }
-    let (url, branch) = target(&settings.publish).ok()?;
+    let Ok((url, branch)) = target(&settings.publish) else { return Ok(None) };
     // no ID to look the confirmation up by: not confirmed (the confirmation then says why it fails)
-    let Ok(id) = history::ensure_vault_id(vault) else { return Some((url, branch)) };
+    let id = match history::try_ensure_vault_id(vault) {
+        Ok(id) => id,
+        Err(e) if e == history::ID_BUSY => return Err(e),
+        Err(_) => return Ok(Some((url, branch))),
+    };
     let line = target_line(&url, &branch);
     let known = crate::fsutil::read_to_string(confirmed_file(base, &id)).is_ok_and(|t| t.lines().any(|l| l.trim() == line));
-    (!known).then_some((url, branch))
+    Ok((!known).then_some((url, branch)))
 }
 
 /// The person confirmed that this vault publishes to this address and branch (SEC-030).
 pub fn confirm_target(vault: &Path, base: &Path, url: &str, branch: &str) -> Result<(), String> {
-    let id = history::ensure_vault_id(vault)?;
+    let id = history::try_ensure_vault_id(vault)?;
     let file = confirmed_file(base, &id);
     let mut text = crate::fsutil::read_to_string(&file).unwrap_or_default();
     let line = target_line(url, branch);
@@ -343,47 +351,107 @@ pub fn last_published(git: &Git, vault: &Path, base: &Path, cancel: &Cancel) -> 
     Ok(tip.sha.map(|_| Last { this_vault: tip.meta.vault_id.as_deref() == Some(id.as_str()), meta: tip.meta }))
 }
 
+/// The check for personal data with its progress in words and its stop (SITE-099): "Looking for personal data… 40 %".
+fn looked_for_personal_data(vault: &Vault, export: &plan::Export, settings: &VaultSettings, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<Vec<Finding>, Failure> {
+    let last = std::cell::Cell::new(usize::MAX);
+    let mut progress = |done: usize, total: usize| {
+        let percent = done * 100 / total.max(1);
+        if last.replace(percent) != percent {
+            step(&format!("Looking for personal data… {percent} %"));
+        }
+        !cancel.is_cancelled()
+    };
+    personal::check(vault, export, settings, &mut progress).ok_or(Failure::Cancelled)
+}
+
+/// What a publish would look at and find, without a target, without a write and without a push (SITE-101): the number of notes
+/// that would be published and every finding with whether it was allowed before.
+pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<(usize, Vec<(Finding, bool)>), Failure> {
+    let settings = rules::read_settings(req.vault)?;
+    if !settings.publish.enabled {
+        return Err(Failure::Error("Publishing is off for this vault (Settings → Add-ons → Publishing).".into()));
+    }
+    step("Working out the site…");
+    let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
+    vault.set_libraries(req.libraries);
+    let export = plan::build_with(&vault, false, cancel).map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e.into() })?;
+    let last = std::cell::Cell::new(usize::MAX);
+    let mut progress = |done: usize, total: usize| {
+        let percent = done * 100 / total.max(1);
+        if last.replace(percent) != percent {
+            step(&format!("Looking for personal data… {percent} %"));
+        }
+        !cancel.is_cancelled()
+    };
+    let checked = personal::check_all(&vault, &export, &settings, false, &mut progress).ok_or(Failure::Cancelled)?;
+    // `open` is `all` without the allowed findings, in the same order
+    let mut open = checked.open.iter().peekable();
+    let mut all = Vec::with_capacity(checked.all.len());
+    for f in &checked.all {
+        let allowed = if open.peek().is_some_and(|o| *o == f) {
+            open.next();
+            false
+        } else {
+            true
+        };
+        all.push((f.clone(), allowed));
+    }
+    Ok((export.notes.len(), all))
+}
+
 /// Publish the vault (SITE-062): the export, one snapshot commit, the media to LFS, the force-push.
 /// `step` is told what happens now (the progress, SITE-065); `cancel` stops it, and a stopped or
 /// failed publish leaves the remote as it was.
 pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> Result<Published, Failure> {
     let settings = rules::read_settings(req.vault)?;
     if !settings.publish.enabled {
-        return Err(Failure::Error("Publishing is off for this vault (Settings → Publishing).".into()));
+        return Err(Failure::Error("Publishing is off for this vault (Settings → Add-ons → Publishing).".into()));
     }
+    // before anything is written, the vault's ID included (DATA-040)
+    one_state::refuse_pending_put_back(req.vault)?;
     let (url, branch) = target(&settings.publish)?;
     refuse_the_sync_remote(git, req.vault, &url)?;
     let id = history::ensure_vault_id(req.vault)?;
     // held until the publish ends; the system lets go of it when the process ends, so a crash leaves no lock behind (SITE-078)
     let _lock = lock(req.base, &id)?;
 
-    step("Working out the site…");
-    let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
-    vault.set_libraries(req.libraries);
-    let export = plan::build(&vault)?;
-    let name = crate::publish_rules::choice::vault_name(&vault);
-    if cancel.is_cancelled() {
-        return Err(Failure::Cancelled);
-    }
-    if !req.checked {
-        step("Looking for personal data…");
-        let found = personal::check(&vault, &export, &settings);
-        if !found.is_empty() {
-            return Err(Failure::Personal(found));
-        }
-    }
-
-    step("Writing the site…");
     let dir = repo_dir(req.base, &id);
-    prepare_repo(git, &dir, &url, &branch, cancel)?;
-    fill_tree(&export, &dir)?;
+    // the site is worked out and written into the publish repository from one state of the vault (DATA-040); nothing is sent before it is proven
+    let stop = || cancel.is_cancelled();
+    let waiting = || step("Waiting for the files of the vault, which are busy");
+    let (export, name) = one_state::read(req.vault, req.side, &stop, &waiting, || {
+        let settings = rules::read_settings(req.vault)?;
+        // the address that was checked above is the only one a snapshot goes to (SEC-030)
+        if target(&settings.publish).ok().as_ref() != Some(&(url.clone(), branch.clone())) {
+            return Err(Failure::Error("The publish settings changed while the site was worked out: publish again.".into()));
+        }
+        step("Working out the site…");
+        let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
+        vault.set_libraries(req.libraries);
+        let export = plan::build_with(&vault, false, cancel)?;
+        let name = crate::publish_rules::choice::vault_name(&vault);
+        if cancel.is_cancelled() {
+            return Err(Failure::Cancelled);
+        }
+        if !req.checked {
+            let found = looked_for_personal_data(&vault, &export, &settings, cancel, step)?;
+            if !found.is_empty() {
+                return Err(Failure::Personal(found));
+            }
+        }
+        step("Writing the site…");
+        prepare_repo(git, &dir, &url, &branch, cancel)?;
+        fill_tree(&export, &dir)?;
+        Ok((export, name))
+    })
+    .map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e })?;
     let lfs_files = export.media.iter().filter(|m| routed_to_lfs(m)).count();
     let lfs_installed = git.lfs_version().is_some();
     if lfs_files > 0 && !lfs_installed {
         return Err(Failure::Error(format!("The site has media files that go to Git LFS, but Git LFS is not installed on this computer. {}", lfs::INSTALL_HINT)));
     }
     if lfs_installed {
-        lfs::prepare_new(git, &dir, lfs::Routes::Site)?;
+        lfs::prepare_new(&crate::git::TreeLock::for_vault(&dir).hold(), git, &dir, lfs::Routes::Site)?;
     }
 
     step("Making the snapshot…");
@@ -399,7 +467,8 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
 
     if lfs_files > 0 {
         step("Uploading the media files…");
-        ok(git, &dir, a!["lfs", "push", git::REMOTE, format!("refs/heads/{branch}")], cancel)?;
+        // Shale's own transfer (SEC-105): git-lfs has no network. The snapshot has no parent, so no history is known.
+        lfs::push(git, &dir, &commit, None, &branch, cancel).map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { Failure::Error(e) })?;
     }
 
     step("Publishing…");

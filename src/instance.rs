@@ -4,6 +4,15 @@
 //! [`socket`] (CLI-015), which also answers the command line (CLI-016).
 
 pub mod socket;
+mod start;
+
+#[cfg(test)]
+pub use start::args_after_wait;
+#[cfg(all(target_os = "linux", test))]
+pub use start::exec_again;
+#[cfg(target_os = "linux")]
+pub use start::go_on_after_wait;
+pub use start::{decide, run_started, wait_for_old, who_holds, Found, Start, Step, Waited, Who};
 
 use crate::actions::remote::{failure_of, outcome_of, reply_json, Call, Event, Request};
 use crate::actions::{Failure, Outcome};
@@ -35,6 +44,19 @@ pub fn acquire(dir: &Path, grace: Duration) -> std::io::Result<Option<crate::fsu
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+static OWNER: AtomicBool = AtomicBool::new(false);
+
+/// This process holds the lock of the single instance (`main` says so when the claim succeeded). What only one Shale may write, such as the post
+/// that is being written (SOC-085), is written only then.
+pub fn mark_owner() {
+    OWNER.store(true, Ordering::SeqCst);
+}
+
+/// Does this process hold the lock of the single instance (see [`mark_owner`])?
+pub fn is_owner() -> bool {
+    OWNER.load(Ordering::SeqCst)
 }
 
 /// What a start finds out about other running Shales.
@@ -397,7 +419,7 @@ impl Outbox {
         let sent = match method {
             "shale/hello" => {
                 let vault = self.shared.vault.lock().unwrap_or_else(PoisonError::into_inner).clone();
-                return Ok(serde_json::json!({ "protocol": PROTOCOL, "version": crate::update::CURRENT, "vault": vault }));
+                return Ok(serde_json::json!({ "protocol": PROTOCOL, "version": crate::update::CURRENT, "vault": vault, "pid": std::process::id(), "started": run_started() }));
             }
             "actions/list" => return Ok(actions_list()),
             "tasks/list" => {
@@ -449,6 +471,9 @@ pub struct Running {
     pub version: String,
     /// the vault the window has open
     pub vault: Option<PathBuf>,
+    /// the process id of that Shale and the start of its run (seconds since 1970): a Shale from before them leaves both out
+    pub pid: Option<u32>,
+    pub started: Option<u64>,
 }
 
 /// Ask the Shale of `dir` who it is.
@@ -457,7 +482,13 @@ pub fn hello(dir: &Path) -> Result<Running, CallError> {
     let (Some(protocol), Some(version)) = (v.get("protocol").and_then(serde_json::Value::as_u64), v.get("version").and_then(serde_json::Value::as_str)) else {
         return Err(CallError::Failed("the answer of Shale is not understood".into()));
     };
-    Ok(Running { protocol: u32::try_from(protocol).unwrap_or(u32::MAX), version: version.to_string(), vault: v.get("vault").and_then(serde_json::Value::as_str).map(PathBuf::from) })
+    Ok(Running {
+        protocol: u32::try_from(protocol).unwrap_or(u32::MAX),
+        version: version.to_string(),
+        vault: v.get("vault").and_then(serde_json::Value::as_str).map(PathBuf::from),
+        pid: v.get("pid").and_then(serde_json::Value::as_u64).and_then(|p| u32::try_from(p).ok()),
+        started: v.get("started").and_then(serde_json::Value::as_u64),
+    })
 }
 
 /// Hand `paths` (made absolute here, the other Shale has another working folder) to the Shale
@@ -552,8 +583,21 @@ pub fn mcp_connect(dir: &Path) -> Option<socket::Stream> {
     Some(reader.into_inner())
 }
 
+#[cfg(test)]
+thread_local! {
+    static CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times this thread tried to reach the socket of a running Shale: a test counts the tries instead of timing them (DEV-130).
+#[cfg(test)]
+pub(crate) fn calls_made() -> usize {
+    CALLS.with(std::cell::Cell::get)
+}
+
 /// One request to the socket of the running Shale and its answer.
 fn call(dir: &Path, method: &str, params: serde_json::Value, wait: Wait) -> Result<serde_json::Value, CallError> {
+    #[cfg(test)]
+    CALLS.with(|c| c.set(c.get() + 1));
     let mut stream = socket::connect(dir, wait.0).map_err(|e| if e.kind() == std::io::ErrorKind::PermissionDenied { CallError::Failed(e.to_string()) } else { CallError::NotRunning })?;
     let failed = |e: std::io::Error| CallError::Failed(e.to_string());
     stream.set_read_timeout(Some(wait.1)).map_err(failed)?;
@@ -577,17 +621,26 @@ pub fn already_running_window() -> eframe::egui::ViewportBuilder {
 /// A tiny window that tells the person, so a double click on the icon is not silent.
 pub fn show_already_running() {
     eprintln!("{ALREADY_RUNNING}");
+    show_message(ALREADY_RUNNING, "Quit");
+}
+
+/// The small window of [`show_already_running`] with `text` and one button `button` that closes it; a start that must say something before it ends uses it too. A failure to
+/// open the window is not worth more than the message on stderr, which the caller prints.
+pub fn show_message(text: &str, button: &str) {
     let options = eframe::NativeOptions { viewport: already_running_window(), ..Default::default() };
-    // a failure to open the window is not worth more than the message on stderr
-    let _ = eframe::run_ui_native("Shale", options, |ui, _frame| {
+    let (text, button) = (text.to_string(), button.to_string());
+    let _ = eframe::run_ui_native("Shale", options, move |ui, _frame| {
         ui.add_space(8.0);
-        ui.label(ALREADY_RUNNING);
+        ui.label(&text);
         ui.add_space(12.0);
-        if ui.button("Quit").clicked() {
+        if ui.button(&button).clicked() {
             ui.ctx().send_viewport_cmd(eframe::egui::ViewportCommand::Close);
         }
     });
 }
+
+#[cfg(test)]
+mod start_tests;
 
 #[cfg(test)]
 mod tests {
@@ -644,7 +697,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(40));
             drop(first);
         });
-        assert!(matches!(claim(&dir, GRACE), Claim::Owner(_)), "the second start waited for the end of the first");
+        // a long grace time, so that no load of the machine ends it before the thread gives the lock back (DEV-130)
+        assert!(matches!(claim(&dir, Duration::from_secs(60)), Claim::Owner(_)), "the second start waited for the end of the first");
         ender.join().unwrap();
     }
 
@@ -764,7 +818,7 @@ mod tests {
         assert!(ping_clips(&dir));
         let t = Instant::now();
         while !h.take_clips() {
-            assert!(t.elapsed() < Duration::from_secs(3), "the ping arrived");
+            assert!(t.elapsed() < Duration::from_secs(30), "the ping arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(!h.take_clips(), "once");
@@ -844,7 +898,8 @@ mod tests {
         let mut c = Raw::new(&dir);
         let t = Instant::now();
         assert_eq!(c.answer(), None, "closed without an answer");
-        assert!(t.elapsed() >= READ_TIMEOUT - Duration::from_millis(500) && t.elapsed() < READ_TIMEOUT + Duration::from_secs(3), "{:?}", t.elapsed());
+        assert!(t.elapsed() >= READ_TIMEOUT - Duration::from_millis(500), "{:?}", t.elapsed());
+        assert!(t.elapsed() < READ_TIMEOUT + Duration::from_secs(30), "a guard against a hang, DEV-130: {:?}", t.elapsed());
     }
 
     // spec: CLI-016
@@ -870,7 +925,7 @@ mod tests {
         held.pop();
         let t = Instant::now();
         while !served(&dir) {
-            assert!(t.elapsed() < Duration::from_secs(3), "a place came free");
+            assert!(t.elapsed() < Duration::from_secs(30), "a place came free");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -884,10 +939,11 @@ mod tests {
         assert!(!ping_clips(&dir));
         // what a crash leaves: the socket of a Shale that is gone
         drop(listen(&dir).unwrap());
-        let t = Instant::now();
+        // one try for each, no waiting for a Shale to come up (the tries are counted, not timed, DEV-130)
+        let before = calls_made();
         assert_eq!(hello(&dir), Err(CallError::NotRunning));
         assert!(!ping_clips(&dir));
-        assert!(t.elapsed() < Duration::from_secs(2), "the host must not make its browser wait");
+        assert_eq!(calls_made() - before, 2, "the host must not make its browser wait: one try each");
     }
 
     /// The window of a test: the first command that arrives is handed to `f` on a thread of its own.
@@ -899,7 +955,7 @@ mod tests {
                     f(call);
                     return h;
                 }
-                assert!(t.elapsed() < Duration::from_secs(5), "a command arrived");
+                assert!(t.elapsed() < Duration::from_secs(30), "a command arrived");
                 std::thread::sleep(Duration::from_millis(5));
             }
         })
@@ -989,7 +1045,7 @@ mod tests {
         });
         let t = Instant::now();
         while h.take_calls().is_empty() {
-            assert!(t.elapsed() < Duration::from_secs(5), "the command arrived");
+            assert!(t.elapsed() < Duration::from_secs(30), "the command arrived");
             std::thread::sleep(Duration::from_millis(5));
         }
         drop(h);
@@ -1035,7 +1091,8 @@ mod tests {
             k.sort();
             k
         };
-        assert_eq!(keys(&c.answer().unwrap()), ["protocol", "vault", "version"]);
+        // (the process id and the start of the run: no secret, and what a start from the crash window needs to know which run it is, CRASH-007)
+        assert_eq!(keys(&c.answer().unwrap()), ["pid", "protocol", "started", "vault", "version"]);
         // a token in the parameters is not looked at, and no method answers with more than it did
         c.send(r#"{"jsonrpc":"2.0","id":2,"method":"window/open","params":{"paths":[],"token":"x"}}"#);
         assert_eq!(keys(&c.answer().unwrap()), ["ok"]);

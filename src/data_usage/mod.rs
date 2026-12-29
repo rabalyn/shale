@@ -64,12 +64,16 @@ pub struct Places {
     pub calendars: PathBuf,
     pub calendar_trash: PathBuf,
     pub recovery: PathBuf,
+    /// `<data folder>/shale/post-draft`: the post that is being written (SOC-085)
+    pub post_draft: PathBuf,
     /// `<data folder>/shale/history`: the file histories of the vaults without `.git` (USE-025)
     pub history: PathBuf,
     /// `<data folder>/shale/cache-cleanup.json` (USE-024)
     pub cleanup_file: PathBuf,
     /// `<data folder>/shale/typst-packages`: the packages of the Typst templates that were installed on request (USE-028, TYP-010)
     pub typst_packages: PathBuf,
+    /// `<data folder>/shale/crashes`: the reports of crashes of the window (CRASH-003)
+    pub crashes: PathBuf,
     /// `<cache folder>/shale/mermaid`: the cache home of the Mermaid layout helper, whose `mmdr/font-cache` holds the fonts it measured text with (USE-035)
     pub mermaid: PathBuf,
     /// the open vault
@@ -78,9 +82,10 @@ pub struct Places {
     pub addons: Vec<String>,
     /// the outside links of the open vault, for the count of the media they name (USE-026)
     pub linked: crate::media::linked::Links,
-    /// `<data folder>/shale/matrix`: the accounts of the Matrix client and their stores (CHAT-427)
-    #[cfg(feature = "matrix")]
+    /// `<data folder>/shale/addons/matrix`: the accounts of the Matrix add-on and their stores (CHAT-427)
     pub matrix_root: PathBuf,
+    /// `<data folder>/shale/chat-undelivered.json`: the plain owner-only file of chat messages that could not leave (CHAT-565, SEC-102)
+    pub chat_held: PathBuf,
 }
 
 impl Places {
@@ -91,19 +96,21 @@ impl Places {
             web_pictures: root.join("web-pictures"),
             post_index: Some(root.join("social-posts.db")),
             mail_root: root.join("mail"),
-            debug_log: root.join("input-debug.log"),
+            debug_log: root.join("input-events.jsonl"),
             calendars: root.join("calendars"),
             calendar_trash: root.join("calendar-trash"),
             recovery: root.join("recovery"),
+            post_draft: root.join("post-draft"),
             history: root.join("history"),
             cleanup_file: root.join("cache-cleanup.json"),
             typst_packages: root.join("typst-packages"),
+            crashes: root.join("crashes"),
             mermaid: root.join("mermaid"),
             vault: None,
             addons: vec![],
             linked: Default::default(),
-            #[cfg(feature = "matrix")]
             matrix_root: root.join("matrix"),
+            chat_held: root.join(crate::chat::undelivered::FILE_NAME),
         }
     }
 
@@ -297,7 +304,6 @@ pub struct DataUsage {
     /// the registry that lists the jobs (the window's, set by `ShaleApp`)
     pub busy: Busy,
     /// the Matrix accounts whose media cache is being emptied (CHAT-426): the task is listed until the client answers
-    #[cfg(feature = "matrix")]
     matrix_clearing: HashMap<String, Task>,
 }
 
@@ -319,20 +325,17 @@ impl DataUsage {
             last_cleanup: None,
             problem: loaded.problem,
             busy: Busy::default(),
-            #[cfg(feature = "matrix")]
             matrix_clearing: HashMap::new(),
         }
     }
 
     /// The task of emptying the media cache of a Matrix account: one at a time per account (CHAT-426).
-    #[cfg(feature = "matrix")]
     pub fn matrix_key(account: &str) -> Key {
         Key::new("data-usage-clear").with("matrix-media").with(account)
     }
 
     /// Begin emptying the media cache of an account: false when that is under way already. The caller sends the
     /// client its command; [`matrix_cleared`](Self::matrix_cleared) takes the answer.
-    #[cfg(feature = "matrix")]
     pub fn matrix_clear_start(&mut self, account: &str) -> bool {
         match self.busy.begin(Self::matrix_key(account), "Clearing the Matrix media cache…") {
             Some(task) => {
@@ -344,7 +347,6 @@ impl DataUsage {
     }
 
     /// The client answered: the task ends, the numbers are counted again and the message says what happened.
-    #[cfg(feature = "matrix")]
     pub fn matrix_cleared(&mut self, account: &str, result: Result<u64, String>, notify: impl Fn() + Send + Clone + 'static) -> String {
         self.matrix_clearing.remove(account);
         let who = self.saved.as_ref().and_then(|s| s.as_ref().ok()).and_then(|s| s.matrix.iter().find(|m| m.account == account)).map_or_else(|| account.to_string(), |m| m.user_id.clone());

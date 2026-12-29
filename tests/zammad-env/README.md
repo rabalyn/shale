@@ -87,3 +87,9 @@ itself.
 `.forgejo/scripts/env-tests.sh` names the suite `zammad::env_tests` for a change of `src/addon_zammad/`, `crates/shale-addon-zammad/` or
 `tests/zammad-env/` (`land.sh`), and the tag CI and the weekly run run it with the others (DEV-011, #855: the stack came up in 188 s on the Forgejo arm64 runner and the 22 tests passed). The stack needs memory and
 a container engine inside the job container, like the other stacks (`tests/caldav-env/README.md`, "In CI").
+
+## A second copy (the large seeding, #1448)
+
+`SHALE_ZAMMAD_ENV_PROJECT` (default `shale-zammad-env`, must begin with `shale-zammad-`), `SHALE_ZAMMAD_ENV_PORT` (default 18095) and `SHALE_ZAMMAD_ENV_DIR` (an absolute folder for `.work/`: the tokens and the clone of the compose project)
+give a copy of its own with its own volumes (never two copies at once beside a build: about 4 GB each). The first `up` of a copy clones the compose project again unless `.work/upstream` is copied over.
+`scripts/perf-memory/seed/seed.py zammad` adds tickets up to a total through the API with that copy's admin token.

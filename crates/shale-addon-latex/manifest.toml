@@ -1,0 +1,31 @@
+# The manifest of the LaTeX add-on (EXT-009, EXT-220, EXT-267): LuaLaTeX and biber of the TeX Live the user has (or the one Shale installs) as an
+# engine. The host writes `main.tex` and what it needs into a read-only input folder (EXT-223, EXT-276) and gives the helper a scratch folder
+# and an output folder; the helper runs the TeX programs from the folder `tex_bin` of the request and nothing else (EXT-277). The one capability
+# is `programs`: the TeX program folder and the TeX trees are in the helper's read set (EXT-267). It has no network, no vault and no credential.
+id = "latex"
+version = "0.9.0"
+# the add-on is not installed by default (EXT-227); once it is installed it works without a visit to Settings
+default_enabled = true
+# the name the host shows
+name = "LaTeX"
+
+[protocol]
+min = "1.0"
+max = "1.1"
+
+[capabilities]
+programs = true
+
+# LaTeX as an engine (ADR-0073, #1239): the limits are the 600 seconds a compile of several runs may take (`MAX_WALL_SECONDS`), at most 2000
+# pages and at most 512 MiB; each is capped by the host (EXT-220).
+[[engines]]
+id = "latex"
+name = "LaTeX"
+output = "pdf"
+accepts = "latex"
+limits = { wall_seconds = 600, max_pages = 2000, max_bytes = 536870912 }
+
+# The built-in template sets of the LaTeX add-on (EXT-272, #1239): the folder `sets/` of the package holds `index.toml` and one folder per
+# set. The host reads it as untrusted and limited, only while this add-on is installed and switched on; the TeX packages the sets need come from it too.
+[catalogue]
+dir = "sets"

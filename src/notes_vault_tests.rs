@@ -324,7 +324,7 @@ fn notes_renaming_a_linked_note_keeps_its_links_working() {
                 .collect();
             let stem = markdown::strip_md_ext(&rel.file_name().unwrap().to_string_lossy()).to_string();
             let to = rel.with_file_name(format!("{stem} renamed.md"));
-            if let Err(e) = v.rename(&rel, &to, true) {
+            if let Err(e) = v.rename(crate::git::TreeGuard::shared_test(), &rel, &to, true) {
                 problems.push(format!("{}: rename failed: {e}", rel_to_string(&rel)));
                 continue;
             }
@@ -342,7 +342,7 @@ fn notes_renaming_a_linked_note_keeps_its_links_working() {
                 }
             }
             // put it back for the next round
-            let _ = v.rename(&to, &rel, true);
+            let _ = v.rename(crate::git::TreeGuard::shared_test(), &to, &rel, true);
         }
         if !known.is_empty() {
             eprintln!("known defect VAULT-013 (path links on rename):\n  {}", known.join("\n  "));

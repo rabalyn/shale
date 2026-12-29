@@ -1,0 +1,37 @@
+{
+ "number": 4,
+ "title": "Hostile: vault link [[secret note]] and ![[embed.png]]",
+ "body": "See [[Private/Diary]] and ![[../../etc/passwd]] and [x](file:///etc/passwd)",
+ "state": "open",
+ "comments": 0,
+ "created_at": "2026-12-14T15:31:17Z",
+ "updated_at": "2026-12-14T15:31:17Z",
+ "closed_at": null,
+ "html_url": "https://forge.example/labowner/forge-lab/issues/4",
+ "is_locked": false,
+ "user": {
+  "login": "labowner",
+  "full_name": "",
+  "avatar_url": "https://forge.example/avatars/996cabff6fad707827d11b18f75c06aa"
+ },
+ "labels": [
+  {
+   "name": "addons",
+   "color": "0e8a16"
+  },
+  {
+   "name": "feature",
+   "color": "a2eeef"
+  },
+  {
+   "name": "question",
+   "color": "d876e3"
+  }
+ ],
+ "assignees": null,
+ "milestone": null,
+ "pull_request": null,
+ "repository": {
+  "full_name": "labowner/forge-lab"
+ }
+}

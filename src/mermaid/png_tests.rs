@@ -21,6 +21,21 @@ fn merm_013_the_png_has_two_pixels_for_each_unit_of_the_diagram_and_is_drawn_not
     assert!(image.pixels().any(|p| p.0[..3] == fill[..3] && p.0[3] == 255), "the node fill {fill:?}");
 }
 
+// spec: MERM-025
+#[test]
+fn merm_025_the_picture_on_white_has_no_transparent_pixel_and_the_same_text_gives_the_same_bytes() {
+    let _in_process = InProcess::on();
+    let list = draw(FLOW).unwrap();
+    let bytes = png_on_white(&list).unwrap();
+    let image = decoded(&bytes);
+    assert!(image.pixels().all(|p| p.0[3] == 255), "every pixel is opaque");
+    assert_eq!(image.get_pixel(0, 0).0, [255, 255, 255, 255], "the ground is white");
+    let fill = crate::mermaid::theme::Colors::light().node_fill.0;
+    assert!(image.pixels().any(|p| p.0[..3] == fill[..3]), "the node fill {fill:?}");
+    // drawn twice on this computer: the same bytes (on another one the fonts may differ, which is why the XWiki hash is of the source)
+    assert_eq!(bytes, png_on_white(&draw(FLOW).unwrap()).unwrap());
+}
+
 // spec: MERM-013
 #[test]
 fn merm_013_a_picture_of_a_side_over_the_limit_is_refused_with_the_numbers() {
@@ -39,6 +54,6 @@ fn sec_059_a_picture_reference_in_the_svg_reads_no_file() {
     // the default options read the file, so the test sees the difference
     let read = usvg::Tree::from_str(&svg, &usvg::Options::default()).unwrap();
     assert!(!read.root().children().is_empty(), "the default resolver reads a local file");
-    let refused = usvg::Tree::from_str(&svg, &options()).unwrap();
+    let refused = crate::svg_safe::parse(&svg, &options()).unwrap();
     assert!(refused.root().children().is_empty(), "no file is read for a diagram");
 }

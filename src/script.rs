@@ -33,6 +33,10 @@
 //! | `dropdata:mime:data` | data dropped by another program at the pointer (Linux) |
 //! | `dump` | prints every label drawn, with its place, to stderr (to find the `@label` of a widget) |
 //! | `focus-end` | puts the editor's cursor at the end of the note |
+//! | `type:abc` | types the text one character at a time (`pace:type`), for recordings (DEV-141) |
+//! | `pace:step=N` `pace:type=N` `pace:glide=N` | the frames between steps (6), between typed characters (3) and of a pointer glide (8) (DEV-140) |
+//! | `say:caption` | shows a caption in a strip below the window until the next `say:` (an empty one removes it) (DEV-142) |
+//! | `pointer:on` `pointer:off` | draws the pointer; while on, pointer steps glide to their target first (DEV-143) |
 //!
 //! Steps are joined by `|`. Inside a step `\|` stands for a literal `|` (so `text:[[a\|b]]` types an alias link
 //! and `expect-file:T.md~| a \| b |` checks a table row) and `\\` for one backslash (so a step can end in one:
@@ -45,6 +49,12 @@
 //! writes `{"version":1,"ok":bool,"failure":null|"message","total":N,"steps":[{"index":1,"step":"click:@Sync","ok":true,"ms":12}]}`
 //! (`index` from 1; only the steps that ran are listed, so on a failure the last one has `ok`
 //! false; `total` is the number of steps of the script), also after a failure.
+//!
+//! `--events <file.jsonl>` writes the event log of the run (DEV-132 to DEV-137): the input the window got, each step as it was
+//! taken (a step that types is only its length), the outcome of each check, and what the window showed. Typed text and note
+//! paths are in it only with `--events-content`.
+
+pub mod pace;
 
 use eframe::egui;
 use std::path::PathBuf;
@@ -109,6 +119,14 @@ pub enum Step {
     Server(String),
     /// what `Server` leaves at the front of the script until the runner has answered: the file of the answer, and the name (DEV-105); no step text makes it
     ServerWait(PathBuf, String),
+    /// the pace of the script: frames between steps, between typed characters, of a pointer glide (DEV-140)
+    Pace(pace::Pace, u32),
+    /// types the text one character at a time (DEV-141)
+    Type(String),
+    /// the caption in the strip below the window; empty: none (DEV-142)
+    Say(String),
+    /// draws the pointer, and glides it to its targets (DEV-143)
+    Pointer(bool),
 }
 
 /// How long a wait or check waits when no `timeout:N` step says otherwise.
@@ -164,6 +182,10 @@ fn step(raw: &str) -> Result<Step, String> {
     let (name, arg) = raw.split_once(':').ok_or_else(|| format!("`{raw}` is not a step"))?;
     Ok(match name {
         "text" => Step::Text(arg.to_string()),
+        "type" => Step::Type(arg.to_string()),
+        "say" => Step::Say(arg.to_string()),
+        "pace" => pace::parse_pace(raw, arg)?,
+        "pointer" => pace::parse_pointer(raw, arg)?,
         "key" => {
             let k = split_key(arg, cfg!(target_os = "macos")).1;
             if eframe::egui::Key::from_name(k).is_none() {
@@ -305,6 +327,12 @@ pub struct ScriptRun {
     pub children: crate::script_live::Children,
     /// the requests to the test runner (DEV-105)
     pub server: crate::script_live::ServerCalls,
+    /// the pace, caption and pointer of a recording (DEV-140 to DEV-143)
+    pub pace: pace::PaceState,
+    /// the input of an event log that `--replay` feeds back (DEV-147); empty in any other run
+    pub replay: crate::events::replay::Replay,
+    /// the exit code of a run that failed (DEV-082)
+    pub exit_code: i32,
 }
 
 impl ScriptRun {
@@ -312,6 +340,8 @@ impl ScriptRun {
     pub fn new(steps: std::collections::VecDeque<Step>, raw: &str) -> Self {
         let raw = split_steps(raw);
         let report = Report::new(raw.len());
+        let mut pace = pace::PaceState::default();
+        pace.captions = steps.iter().any(|s| matches!(s, Step::Say(t) if !t.is_empty()));
         Self {
             steps,
             raw,
@@ -324,7 +354,15 @@ impl ScriptRun {
             last_frame: 0,
             children: Default::default(),
             server: Default::default(),
+            pace,
+            replay: Default::default(),
+            exit_code: FAILED_EXIT_CODE,
         }
+    }
+
+    /// Nothing is left to do: no step, no typing or gliding of a step that is done, and no input of a replay.
+    pub fn finished(&self) -> bool {
+        self.steps.is_empty() && !self.pace.busy() && self.replay.is_done()
     }
 
     /// The next step to do. A step of the script starts its entry in the report (and ends the one
@@ -354,7 +392,10 @@ impl ScriptRun {
         let verdict = judge(step, &self.texts, vault, started.elapsed(), self.timeout);
         match &verdict {
             Some(Verdict::Pending) => self.push_front(step.clone()),
-            Some(Verdict::Pass) => self.waiting_since = None,
+            Some(Verdict::Pass) => {
+                self.waiting_since = None;
+                self.report.passed();
+            }
             Some(Verdict::Fail(message)) => {
                 self.waiting_since = None;
                 self.steps.clear();
@@ -365,16 +406,27 @@ impl ScriptRun {
         verdict
     }
 
-    /// Where a script target is in the window; a label that is not drawn ends the run (a
-    /// picture of the wrong state is worse than none).
+    /// Where a script target is in the window. A step whose label is not drawn never gets here: `missing_label`
+    /// fails the run before the step acts.
     pub fn point(&self, t: &Target) -> egui::Pos2 {
         match t {
             Target::At(x, y) => egui::pos2(*x, *y),
-            Target::Label(l, n) => find_label(&self.texts, l, *n).unwrap_or_else(|| {
-                eprintln!("script: no text \"{l}\" (number {n}) in the window");
-                std::process::exit(3);
-            }),
+            Target::Label(l, n) => find_label(&self.texts, l, *n).unwrap_or_default(),
         }
+    }
+
+    /// The message for a step that aims at a text that is not drawn (a picture of the wrong state is worse than
+    /// none); `None` for every other step.
+    pub fn missing_label(&self, step: &Step) -> Option<String> {
+        let targets = match step {
+            Step::Move(t) | Step::Down(t) | Step::Up(t) | Step::Click(t, _) | Step::DoubleClick(t) | Step::Drop(Some(t), _) => [Some(t), None],
+            Step::Drag(from, to) => [Some(from), Some(to)],
+            _ => [None, None],
+        };
+        targets.into_iter().flatten().find_map(|t| match t {
+            Target::Label(l, n) if find_label(&self.texts, l, *n).is_none() => Some(format!("no text \"{l}\" (number {n}) in the window")),
+            _ => None,
+        })
     }
 
     /// Testing aid (`--keys`): remember where each text of the window was drawn, topmost first,
@@ -515,6 +567,15 @@ pub struct StepResult {
     pub ms: u64,
 }
 
+/// What happened in a run, for the event log (DEV-133): a step was taken, or a check ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ScriptEvent {
+    /// step `index` (from 1) of the script, as written
+    Step { index: usize, step: String },
+    /// the outcome of step `index`: a check that held or failed, or a step that failed
+    Check { index: usize, ok: bool, message: Option<String> },
+}
+
 /// What a run did, for `--result` (DEV-083).
 #[derive(Debug)]
 pub struct Report {
@@ -522,16 +583,19 @@ pub struct Report {
     steps: Vec<StepResult>,
     open_since: Option<std::time::Instant>,
     failure: Option<String>,
+    /// not yet handed to the event log
+    events: Vec<ScriptEvent>,
 }
 
 impl Report {
     pub fn new(total: usize) -> Self {
-        Self { total, steps: vec![], open_since: None, failure: None }
+        Self { total, steps: vec![], open_since: None, failure: None, events: vec![] }
     }
 
     /// Step `index` (from 1) starts; the step before it is over.
     pub fn begin(&mut self, index: usize, step: String) {
         self.close();
+        self.events.push(ScriptEvent::Step { index, step: step.clone() });
         self.steps.push(StepResult { index, step, ok: true, ms: 0 });
         self.open_since = Some(std::time::Instant::now());
     }
@@ -548,8 +612,21 @@ impl Report {
         self.close();
         if let Some(last) = self.steps.last_mut() {
             last.ok = false;
+            self.events.push(ScriptEvent::Check { index: last.index, ok: false, message: Some(message.clone()) });
         }
         self.failure = Some(message);
+    }
+
+    /// The check that runs now held.
+    pub fn passed(&mut self) {
+        if let Some(last) = self.steps.last() {
+            self.events.push(ScriptEvent::Check { index: last.index, ok: true, message: None });
+        }
+    }
+
+    /// The events since the last call, for the event log.
+    pub fn take_events(&mut self) -> Vec<ScriptEvent> {
+        std::mem::take(&mut self.events)
     }
 
     /// The run failed at no step (it did not end).
@@ -558,7 +635,7 @@ impl Report {
         self.failure = Some(message);
     }
 
-    #[cfg(test)]
+    /// Why the run failed, at a step or at none.
     pub fn failure(&self) -> Option<&str> {
         self.failure.as_deref()
     }
@@ -708,6 +785,20 @@ mod tests {
         hint(&other, "Elsewhere", r);
         assert!(take_hints(&running).is_empty(), "collecting in another context collects nothing here");
         assert_eq!(take_hints(&other).len(), 1);
+    }
+
+    // spec: DEV-140
+    #[test]
+    fn dev_140_the_pacing_steps_parse_with_the_escapes_of_every_step() {
+        use pace::Pace;
+        assert_eq!(
+            parse("pace:step=15|pace:type=2|pace:glide=10|type:a\\|b|say:Open a link|say:|pointer:on|pointer:off").unwrap(),
+            vec![Step::Pace(Pace::Step, 15), Step::Pace(Pace::Type, 2), Step::Pace(Pace::Glide, 10), Step::Type("a|b".into()), Step::Say("Open a link".into()), Step::Say(String::new()), Step::Pointer(true), Step::Pointer(false)]
+        );
+        assert_eq!(parse("type:[[").unwrap(), vec![Step::Type("[[".into())]);
+        for bad in ["pace:step", "pace:step=0", "pace:fast=3", "pointer:maybe", "pointer"] {
+            assert!(parse(bad).is_err(), "{bad}");
+        }
     }
 
     // spec: BUILD-007, DEV-080
@@ -1017,7 +1108,7 @@ mod tests {
         unique.dedup();
         assert_eq!(names, unique, "a recipe name twice");
 
-        let pictures: std::collections::BTreeSet<String> = std::fs::read_dir(root().join("docs/userguide/z_media/screenshots")).unwrap().filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".png").map(str::to_string)).collect();
+        let pictures: std::collections::BTreeSet<String> = std::fs::read_dir(root().join("docs/userguide/z_media/screenshots")).unwrap().filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".webp").map(str::to_string)).collect();
         let recipe_names: std::collections::BTreeSet<String> = recipes.iter().map(|r| r.name.clone()).collect();
         assert_eq!(pictures.difference(&recipe_names).collect::<Vec<_>>(), Vec::<&String>::new(), "a picture without a recipe");
         assert_eq!(recipe_names.difference(&pictures).collect::<Vec<_>>(), Vec::<&String>::new(), "a recipe whose picture is missing (run docs/screenshots/regen.sh <name>)");
@@ -1027,7 +1118,7 @@ mod tests {
             assert!(!docs.is_empty(), "[{}] says no document that shows it", r.name);
             for d in docs {
                 let text = std::fs::read_to_string(root().join(d)).unwrap_or_else(|e| panic!("[{}]: {d}: {e}", r.name));
-                assert!(text.contains(&format!("screenshots/{}.png", r.name)), "[{}]: {d} does not show screenshots/{}.png", r.name, r.name);
+                assert!(text.contains(&format!("screenshots/{}.webp", r.name)), "[{}]: {d} does not show screenshots/{}.webp", r.name, r.name);
             }
         }
     }
@@ -1069,11 +1160,15 @@ mod tests {
                     "social-import",
                     "social-thread",
                     "social-notifications",
+                    "forge",
                     "chat",
                     "chat-rooms",
                     "chat-thread",
                     "chat-settings",
                     "zammad-settings",
+                    "netbox-settings",
+                    "immich-settings",
+                    "link-sources",
                     "chat-verify",
                     "chat-recovery",
                     "chat-incoming",
@@ -1087,7 +1182,7 @@ mod tests {
                     "search",
                     "start",
                 ];
-                assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
+                assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:", "link-sources:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
             }
             if let Some(v) = k("vault") {
                 assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);
@@ -1123,9 +1218,9 @@ mod tests {
         for doc in ["README.md", "docs/FEATURES.md", "docs/IMPLEMENTATION.md"] {
             let text = std::fs::read_to_string(root().join(doc)).unwrap();
             for part in text.split("screenshots/").skip(1) {
-                if let Some((name, _)) = part.split_once(".png") {
+                if let Some((name, _)) = part.split_once(".webp") {
                     if name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-                        assert!(names.contains(name), "{doc} shows screenshots/{name}.png, which has no recipe");
+                        assert!(names.contains(name), "{doc} shows screenshots/{name}.webp, which has no recipe");
                     }
                 }
             }
@@ -1202,6 +1297,76 @@ mod tests {
             assert_eq!(listed, names, "{}", String::from_utf8_lossy(&out.stderr));
         } else {
             eprintln!("skipping: bash or ffmpeg is missing");
+        }
+    }
+
+    /// The recipes of the review videos (`videos.conf`, DEV-145): the keys of a clip, but no guide note, and what the video shows.
+    fn videos() -> Vec<Recipe> {
+        recipes_of("videos.conf", &["size", "view", "steps", "vault", "env", "title", "feature", "spec", "limit", "overlay", "fence", "stacks", "config", "secrets", "addons"])
+    }
+
+    /// The frames a recording of `steps` takes at the pace the script sets: a slot per step, the characters typed, the glides.
+    fn paced_frames(steps: &[Step]) -> u32 {
+        use pace::Pace;
+        let (mut step, mut typing, mut glide, mut pointer) = (pace::DEFAULT_STEP, pace::DEFAULT_TYPE, pace::DEFAULT_GLIDE, false);
+        let mut frames = 30;
+        for s in steps {
+            frames += step;
+            match s {
+                Step::Pace(Pace::Step, n) => step = *n,
+                Step::Pace(Pace::Type, n) => typing = *n,
+                Step::Pace(Pace::Glide, n) => glide = *n,
+                Step::Pointer(on) => pointer = *on,
+                Step::Wait(n) => frames += step * n.saturating_sub(1),
+                Step::Type(t) => frames += typing * t.chars().count() as u32,
+                Step::Move(_) | Step::Click(..) | Step::Down(_) | Step::Up(_) | Step::DoubleClick(_) if pointer => frames += glide,
+                _ => {}
+            }
+        }
+        frames
+    }
+
+    // spec: DEV-145, DEV-174, DEV-222
+    #[test]
+    fn dev_145_every_review_recipe_parses_names_what_it_shows_and_fits_its_limit() {
+        let videos = videos();
+        let mut names: Vec<&str> = videos.iter().map(|r| r.name.as_str()).collect();
+        names.sort_unstable();
+        let mut unique = names.clone();
+        unique.dedup();
+        assert_eq!(names, unique, "a video name twice");
+        assert!(videos.len() >= 2, "the first recipes are there");
+        let features = std::fs::read_to_string(root().join("docs/FEATURES.md")).unwrap();
+        let specs: String = std::fs::read_dir(root().join("docs/spec")).unwrap().filter_map(|e| std::fs::read_to_string(e.ok()?.path()).ok()).collect();
+        for r in &videos {
+            let k = |key: &str| r.keys.get(key).map(String::as_str);
+            assert!(k("title").is_some_and(|t| !t.is_empty()), "[{}] has no title", r.name);
+            let feature = k("feature").unwrap_or_else(|| panic!("[{}] names no feature", r.name));
+            assert!(features.lines().any(|l| l.trim_start_matches('#').trim() == feature && l.starts_with('#')), "[{}]: docs/FEATURES.md has no section {feature}", r.name);
+            let rows: Vec<&str> = k("spec").unwrap_or_default().split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+            assert!(!rows.is_empty(), "[{}] names no spec rows it shows", r.name);
+            for id in rows {
+                assert!(specs.contains(&format!("| {id} |")), "[{}]: no spec row {id}", r.name);
+            }
+            let (w, h) = k("size").and_then(|s| s.split_once('x')).map(|(w, h)| (w.parse::<u32>().unwrap(), h.parse::<u32>().unwrap())).unwrap_or((1920, 1080));
+            assert!(crate::parse_size(k("size").unwrap_or("1920x1080")).is_some() && w <= 1920 && h <= 1080, "[{}] size", r.name);
+            if let Some(v) = k("vault") {
+                assert!(root().join("docs/screenshots").join(v).is_dir(), "[{}] vault {v}", r.name);
+            }
+            // the keys of the fence (DEV-222, DEV-174): the files are there, the add-ons are ids
+            for key in ["config", "secrets"] {
+                if let Some(f) = k(key) {
+                    assert!(!f.starts_with('/') && !f.split('/').any(|p| p == ".."), "[{}] {key} {f}: below the fixtures only", r.name);
+                    assert!(root().join("docs/screenshots/fixtures").join(f).is_file(), "[{}] {key} {f} is not a file", r.name);
+                }
+            }
+            assert!(k("addons").unwrap_or_default().split_whitespace().all(|id| id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')), "[{}] addons", r.name);
+            let steps = parse(k("steps").unwrap_or("")).unwrap_or_else(|e| panic!("[{}] steps: {e}", r.name));
+            assert!(steps.iter().any(|s| matches!(s, Step::Say(t) if !t.is_empty())), "[{}] has no caption: a review video says what it shows", r.name);
+            let limit: u32 = k("limit").map_or(crate::recorder::DEFAULT_LIMIT_SECS, |l| l.parse().unwrap_or_else(|_| panic!("[{}] limit {l}", r.name)));
+            assert!((1..=crate::recorder::MAX_LIMIT_SECS).contains(&limit), "[{}] limit {limit}", r.name);
+            let frames = paced_frames(&steps) + 30;
+            assert!(frames <= limit * crate::recorder::FPS, "[{}] takes about {frames} frames, more than its limit of {limit} s", r.name);
         }
     }
 }

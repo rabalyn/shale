@@ -1,0 +1,3 @@
+### Fixed
+
+- **A conflict copy that keeps your edit is no longer deleted when the sync undoes a merge** (#1432): when the sync could not finish a merge (the commit failed, or the check of the merge's deletions undid it), git's own undo deleted the new conflict copies, and the copy was the only place of an edit you had typed meanwhile. The sync now takes the copies out of git's index first, checks that they are plain files on the disk, and only then undoes the merge; if that cannot be shown it leaves the merge for the next sync, which keeps your text as a file first. The next sync no longer makes a second copy of your side of the conflict, and a text that a cut-off merge left staged is kept even when another file holds the same text.

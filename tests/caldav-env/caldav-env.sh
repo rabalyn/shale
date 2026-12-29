@@ -25,6 +25,21 @@ else
   exit 1
 fi
 
+# A second copy for the large seeding of the memory measurement (#1448): SHALE_CALDAV_ENV_PROJECT (default shale-caldav-env, must begin with shale-caldav-:
+# `reset` deletes the project's volume), SHALE_CALDAV_ENV_PORT (published on 127.0.0.1, default 15232) and SHALE_CALDAV_ENV_DATA (an absolute folder on disk
+# for /data instead of the volume). Without them nothing differs from before. `change-event` has its own SHALE_CALDAV_ENV_URL for a copy.
+PROJECT=${SHALE_CALDAV_ENV_PROJECT:-shale-caldav-env}
+case $PROJECT in
+  *[!a-z0-9_-]*) echo "SHALE_CALDAV_ENV_PROJECT must be lower case letters, digits, - and _" >&2; exit 2 ;;
+  shale-caldav-?*) ;;
+  *) echo "SHALE_CALDAV_ENV_PROJECT must begin with shale-caldav- (reset deletes the project's volume)" >&2; exit 2 ;;
+esac
+PORT=${SHALE_CALDAV_ENV_PORT:-15232}
+case $PORT in '' | *[!0-9]*) echo "SHALE_CALDAV_ENV_PORT must be a port number" >&2; exit 2 ;; esac
+case ${SHALE_CALDAV_ENV_DATA:-/} in /*) ;; *) echo "SHALE_CALDAV_ENV_DATA must be an absolute path" >&2; exit 2 ;; esac
+export SHALE_CALDAV_ENV_PROJECT=$PROJECT SHALE_CALDAV_ENV_PORT=$PORT
+[ -z "${SHALE_CALDAV_ENV_DATA:-}" ] || export SHALE_CALDAV_ENV_DATA
+
 wait_for() { # host port seconds
   i=0
   while [ "$i" -lt "$3" ]; do
@@ -43,12 +58,12 @@ case "${1:-}" in
   up)
     ./setup-certs.sh
     # shellcheck disable=SC2086 # COMPOSE is a command and its words
-    shale_env_limited "${COMPOSE%% *}" shale-caldav-env $COMPOSE -f compose.yaml up -d 7>&-
-    wait_for 127.0.0.1 15232 90 || { echo "Radicale did not come up on 127.0.0.1:15232 (see: $0 logs)" >&2; exit 1; }
+    shale_env_limited "${COMPOSE%% *}" "$PROJECT" $COMPOSE -p "$PROJECT" -f compose.yaml up -d 7>&-
+    wait_for 127.0.0.1 "$PORT" 90 || { echo "Radicale did not come up on 127.0.0.1:$PORT (see: $0 logs)" >&2; exit 1; }
     echo "CalDAV test environment is up. See tests/caldav-env/README.md for the account."
     ;;
-  down) $COMPOSE -f compose.yaml down 7>&- ;;
-  reset) $COMPOSE -f compose.yaml down -v 7>&- ;;
+  down) $COMPOSE -p "$PROJECT" -f compose.yaml down 7>&- ;;
+  reset) $COMPOSE -p "$PROJECT" -f compose.yaml down -v 7>&- ;;
   change-event)
     [ $# -eq 4 ] || { echo "usage: $0 change-event <calendar> <title> <new title>" >&2; exit 2; }
     cal=$2 old=$3 new=$4
@@ -60,7 +75,7 @@ case "${1:-}" in
     done
     ca=${SHALE_CALDAV_ENV_CA:-certs/ca.crt}
     [ -f "$ca" ] || { echo "change-event: no certificate authority at $ca (is the stack up?)" >&2; exit 1; }
-    base=${SHALE_CALDAV_ENV_URL:-https://localhost:15232}
+    base=${SHALE_CALDAV_ENV_URL:-https://localhost:$PORT}
     work=$(mktemp -d)
     trap 'rm -rf "$work"' EXIT
     dav() { curl -q -sS --cacert "$ca" -u shale:shale-test-pw "$@"; }
@@ -82,8 +97,8 @@ case "${1:-}" in
     echo "change-event: no event titled '$old' in $cal" >&2
     exit 1
     ;;
-  status) $COMPOSE -f compose.yaml ps ;;
-  logs) $COMPOSE -f compose.yaml logs -f ;;
+  status) $COMPOSE -p "$PROJECT" -f compose.yaml ps ;;
+  logs) $COMPOSE -p "$PROJECT" -f compose.yaml logs -f ;;
   *)
     echo "usage: $0 up | down | reset | status | logs | change-event <calendar> <title> <new title>" >&2
     exit 2

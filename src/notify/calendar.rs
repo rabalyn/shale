@@ -18,7 +18,7 @@ const AHEAD_DAYS: i64 = 8;
 /// How far back occurrences are looked for, in local days (alarms up to 2 days after the start).
 const BACK_DAYS: i64 = 2;
 /// The longest sleep of the source, in seconds: it looks again at least this often.
-const LOOK_AGAIN_SECS: i64 = 3600;
+pub(super) const LOOK_AGAIN_SECS: i64 = 3600;
 
 /// What the source worked out last, and for which state of the store and minute.
 #[derive(Default)]

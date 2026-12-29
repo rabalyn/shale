@@ -14,16 +14,16 @@ use std::time::{Duration, Instant};
 
 const NOW: i64 = 1_800_000_000;
 
-struct Setup {
-    app: ShaleApp,
-    _dir: test_dir::TestDir,
-    ctx: Context,
-    chat: ChatRef,
+pub(super) struct Setup {
+    pub(super) app: ShaleApp,
+    pub(super) _dir: test_dir::TestDir,
+    pub(super) ctx: Context,
+    pub(super) chat: ChatRef,
     _pin: crate::time::PinGuard,
 }
 
 /// A window with a vault, the demo account, and the Development room loaded.
-fn setup(tag: &str) -> Setup {
+pub(super) fn setup(tag: &str) -> Setup {
     let pin = crate::time::pin_now(NOW);
     let (mut app, dir) = test_app(tag);
     let ctx = Context::default();
@@ -39,7 +39,7 @@ fn setup(tag: &str) -> Setup {
 }
 
 impl Setup {
-    fn tick_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
+    pub(super) fn tick_until(&mut self, what: &str, done: impl Fn(&ShaleApp) -> bool) {
         let end = Instant::now() + Duration::from_secs(15);
         while !done(&self.app) {
             assert!(Instant::now() < end, "never: {what}");
@@ -48,21 +48,21 @@ impl Setup {
         }
     }
 
-    fn event(&self, start: &str) -> String {
+    pub(super) fn event(&self, start: &str) -> String {
         crate::chat::archive::render::tests::demo_event(start).event_id
     }
 
-    fn one(&self, start: &str) -> Request {
+    pub(super) fn one(&self, start: &str) -> Request {
         let id = self.event(start);
         Request { chat: self.chat.clone(), in_thread: None, what: What::Range { from: id.clone(), to: id } }
     }
 
-    fn consent(&mut self) {
+    pub(super) fn consent(&mut self) {
         assert!(consent::give(&mut self.app.cfg.chat_accounts[0], consent::phrase(), NOW));
     }
 
     /// The notes of the vault that the archive wrote.
-    fn archive_notes(&self) -> Vec<(PathBuf, String)> {
+    pub(super) fn archive_notes(&self) -> Vec<(PathBuf, String)> {
         let mut v: Vec<(PathBuf, String)> = self.app.vault.as_ref().unwrap().notes.iter().filter(|(_, n)| notes::kind_of(&n.text).is_some()).map(|(p, n)| (p.clone(), n.text.clone())).collect();
         v.sort();
         v
@@ -110,7 +110,7 @@ fn chat_400_without_a_vault_nothing_is_saved_and_a_folder_that_is_no_folder_of_t
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("folder for saved chats is not usable")), "{:?}", s.app.toasts);
     assert!(s.archive_notes().is_empty());
     s.app.cfg.chat_archive_folder = "Chat".into();
-    s.app.vault = None;
+    *s.app.vault = None;
     s.app.archive_request(req);
     assert!(s.app.toasts.iter().any(|(m, _)| m.contains("Open a vault first")), "{:?}", s.app.toasts);
 }
@@ -347,7 +347,7 @@ fn chat_435_the_search_of_a_room_finds_its_archived_messages_and_opens_the_note_
     run(&mut s, vec![b(false)]);
     run(&mut s, vec![]);
     let goto = s.app.actions.iter().find_map(|a| match a {
-        Action::GotoHeading { rel, line } => Some((rel.clone(), *line)),
+        Action::GotoHeading { rel, line, .. } => Some((rel.clone(), *line)),
         _ => None,
     });
     assert_eq!(goto, Some((hit.path.clone(), hit.line)), "{:?}", s.app.actions.len());
@@ -427,7 +427,7 @@ fn chat_411_a_note_that_is_open_is_changed_in_its_buffer_with_an_undo_step() {
     assert!(doc.dirty && doc.text.contains("Standup is at 10:30") && doc.text.contains("messages: 4\n"), "{}", doc.text);
     assert_eq!(s.archive_notes().len(), 1);
     // the autosave writes it like any edit
-    s.app.save_note(&rel);
+    s.app.save_note(crate::git::TreeGuard::shared_test(), &rel);
     assert!(!s.app.notes[&rel].dirty);
     assert!(std::fs::read_to_string(s._dir.join(&rel)).unwrap().contains("Standup is at 10:30"));
     // and the index sees the buffer: the same range again adds nothing
@@ -734,11 +734,15 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let entry = s.app.cfg.chat_accounts[0].clone();
     let events = fake::FakeData::demo(crate::chat::archive::render::tests::BASE).events[fake::DEV].clone();
     let vault = s.app.vault.as_mut().unwrap();
-    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo };
+    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
     let room = crate::chat::archive::auto::Room { entry: &entry, room_id: fake::DEV, room_name: "Development", folder: Path::new("Chat"), since: 0 };
     crate::chat::archive::auto::sync_room(&mut io, &room, &events).unwrap();
     let id = s.event("Release plan");
-    let rel = crate::chat::archive::index::Index::read(&AppIo { vault: s.app.vault.as_mut().unwrap(), notes: &mut s.app.notes, undo: &mut s.app.undo }).find(&entry.user_id, &id).unwrap().0.clone();
+    let rel = crate::chat::archive::index::Index::read(&AppIo { vault: s.app.vault.as_mut().unwrap(), notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) })
+        .find(&entry.user_id, &id)
+        .unwrap()
+        .0
+        .clone();
     s.app.open(&rel, false);
     assert!(s.app.notes[&rel].text.contains("Release plan"));
     s.app.undo.of(&rel).checkpoint("one");
@@ -746,7 +750,7 @@ fn chat_444_a_deletion_changes_the_open_note_and_drops_its_undo_steps_so_no_undo
     let mut gone = crate::chat::archive::render::tests::demo_event("Release plan");
     gone.content = crate::chat::Content::Redacted;
     let vault = s.app.vault.as_mut().unwrap();
-    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo };
+    let mut io = AppIo { vault, notes: &mut s.app.notes, undo: &mut s.app.undo, tree: Some(crate::git::TreeGuard::shared_test()) };
     crate::chat::archive::follow::apply(&mut io, &entry, &[gone]).unwrap();
     let doc = &s.app.notes[&rel];
     assert!(doc.dirty && doc.text.contains("*Message deleted*") && !doc.text.contains("Release plan"), "the buffer: {}", doc.text);
@@ -812,6 +816,68 @@ fn chat_448_the_purge_of_the_synced_history_is_turned_on_only_by_the_typed_sente
     run(&mut s, vec![]);
     click(&mut s, &mut run, "archive-purge-now");
     assert!(s.app.sync.purge.now, "Purge now asks the window to run the queue");
+}
+
+// spec: CHAT-571, CHAT-447
+#[test]
+fn chat_571_the_report_of_what_a_purge_left_is_shown_where_the_status_is_and_a_button_dismisses_it() {
+    let mut s = setup("chat-archive-purge-report");
+    s.consent();
+    let size = Vec2::new(1000.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| -> bool {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut changed = false;
+        let mut out = s.ctx.run_ui(raw, |ui| changed = s.app.chat_tab(ui));
+        out.textures_delta.clear();
+        changed
+    };
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-purge-report-dismiss"), "no report, no button");
+    // the break: in `settings::mail_social::chat_tab` leave `purge_report` empty, or in `chat::accounts_ui::purge_section` leave out the button
+    s.app.sync.purge.report = vec!["1 version(s) of “Mine.md” were not cleaned because it holds a copy".into()];
+    run(&mut s, vec![]);
+    let p = s.app.chat.rects.iter().find(|r| r.0 == "archive-purge-report-dismiss").expect("the button is drawn").1.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    run(&mut s, vec![Event::PointerMoved(p)]);
+    run(&mut s, vec![b(true)]);
+    run(&mut s, vec![b(false)]);
+    assert!(s.app.sync.purge.report.is_empty(), "dismissed");
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-purge-report-dismiss"));
+}
+
+// spec: CHAT-576
+#[test]
+fn chat_576_the_line_of_the_new_search_and_its_button_are_shown_in_the_settings_and_a_click_asks_the_window_to_search() {
+    let mut s = setup("chat-archive-earlier");
+    s.consent();
+    let size = Vec2::new(1000.0, 4000.0);
+    let mut t = 0.0;
+    let mut run = |s: &mut Setup, events: Vec<Event>| -> bool {
+        t += 0.05;
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, ..Default::default() };
+        let mut changed = false;
+        let mut out = s.ctx.run_ui(raw, |ui| changed = s.app.chat_tab(ui));
+        out.textures_delta.clear();
+        changed
+    };
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-earlier-again"), "no state, no button");
+    // the break: in `settings::mail_social::chat_tab` leave `earlier` and `earlier_again` empty, or in `accounts_ui::purge_section` leave out the button or the action
+    s.app.sync.purge.earlier.line = Some("The one-time search found nothing to clean (it looked through 12 version(s) of notes). 2 note(s) could not be read and were not searched.".into());
+    run(&mut s, vec![]);
+    assert!(s.app.chat.rects.iter().all(|r| r.0 != "archive-earlier-again"), "a line without the button for a state that is not finished: only when the window says so");
+    s.app.sync.purge.earlier.again = true;
+    run(&mut s, vec![]);
+    let p = s.app.chat.rects.iter().find(|r| r.0 == "archive-earlier-again").expect("the button is drawn").1.center();
+    let b = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    assert!(!s.app.sync.purge.earlier.search_now);
+    run(&mut s, vec![Event::PointerMoved(p)]);
+    run(&mut s, vec![b(true)]);
+    run(&mut s, vec![b(false)]);
+    assert!(s.app.sync.purge.earlier.search_now, "the click asks the window to search again");
 }
 
 // spec: CHAT-461, CHAT-420
@@ -882,7 +948,60 @@ fn chat_461_the_menu_of_a_list_finds_the_rooms_folder_opens_it_and_opens_the_sea
     s.app.chat_ask(Ask::Search(chat.clone()));
     assert!(s.app.tabbar.tabs[s.app.tabbar.active].view.chat_ref() == Some(&chat));
     assert!(s.app.chat.archive.search_open && s.app.chat.archive.search_focus);
-    // Archive settings…: Settings → Matrix
+    // Archive settings…: Settings → Add-ons → Matrix
+    // (the page is there for an add-on that is installed or offered; without this it takes the program of the add-on in the build folder, which a test run need not have)
+    s.app.addons_app.offer("matrix", "Matrix");
     s.app.chat_ask(Ask::Accounts);
-    assert!(matches!(s.app.modal, Some(Modal::Settings { tab: SettingsTab::Chat, .. })));
+    assert!(matches!(s.app.modal, Some(Modal::Settings { tab, .. }) if tab == SettingsTab::Addon(crate::settings::addon_tabs::MATRIX)));
+}
+
+// spec: SYNC-145, CHAT-420
+#[test]
+fn sync_145_the_write_of_a_chat_file_writes_nothing_when_a_folder_was_moved_since_its_folder_was_worked_out() {
+    let dir = test_dir::TestDir::new("chat-files-moved");
+    let tree = crate::git::TreeLock::for_vault(&dir);
+    let folder = std::path::Path::new("Chat/files");
+    let noted = tree.moves();
+    // a folder of the vault was moved after the folder of the file was worked out
+    tree.hold().moved();
+    // the break: leave out the comparison of the count in `write_file`
+    let err = super::chat_archive::write_file(&tree, noted, &dir, folder, "a.bin", b"data").unwrap_err();
+    assert_eq!(err, crate::chat::archive::files::FOLDER_MOVED);
+    assert!(!dir.join("Chat").exists(), "nothing was made at the old place");
+    // worked out again, under the count of now: it is written
+    let written = super::chat_archive::write_file(&tree, tree.moves(), &dir, folder, "a.bin", b"data").unwrap();
+    assert_eq!(std::fs::read(dir.join(&written)).unwrap(), b"data");
+    // and the lock of another vault is no lock for this one
+    let other = test_dir::TestDir::new("chat-files-moved-other");
+    assert!(super::chat_archive::write_file(&crate::git::TreeLock::for_vault(&other), 0, &dir, folder, "b.bin", b"x").is_err());
+}
+
+// spec: VAULT-077, CHAT-420
+#[test]
+fn vault_077_a_chat_file_written_before_a_folder_move_is_linked_where_it_is_after_it() {
+    let mut s = setup("chat-files-linked-after-move");
+    s.consent();
+    let chat = s.chat.clone();
+    s.app.archive_auto(&chat, true);
+    s.run_until("a write of a file", |a| a.chat.archive.files.is_writing());
+    // the write ends before the window takes its result in
+    let data = s.app.vault.as_ref().unwrap().root.join("addons").join("Chat").join("data");
+    let end = Instant::now() + Duration::from_secs(60);
+    let file = loop {
+        if let Some(f) = walk(&data).into_iter().find(|p| p.parent().and_then(|d| d.file_name()).is_some_and(|n| n.to_string_lossy().ends_with(" files"))) {
+            break f;
+        }
+        assert!(Instant::now() < end, "the file was not written");
+        std::thread::sleep(Duration::from_millis(2));
+    };
+    let root = s.app.vault.as_ref().unwrap().root.clone();
+    let folder = file.parent().unwrap().strip_prefix(&root).unwrap().to_path_buf();
+    s.app.rename(&folder, "Moved files").unwrap();
+    s.run_until("the files", |a| a.chat.archive.files.counts(&chat.account, None).waiting == 0);
+    let note = s.month_note();
+    let links: Vec<&str> = note.split("[[").skip(1).filter_map(|t| t.split("]]").next()).filter(|l| l.contains("/data/")).collect();
+    assert!(!links.is_empty(), "{note}");
+    for l in links {
+        assert!(root.join(l).is_file(), "no file at {l}: {note}");
+    }
 }

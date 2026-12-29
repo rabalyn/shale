@@ -1,0 +1,50 @@
+# A shorter thesis as a report (class scrreprt of KOMA-Script): the same title page, front matter,
+# chapters and appendix as the book (see thesis-book.toml), for a thesis of fewer pages. scrreprt has
+# no \frontmatter and \mainmatter, which the writer uses for front matter (TEX-049), so the preamble
+# gives them: roman page numbers before chapter 1, and chapter 1 is page 1. The headings are mapped
+# by nesting: # to \chapter, ## to \section, ### to \subsection (mapping "book").
+name = "Thesis (report)"
+description = "A shorter thesis with chapters, front matter and appendix (class scrreprt, KOMA-Script)"
+mapping = "book"
+class = "scrreprt"
+options = ["a4paper", "11pt", "DIV=calc", "parskip=half", "toc=listof", "numbers=noenddot", "headings=normal"]
+preamble = [
+    "\\usepackage[{language}]{babel}",
+    "\\usepackage[autostyle]{csquotes}",
+    "\\usepackage{microtype}",
+    "\\usepackage{shale-thesis}",
+    "\\providecommand{\\frontmatter}{\\pagenumbering{roman}}",
+    "\\providecommand{\\mainmatter}{\\clearpage\\pagenumbering{arabic}}",
+]
+
+[[fields]]
+key = "title"
+label = "Title"
+command = "title"
+required = true
+
+[[fields]]
+key = "subtitle"
+label = "Subtitle"
+command = "subtitle"
+
+[[fields]]
+key = "author"
+label = "Author"
+command = "author"
+required = true
+
+[[fields]]
+key = "supervisor"
+label = "Supervisor"
+command = "supervisor"
+
+[[fields]]
+key = "institution"
+label = "Institution (university, faculty, institute)"
+command = "institution"
+
+[[fields]]
+key = "date"
+label = "Date (empty: today)"
+command = "date"

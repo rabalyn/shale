@@ -213,7 +213,10 @@ impl Store {
                 }
             }
         }
-        let texts: Vec<&str> = self.queries.iter().map(String::as_str).collect();
+        // no query block asks and every queue has been let go (blank): there is nothing to run (PERF-033). A block whose query is
+        // blank does ask, so its lane (which has no search and an empty answer) is made as before.
+        let idle = wanted.is_empty() && self.queries.iter().all(String::is_empty);
+        let texts: Vec<&str> = if idle { Vec::new() } else { self.queries.iter().map(String::as_str).collect() };
         self.runs.update(worker, vault, Path::new("query-blocks"), &texts);
         // what each block shows
         self.made.retain(|k, _| asks.contains_key(k));
@@ -285,7 +288,7 @@ fn shown_of(vault: &Vault, ask: &Ask, r: &Resolved, search: Search, lines: Optio
         Search::Invalid(e) => Shown::Error(e.reason.clone()),
         Search::Found { notes, partial } if r.plan.is_some() => {
             let plan = r.plan.as_ref().expect("a plan");
-            Shown::Found { listed: entries::arrange_base(vault, &ask.host, notes, plan, partial), table: true, columns: plan.headers.clone(), refreshing, translated: None }
+            Shown::Found { listed: entries::arrange_base(vault, &ask.host, notes, plan, partial, crate::markdown::export_scope::Scope::All), table: true, columns: plan.headers.clone(), refreshing, translated: None }
         }
         Search::Found { notes, partial } => match entries::arrange(vault, &ask.host, notes, lines.unwrap_or(&MatchLines::new()), &r.sort, &ask.spec, partial) {
             Ok(listed) => Shown::Found { listed, table: ask.spec.table, columns: ask.spec.columns.clone(), refreshing, translated: r.translated.clone() },

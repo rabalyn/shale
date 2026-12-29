@@ -1,8 +1,9 @@
 ---
 features:
   - "Feeds: read Mastodon and Bluesky, save posts to the vault"
+created: 2026-11-16T18:29:35+01:00
 ---
-![[social-feed.png]]
+![[social-feed.webp]]
 
 Read your Mastodon and Bluesky timelines next to your notes. The ribbon's speech-bubble button
 opens **Feeds** in a **new tab** every time. Back to [[Start here]].
@@ -60,7 +61,7 @@ social` shows made-up posts.
   each open feed looks for newer posts and offers "12 new posts, show" (or press `.`). The list
   never moves until you click. **Check now** looks right away.
 
-![[social-thread.png]]
+![[social-thread.webp]]
 
 # Notifications and your own posts
 
@@ -83,7 +84,7 @@ asked to be told about.
 - The posts in your notifications can be found with the search ([[Search syntax]]).
 - With **Settings → Notifications → Feeds** on, Shale checks this feed in the background, also with no Feeds tab open, and tells you about new mentions, replies, boosts and follows in the notification center ([[Notifications]]), never with the post's text.
 
-![[social-notifications.png]]
+![[social-notifications.webp]]
 
 **Your posts** shows what you posted, your replies and your boosts / reposts, newest first, with the
 same buttons as any feed. A post you write in Shale waits behind its **N new posts** button, as in
@@ -109,7 +110,7 @@ your own.
   while the server answers); afterwards, when the poll is closed, and on your own posts you see a bar
   and a percentage for each option, your own choices ticked, the number of votes and the time left.
 
-![[social-poll.png]]
+![[social-poll.webp]]
 
 - **The compose box** opens over the tab. It shows how long the post is against the limit of your
   server ("123 / 500"; Mastodon's limit comes from the server, an address counts 23; Bluesky
@@ -121,7 +122,8 @@ your own.
 - **Pictures** (or one video): up to four. Press **Choose pictures or video…** to pick files in the system's file dialog
   (on Linux it is the desktop portal's; if none is available Shale says so and you can still type
   the path), **drop** files on the box (it lights up; a file that is no picture or video is refused
-  with a message), or **paste** a picture you copied (Ctrl+V). You can also type the path of a
+  with a message), or **paste** a picture or a picture or video file you copied (Ctrl+V); with a vault open it is
+  copied into the media folder first. You can also type the path of a
   picture (a path without a folder at the front starts at your vault) and press **Add picture**.
   Describe each one in its **alt text**
   field. JPEG, PNG, GIF and WebP work. Bluesky takes pictures up to 1 MB, so Shale scales a bigger one down and
@@ -133,7 +135,9 @@ your own.
   a minute; Bluesky's video service does the same, and Shale waits for it (up to five minutes). Bluesky takes videos up to ten minutes: with ffmpeg installed Shale checks that before it uploads, and sends the picture's size so the video is not drawn with bars. Before
   it uploads, Bluesky is asked whether your account may upload a video now and its answer is shown if
   not. A GIF is added as a picture.
-- **Language**: the box has a **Language** list (it starts with **Settings → Feeds → Post language**, which
+- **A picture or video of your vault is sent whole.** While a sync, a restore, a move or an import is changing files, or while an
+  unfinished pull has not been repaired, the post is not sent and stays in the box.
+- **Language**: the box has a **Language** list (it starts with **Settings → Add-ons → Feeds → Post language**, which
   starts as the language of your system). It is sent with the post so others can filter by it; choose
   "No language" to send none. The next post of the account starts with the language you chose last (Shale keeps it, also after a restart).
 - **A poll** (Mastodon only): **Add poll** gives you two or more options (the server says how many and
@@ -149,10 +153,24 @@ your own.
 - **Post this?** Sending always asks first, with your handle, who may see the post (and the time, for a scheduled one): **Post**
   sends, **Cancel** (or Esc) goes back to your text. While it is sent the box is busy and nothing goes out twice. If it
   fails the box stays open with your text and the message.
+- **An unsent post is kept.** While you write, Shale keeps the post on this computer (not in your vault, and
+  not synced; only you can read the file). If Shale closes or crashes, the next start shows a notice:
+  **Continue writing** opens the box again with everything in it (text, content warning, who may see it, poll,
+  pictures and descriptions, the time to send), and **Discard** removes it. Nothing opens by itself, and the
+  notice stays until you choose. The post is never sent for you and never more public than it was. If you
+  signed out of the account meanwhile, the notice offers **Copy the text** instead. For a reply or a quote Shale keeps only a reference to the post, never its text (it may be a private post); after **Continue writing** it loads the post again, and if that fails the box says so, with **Try again**, and you can still send your answer or press **Make this a new post**. A post that was being sent
+  when Shale closed is marked: it may be out already, so look at your feed first. The kept post goes when it
+  is out or when you press **Cancel**. **Data usage → Saved** shows it as "Unsent post".
+  The same notice appears at once, without a restart, when the account of the post you are writing is not in Shale's settings any more
+  (a settings file that was edited or synced) or when you close the tab of the box: **Continue writing** puts the post back as it was (for the
+  same account only, in the Feeds tab you are in), without that account
+  **Copy the text** is there instead, and **Discard** always. Nothing is sent and nothing is lost; until you
+  choose, **New post** asks you to continue or discard the kept post first.
+  When Shale cannot keep the post you are writing (the file in its folder cannot be read or set aside, or is of a newer Shale), the box says so in a red line with the path of that file: the post is not saved while you write, so copy it before you close Shale. The line goes when the box is empty again or the file can be written.
 - When it is out, the box closes and the post waits behind the "N new posts" button of your own
   feed (Home or Following, and Your posts), so the list does not move; a reply also appears in the conversation you wrote it in.
 
-![[social-compose.png]]
+![[social-compose.webp]]
 
 **Mastodon needs permission to write.** New sign-ins ask for it. If you signed in before with
 read-only access, reading keeps working, and the first like, boost, reply or post says "Sign in
@@ -162,7 +180,7 @@ again to allow writing" and opens **Edit** for that account: sign in once more a
 
 Every post a feed brings in is kept in a local search index. The sidebar search (Ctrl+Shift+F)
 lists matching posts under the notes and mail, and the keyboard reaches them ([[Search and pickers]]); `from:ada`, `text:`, `in:`,
-`link:` and `date:2026-11` limit a word to one part (all of it in [[Search syntax]]). Settings → Feeds → Post search index
+`link:` and `date:2026-11` limit a word to one part (all of it in [[Search syntax]]). Settings → Add-ons → Feeds → Post search index
 shows how many posts are indexed, **Rebuild**s or **Clear…**s it.
 
 # Save to vault
@@ -171,7 +189,7 @@ shows how many posts are indexed, **Rebuild**s or **Clear…**s it.
 Import dialog ([[Import]]): choose the subfolder of `addons/Social` (optional), tags and which pictures to
 bring along. The note is made below it in the folders of the post's year and month.
 
-![[social-import.png]]
+![[social-import.webp]]
 
 "Include replies from others" adds a Replies section (off by default). The note has the author,
 the date and the link back to the post as properties, then the text and the pictures saved in the `data/` folder of `addons/Social` (not in `z_media/`).

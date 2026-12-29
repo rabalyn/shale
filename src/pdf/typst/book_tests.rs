@@ -43,7 +43,7 @@ fn vault(tag: &str, own_bib: &str) -> (Vault, TestDir) {
 }
 
 fn opts(include_books: bool) -> ExportOptions {
-    ExportOptions { typst: Some("thesis"), include_books, ..ExportOptions::for_note() }
+    ExportOptions { typst: Some("thesis"), include_books, engine: Some(super::test_engine::fresh()), ..ExportOptions::for_note() }
 }
 
 /// The position of `needle` in `source`, which must be there.
@@ -89,7 +89,7 @@ fn typ_005_labels_embeds_pictures_and_citations_work_over_the_whole_book_with_on
     assert_eq!(s.matches("#bibliography(").count(), 1, "{s}");
     assert!(at(s, "#bibliography(") > at(s, "== Inner"));
     assert!(s.contains("#cite(<knuth84>, supplement: [p. 12])"), "{s}");
-    assert_eq!(w.files.get("refs.bib").map(|b| String::from_utf8_lossy(b).contains("knuth84")), Some(true));
+    assert_eq!(w.files.get("refs.bib").map(|b| String::from_utf8_lossy(b.text()).contains("knuth84")), Some(true));
     assert!(w.warnings.is_empty(), "{:?}", w.warnings);
 }
 
@@ -105,7 +105,7 @@ fn typ_005_a_book_of_its_own_is_a_part_with_labels_of_its_own_and_shares_the_one
     assert!(s.contains("Chapter <sec:b1-intro>") && s.contains("#ref(<sec:b1-intro>)"), "{s}");
     // its citation is in the one bibliography, whose file holds the keys of both books
     assert!(s.contains("#cite(<own>)"), "{s}");
-    let bib = String::from_utf8_lossy(w.files.get("refs.bib").unwrap()).into_owned();
+    let bib = String::from_utf8_lossy(w.files.get("refs.bib").unwrap().text()).into_owned();
     assert!(bib.contains("knuth84") && bib.contains("@book{own"), "{bib}");
     assert_eq!(s.matches("#bibliography(").count(), 1);
 }
@@ -228,4 +228,93 @@ fn sync_099_a_picture_that_is_an_lfs_pointer_stops_the_typst_book_and_says_what_
     std::fs::write(d.join("Book/plot.png"), crate::git::lfs::test_pointer(5_000_000)).unwrap();
     let e = write_book(&v, Path::new("Book"), &opts(false), None).expect_err("refused");
     assert!(e.contains("“plot.png” is not downloaded (5 MB)") && e.contains("download it in Shale"), "{e}");
+}
+
+// spec: OWN-020, TYP-005
+#[test]
+fn own_020_the_source_of_a_typst_book_holds_no_version_of_the_person_not_even_in_the_chapter_that_embeds_the_note_and_a_refused_note_is_named() {
+    let dir = TestDir::with_name("typst-book-own020", "vault");
+    for (name, text) in [
+        ("Book/index.md", "---\ntitle: Handbook\n---\nIntro text\n"),
+        ("Book/A.md", "# A\n\ntext of a\n\n<!-- shale: mine -->\n## h\nSECRET\n<!-- /shale: mine -->\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n"),
+        ("Book/B.md", "# B\n\n![[A#h]]\n\n![[A]]\n"),
+    ] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    let every_file = format!("{}\n{}", w.source, w.warnings.join("\n"));
+    assert!(!every_file.contains("SECRET") && !w.source.contains("shale: check") && w.source.contains("text of a"), "{}", w.source);
+    assert!(w.warnings.iter().any(|x| x.contains("of your versions") && x.contains("not exported")), "{:?}", w.warnings);
+    std::fs::write(dir.join("Book/C.md"), "# C\n\n<!-- shale: mine -->\nSECRET\n").unwrap();
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    assert!(!w.source.contains("SECRET"), "{}", w.source);
+    assert!(w.warnings.iter().any(|x| x.contains("C.md") && x.contains("line 3")), "{:?}", w.warnings);
+}
+
+// spec: PDF-051
+#[test]
+fn pdf_051_a_raw_tag_with_an_address_is_not_in_the_source_of_a_typst_book_and_the_warning_is_one_line_for_the_note() {
+    use crate::markdown::html_out_tests::{KEPT, NOTE, PRIVATE_BITS};
+    let dir = TestDir::with_name("typst-book-pdf051", "vault");
+    for (name, text) in [("Book/index.md", "Intro words\n"), ("Book/One.md", NOTE)] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let v = Vault::open(&dir).unwrap();
+    // (taking `raw_html_out` out of `typst::book` leaves every address)
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    for bit in PRIVATE_BITS {
+        assert!(!w.source.contains(bit), "{bit} is in the Typst source: {}", w.source);
+    }
+    for word in KEPT {
+        assert!(w.source.contains(word), "{word} is not in the Typst source: {}", w.source);
+    }
+    let said: Vec<&String> = w.warnings.iter().filter(|x| x.contains("not a web address")).collect();
+    assert!(said.len() == 1 && said[0].contains("One.md") && said[0].contains("lines 3, 5, 7, 9"), "{:?}", w.warnings);
+}
+
+// spec: EDIT-316
+#[test]
+fn edit_316_no_comment_mark_pairs_across_the_notes_of_a_typst_book() {
+    use crate::block_cuts_tests::cross_note::*;
+    let dir = TestDir::with_name("typst-book-e316", "vault");
+    for (name, text) in [("E.md", E), ("E2.md", E2), ("Book/index.md", "Intro words\n"), ("Book/One.md", HOST_ONE), ("Book/Two.md", HOST_TWO)] {
+        let path = dir.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    check("the Typst book", &|word| w.source.contains(word), &|word| w.source.contains(word));
+}
+
+// spec: BOOK-028, #1488
+#[test]
+fn book_028_a_note_that_cannot_be_read_is_no_chapter_of_the_typst_book_and_the_warnings_name_it_once() {
+    let dir = TestDir::with_name("typst-book-unreadable", "vault");
+    std::fs::create_dir_all(dir.join("Book")).unwrap();
+    std::fs::write(dir.join("Book/Alpha.md"), "# Alpha\n\nalpha words\n").unwrap();
+    std::fs::write(dir.join("Book/Bad.md"), crate::markdown::export_unreadable_tests::DAMAGED).unwrap();
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    assert!(w.source.contains("alpha words") && !w.source.contains("nderungen") && !w.source.contains("SECRETTEXT"), "{}", w.source);
+    // (removing `plan.unreadable_warnings` in `typst::book::write_book` leaves the note out without a word)
+    assert_eq!(w.warnings.iter().filter(|x| x.contains("“Book/Bad.md”")).count(), 1, "{:?}", w.warnings);
+}
+
+// spec: TYP-005, TYP-006
+#[test]
+fn typ_006_a_book_with_a_group_block_in_one_note_and_an_attendee_list_in_another_gives_the_colours_once() {
+    let dir = TestDir::with_name("typst-book-groups", "vault");
+    std::fs::create_dir_all(dir.join("Book")).unwrap();
+    std::fs::write(dir.join("Book/One.md"), "# One\n\n> [!group] Team A\n> - Anna\n").unwrap();
+    std::fs::write(dir.join("Book/Two.md"), "# Two\n\n> [!attendees]\n> - [ ] Ben\n").unwrap();
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    assert_eq!(w.source.matches("\n  attendees: (bar:").count(), 1, "{}", w.source);
 }

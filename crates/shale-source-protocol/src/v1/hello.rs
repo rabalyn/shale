@@ -14,6 +14,12 @@ impl ProtocolVersion {
     /// The version this crate speaks.
     pub const CURRENT: ProtocolVersion = ProtocolVersion { major: 1, minor: 0 };
 
+    /// Protocol 1.2 (#1021, EXT-162): the chat additions. A side that speaks it lists it next to [`ProtocolVersion::CURRENT`] and 1.1 in its `hello`.
+    pub const V1_2: ProtocolVersion = ProtocolVersion { major: 1, minor: 2 };
+
+    /// Protocol 1.3 (#1329, EXT-300): the forge feature. A side that speaks it lists it next to the lower versions in its `hello`.
+    pub const V1_3: ProtocolVersion = ProtocolVersion { major: 1, minor: 3 };
+
     pub const fn new(major: u32, minor: u32) -> ProtocolVersion {
         ProtocolVersion { major, minor }
     }
@@ -70,11 +76,49 @@ pub struct Hello {
     pub features: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extension: Option<ExtensionInfo>,
+    /// The build id of a development build (EXT-281): a hash of the protocol crate's sources. A release build leaves it out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build_id: Option<String>,
 }
 
 impl Hello {
     pub fn new(protocol: Vec<ProtocolVersion>, features: &[&str]) -> Hello {
-        Hello { protocol, features: features.iter().map(|f| (*f).to_string()).collect(), extension: None }
+        Hello { protocol, features: features.iter().map(|f| (*f).to_string()).collect(), extension: None, build_id: build_id().map(str::to_string) }
+    }
+}
+
+/// The build id of this build (EXT-281): in a development build the hash of the protocol crate's sources, made by `build.rs`; in a
+/// release build none, because the helpers shipped with a release come from the same build.
+pub fn build_id() -> Option<&'static str> {
+    if cfg!(debug_assertions) {
+        Some(env!("SHALE_SSP_BUILD_ID"))
+    } else {
+        None
+    }
+}
+
+/// The two sides of a handshake come from different sources of the protocol (EXT-281).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildMismatch {
+    pub ours: String,
+    pub theirs: String,
+}
+
+impl fmt::Display for BuildMismatch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "this add-on's program was built from other sources than Shale (build {} here, {} there): rebuild it so both come from the same checkout", self.ours, self.theirs)
+    }
+}
+
+impl std::error::Error for BuildMismatch {}
+
+/// EXT-281: in a development build (`dev`) two `hello`s that both carry a build id must carry the same one. A side without an id (a release
+/// build, or a program from before the id) is not refused, because it cannot be told from a release helper; in a release build (`dev` false)
+/// nothing is checked: the version and the features are enough.
+pub fn check_build_id(ours: &Hello, theirs: &Hello, dev: bool) -> Result<(), BuildMismatch> {
+    match (dev, &ours.build_id, &theirs.build_id) {
+        (true, Some(a), Some(b)) if a != b => Err(BuildMismatch { ours: a.clone(), theirs: b.clone() }),
+        _ => Ok(()),
     }
 }
 
@@ -104,8 +148,95 @@ pub mod feature {
     /// Needs `vault-layout`.
     pub const VAULT_FAMILIES: &str = "vault-families";
 
+    /// The manifest's `[[importers]]` and the methods `importer/run` and `importer/entries` (EXT-144 to EXT-147).
+    pub const IMPORTERS: &str = "importers";
+
     /// Every feature of 1.1, in the order of the rows.
     pub const V1_1: [&str; 9] = [CREDENTIAL_STORED, VAULT_LAYOUT, HTTP_BLOB, HTTP_READ, VAULT_RETIRE, VAULT_STATE, ACCOUNT_SCHEMA, SYNC_CONFIRM, VAULT_FAMILIES];
+
+    /// The manifest's `[[sinks]]` and the methods `sink/check`, `sink/push`, `sink/entries` and `sink/open` (EXT-132 to EXT-139, #1146).
+    /// Used only when both sides list it; within a major it changes only by adding.
+    pub const SINKS: &str = "sinks";
+    /// The manifest's sink key `review = true`, the method `sink/review` and the push's `overwrite` and the result's `stale` (EXT-418, EXT-416, #1414, #1179). Needs
+    /// `sinks`. Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` it has no minor of its own.
+    pub const SINK_REVIEW: &str = "sink-review";
+
+    /// The helper of a sink knows the `held_back` list of `sink/push` and keeps a file on the target that the list names (EXT-200, #1515). A helper that does not
+    /// list it ignores the list and deletes such a file, so the host does not push to it while a file is held back. Used only when both sides list it; it needs `sinks`.
+    pub const SINK_HELD_BACK: &str = "sink-held-back";
+
+    /// The chat timeline: `chat/open`, `chat/close`, `chat/paginate`, the `chat_event` payload, the room list and the notices (EXT-163, EXT-164, #1021).
+    pub const CHAT_TIMELINE: &str = "chat-timeline";
+    /// `chat/command` and its answers (EXT-165, #1021).
+    pub const CHAT_SEND: &str = "chat-send";
+    /// `chat/trust`: devices, verification, key backup and the recovery key (EXT-166, #1021).
+    pub const CHAT_TRUST: &str = "chat-trust";
+    /// Media and archive files by blob handle, and the archive requests (EXT-167, EXT-169, #1021).
+    pub const CHAT_MEDIA: &str = "chat-media";
+    /// `account/open` with the session secret for the add-on of that account only, and the flow step that hands the OAuth redirect back (EXT-168, EXT-171, #1021).
+    pub const SESSION_SECRET: &str = "session-secret";
+    /// `net/allow`: a host that appears at run time asks to be put on the account's list (EXT-172, #1021).
+    pub const NET_ALLOW: &str = "net-allow";
+
+    /// Every feature of 1.2, in the order of the rows. Each is used only when both sides list it (EXT-162).
+    pub const V1_2: [&str; 6] = [CHAT_TIMELINE, CHAT_SEND, CHAT_TRUST, CHAT_MEDIA, SESSION_SECRET, NET_ALLOW];
+
+    /// `pending` in the params of `sync`: the proposals the host accepted (`vault/propose` was answered) and has not written, which the add-on
+    /// proposes again at the next run whatever its sync point says (EXT-289, #1390). Used only when both sides list it; within a major it changes
+    /// only by adding. It is not one of [`V1_1`], like `sinks` and `importers`.
+    pub const SYNC_PENDING: &str = "sync-pending";
+
+    /// `device/state` and the manifest's `[[state]]` (EXT-485 to EXT-488, #1395). Used only when both sides list it; within a major it changes only by adding. Like
+    /// [`SINKS`] it has no minor of its own.
+    pub const DEVICE_STATE: &str = "device-state";
+
+    /// The forge requests, `forge/repos`, `forge/list`, `forge/item`, `forge/comments`, `forge/runs`, `forge/run`, `forge/statuses`, `forge/search`, `forge/view`,
+    /// `forge/act`, `forge/act_lookup` and `forge/job_log`, and the notification `forge/changed` (EXT-301 to EXT-304, EXT-326, EXT-327, EXT-416, #1329, #1335, #1501). Used only when both sides list it.
+    pub const FORGE: &str = "forge";
+
+    /// The manifest's `[link_source]` and the requests `link/search`, `link/card` and `link/file` (EXT-430 to EXT-434, #1584). Used only when both sides list it;
+    /// within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const LINK_SOURCE: &str = "link-source";
+
+    /// The request `link/picture` and the `picture` of a hit: the small pictures of a link source (EXT-457, #1600). Used only when both sides list it; it goes only with
+    /// [`LINK_SOURCE`]; within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const LINK_PICTURE: &str = "link-picture";
+
+    /// The cursor of `link/search` and of its answer: further pages of the hits (EXT-460, #1614). Used only when both sides list it; it goes only with
+    /// [`LINK_SOURCE`]; within a major it changes only by adding. Like [`SINKS`] it has no minor of its own.
+    pub const LINK_MORE: &str = "link-more";
+
+    /// The add-on keeps the `send_id` of a message, edit or file command in its account's own store after the client stored the request, returns it on the outcome, and
+    /// answers `chat/stored` (EXT-414, #1545). Used only when both sides list it; it needs `chat-send`. Within a major it changes only by adding. It is not one of
+    /// [`V1_2`], like `sync-pending` it has no minor of its own: a host or an add-on without it behaves as before.
+    pub const CHAT_STORED: &str = "chat-stored";
+
+    /// The add-on holds messages that waited longer than a day until the person says (EXT-500, #1548): the notice `held` and the command `held`, and it sends what waits
+    /// again when the connection is back. Used only when both sides list it; it needs `chat-send`. Like [`CHAT_STORED`] it has no minor of its own.
+    pub const CHAT_HELD: &str = "chat-held";
+
+    /// `tail_bytes` in `http/request` and `tail_of` in its answer: the host keeps only the end of a big answer, never on the disk (EXT-418, #1501). Offered to the forge
+    /// add-on only. Used only when both sides list it.
+    pub const HTTP_TAIL: &str = "http-tail";
+
+    /// Every feature of 1.3, in the order of the rows. Each is used only when both sides list it (EXT-300).
+    pub const V1_3: [&str; 2] = [FORGE, HTTP_TAIL];
+
+    /// The manifest's `[[engines]]` and the methods `engine/check` and `engine/compile`, answered with `engine/result` (EXT-220 to EXT-222, #1026, ADR-0073).
+    /// Used only when both sides list it; within a major it changes only by adding. It is not one of [`V1_1`]: like `sinks` and `importers` it has no minor of its own.
+    pub const ENGINES: &str = "engines";
+
+    /// The manifest's `[[file_formats]]` and the methods `diagram/open`, `diagram/page`, `diagram/index` and `diagram/close` (EXT-340, EXT-343, EXT-344, #1435, ADR-0083).
+    /// Used only when both sides list it; within a major it changes only by adding (`diagram/relink` comes later). Like
+    /// `engines` it has no minor of its own and is not one of [`V1_1`].
+    pub const DIAGRAMS: &str = "diagrams";
+
+    /// `version` in an item's envelope (EXT-192, #1023).
+    pub const ITEM_VERSIONS: &str = "item-versions";
+    /// The actions `put` and `delete` of `invoke`, with `expected_version` and the typed answer `WriteResult` (EXT-192).
+    pub const ITEM_WRITE: &str = "item-write";
+    /// The action `collections` of `invoke` and the `color` and `url` of a `Collection` (EXT-192).
+    pub const COLLECTION_DISCOVERY: &str = "collection-discovery";
 }
 
 /// Whether a feature name is experimental (`x-`, EXT-007). Refusing one outside a dev build is the host's job.
@@ -212,6 +343,39 @@ mod tests {
         assert_eq!(h2.protocol, vec![ProtocolVersion::new(1, 2)]);
         assert!(h2.features.is_empty());
         assert_eq!(h2.extension.unwrap().manifest_hash, "");
+    }
+
+    // spec: EXT-281
+    #[test]
+    fn ext_281_a_different_build_id_is_refused_in_a_dev_build_only() {
+        let mut ours = hello(&[(1, 0)], &[]);
+        let mut theirs = hello(&[(1, 0)], &[]);
+        ours.build_id = Some("aaaa".into());
+        theirs.build_id = Some("bbbb".into());
+        let e = check_build_id(&ours, &theirs, true).unwrap_err();
+        assert!(e.to_string().contains("built from other sources than Shale") && e.to_string().contains("rebuild"), "{e}");
+        assert!(check_build_id(&ours, &theirs, false).is_ok(), "a release build checks no id");
+        theirs.build_id = Some("aaaa".into());
+        assert!(check_build_id(&ours, &theirs, true).is_ok(), "an equal id passes");
+        theirs.build_id = None;
+        assert!(check_build_id(&ours, &theirs, true).is_ok(), "a helper without an id (a release build) is not refused");
+        assert!(check_build_id(&theirs, &ours, true).is_ok());
+    }
+
+    // spec: EXT-281
+    #[test]
+    fn ext_281_a_dev_hello_carries_the_build_id_and_it_is_optional_on_the_wire() {
+        let h = hello(&[(1, 0)], &[]);
+        assert_eq!(h.build_id.as_deref(), build_id(), "Hello::new sends this build's id");
+        if cfg!(debug_assertions) {
+            let id = build_id().unwrap();
+            assert_eq!(id.len(), 16);
+            assert!(id.bytes().all(|b| b.is_ascii_hexdigit()));
+            assert!(serde_json::to_string(&h).unwrap().contains("build_id"));
+        }
+        let old: Hello = serde_json::from_str(r#"{"protocol":["1.0"]}"#).unwrap();
+        assert_eq!(old.build_id, None);
+        assert!(!serde_json::to_string(&old).unwrap().contains("build_id"));
     }
 
     // spec: EXT-111

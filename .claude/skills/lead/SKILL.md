@@ -64,15 +64,19 @@ starts with no context, so its prompt says:
 - "follow `CLAUDE.md` in the worktree": spec first, tests named after the rule, no warnings, docs,
   user guide, screenshots and a `docs/changelog-pending/I<N>.md` entry;
 - portable code and tests (DEV-049 in `CLAUDE.md`): no hardcoded paths, `/tmp`, ports or tools of one system;
+- tests hold under load (DEV-130 in `CLAUDE.md`): no assertion on elapsed time or speed, count work instead;
 - builds: every cargo command through `~/.cache/build-slot/build-slot.sh cargo …` (it shares two
   slots across all agents and sessions, with `CARGO_BUILD_JOBS` of 6 or less; waiting is normal),
-  its own `CARGO_TARGET_DIR` inside its worktree, a private `TMPDIR` for the full test run, and
-  while developing only the targeted tests; before its commit once each `cargo fmt --check`,
+  the one shared target folder on the build SSD for whoever holds the build turn
+  (`CARGO_TARGET_DIR=$HOME/.cache/build-targets/turn-target`, `turn-cov` for instrumented coverage
+  builds; never a target folder in a worktree, which lives on the system SSD; one cargo command at a
+  time, as a parallel build would replace test binaries during a running test; the wrapper moves a
+  target folder on the system disk there), and while developing only the targeted tests; before its commit once each `cargo fmt --check`,
   clippy and the tests of what it touched (targeted nextest filters, script tests; `sh .forgejo/scripts/env-tests.sh packages $(git merge-base origin/main HEAD) HEAD` names the packages, BUILD-055; the main
   orchestrator runs the full check on `dev/integration`);
 - a new top-level module (`mod x;` in `src/main.rs`) also gets its line in `tools/loc-report/featuresets.toml`; `sh .forgejo/scripts/check-loc-featuresets.sh` checks it in a second, without compiling (DEV-063);
 - commit with `Closes #N` (or `Refs #N` when the issue stays open), **do not run `land.sh`, do not
-  push, do not comment on or close issues** (you do that), and report: the worktree path and
+  push, do not comment on or close issues** (the main orchestrator closes a finished issue when the commit is merged into `dev/integration`), and report: the worktree path and
   branch, the commits, the spec IDs, what was checked (`cargo fmt --check`, clippy, `cargo nextest run`,
   run as `scripts/test-lock.sh run -- cargo nextest run …` after `--no-run`: one test run at a time on
   the machine, FORGE-031), what is left open.
@@ -109,6 +113,11 @@ check and before the landing, so the check is of what will land.
 
 ## 5. Check the batch with targeted tests
 
+**The slow checks run once, in the main orchestrator's shared tree (FORGE-040).** Tell it as soon as a
+lane compiles (`compiles: <branch> at <sha>`), not only when it is finished; it merges all open lanes
+into `dev/pool-<date>` and runs clippy, the cross-checks, all tests and the podman suites for all of
+them. Where the text below names such a check, run it yourself only when the main orchestrator says so.
+
 You do not run `scripts/land.sh`, not even `--check-only` (#974). On the tip of `dev/<name>` (in
 your own checkout of it) run `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`
 and the tests of what the lanes touched (targeted `cargo nextest run` filters, the script tests
@@ -129,9 +138,9 @@ merge the new `origin/main` into any work you continue.
 
 ## 7. Clean up and report (after the landing)
 
-- After the main orchestrator landed, close the issues the batch finished (`Closes #N` in its commits closes them
-  when `main` reaches GitHub; otherwise `gh issue close N -R rabalyn/shale -c …` naming the
-  commit) and comment on issues that stay open (what was done, what is left).
+- You do not close issues: the main orchestrator closes each finished issue (`Closes #N`) as soon as
+  its commit is merged into `dev/integration` (owner decision of 2026-12-12, FORGE-006). Comment on
+  issues that stay open (what was done, what is left).
 - Remove the worktrees you made for subagents, once each is no process's working directory, has no
   uncommitted change (`git -C <path> status --short`) and its branch is in `origin/main`
   (FORGE-021). A hand-made worktree: `git worktree remove .claude/worktrees/<topic>-<N>` and
@@ -150,11 +159,18 @@ Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch y
 1. Keep a local branch `dev/integration` from `origin/main` (never pushed, no upstream; work in a
    worktree of your own, not the main checkout). Merge every `ready: <branch> at <sha>` into it
    (`git merge --no-ff <sha>`; diffstat first: the file list must hold only that branch's issues; a
-   conflict is not yours to resolve: abort the merge and send the branch back, see step 3).
+   conflict is not yours to resolve: abort the merge and send the branch back, see step 3). Right
+   after each merge close the issues its commits finish (`Closes #N`) with `gh issue close N -R
+   rabalyn/shale -c …`, the comment naming the commit and the GitHub test branch
+   `trial/batch-0.9.0` (owner decision of 2026-12-12, FORGE-006). If it turns out not to be done
+   (a handback, a failed final check), reopen it; an issue with a running handback stays open
+   until the fix is merged.
 2. Merge `origin/main` into `dev/integration` whenever it moves, and before every check.
 3. Check it as a whole, with every failure reported at once: `scripts/land.sh --check-only
    dev/integration` (through the build-slot wrapper; only you run it, one at a time), then
-   `scripts/land.sh --rerun-failed dev/integration` for the fixes. You resolve no conflict and fix no failure of another session: a branch that conflicts
+   `scripts/land.sh --rerun-failed dev/integration` for the fixes. For a change of Rust code the check also
+   measures the total line coverage (DEV-128) and fails below the limit of DEV-010 right after the tests; the pass is recorded by the content of the code,
+   which `make-tag.sh` and `make-release.sh` need. You resolve no conflict and fix no failure of another session: a branch that conflicts
    with `dev/integration` or fails the integrated check goes back to its owner with the details; the
    owner fixes it, merges `origin/main` again and sends a new `ready:` with the new sha, then you
    try again.
@@ -163,5 +179,4 @@ Today the session "MAIN ORCHESTRATOR" (FORGE-033, #974). Besides its own batch y
    ask. One landing at a time; a conflict means `origin/main` moved: merge it in, check, land again.
    A red `main` is fixed first.
 5. After the landing remove idle per-branch build folders (the owner's local helper), tell every
-   session to merge the new `origin/main` before continuing, close or comment the issues
-   (step 7), delete `dev/integration` when it is in `origin/main`, and report.
+   session to merge the new `origin/main` before continuing, delete `dev/integration` when it is in `origin/main`, and report.

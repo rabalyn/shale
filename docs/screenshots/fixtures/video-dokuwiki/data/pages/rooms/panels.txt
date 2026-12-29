@@ -1,0 +1,7 @@
+====== Door panels ======
+
+One panel beside each door, for //bookings//.
+
+<code>
+room = A1|22/224
+</code>

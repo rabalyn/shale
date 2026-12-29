@@ -84,6 +84,9 @@ const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help:
 /// `--web-images` (EDIT-186, CLI-036): the exports' box "Include images from the web", off by default.
 const WEB_IMAGES: Opt = Opt { long: "web-images", short: None, value: None, help: "download the images that notes link from the web and include them (off: they stay links)", required: false };
 
+/// `--replace` (DATA-016, #1387): an export does not replace a file that is there, unless this says it may.
+const REPLACE: Opt = Opt { long: "replace", short: None, value: None, help: "replace the file if it is there (without it the command ends with exit 1 and writes nothing)", required: false };
+
 /// `--engine` and `--template` of `export pdf` (CLI-037): the engine choice of the PDF dialog and its template.
 const ENGINE: Opt = Opt { long: "engine", short: None, value: Some("engine"), help: "builtin (default), latex or typst: what makes the PDF", required: false };
 const TEMPLATE: Opt = Opt { long: "template", short: None, value: Some("template"), help: "latex: set/kind of the vault's template sets; typst: thesis, pub or beamer (Thesis, Article, Slides; a folder takes no slides)", required: false };
@@ -100,23 +103,38 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
-        id: "export.xwiki",
-        words: &["export", "xwiki"],
-        help: "write the pages of the notes the vault's XWiki rules choose, as XWiki 2.1 files in a folder, without pushing them",
-        args: &[Arg { name: "out", required: true, many: false }],
+        id: "export.addon",
+        words: &["export", "addon"],
+        help: "write what a sink of an add-on would send, as files in a folder, without sending it and with no network; the sink is named by its own word (`shale export <word> <out>`)",
+        args: &[Arg { name: "sink", required: true, many: false }, Arg { name: "out", required: true, many: false }],
         options: &[],
         dry_run: true,
         placement: Placement::Cli,
         tool: Tool::Confirm,
     },
     Command {
-        id: "publish.xwiki",
-        words: &["publish", "xwiki"],
-        help: "push the pages of the chosen notes to the vault's XWiki (a page changed in the XWiki since the last push is refused and reported)",
-        args: &[],
+        id: "publish.addon",
+        words: &["publish", "addon"],
+        help: "push the notes a sink of an add-on chooses to where it sends them, as `push` does; the sink is named by its own word (`shale publish <word>`); exit 0 done, 3 partly, 1 failed, 4 no login",
+        args: &[Arg { name: "sink", required: true, many: false }],
         options: &[
             Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
             Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring (a login by session cookie)", required: false },
+            Opt { long: "only", short: None, value: Some("note"), help: "push only this note, a path in the vault (repeat it for more notes)", required: false },
+        ],
+        dry_run: true,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
+    Command {
+        id: "push",
+        words: &["push"],
+        help: "push the notes the sink's rules choose to where an add-on sends them (<add-on>/<sink>); exit 0 done, 3 partly, 1 failed, 4 no login",
+        args: &[Arg { name: "sink", required: true, many: false }],
+        options: &[
+            Opt { long: "password-stdin", short: None, value: None, help: "read the password from the standard input and put it into the keyring", required: false },
+            Opt { long: "cookie-stdin", short: None, value: None, help: "read the browser session cookies from the standard input and put them into the keyring", required: false },
+            Opt { long: "only", short: None, value: Some("note"), help: "push only this note, a path in the vault (repeat it for more notes)", required: false },
         ],
         dry_run: true,
         placement: Placement::Cli,
@@ -127,7 +145,7 @@ pub const COMMANDS: &[Command] = &[
         words: &["export", "pdf"],
         help: "write a note, or a folder as one book, as a PDF",
         args: &[Arg { name: "source", required: true, many: false }],
-        options: &[OUT, WEB_IMAGES, ENGINE, TEMPLATE],
+        options: &[OUT, WEB_IMAGES, ENGINE, TEMPLATE, REPLACE],
         dry_run: false,
         placement: Placement::Cli,
         tool: Tool::Confirm,
@@ -137,7 +155,7 @@ pub const COMMANDS: &[Command] = &[
         words: &["export", "docx"],
         help: "write a note as a Word file (needs pandoc)",
         args: &[Arg { name: "note", required: true, many: false }],
-        options: &[OUT, WEB_IMAGES],
+        options: &[OUT, WEB_IMAGES, REPLACE],
         dry_run: false,
         placement: Placement::Cli,
         tool: Tool::Confirm,
@@ -152,7 +170,7 @@ pub const COMMANDS: &[Command] = &[
             Opt { long: "confirm-target", short: None, value: None, help: "confirm on this computer that the vault publishes to the address of its settings", required: false },
             Opt { long: "personal-data-checked", short: None, value: None, help: "publish although the notes hold what looks like personal data; you have checked it", required: false },
         ],
-        dry_run: false,
+        dry_run: true,
         placement: Placement::App,
         tool: Tool::Confirm,
     },
@@ -170,10 +188,11 @@ pub const COMMANDS: &[Command] = &[
         tool: Tool::Confirm,
     },
     Command {
-        id: "import.dokuwiki",
-        words: &["import", "dokuwiki"],
-        help: "import the data of a DokuWiki (a tar or a folder with pages, media, meta and conf) as a folder of notes",
-        args: &[Arg { name: "source", required: true, many: false }],
+        id: "import.addon",
+        words: &["import", "addon"],
+        help:
+            "import a source (a folder or an archive) with an importer of an add-on as a new folder of notes; the importer is named by its key, <add-on>/<importer>, or by its own word (`shale import <word> <source> --folder <new folder>`)",
+        args: &[Arg { name: "importer", required: true, many: false }, Arg { name: "source", required: true, many: false }],
         options: &[Opt { long: "folder", short: None, value: Some("folder"), help: "a new vault folder for the notes (it must not exist yet)", required: true }],
         dry_run: true,
         placement: Placement::Vault,
@@ -231,6 +250,16 @@ pub const COMMANDS: &[Command] = &[
         options: &[],
         dry_run: false,
         placement: Placement::Local,
+        tool: Tool::No,
+    },
+    Command {
+        id: "capture",
+        words: &["capture"],
+        help: "open the capture window of the template with that key in the running Shale (the text is its selection); --list prints the keys",
+        args: &[Arg { name: "key", required: false, many: false }, Arg { name: "text", required: false, many: true }],
+        options: &[Opt { long: "list", short: None, value: None, help: "print the keys and names of the capture templates of the running Shale, one per line", required: false }],
+        dry_run: false,
+        placement: Placement::App,
         tool: Tool::No,
     },
     Command { id: "status", words: &["status"], help: "say what the running Shale is doing: its version, its vault and its busy tasks", args: &[], options: &[], dry_run: false, placement: Placement::Local, tool: Tool::Read },
@@ -346,7 +375,7 @@ mod tests {
     #[test]
     fn cli_002_usage_and_help_are_made_from_the_table() {
         let c = find(&["export", "pdf"]).unwrap();
-        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images] [--engine <engine>] [--template <template>]");
+        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images] [--engine <engine>] [--template <template>] [--replace]");
         assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--web-images] [--dry-run]");
         let help = c.long_help();
         assert!(help.contains("a PDF") && help.contains("-o, --out <file>") && help.contains("--json"), "{help}");
@@ -358,19 +387,19 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "export.xwiki", "publish.xwiki", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.addon", "publish.addon", "push", "vault.check", "update.check", "sync.status"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
-        for id in ["sync.now", "import.files", "import.dokuwiki"] {
+        for id in ["sync.now", "import.files", "import.addon"] {
             assert_eq!(of(id), Placement::Vault, "{id} goes to the window that has the vault open");
         }
-        for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install"] {
+        for id in ["publish.site", "update.install", "mail.fetch", "typst-template.install", "capture"] {
             assert_eq!(of(id), Placement::App, "{id} goes to the window whenever one runs");
         }
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 18, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 20, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

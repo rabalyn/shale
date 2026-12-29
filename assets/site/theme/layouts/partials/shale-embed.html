@@ -1,0 +1,47 @@
+{{- /* The embeds of a note (SITE-033 to SITE-037, SITE-104): the render hook of pictures (a Markdown picture) and the shortcode `shale-html` (a picture in an HTML block) both write it here. Takes `dest`, `title` (a title of the note, may be empty), `parts` (how the file is shown: `;`-separated `width=N`, `height=N`, `page=N` (a PDF, SITE-087), `player=audio|video|pdf`, `drawing=WxH`, `diagram=WxH` (a Mermaid diagram as an SVG picture, MERM-014), `formula=<descent>x<height>` in em with `place=inline|block` (a formula SVG, SITE-084)), `alt` (plain text), `markdown` (the alt text of a formula or a diagram has the Markdown escapes of the exporter) and `attrs` (what a picture written as `<img>` in an HTML block keeps: `class`, `align`, `style`, `width`, `height`, already checked by the exporter; used only by a plain picture). */ -}}
+{{- $dest := .dest -}}{{- $alt := .alt -}}{{- $markdown := .markdown -}}{{- $attrs := dict -}}{{- with .attrs }}{{ $attrs = . }}{{ end -}}
+{{- $d := $dest -}}{{- if and (strings.HasPrefix $d "/") (not (strings.HasPrefix $d "//")) }}{{ $d = relURL (strings.TrimPrefix "/" $d) }}{{ end -}}
+{{- $title := .title -}}{{- $w := 0 -}}{{- $h := 0 -}}{{- $page := 0 -}}{{- $player := "" -}}{{- $drawing := "" -}}{{- $diagram := "" -}}{{- $formula := "" -}}{{- $place := "" -}}
+{{- if .parts }}
+{{- range split .parts ";" }}
+{{- $kv := split . "=" }}
+{{- if eq (len $kv) 2 }}
+{{- if eq (index $kv 0) "width" }}{{ $w = int (index $kv 1) }}{{ end }}
+{{- if eq (index $kv 0) "height" }}{{ $h = int (index $kv 1) }}{{ end }}
+{{- if eq (index $kv 0) "page" }}{{ $page = int (index $kv 1) }}{{ end }}
+{{- if eq (index $kv 0) "player" }}{{ $player = index $kv 1 }}{{ end }}
+{{- if eq (index $kv 0) "drawing" }}{{ $drawing = index $kv 1 }}{{ end }}
+{{- if eq (index $kv 0) "diagram" }}{{ $diagram = index $kv 1 }}{{ end }}
+{{- if eq (index $kv 0) "formula" }}{{ $formula = index $kv 1 }}{{ end }}
+{{- if eq (index $kv 0) "place" }}{{ $place = index $kv 1 }}{{ end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+{{- /* a picture comes from this site, from a web address or from a data address of a picture; any other scheme is its alt text alone (SITE-047) */ -}}
+{{- $allowed := or (findRE `(?i)^(https?):` $dest) (findRE `(?i)^data:image/(png|jpe?g|gif|webp|avif|bmp)[;,]` $dest) (findRE `^[^:/?#\x00-\x20]*([/?#]|$)` $dest) -}}
+{{- if not $allowed }}{{ $alt }}{{ else -}}
+{{- $label := $alt -}}{{- if not $label }}{{ $label = path.Base (urls.Parse $dest).Path }}{{ end -}}
+{{- if eq $player "audio" -}}
+<audio class="player" controls preload="none" src="{{ $d | safeURL }}"{{ with $w }} style="width: {{ . }}px"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></audio>
+{{- else if eq $player "video" -}}
+<video class="player" controls preload="metadata" src="{{ $d | safeURL }}"{{ with $w }} width="{{ . }}"{{ end }}{{ with $h }} height="{{ . }}"{{ end }}><a href="{{ $d | safeURL }}">{{ $label }}</a></video>
+{{- else if eq $player "pdf" -}}
+<a class="player pdf" href="{{ $d | safeURL }}{{ with $page }}#page={{ . }}{{ end }}" download>{{ $label }}</a>
+{{- else if $formula -}}
+{{- $f := split $formula "x" -}}
+{{- /* the alt text is the TeX: the exporter escaped its backslashes and Markdown characters, which goldmark hands on as written */ -}}
+{{- if $markdown }}{{ $alt = $alt | replaceRE "\\\\([\\\\`*_\\[\\]<$~|])" "$1" }}{{ end -}}
+<img class="formula{{ if eq $place "block" }} block{{ end }}" src="{{ $d | safeURL }}" alt="{{ $alt }}" style="{{ if ne $place "block" }}{{ printf "vertical-align: -%.4fem; " (float (index $f 0)) | safeCSS }}{{ end }}{{ printf "height: %.4fem" (float (index $f 1)) | safeCSS }}" loading="lazy">
+{{- else if $diagram -}}
+{{- $size := split $diagram "x" -}}
+{{- /* the alt text is the diagram's code: the exporter escaped its Markdown characters, which goldmark hands on as written */ -}}
+{{- if $markdown }}{{ $alt = $alt | replaceRE "\\\\([\\\\`*_\\[\\]<$~|])" "$1" }}{{ end -}}
+<img class="diagram" src="{{ $d | safeURL }}" alt="{{ $alt }}" width="{{ int (index $size 0) }}" height="{{ int (index $size 1) }}" loading="lazy">
+{{- else if $drawing -}}
+{{- $size := split $drawing "x" -}}{{- $dw := int (index $size 0) -}}{{- $dh := int (index $size 1) -}}
+{{- $shown := $w | default $dw -}}
+<img class="drawing" src="{{ $d | safeURL }}" alt="{{ $alt }}" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}" loading="lazy">
+{{- else -}}
+<img src="{{ $d | safeURL }}" alt="{{ $alt }}"{{ with $attrs.width | default $w }} width="{{ . }}"{{ end }}{{ with $attrs.height | default $h }} height="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }}{{ with $attrs.class }} class="{{ . }}"{{ end }}{{ with $attrs.align }} align="{{ . }}"{{ end }}{{ with $attrs.style }} style="{{ . | safeCSS }}"{{ end }} loading="lazy">
+{{- end -}}
+{{- end -}}

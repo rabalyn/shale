@@ -10,7 +10,7 @@ impl Env {
     /// A vault connected to `remote` (via the same call the settings use).
     pub(crate) fn vault(&self, name: &str, remote: &Path) -> PathBuf {
         let p = self.folder(name);
-        connect(&self.git, &p, remote.to_str().unwrap()).unwrap();
+        connect(crate::git::TreeGuard::shared_test(), &self.git, &p, remote.to_str().unwrap()).unwrap();
         p
     }
 

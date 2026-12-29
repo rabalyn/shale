@@ -5,6 +5,7 @@
 use super::{register, SourceView, ViewSource, ViewSourceDesc};
 use crate::app::{ShaleApp, View};
 use crate::chat::ChatRef;
+use crate::forge::ForgeRef;
 use crate::registry::{Key, Payload, Registry};
 use crate::social::FeedRef;
 use crate::vault_state::{SavedCalendar, SavedTab};
@@ -68,6 +69,18 @@ pub fn registry() -> Registry<ViewSourceDesc> {
             main_keys: None,
             own_pane_keys: false,
         },
+        // the issues, pull requests, commits and runs of a repository of a forge account (FRG-133); the tab is not saved (the list is asked for again), and `j`
+        // and `k` are its keys, not the editor's (FRG-134)
+        ViewSourceDesc {
+            key: core("forge"),
+            title: |_, v| crate::forge::view::title(v.state.get::<ForgeRef>()),
+            draw: |app, ui, v| app.forge_view(ui, v.state.get::<ForgeRef>().cloned()),
+            area: no_area,
+            saved: |_, _| None,
+            vim_normal: false,
+            main_keys: None,
+            own_pane_keys: false,
+        },
     ];
     for desc in all {
         register(&mut reg, desc).expect("the built-in views do not clash");
@@ -76,7 +89,8 @@ pub fn registry() -> Registry<ViewSourceDesc> {
 }
 
 fn draw_calendar(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
-    let monday = app.cfg.week_starts_monday;
+    let monday = app.cfg.calendar.week_starts_monday;
+    app.refresh_meeting_notes();
     let mut act = None;
     let font = app.fonts.area(crate::fonts::Area::Calendar);
     crate::fonts::with_area(ui, &font, |ui| {
@@ -90,6 +104,8 @@ fn draw_calendar(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
 }
 
 fn draw_mail(app: &mut ShaleApp, ui: &mut Ui, _: &SourceView) {
+    // the view is shown in a tab, a split pane or a window: what it reads of the vault is there before it is drawn (PERF-050)
+    app.ensure_mail_vault();
     let modal_open = app.modal.is_some();
     app.mail.away = app.tree.sel.is_some() || app.search.sel.is_some();
     let font = app.fonts.area(crate::fonts::Area::Mail);
@@ -118,6 +134,16 @@ impl View {
         View::source(ViewSource::CHAT, room.map_or_else(Payload::none, Payload::new))
     }
 
+    /// Forge accounts: the list of this tab (none: not chosen yet)
+    pub fn forge(list: Option<ForgeRef>) -> View {
+        View::source(ViewSource::FORGE, list.map_or_else(Payload::none, Payload::new))
+    }
+
+    /// A forge view, whether or not it names a list.
+    pub fn is_forge(&self) -> bool {
+        self.is_source(ViewSource::FORGE)
+    }
+
     pub fn is_calendar(&self) -> bool {
         self.is_source(ViewSource::CALENDAR)
     }
@@ -140,6 +166,14 @@ impl View {
     pub fn feed(&self) -> Option<&FeedRef> {
         match self {
             View::Source(s) if s.source == ViewSource::SOCIAL => s.state.get::<FeedRef>(),
+            _ => None,
+        }
+    }
+
+    /// The list of a forge view that names one.
+    pub fn forge_list(&self) -> Option<&ForgeRef> {
+        match self {
+            View::Source(s) if s.source == ViewSource::FORGE => s.state.get::<ForgeRef>(),
             _ => None,
         }
     }

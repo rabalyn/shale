@@ -9,11 +9,12 @@ To regenerate it after a change: `tests/tex-env/tex-env.sh build`, then `SHALE_U
 sequenceDiagram
     participant setup
     participant source
-    participant tex
+    participant latex
     participant vault
+    participant tex
     participant disk
     setup->>source: fetch
-    setup->>tex: build
+    setup->>latex: build
     setup->>vault: place
     setup->>vault: logo
     setup->>vault: save_details
@@ -21,7 +22,9 @@ sequenceDiagram
     rect rgba(127, 127, 127, 0.12)
         setup->>vault: tex_export.write
     end
-    setup->>disk: tex_export.stage
     setup->>tex: tex_export.compile
+    rect rgba(127, 127, 127, 0.12)
+        setup->>disk: tex_export.stage
+    end
 ```
 <!-- dataflow:end tex_setup -->

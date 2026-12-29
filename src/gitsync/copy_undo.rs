@@ -1,0 +1,101 @@
+//! The conflict copies of the sync's merge that an undo must not delete (#1432, SYNC-123, SYNC-120).
+//!
+//! `resolve` keeps a person's edit as a conflict copy and then runs `git add` on it. A new file that is in git's index and not in `HEAD` is a file that git deletes from the
+//! disk when it undoes a merge: `git merge --abort` does (measured, git 2.56). So the copy that holds an edit, kept nowhere else, would be gone. The undo therefore takes the
+//! copies out of the index first (`git rm --cached -f`: the copy stays on the disk as an untracked file, which the next sync commits), and **shows** that, by looking at git and
+//! at the disk, before it undoes anything ([`keep_out_of_abort`], before `merge --abort` of a merge that was not committed: no copy is in the index, none is in `HEAD`, each is
+//! still a plain file). Since #1465 a merge is never committed before its check, so this is the only undo there is; the old undo of a committed merge (`reset --keep` after an
+//! amended commit) is gone.
+//!
+//! Anything that cannot be shown, or a failing git call, is an error that says what happened, and nothing is undone.
+
+use crate::git::{names, Git};
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+
+macro_rules! args {
+    ($($a:expr),* $(,)?) => { &[$(AsRef::<OsStr>::as_ref(&$a)),*] };
+}
+
+/// How many paths one git call gets.
+const CHUNK: usize = 100;
+
+/// `git <words> -- :(literal)<copy>…` for one chunk of copies.
+fn with_specs(words: &[&str], copies: &[PathBuf]) -> Vec<OsString> {
+    let mut a: Vec<OsString> = words.iter().map(OsString::from).collect();
+    a.push(OsString::from("--"));
+    a.extend(copies.iter().map(|c| names::literal(c)));
+    a
+}
+
+fn run_ok(git: &Git, vault: &Path, a: &[OsString]) -> Result<Vec<u8>, String> {
+    let a: Vec<&OsStr> = a.iter().map(OsString::as_os_str).collect();
+    Ok(git.ok(vault, &a)?.stdout)
+}
+
+/// Take every one of `copies` out of git's index; the files stay on the disk, even a copy that was edited after `git add` (`-f`).
+fn take_out(git: &Git, vault: &Path, copies: &[PathBuf]) -> Result<(), String> {
+    for chunk in copies.chunks(CHUNK) {
+        run_ok(git, vault, &with_specs(&["rm", "--cached", "-f", "--quiet", "--ignore-unmatch"], chunk)).map_err(|e| format!("could not take the conflict copies out of git's index: {e}"))?;
+    }
+    Ok(())
+}
+
+/// Is `copy` a path of `HEAD`'s tree? (`ls-tree`: it says nothing for a path that is not there and fails for any other reason, so a failing git is never read as "not in HEAD".)
+fn in_head(git: &Git, vault: &Path, copy: &Path) -> Result<bool, String> {
+    let shown = names::show(copy);
+    let rel = names::arg(copy);
+    if shown.starts_with(':') {
+        return Err(format!("“{shown}” starts with a colon, and git cannot be asked about it literally"));
+    }
+    let listed = git.ok(vault, args!["ls-tree", "-z", "--name-only", "HEAD", "--", rel]).map_err(|e| format!("could not ask git whether “{shown}” is in the last commit: {e}"))?;
+    Ok(!listed.stdout.is_empty())
+}
+
+/// None of `copies` is listed by `git ls-files` (literal paths), and each is a plain file on the disk.
+fn out_of_index(git: &Git, vault: &Path, copies: &[PathBuf]) -> Result<(), String> {
+    for chunk in copies.chunks(CHUNK) {
+        let listed = run_ok(git, vault, &with_specs(&["ls-files", "-z"], chunk))?;
+        if let Some(first) = names::paths(&listed)?.first() {
+            return Err(format!("the conflict copy “{}” is still in git's index", names::show(first)));
+        }
+    }
+    on_disk(vault, copies)
+}
+
+/// Each of `copies` is a plain file on the disk (not a link, not a folder, not gone).
+fn on_disk(vault: &Path, copies: &[PathBuf]) -> Result<(), String> {
+    for copy in copies {
+        match std::fs::symlink_metadata(vault.join(copy)) {
+            Ok(m) if m.is_file() => {}
+            Ok(_) => return Err(format!("the conflict copy “{}” is no plain file any more", names::show(copy))),
+            Err(e) => return Err(format!("could not look at the conflict copy “{}”: {e}", names::show(copy))),
+        }
+    }
+    Ok(())
+}
+
+/// Before `git merge --abort` of a merge that `resolve` could not finish (the commit did not go through, `MERGE_HEAD` is still there): `fresh` are the copies made in this run, `reused`
+/// the copies of our side that an earlier try made. The abort deletes a file that is in the index and not in `HEAD`, so every copy that is not in `HEAD` (every one of `fresh`, and a
+/// reused one that the sync did not commit yet) is taken out of the index, and then it is shown that none is listed by `git ls-files`, none is in `HEAD` (the abort would put
+/// `HEAD`'s text over it) and each is a plain file. A reused copy that is in `HEAD` is left alone: it holds our side's text, which the abort leaves where it is. An error means:
+/// do not abort, and leave the merge and its note for the next sync (`interrupted::recover`).
+pub(super) fn keep_out_of_abort(git: &Git, vault: &Path, fresh: &[PathBuf], reused: &[PathBuf]) -> Result<(), String> {
+    let mut mine: Vec<PathBuf> = fresh.to_vec();
+    for copy in reused {
+        if !in_head(git, vault, copy)? {
+            mine.push(copy.clone());
+        }
+    }
+    if mine.is_empty() {
+        return Ok(());
+    }
+    take_out(git, vault, &mine)?;
+    out_of_index(git, vault, &mine)?;
+    for copy in &mine {
+        if in_head(git, vault, copy)? {
+            return Err(format!("the conflict copy “{}” is in the last commit, and the undo would put the commit's text over it", names::show(copy)));
+        }
+    }
+    Ok(())
+}

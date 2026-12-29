@@ -1,0 +1,41 @@
+(% class="jumbotron" %)
+(((
+(% class="container" %)
+(((
+= Layout article =
+
+The lead.
+)))
+)))
+
+(% class="row" %)
+(((
+(% class="col-xs-12 col-sm-8" %)
+(((
+{{info}}
+**Short**
+
+A summary.
+{{/info}}
+
+== Part ==
+
+Body.
+)))
+
+(% class="col-xs-12 col-sm-4" %)
+(((
+{{box title="**Contents**"}}
+{{toc/}}
+{{/box}}
+
+Facts.
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: Sea//
+)))
+)))
+)))

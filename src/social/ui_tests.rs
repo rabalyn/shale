@@ -157,6 +157,9 @@ pub(crate) struct W {
     pub ctx: egui::Context,
     t: f64,
     pub dir: test_dir::TestDir,
+    /// The texts of the last frame and where they are, and what was put on the clipboard last.
+    pub painted: Vec<(String, Rect)>,
+    pub copied: Option<String>,
 }
 
 pub(crate) fn feed_posts(prefix: &str, n: usize) -> Vec<Post> {
@@ -189,7 +192,7 @@ impl W {
         crate::theme::apply(&ctx);
         let script = Arc::new(Script::default());
         app.social.source = Some(script.clone());
-        let mut w = W { script, app, ctx, t: 0.0, dir };
+        let mut w = W { script, app, ctx, t: 0.0, dir, painted: Vec::new(), copied: None };
         // the window starts with the Feeds tab only (the Feeds button would add one to the note tab)
         w.app.tabbar.tabs.clear();
         w.app.show_view(View::social(None), false);
@@ -209,6 +212,12 @@ impl W {
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
+        self.painted = crate::reader::tests::shapes_text(&out.shapes);
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
     }
 
     pub fn frames(&mut self, n: usize) {
@@ -316,6 +325,7 @@ fn two_feeds_open_in_two_tabs_each_with_its_own_scroll_and_title() {
     assert_eq!(w.view(0), View::social(Some(home())), "the tab names the feed it shows once the feeds are known");
     assert_eq!(w.title(0), "Mastodon · Home");
     let top = w.y(0);
+    let below = top - w.app.social.list_rect.min.y;
     w.scroll(700.0);
     let home_scrolled = w.y(0);
     assert!(home_scrolled < top - 300.0, "the list scrolled: {top} -> {home_scrolled}");
@@ -325,7 +335,7 @@ fn two_feeds_open_in_two_tabs_each_with_its_own_scroll_and_title() {
     assert_eq!((w.app.tabbar.tabs.len(), w.app.tabbar.active), (2, 1));
     assert_eq!(w.view(1), View::social(Some(list())));
     assert_eq!(w.title(1), "Mastodon · List: Rust people");
-    assert!((w.y(0) - top).abs() < 1.0, "a new tab starts at the top");
+    assert!((w.y(0) - w.app.social.list_rect.min.y - below).abs() < 1.0, "a new tab starts at the top");
     w.scroll(300.0);
     let list_scrolled = w.y(0);
     assert!(list_scrolled < top - 100.0);
@@ -460,6 +470,9 @@ fn removing_the_account_in_the_dialog_drops_its_posts_from_the_search_but_adding
 #[test]
 fn removing_an_account_forgets_its_feeds_and_posts_and_clears_its_keyring_entry() {
     let mut w = W::new("remove-account");
+    // the secret goes after a save that holds the list without the account in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+    let _settings = crate::config::testing::TestConfig::new("social-remove-account");
+    w.app.config_kept = true;
     let entry = demo::account();
     let id = entry.account.id.clone();
     assert!(crate::secrets::social_store(&entry.account.server, &entry.account.handle, "tok-remove"));
@@ -470,7 +483,7 @@ fn removing_an_account_forgets_its_feeds_and_posts_and_clears_its_keyring_entry(
     assert!(!w.app.social.timelines.keys().any(|k| k.0 == id), "its loaded feeds are forgotten");
     assert!(!w.app.social.feeds.contains_key(&id));
     assert_eq!(w.app.social.index.count(None), 0, "and its posts in the search index");
-    // the keyring is cleared by a background job
+    // the keyring is cleared by a background job, after the save that wrote the list without the account
     wait_for(&mut w, |_| crate::secrets::social_lookup(&entry.account.server, &entry.account.handle).is_none());
 }
 
@@ -618,8 +631,9 @@ fn open_feed_tabs_come_back_and_an_old_state_file_still_loads() {
     w.click_tab(0);
     w.click("feed-combo");
     w.click("feed-new-tab:list:1");
-    w.app.vdata.save().unwrap();
-    let saved = std::fs::read_to_string(w.dir.join(".shale/state.json")).unwrap();
+    w.app.save_vault_state().unwrap();
+    // (the account of a feed holds an address, so these tabs are kept on this device, SYNC-230)
+    let saved = std::fs::read_to_string(w.dir.join(".shale/state-private.json")).unwrap();
     assert!(saved.contains("\"tabs\"") && saved.contains("list:1"), "{saved}");
     // the next start: note tab first, then the feeds
     let mut again = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
@@ -628,6 +642,7 @@ fn open_feed_tabs_come_back_and_an_old_state_file_still_loads() {
     assert_eq!(again.tabbar.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>(), vec![View::social(Some(home())), View::Note(PathBuf::from("Welcome.md")), View::social(Some(list()))], "every tab comes back in its place");
     // an old state file (no open_feeds) and a feed of an account that is gone
     for (json, feeds) in [(r#"{"version": 1, "open_files": ["Welcome.md"]}"#, 0), (r#"{"version": 1, "open_files": ["Welcome.md"], "open_feeds": [{"account": "gone", "feed": "home"}]}"#, 0)] {
+        let _ = std::fs::remove_file(w.dir.join(".shale/state-private.json"));
         crate::fsutil::write_atomic(&w.dir.join(".shale/state.json"), json.as_bytes()).unwrap();
         let mut old = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
         old.cfg.social_accounts = vec![demo::account()];
@@ -1056,7 +1071,7 @@ fn the_settings_clear_and_rebuild_the_post_index() {
     }
     let old = post("old1", "bob", crate::time::now() - 3600, None);
     w.app.social.index.add(&acct, "home", std::slice::from_ref(&old));
-    w.app.open_settings(crate::app::SettingsTab::Social);
+    w.app.open_settings(crate::app::SettingsTab::Addon(crate::settings::addon_tabs::FEEDS));
     w.frames(3);
     assert_eq!(w.app.social.index.count(None), 1);
     // Rebuild: clears and indexes what the open feeds hold (two lists of 40; a waiting post too)
@@ -1081,4 +1096,71 @@ fn the_settings_clear_and_rebuild_the_post_index() {
     assert!(!w.app.social.confirm_clear);
     assert_eq!(w.app.social.index.count(None), 0);
     assert_eq!(w.app.social.timelines[&(acct, "home".to_string())].posts.len(), 40, "the feeds are untouched");
+}
+
+// spec: SOC-086
+#[test]
+fn soc_086_a_narrow_feed_keeps_every_button_of_its_toolbar_in_the_window() {
+    const WIDE: f32 = 600.0;
+    let mut w = W::new("narrow-toolbar");
+    for _ in 0..4 {
+        w.frame_raw(vec![], |raw| raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(WIDE, 900.0))));
+    }
+    let bar: Vec<Rect> = ["check-now", "new-post", "accounts", "feed-menu"].iter().map(|k| w.rect(k)).collect();
+    for (i, a) in bar.iter().enumerate() {
+        assert!(a.left() >= 0.0 && a.right() <= WIDE, "inside the window: {a:?}");
+        for b in &bar[i + 1..] {
+            assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{bar:?}");
+        }
+    }
+}
+
+// spec: SOC-087
+#[test]
+fn soc_087_the_counts_of_a_post_are_beside_its_buttons_or_on_a_row_of_their_own() {
+    let mut w = W::new("counts-row");
+    let account = demo::account().account.id;
+    w.app.social.timelines.get_mut(&(account, "home".into())).expect("the home feed").posts[0].reply_count = 1;
+    let mut rows = vec![];
+    for wide in [1400.0, 900.0, 700.0, 560.0, 480.0] {
+        for _ in 0..4 {
+            w.frame_raw(vec![], |raw| raw.screen_rect = Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(wide, 900.0))));
+        }
+        let (thread, replies) = (w.rect("thread:0"), w.rect("replies:0"));
+        assert!(!thread.shrink(0.5).intersects(replies.shrink(0.5)), "at {wide}: {thread:?} {replies:?}");
+        rows.push(replies.top() >= thread.bottom());
+    }
+    assert!(!rows[0] && rows[4], "beside the buttons where there is room, else below them: {rows:?}");
+}
+
+// spec: DEV-240
+#[test]
+fn dev_240_no_layout_faults_in_the_feeds_with_posts() {
+    use crate::layout_check::{Look, CONDITIONS};
+    let mut look = Look::default();
+    // the four conditions of the table, and the widths at which the toolbar (SOC-086) and the counts of a post
+    // (SOC-087) were drawn wrong
+    let narrow = [900.0, 700.0, 600.0, 480.0].map(|wide| (&CONDITIONS[0], Vec2::new(wide, 900.0)));
+    for (i, (condition, size)) in CONDITIONS.iter().map(|c| (c, c.size())).chain(narrow).enumerate() {
+        let mut w = W::new(&format!("layout-{i}"));
+        let account = demo::account().account.id;
+        w.app.social.timelines.get_mut(&(account, "home".into())).expect("the home feed").posts[0].reply_count = 1;
+        condition.apply(&mut w.app, &w.ctx);
+        // the narrow cases are a view of that width: the sidebars are shut, or wide ones would take it
+        if i >= CONDITIONS.len() {
+            (w.app.cfg.show_left, w.app.cfg.show_right) = (false, false);
+        }
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for _ in 0..4 {
+            w.frame_raw(vec![], |raw| raw.screen_rect = Some(screen));
+        }
+        w.t += 0.05;
+        let raw = RawInput { screen_rect: Some(screen), time: Some(w.t), ..Default::default() };
+        let app = &mut w.app;
+        let mut out = w.ctx.run_ui(raw, |ui| app.run_frame(ui));
+        out.textures_delta.clear();
+        let wide = format!("{}, {} wide", condition.name, size.x);
+        look.frame("feeds with posts", &wide, &w.ctx, &out, screen, &[]);
+    }
+    look.finish();
 }

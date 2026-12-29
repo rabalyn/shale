@@ -62,17 +62,68 @@ pub struct Scale {
     pub leak_frames: usize,
     /// notes in the recovery folder
     pub recovery_notes: usize,
+    /// the purge of deleted chat messages (CHAT-573): the size of the large chat note (MB) and how many versions of it the history holds, and how many commits the long history has
+    pub purge_mb: usize,
+    pub purge_versions: usize,
+    pub purge_commits: usize,
     /// at most this many iterations of any scenario
     pub max_iters: usize,
 }
 
 impl Scale {
-    pub const FULL: Scale =
-        Scale { vault: Sizes::STANDARD, mail: 20_000, events: 5_000, posts: 3_000, docx_files: 3, docx_kb: 1_500, lfs_files: 6, lfs_kb: 4_096, drawing: 2_000, leak_frames: 1_000, recovery_notes: 300, max_iters: usize::MAX };
-    pub const QUICK: Scale = Scale { vault: Sizes { small: 60, large: 600 }, mail: 1_500, events: 400, posts: 300, docx_files: 1, docx_kb: 200, lfs_files: 2, lfs_kb: 512, drawing: 300, leak_frames: 200, recovery_notes: 40, max_iters: 5 };
+    pub const FULL: Scale = Scale {
+        vault: Sizes::STANDARD,
+        mail: 20_000,
+        events: 5_000,
+        posts: 3_000,
+        docx_files: 3,
+        docx_kb: 1_500,
+        lfs_files: 6,
+        lfs_kb: 4_096,
+        drawing: 2_000,
+        leak_frames: 1_000,
+        recovery_notes: 300,
+        purge_mb: 20,
+        purge_versions: 10,
+        purge_commits: 3_000,
+        max_iters: usize::MAX,
+    };
+    pub const QUICK: Scale = Scale {
+        vault: Sizes { small: 60, large: 600 },
+        mail: 1_500,
+        events: 400,
+        posts: 300,
+        docx_files: 1,
+        docx_kb: 200,
+        lfs_files: 2,
+        lfs_kb: 512,
+        drawing: 300,
+        leak_frames: 200,
+        recovery_notes: 40,
+        purge_mb: 4,
+        purge_versions: 6,
+        purge_commits: 600,
+        max_iters: 5,
+    };
     /// for the tests of the harness itself
     #[cfg(test)]
-    pub const TINY: Scale = Scale { vault: Sizes { small: 12, large: 30 }, mail: 60, events: 30, posts: 20, docx_files: 1, docx_kb: 20, lfs_files: 1, lfs_kb: 64, drawing: 30, leak_frames: 8, recovery_notes: 5, max_iters: 2 };
+    pub const TINY: Scale = Scale {
+        vault: Sizes { small: 12, large: 30 },
+        mail: 60,
+        events: 30,
+        posts: 20,
+        docx_files: 1,
+        docx_kb: 20,
+        lfs_files: 1,
+        lfs_kb: 64,
+        drawing: 30,
+        leak_frames: 8,
+        recovery_notes: 5,
+        purge_mb: 1,
+        purge_versions: 3,
+        purge_commits: 30,
+        max_iters: 2,
+    };
 
     pub fn of(p: Profile) -> Scale {
         if p == Profile::Quick {
@@ -229,6 +280,25 @@ impl Rig {
         self.fr.settle(&mut self.app, 6);
         let shown = &self.app.tabbar.tabs[self.app.tabbar.active].view;
         assert!(shown.path() == Some(rel), "the window shows {shown:?}, not {}", rel.display());
+        self.rest()
+    }
+
+    /// Frames until the editor has measured every block of its note (EDIT-250): a note at rest is what the frame scenarios measure.
+    pub fn rest(mut self) -> Rig {
+        let start = std::time::Instant::now();
+        let mut frames = 0;
+        while !self.app.tabbar.tabs[self.app.tabbar.active].editor.measuring_done() {
+            self.fr.settle(&mut self.app, 1);
+            frames += 1;
+            if start.elapsed().as_secs() > 900 {
+                eprintln!("bench: the editor had not measured every block of the note after 900 s");
+                break;
+            }
+        }
+        // what the pass costs a note that is opened (EDIT-280): said when it takes a noticeable time
+        if start.elapsed().as_millis() > 300 {
+            eprintln!("bench: the editor measured every block of the opened note in {frames} frames and {:?}", start.elapsed());
+        }
         self
     }
 
@@ -275,13 +345,10 @@ impl Rig {
     /// The editor of the open note has the keyboard and its cursor sits in the middle of the text.
     pub fn cursor_in_the_middle(&mut self, rel: &Path) {
         let tab = self.app.tabbar.active;
-        let id = self.app.tabbar.tabs[tab].editor.id;
         self.app.tabbar.tabs[tab].editor.request_focus = true;
         self.fr.settle(&mut self.app, 3);
         let middle = self.app.notes.get(rel).map(|n| n.text.chars().count() / 2).unwrap_or(0);
-        let mut st = egui::text_edit::TextEditState::load(self.fr.ctx(), id).unwrap_or_default();
-        st.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(middle))));
-        st.store(self.fr.ctx(), id);
+        self.app.tabbar.tabs[tab].editor.set_selection(self.fr.ctx(), CCursorRange::one(CCursor::new(middle)));
         self.fr.settle(&mut self.app, 2);
     }
 }
@@ -309,6 +376,41 @@ fn vault_rescan_large(fx: &mut Fixtures) -> Body {
     let mut v = open(&g);
     Box::new(move || {
         black_box(v.rescan());
+    })
+}
+
+/// A note of about 200 KiB of UTF-8 (umlauts, links, lists), written into a folder of its own; `tag` changes one word, so two texts differ.
+fn long_note_text(tag: &str) -> String {
+    let paragraph = format!("Grüße aus dem Garten, {tag}: [[Notiz]] und #tag, äöü ß – “Zitat”.\n- Punkt eins mit Über\n- Punkt zwei\n\n");
+    paragraph.repeat(200 * 1024 / paragraph.len())
+}
+
+fn note_read_long(fx: &mut Fixtures) -> Body {
+    let dir = fx.scratch("note-read");
+    let file = dir.join("Long.md");
+    std::fs::write(&file, long_note_text("lesen")).expect("the long note is written");
+    Box::new(move || {
+        black_box(crate::vault::read_note_file(&file).expect("the long note is read"));
+    })
+}
+
+fn note_save_long(fx: &mut Fixtures) -> Body {
+    let dir = fx.scratch("note-save");
+    std::fs::write(dir.join("Long.md"), long_note_text("a")).expect("the long note is written");
+    let mut v = Vault::open(&dir).expect("the benchmark vault opens");
+    let rel = std::path::PathBuf::from("Long.md");
+    let lock = crate::git::TreeLock::for_vault(&dir);
+    let texts = [long_note_text("b"), long_note_text("c")];
+    let mut base = crate::vault::Stamp::of(&v.notes[&rel].text);
+    let mut turn = 0;
+    // each run saves the other text, so the bytes differ and the safe write happens
+    Box::new(move || {
+        turn ^= 1;
+        match v.save_checked(&lock.hold(), &rel, &texts[turn], base) {
+            Ok(crate::vault::Saved::Written(stamp)) => base = stamp,
+            // a save that writes nothing would be measured as a fast one
+            other => panic!("the long note is not saved: {other:?}"),
+        }
     })
 }
 
@@ -468,9 +570,42 @@ fn ui_scroll_long(fx: &mut Fixtures) -> Body {
     Box::new(move || rig.frame(vec![wheel(-120.0)]))
 }
 
+/// The large vault with a note of `lines` lines in it, and a window on the vault with that note open and measured (#399, EDIT-254).
+fn rig_with_lines(fx: &mut Fixtures, lines: usize) -> (Rig, PathBuf) {
+    let g = fx.vault(Size::Large);
+    let rel = super::vault_gen::lines_note(&g.root, &format!("Lines {lines}"), lines).expect("the note of many lines is written");
+    (Rig::new(&g).open_note(&rel), rel)
+}
+
+/// A note of `lines` lines with `links` wiki links, the cursor in the middle (a key against the number of links, #399).
+fn ui_type_links(fx: &mut Fixtures, lines: usize, links: usize) -> Body {
+    let g = fx.vault(Size::Large);
+    let rel = super::vault_gen::linked_lines_note(&g.root, &format!("Links {links}"), lines, links).expect("the note with links is written");
+    let mut rig = Rig::new(&g).open_note(&rel);
+    rig.cursor_in_the_middle(&rel);
+    Box::new(move || rig.frame(vec![Event::Text("x".into())]))
+}
+
+fn ui_frame_lines(fx: &mut Fixtures, lines: usize) -> Body {
+    let (rig, _) = rig_with_lines(fx, lines);
+    frame_body(rig)
+}
+
+fn ui_type_lines(fx: &mut Fixtures, lines: usize) -> Body {
+    let (mut rig, rel) = rig_with_lines(fx, lines);
+    rig.cursor_in_the_middle(&rel);
+    Box::new(move || rig.frame(vec![Event::Text("x".into())]))
+}
+
+fn ui_scroll_lines(fx: &mut Fixtures, lines: usize) -> Body {
+    let (mut rig, _) = rig_with_lines(fx, lines);
+    rig.frame(vec![Event::PointerMoved(Pos2::new(700.0, 450.0))]);
+    Box::new(move || rig.frame(vec![wheel(-120.0)]))
+}
+
 fn ui_graph(fx: &mut Fixtures, size: Size) -> Body {
     let mut rig = Rig::new(&fx.vault(size));
-    rig.show(View::Graph);
+    rig.show(View::graph());
     frame_body(rig)
 }
 
@@ -487,6 +622,8 @@ fn core() -> Vec<Scenario> {
         p("vault.open.small", 20, true, |fx| vault_open(fx, Size::Small)),
         p("vault.open.large", 5, true, |fx| vault_open(fx, Size::Large)),
         p("vault.rescan.large", 10, false, vault_rescan_large),
+        p("note.read.long", 30, true, note_read_long),
+        p("note.save.long", 20, true, note_save_long),
         p("markdown.scan.long", 20, true, markdown_scan_long),
         p("editor.highlight.long", 20, true, editor_highlight_long),
         p("editor.layout.long", 10, false, editor_layout_long),
@@ -504,10 +641,26 @@ fn core() -> Vec<Scenario> {
         p("graph.layout.large", 3, false, |fx| graph_layout(fx, Size::Large)),
         p("ui.frame.idle.large", 60, true, ui_idle_large),
         p("ui.frame.sidebar.large", 30, false, ui_sidebar_large),
-        p("ui.frame.editor.long", 30, true, ui_editor_long),
+        p("ui.frame.editor.long", 30, true, ui_editor_long).version(2),
         p("ui.frame.backlinks.large", 30, false, ui_backlinks_large),
-        p("ui.type.editor.long", 30, true, ui_type_long),
-        p("ui.scroll.editor.long", 30, true, ui_scroll_long),
+        p("ui.type.editor.long", 30, true, ui_type_long).version(2),
+        p("ui.scroll.editor.long", 30, true, ui_scroll_long).version(2),
+        // notes of 20 000 and of 100 000 lines: the gates of the window are flat over the length (EDIT-254)
+        // the cost of a key by the length of the note (#399: the step between 500 and 1 000 lines, EDIT-254)
+        p("ui.type.editor.lines_hundred", 30, false, |fx| ui_type_lines(fx, 100)),
+        p("ui.type.editor.lines_five_hundred", 30, false, |fx| ui_type_lines(fx, 500)),
+        p("ui.type.editor.lines_thousand", 30, false, |fx| ui_type_lines(fx, 1_000)),
+        p("ui.type.editor.lines_five_thousand", 30, false, |fx| ui_type_lines(fx, 5_000)),
+        p("ui.frame.editor.xl", 30, false, |fx| ui_frame_lines(fx, 20_000)),
+        p("ui.type.editor.xl", 30, false, |fx| ui_type_lines(fx, 20_000)),
+        p("ui.scroll.editor.xl", 30, false, |fx| ui_scroll_lines(fx, 20_000)),
+        p("ui.frame.editor.xxl", 30, false, |fx| ui_frame_lines(fx, 100_000)),
+        p("ui.type.editor.xxl", 30, false, |fx| ui_type_lines(fx, 100_000)),
+        p("ui.scroll.editor.xxl", 30, false, |fx| ui_scroll_lines(fx, 100_000)),
+        // a note of 1 000 lines with 10, 100 and 1 000 links: a key costs the same (EDIT-282)
+        p("ui.type.editor.links_ten", 30, false, |fx| ui_type_links(fx, 1_000, 10)),
+        p("ui.type.editor.links_hundred", 30, false, |fx| ui_type_links(fx, 1_000, 100)),
+        p("ui.type.editor.links_thousand", 30, false, |fx| ui_type_links(fx, 1_000, 1_000)),
         p("ui.frame.graph.small", 30, false, |fx| ui_graph(fx, Size::Small)),
         p("ui.frame.graph.large", 5, false, |fx| ui_graph(fx, Size::Large)),
         p("ui.frame.tasks.large", 30, false, ui_tasks_large),
@@ -520,6 +673,7 @@ pub fn all() -> Vec<Scenario> {
     v.extend(super::scen_features::list());
     v.extend(super::scen_data::list());
     v.extend(super::scen_io::list());
+    v.extend(super::scen_purge::list());
     v.extend(super::worst::list());
     v
 }
@@ -593,6 +747,8 @@ mod tests {
             "vault.open.small",
             "vault.open.large",
             "markdown.scan.long",
+            "note.read.long",
+            "note.save.long",
             "search.all.large",
             "index.backlinks.large",
             "graph.build.large",

@@ -12,7 +12,8 @@
 //! through it; a clean list could not provably cover them). What the files and the network keep out is the point here,
 //! not the variables.
 
-use super::{base, Env, Policy};
+use super::etc::Need;
+use super::{add_etc, narrow_base, Env, Policy};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -78,6 +79,114 @@ impl Remote {
     }
 }
 
+/// The server a remote operation connects to (the grant of its connection broker, SEC-071): host, port, and whether it is ssh.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Server {
+    pub host: String,
+    pub port: u16,
+    pub ssh: bool,
+}
+
+impl Server {
+    /// The server of the address `url` of a remote: `https://`, `http://` (git over http), `ssh://` and the scp form `user@host:path`. `None` for
+    /// a folder, for `git://` (a proxy setting does not reach it) and for what is not understood.
+    pub fn of_url(url: &str, dir: &Path) -> Option<Server> {
+        let url = url.trim();
+        if matches!(Remote::of_url(url, dir), Remote::Local(_) | Remote::Unknown) {
+            return None;
+        }
+        let (ssh, default, authority) = match url.split_once("://") {
+            Some((scheme, rest)) => {
+                let (ssh, default) = match scheme.to_ascii_lowercase().as_str() {
+                    "ssh" | "git+ssh" | "ssh+git" => (true, 22),
+                    "https" => (false, 443),
+                    "http" => (false, 80),
+                    _ => return None,
+                };
+                (ssh, default, rest.split(['/', '?', '#']).next()?.to_string())
+            }
+            // `user@host:path`
+            None => (true, 22, url.split(':').next()?.to_string()),
+        };
+        let host_port = authority.rsplit_once('@').map_or(authority.as_str(), |(_, h)| h);
+        let (host, port) = match host_port.strip_prefix('[') {
+            Some(v6) => {
+                let (h, rest) = v6.split_once(']')?;
+                (h.to_string(), rest.strip_prefix(':').map(str::parse).transpose().ok()?)
+            }
+            None if ssh && !url.contains("://") => (host_port.to_string(), None),
+            None => match host_port.rsplit_once(':') {
+                Some((h, p)) => (h.to_string(), Some(p.parse().ok()?)),
+                None => (host_port.to_string(), None),
+            },
+        };
+        (!host.is_empty()).then(|| Server { host, port: port.unwrap_or(default), ssh })
+    }
+}
+
+/// The oldest git that keeps the path of `http.proxy=socks5h://localhost/<socket>` for libcurl (SEC-071, ADR-0065 section 2): 2.47.0. The
+/// release notes of git 2.47.0 say that the path of a SOCKS proxy on a unix socket had been dropped once proxy authentication went through
+/// the credential helpers, and that 2.47.0 fixed it (https://git-scm.com/docs/RelNotes/2.47.0). An older git would connect to a proxy on
+/// port 1080 of the sandbox, which has no network. Proven on 2.56.1.
+pub const MIN_VERSION: [u32; 3] = [2, 47, 0];
+
+/// The version in the output of `git --version` (`git version 2.56.1`, `git version 2.45.2.windows.1`).
+pub fn version_of(text: &str) -> Option<[u32; 3]> {
+    let rest = text.trim().strip_prefix("git version ")?;
+    let numbers: Vec<u32> = rest.split_whitespace().next()?.split('.').map_while(|n| n.parse().ok()).collect();
+    Some([*numbers.first()?, numbers.get(1).copied().unwrap_or(0), numbers.get(2).copied().unwrap_or(0)])
+}
+
+/// Whether the output of `git --version` is of a git that can use the broker, or the words that say what to do.
+pub fn check_version_text(text: &str) -> Result<(), String> {
+    let [a, b, c] = MIN_VERSION;
+    match version_of(text) {
+        Some(v) if v >= MIN_VERSION => Ok(()),
+        Some([x, y, z]) => Err(format!("git {x}.{y}.{z} is too old to use Shale's connection broker, which needs git {a}.{b}.{c} or newer; the network is not used, update git")),
+        None => Err(format!("the version of git could not be read; Shale needs git {a}.{b}.{c} or newer to reach a remote")),
+    }
+}
+
+/// Whether `path` can stand between double quotes in a shell command line unchanged.
+fn shell_plain(path: &Path) -> bool {
+    path.to_str().is_some_and(|t| !t.chars().any(|c| c.is_control() || matches!(c, '"' | '\'' | '\\' | '$' | '`' | '%' | '!')))
+}
+
+/// The ssh command of a run that goes through the broker (SEC-076, ADR-0065 5.10): `base` (the ssh command that would have been used)
+/// with `ProxyCommand` set to `<shale> --relay <socket> %h %p`, which runs inside the sandbox and talks only to the broker's socket, and
+/// no `ProxyJump` of the person's configuration. ssh still checks the host key against the real name (`%h`). A socket path with anything
+/// but plain characters is in double quotes (SEC-103), so that the shell ssh starts takes it as one word. `None` when `exe` or `socket`
+/// cannot be written into a command line safely.
+pub fn relay_ssh_command(base: &str, exe: &Path, socket: &Path) -> Option<String> {
+    (shell_plain(exe) && shell_plain(socket)).then(|| format!("{base} -o ProxyJump=none -o 'ProxyCommand=\"{}\" --relay {} %h %p'", exe.display(), shell_word(socket)))
+}
+
+/// `path`, which is [`shell_plain`], as one word of a shell command line: bare when nothing in it means anything to a shell.
+fn shell_word(path: &Path) -> String {
+    let text = path.display().to_string();
+    if text.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '/' | '.' | '_' | '-')) {
+        text
+    } else {
+        format!("\"{text}\"")
+    }
+}
+
+/// The arguments of `-c http.proxy=…` that send git over http through the broker's socket (SEC-071).
+pub fn proxy_setting(socket: &Path) -> String {
+    format!("http.proxy=socks5h://localhost{}", crate::sandbox::curl::socket_url_path(socket, false))
+}
+
+/// Send `cmd`, a git over http, through the broker's socket ([`proxy_setting`]). On Windows git runs in the AppContainer then, which
+/// may not read the folders above the one it works in: looking for a repository upwards, git asks each of them for its drive (to stop
+/// at another file system) and ends with "failed to stat" (#1250). Told it may cross file systems it does not ask, and a folder it may
+/// not read is one without a repository for it.
+pub fn through_broker(cmd: &mut std::process::Command, socket: &Path) {
+    cmd.arg("-c").arg(proxy_setting(socket));
+    if cfg!(windows) {
+        cmd.env("GIT_DISCOVERY_ACROSS_FILESYSTEM", "1");
+    }
+}
+
 /// The folder a program lives in with its libraries and data: for `<root>/bin/git` (or `cmd`) the `<root>` of a
 /// relocatable install (`libexec/git-core`, `share/git-core`), unless that is the top of the file system.
 fn install_roots(program: &Path) -> Vec<PathBuf> {
@@ -95,20 +204,26 @@ fn xdg_git(env: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
 }
 
 /// What a config file says that names another file: `path` of an `[include]`/`[includeIf]` (followed to a depth of
-/// four), `excludesFile` and `attributesFile`. `~/` is the home, a relative `path` is relative to the file.
-fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathBuf>) {
+/// four), `excludesFile`, `attributesFile` and the certificate files of `http` (`sslCAInfo`, `sslCAPath`, `sslCert`, `sslKey`, also
+/// `http.<url>.…`) only when `tls` says the run uses https (a local run, where a repository's filter can run, must not read the person's TLS key).
+/// `~/` is the home, a relative `path` is relative to the file.
+fn config_paths(file: &Path, home: Option<&Path>, depth: u8, tls: bool, out: &mut Vec<PathBuf>) {
     let Ok(text) = crate::fsutil::read_to_string(file) else { return };
-    let mut include = false;
+    let (mut include, mut http) = (false, false);
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
-            include = line.to_ascii_lowercase().starts_with("[include");
+            let section = line.to_ascii_lowercase();
+            include = section.starts_with("[include");
+            http = section.starts_with("[http");
             continue;
         }
         let Some((key, value)) = line.split_once('=') else { continue };
         let key = key.trim().to_ascii_lowercase();
         let is_include = include && key == "path";
-        if !is_include && key != "excludesfile" && key != "attributesfile" {
+        // the certificate files of `[http]` and `[http "<url>"]` (SEC-101): of the person's and the system's configuration, never the repository's
+        let is_tls_file = tls && http && matches!(key.as_str(), "sslcainfo" | "sslcapath" | "sslcert" | "sslkey");
+        if !is_include && !is_tls_file && key != "excludesfile" && key != "attributesfile" {
             continue;
         }
         let value = value.trim().trim_matches('"');
@@ -122,7 +237,7 @@ fn config_paths(file: &Path, home: Option<&Path>, depth: u8, out: &mut Vec<PathB
         if !out.contains(&path) {
             out.push(path.clone());
             if is_include && depth < 4 {
-                config_paths(&path, home, depth + 1, out);
+                config_paths(&path, home, depth + 1, tls, out);
             }
         }
     }
@@ -147,7 +262,7 @@ pub(crate) fn person_config_files(env: &dyn Fn(&str) -> Option<OsString>) -> Vec
 }
 
 /// The files of the person's git configuration and what they include, and the folders of git's own data.
-fn config_reads(run: &GitRun) -> Vec<PathBuf> {
+fn config_reads(run: &GitRun, tls: bool) -> Vec<PathBuf> {
     let home = home(run.env);
     let mut files: Vec<PathBuf> = vec![];
     // `GIT_CONFIG_GLOBAL` replaces the person's file for git itself, but a program git starts (the helper of git-lfs) may not see the variable and read the file
@@ -161,11 +276,17 @@ fn config_reads(run: &GitRun) -> Vec<PathBuf> {
     }
     let mut out = files.clone();
     for f in &files {
-        config_paths(f, home.as_deref(), 0, &mut out);
+        config_paths(f, home.as_deref(), 0, tls, &mut out);
     }
     // the ignore, attributes and credential files of the folder of git in the person's configuration
     out.extend(xdg);
     out
+}
+
+/// The certificate files that the person's and the system's git configuration name (`http.sslCAInfo`, `sslCAPath`, `sslCert`, `sslKey`) and the
+/// files they include: read only by the runs that use https (SEC-101), never by a local run, where a repository's filter could copy a key.
+fn tls_files(run: &GitRun) -> Vec<PathBuf> {
+    config_reads(run, true)
 }
 
 impl GitRun<'_> {
@@ -184,10 +305,12 @@ impl GitRun<'_> {
     }
 
     /// The files named by variables that git runs or reads: the askpass helper (Shale itself), `GIT_SSH`, `SSH_ASKPASS`, the
-    /// templates and the exec path of a relocated git, the keys and the `known_hosts` file of `GIT_SSH_COMMAND`.
+    /// templates and the exec path of a relocated git, the certificate files and folders of the person's own certificate authority
+    /// (`GIT_SSL_CAINFO`, `GIT_SSL_CAPATH`, `SSL_CERT_FILE`, `SSL_CERT_DIR`: without them an https server with the CA of a company or a
+    /// test stack cannot be reached, #1034), the keys and the `known_hosts` file of `GIT_SSH_COMMAND`.
     fn variable_files(&self) -> Vec<PathBuf> {
         let mut out = vec![];
-        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR"] {
+        for name in ["GIT_ASKPASS", "SSH_ASKPASS", "GIT_SSH", "GIT_EXEC_PATH", "GIT_TEMPLATE_DIR", "GIT_SSL_CAINFO", "GIT_SSL_CAPATH", "SSL_CERT_FILE", "SSL_CERT_DIR"] {
             out.extend(self.env(name).map(PathBuf::from).filter(|p| p.is_absolute()));
         }
         out
@@ -215,10 +338,10 @@ fn ssh_command_files(cmd: &str) -> Vec<PathBuf> {
 /// repository (the vault with its `.git`, or the separate store); writes the vault, the store, the private temporary
 /// folder and `/dev/null`; no network.
 pub fn local(run: &GitRun) -> Policy {
-    let mut p = base(run.program);
+    let mut p = narrow_base(run.program, Need::GIT);
     p.read.extend(install_roots(run.program));
     p.read.extend(run.path_dirs());
-    p.read.extend(config_reads(run));
+    p.read.extend(config_reads(run, false));
     p.read.extend(run.variable_files());
     p.write.push(run.dir.to_path_buf());
     p.write.extend(run.git_dirs.iter().cloned());
@@ -242,7 +365,7 @@ fn goes_elsewhere(run: &GitRun) -> bool {
         }
     }
     // `proxy`, `sshCommand` and `insteadOf` in a config the person has (they can rewrite an address to another host or port)
-    let configs = config_reads(run);
+    let configs = config_reads(run, false);
     let config_says = configs.iter().filter(|f| f.is_file()).any(|f| {
         let text = crate::fsutil::read_to_string(f).unwrap_or_default().to_ascii_lowercase();
         ["proxy", "sshcommand", "insteadof"].iter().any(|k| text.contains(k))
@@ -318,14 +441,14 @@ fn refuse_places(run: &GitRun, folder: &Path) -> Result<(), String> {
 
 /// The operations that talk to `remote`: [`local`], and for ssh the person's `~/.ssh` (config, keys, `known_hosts`, which
 /// may be appended to) and the agent's socket; the network to the remote's port (ssh 22, or the port of the address), and
-/// 443 and 80 for the web remotes and the LFS endpoints (an ssh remote's LFS is fetched over https), or to any port
+/// 443 and 80 for the web remotes, or to any port
 /// where a proxy or a per-host setting may send it elsewhere ([`goes_elsewhere`]); the person's credential files
 /// (`~/.git-credentials`, the `credentials` file of git's folder), which a helper may read and write. A remote in a
 /// folder of this computer is read and written and has no network.
 pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
     let mut p = local(run);
     let ports = |list: &[u16]| if goes_elsewhere(run) { vec![] } else { list.to_vec() };
-    match remote {
+    let need = match remote {
         Remote::Local(path) => {
             // the address is the repository's own `config`: hostile input, so a folder is granted only when it is a repository that is safe to write
             match remote_folder(run, path) {
@@ -340,13 +463,22 @@ pub fn remote(run: &GitRun, remote: &Remote) -> Policy {
         Remote::Ssh(port) => {
             p.network = true;
             p.ports = ports(&[port.unwrap_or(22), 443, 80]);
+            Need::GIT_SSH
         }
         Remote::Web(port) => {
             p.network = true;
             p.ports = ports(&[*port, 443, 80]);
+            p.read.extend(tls_files(run));
+            Need::GIT_WEB
         }
-        Remote::Unknown => p.network = true,
-    }
+        Remote::Unknown => {
+            p.network = true;
+            p.read.extend(tls_files(run));
+            Need::GIT_ANY
+        }
+    };
+    // of `/etc` the entries of this kind of remote only (SEC-101): the certificate stores for https, the system `ssh_config` and the account files for ssh
+    add_etc(&mut p.read, need);
     // opt in to unix sockets (SEC-060): ssh talks to the person's ssh-agent, and the credential helpers to Shale's askpass channel, over sockets;
     // these two only (SEC-B13 I-14), the rest of the desktop's sockets is hidden from the run
     p.unix_sockets = remote_sockets(run);
@@ -389,7 +521,7 @@ fn remote_sockets(run: &GitRun) -> Vec<PathBuf> {
 /// A run of git that only asks about itself (`git --version`, `git-lfs version` of a freshly installed copy in `root`):
 /// the system and the program's own folders, nothing written, no network.
 pub fn probe(program: &Path, root: Option<&Path>) -> Policy {
-    let mut p = base(program);
+    let mut p = narrow_base(program, Need::BASE);
     p.read.extend(root.map(Path::to_path_buf));
     p.read.extend(install_roots(program));
     p.env = Env::Inherit;

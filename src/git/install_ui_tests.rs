@@ -1,4 +1,4 @@
-//! Settings → Sync, the git part (SYNC-023…SYNC-029), driven through the whole window, headless: what
+//! Settings → Add-ons → Sync, the git part (SYNC-023…SYNC-029), driven through the whole window, headless: what
 //! is found and what is in use, the offer per platform with its sizes and nothing downloaded before the
 //! button, the progress and Cancel, update, remove, the choice and the opt-in check. The server is a
 //! pretend GitHub on 127.0.0.1 and the data folder a temporary one; the jobs are the real ones.
@@ -11,7 +11,7 @@ use crate::app::{Options, SettingsTab, ShaleApp};
 use crate::ui_test_support::Headless;
 use eframe::egui::PointerButton;
 use std::ffi::OsString;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 struct T {
     app: ShaleApp,
@@ -33,8 +33,8 @@ impl T {
         app.sync.managed = ManagedState::for_test(w.data.to_path_buf(), Some(path.clone()), w.sources.clone(), Platform::new(os, arch));
         app.sync.managed.busy = app.busy.clone();
         app.sync.managed.set_detection(detection, GitChoice::Auto);
-        app.open_settings(SettingsTab::Sync);
-        let mut t = T { app, hl: Headless::new(), w, path };
+        app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
+        let mut t = T { app, hl: Headless::new_held(), w, path };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1400.0));
         t.hl.frames(&mut t.app, 4);
         t
@@ -190,8 +190,11 @@ fn job_028_a_running_install_is_a_task_with_progress_and_cancel_and_the_page_sho
 #[test]
 fn job_028_cancel_in_the_registry_stops_a_real_download_and_leaves_nothing() {
     let mut t = T::new("cancel-real", "windows", "x86_64", found(None, None));
-    t.w.files.hang("/git-for-windows/git/releases/download/v2.99.0.windows.1/MinGit-2.99.0-64-bit.zip");
+    let started = t.w.files.hang("/git-for-windows/git/releases/download/v2.99.0.windows.1/MinGit-2.99.0-64-bit.zip");
+    // no job of the page runs when the button is pressed: a press while the look for git still runs starts nothing (DEV-130)
+    t.wait_for_job();
     t.click("Download and install git");
+    t.wait_until("the server began the incomplete response", |_| started.try_recv().is_ok());
     let task = t.app.busy.info(&GIT_MANAGED).expect("the install is a task");
     assert_eq!((task.label.as_str(), task.cancellable), ("Installing git and git-lfs…", true));
     assert_eq!(t.app.busy.list().len(), 1, "and the indicator lists it");
@@ -211,7 +214,8 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
     let ctx = eframe::egui::Context::default();
     let (tx, rx) = std::sync::mpsc::channel::<()>();
     t.app.sync.managed.start(&ctx, TaskKind::Remove, "Removing Shale's git…", move |_, _| {
-        let _ = rx.recv_timeout(Duration::from_secs(30));
+        // until the test lets it end (or drops its end in a panic), however long a loaded machine takes in between (DEV-130)
+        let _ = rx.recv();
         Notice { text: "Shale's git was removed.".into(), ok: true }
     });
     let task = t.app.busy.info(&GIT_MANAGED).expect("the removal is a task");
@@ -223,11 +227,12 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
     assert!(t.shows("Shale's git was removed."));
     // the look for git is a task whose page shows it; the key is quiet, so the indicator waits
     t.wait_for_job();
+    let before = Instant::now();
     let held = t.app.busy.begin_listed_after(GIT_DETECT, "Looking for git…", crate::busy::LISTED_AFTER).unwrap();
     t.app.sync.managed.check_again(&ctx, GitChoice::Auto);
     assert!(!t.app.sync.managed.busy(), "not started while the task is listed");
     assert!(t.shows("Looking for git…"), "{:?}", t.painted());
-    assert!(t.app.busy.list().is_empty(), "a quiet task is not in the indicator at once");
+    assert!(t.app.busy.list_at(before).is_empty(), "a quiet task is not in the indicator at once");
     drop(held);
     t.wait_for_job();
     assert!(t.app.busy.list().is_empty());
@@ -238,8 +243,9 @@ fn job_028_removing_is_a_task_that_cannot_stop_and_the_looks_are_quiet_tasks() {
 fn job_028_the_look_for_a_new_version_is_a_task_that_can_stop() {
     let mut t = T::new("check-task", "windows", "x86_64", found(None, None));
     installed(&mut t);
-    t.w.files.hang("/repos/git-for-windows/git/releases/latest");
+    let started = t.w.files.hang("/repos/git-for-windows/git/releases/latest");
     t.click("Look for a new version");
+    t.wait_until("the server began the incomplete response", |_| started.try_recv().is_ok());
     let task = t.app.busy.info(&GIT_CHECK).expect("the check is a task");
     assert_eq!((task.label.as_str(), task.cancellable), ("Looking for a newer git…", true));
     assert!(t.shows("Looking for a newer git…") && t.shows("Cancel"), "{:?}", t.painted());
@@ -392,4 +398,17 @@ fn the_button_looks_for_a_new_version_now_and_says_when_there_is_none() {
     t.wait_until("the answer of the check", |t| t.app.sync.managed.notice.is_some());
     assert!(t.shows("The git that Shale installed is up to date."), "{:?}", t.painted());
     assert_eq!(api_requests(&t), 2, "one per project");
+}
+
+// spec: SYNC-110
+#[test]
+fn sync_110_a_script_run_that_keeps_its_settings_file_selects_its_git_so_git_gets_the_askpass_helper_and_checks_nothing() {
+    let plain = ManagedState::new(false, "sync-110-plain");
+    assert!(!plain.select && !plain.checks, "a screenshot run selects and checks nothing by itself");
+    let kept = ManagedState::new(false, "sync-110-kept").selecting_when(true);
+    assert!(kept.select && !kept.checks, "a kept settings file selects the git of the window, and still checks nothing");
+    assert!(!ManagedState::new(false, "sync-110-off").selecting_when(false).select);
+    // the git it hands out carries the helper that answers git's password prompts (SYNC-054)
+    let git = kept.selected(GitChoice::default());
+    assert!(git.env.iter().any(|(k, _)| k == "GIT_ASKPASS"), "{:?}", git.env);
 }

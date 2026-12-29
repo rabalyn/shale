@@ -1,10 +1,11 @@
 ---
 features:
   - "Importing e-mails, events and files (for project tracking)"
+created: 2026-11-16T18:29:35+01:00
 ---
 Turn mails, events and files into notes. Back to [[Start here]].
 
-![[import-dialog.png]]
+![[import-dialog.webp]]
 
 - Drag e-mails from Thunderbird, events from a calendar, `.eml` or `.ics` files, or any other
   files (plans, PDFs, …) onto the window. The ribbon's Import button opens the same dialog; so
@@ -16,9 +17,11 @@ Turn mails, events and files into notes. Back to [[Start here]].
   kinds of the import are the filters (mail, events, notes, pictures, PDFs, sounds and videos, Word
   files). Your system's own dialog opens first; see [[Vault settings]] for the picker. You can still
   type or paste a path in the field next to it.
+  A right-click on a field of the Import dialog, or of an importer's form on its add-on's page, opens a small menu with Cut, Copy, Paste and Select all.
 - A `.md` or `.markdown` file becomes a note with its text unchanged ("Markdown note"). When it has headings
   but no `#`, a ticked box "Lift headings (## → #, ### → ##, …)" moves them all up so that the highest
-  becomes `#` (code and front matter stay as they are).
+  becomes `#` (code and front matter stay as they are). A board or a chat note is never lifted.
+- A diagram of an add-on that is on (draw.io: `.drawio`, `.dio`, `.drawio.xml` and the `.drawio.svg` and `.drawio.png` pictures) is saved as that file in the media folder and opened, without a note ([[Diagrams]]). Without the add-on it is an attachment like any other file.
 - A `.docx` file (Word) becomes a note too ("Word document"), when you have turned on **Settings →
   Import → Import Word files as notes** and pandoc is installed (see below). Otherwise it is saved as an
   attachment, as before; if the box is ticked but pandoc is missing, the dialog says "pandoc was not found
@@ -96,18 +99,18 @@ Turn mails, events and files into notes. Back to [[Start here]].
   "Linked N files where they are", and the summary lists them under "Linked where they are". See
   [[Sounds and videos]] for the links.
 
-  ![[import-outside.png]]
+  ![[import-outside.webp]]
 
-- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. Your own edits in the note are lost with the replacement, so leave it unticked when you changed the note.
+- Messages that were imported before are recognised and left out unless you tick them again. Ticked again, a mail, an event or a post **replaces its note** (and its files of the same name) where it is, also when you moved it within its source folder; no second note is made. Edits you had not saved in an open tab are saved first, then the tab shows the new text. What the note or a file held before, when it differs from what the import writes, is first copied to the trash (`.trash/<date>/…` in the vault); when that copy cannot be made, that note or file is not replaced and the import says why. Your own edits are still gone from the note, so leave it unticked when you changed the note.
 - After an import of two or more items the window **Import summary** lists what was made: each new
   note with a line about it (an e-mail: sender and date; an event: time and place; other notes: their
   first line) and an **Open** button, the files saved in the media folder, and anything that went
   wrong. **Open all in tabs** opens every new note in a tab of its own ([[Tabs]]); **Close** leaves
   them closed. One item is opened right away.
 
-![[import-summary.png]]
+![[import-summary.webp]]
 
-![[drag-event.png]]
+![[drag-event.webp]]
 
 Each e-mail becomes a note named "date subject". The sender, recipients, date, people (links to their
 contact notes), the link to the original message and the tags are in its properties (see [[Editor]]);
@@ -115,6 +118,8 @@ the text starts with the subject as a heading, then the attachments and the mess
 written the same way: start, end, place, calendar, repeat rule, organizer, attendees, status and
 link are properties, the text is its title and its notes. Notes you imported earlier keep their
 list of **From:** / **Date:** lines.
+
+Shale reads `Müller, Hans <h@example.org>` as one person named Hans Müller in attendee and recipient lists.
 
 The text of a mail is tidied while it is imported: blank lines in long runs become one, a very long
 tracking link becomes a short link with the host as its text, and the pictures among the attachments
@@ -133,37 +138,58 @@ body** in the Import dialog: the list of From, To, Date (event: When, Where, Att
 written below the title (a saved post: Author, Posted, Source, …). **Settings → Import → Header list in the note body** sets whether the box starts
 ticked.
 
-![[imported-note.png]]
+![[imported-note.webp]]
 
 # A DokuWiki
 
-The data of a **DokuWiki** can be imported once, from the command line: the folder of the wiki, or a tar of it that the
-administrator makes with `tar czf wiki.tar.gz data conf`. Shale needs `data/pages`, and uses `data/media` (pictures and
-files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the start page, the
-interwiki shortcuts and the plugins) when they are there.
+The data of a **DokuWiki** can be imported once, from its own page, **Settings → Add-ons → DokuWiki** (the link **DokuWiki import…** in the Import dialog's row **More ways to import**, and at the end of Settings → Import, opens it), or from the command line: the folder of the wiki, or a tar of it that the
+administrator makes with `tar czf wiki.tar.gz data conf`. The import is done by the **DokuWiki add-on** that ships with Shale
+([[Add-ons]]): Shale reads the folder or the tar itself and hands the add-on only what it checked. The add-on needs `data/pages`, and
+uses `data/media` (pictures and files), `data/meta` (who changed a page, and when) and `conf/` (how the file names are encoded, the
+start page, the interwiki shortcuts and the plugins) when they are there.
+
+On the page, **Read from** takes the folder or the tar (choose it with **Choose folder…** or **Choose file…**, or type its path) and
+**Into a new folder** the folder of the vault that gets the notes; the media folder is shown under them. **Import a DokuWiki…**
+starts the run, which shows its steps and can be cancelled; **Cancel** clears the form, and when the import is done the page
+says what was made and has **Open the report**. Without an open vault the form is off, and while the add-on is switched off the page
+says so and offers to switch it on.
+
+![Settings, Add-ons, DokuWiki: the add-on's page with its state and the import form](z_media/screenshots/settings-addon-dokuwiki.webp)
+
+The same from the command line:
 
 ```sh
 shale import dokuwiki wiki.tar.gz --folder "Old wiki" --dry-run   # read and convert everything, write nothing
 shale import dokuwiki wiki.tar.gz --folder "Old wiki"
 ```
 
-- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails.
+- The **folder must not exist yet**; nothing in the vault is replaced, and nothing is written when the import fails. Naming the
+  new folder is your permission for this one import: nothing is asked and nothing is kept for the next one.
 - A **namespace is a folder**, a page is a note, and the start page of a namespace is the folder note of its folder (`ns/ns.md`).
   The first start page is the note named like the import folder.
-- Pictures and files go to the **media folder** of the vault ([[Vault settings]]). Links between pages are wikilinks with
-  the full path of the note.
+- Pictures and files go to the **media folder** of the vault ([[Vault settings]]), and a file the vault already has is linked, not
+  copied again. Links between pages are wikilinks with the full path of the note.
 - The text is converted from DokuWiki syntax to Markdown: headings, lists, tables, code, quotes, footnotes, links, images,
   and the plugins **note**, **wrap**, **tag**, **folded**, **mermaid** and **include** (callouts, `<details>`, tags). Every
   note gets the property `dokuwiki` with its old id, and `created`, `modified` and `author` when `data/meta` has them.
 - What has no clean Markdown form is written as well as it goes, and **the note "DokuWiki import report"** in the folder
-  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they become HTML tables),
-  underlined text, image captions and alignment, links to pages or files that are not in the data, and names that had to change.
-- The source may be a stranger's file: a tar with a path that climbs out of its folder, a link, a device file or a very big
-  file is refused as a whole before anything is written ([[Command line]], limits as in the size limits above).
+  lists it: markup of unknown plugins (it stays as it was written), tables with merged cells (they stay tables), underlined text, image captions
+  and alignment, links to pages or files that are not in the data, and names that had to change. **HTML in a page is written as text**
+  (the angle brackets are escaped) as in every note an add-on writes, except `<u>`, `<sub>`, `<sup>`, `<details>` and `<summary>`
+  without attributes and the tags of a table (`<table>`, `<tr>`, `<td>`, `<th>`) with only `colspan` and `rowspan`, which stay. A link to a page that is not in the data is written as its words, not as a link.
+  For a large wiki the message after the import names only the most frequent things and says how many more there are; the
+  report note lists them.
+- The source may be a stranger's file: a tar with a path that climbs out of its folder, a device file or a very big
+  file is refused as a whole before the add-on is started and before anything is written ([[Command line]], limits as in the size
+  limits above). The add-on runs in a sandbox that lets it read only that folder, and it has no network.
+- **Links are never followed.** Only `data/pages`, `data/media`, `data/meta` and four files of `conf/` (`local.php`, `interwiki.conf`,
+  `plugins.local.php`, `plugins.required.php`) are looked at, so an export of the official DokuWiki Docker image works, although its
+  `conf/license.php` and its plugins are links into the program. A link inside what is read is left out and named in the report note
+  under "About the source".
 
 # Word files
 
-![[settings-import.png]]
+![[settings-import.webp]]
 
 1. Install **pandoc**: Linux `sudo pacman -S pandoc-cli` or `sudo apt install pandoc`, macOS
    `brew install pandoc`, Windows `winget install JohnMacFarlane.Pandoc`, or <https://pandoc.org/installing.html>.
@@ -222,6 +248,12 @@ when it is whole; if pandoc fails, nothing is written and the dialog shows pando
 takes more than two minutes or needs more than 2 GB of memory, which is where it is stopped). The note is exported as
 the window has it, typing you have not saved yet included.
 
+Export to Word needs pandoc 3.0 or newer (January 2023); with an older one it stops and says so, and nothing is written. The pandoc that some Linux distributions ship is older (Debian 12 and Ubuntu 22.04 have a 2.x): install a current one from <https://pandoc.org/installing.html>. The Word *import* is not affected by this.
+
+A picture is found the same way whether you write `![[name.png]]` or `![](name.png)`: by its name anywhere in the vault, or by its path from the note's folder or the vault's top folder; only pictures of the vault go into the file. One that is not in the file (not found, outside the vault, or an `![[…]]` of a folder whose name holds `#`, `|`, `[` or `]`) is named in the message after the export.
+
+A picture written as an HTML tag, `<img src="x.png" alt="text" width="300">`, goes to Word the same way, as wide as its `width` says (as `![[x.png|300]]` is), with its alt text; the text below it stays. The same goes for a note's HTML blocks (`<p align="center">…</p>`, `<center>`, `<div>`, `<table>`, `<h2>`, lists): their words, pictures and links are in the file, with the alignment (a blank line ends an HTML block, so an alignment that a block does not close, as in `<center>` over several paragraphs, is named in the message after the export); a table is lines of text, and `<script>`, `<style>` and comments stay out. A frame, video or object loads nothing (a web address in it is a link); anything that could not be kept is named in the message after the export. A tag with a web address becomes a link to the address (nothing is downloaded for it), and a tag that spreads over several lines is not read as a picture (write it on one line); both, and a picture that is not in the file, are named in the message after the export.
+
 A formula SVG in the note (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) goes to Word as the math of the TeX in the file, `$…$` in a line and `$$…$$` alone on its line, so it becomes an equation that Word can edit, not a picture.
 
 A note that was imported from a Word file, with its original kept, has the box **Use the original Word file as the template**
@@ -250,8 +282,7 @@ as in the other exports ("Abbildung 3: …" in Word's caption styles, above or b
 say; an equation ends in its number in brackets), a labelled heading has its number in front of its title, and the references
 `@fig:x`, `@tbl:x`, `@eq:x` and `@sec:x` are written as "Abbildung 3" or "Figure 3" in the language of the note. The numbers
 are text, not Word fields, so Word does not update them. A key the bibliography lacks, a reference to a label nobody has and
-a label used twice are named in the toast after the export, and they stay as written. The citations need pandoc 2.11 or
-newer (the export says so when it is older); no other program is needed.
+a label used twice are named in the toast after the export, and they stay as written. The citations need no other program than pandoc.
 
 What the import already lost cannot come back: the cells that were merged in a table (they come back as empty cells),
 the numbers of figures and tables (Word fields), tab stops, the line spacing of single paragraphs, small caps, and the page
@@ -264,6 +295,8 @@ Thunderbird's local copy (IMAP accounts need "Keep messages for this account on 
 computer").
 
 **The same file once.** Shale remembers the checksum of the files in `z_media/` and the addons folder (a cache, read in the background: "Reading the media of the vault…"). When a mail attachment, a file you import, a web clip's picture or a Zammad attachment has the same bytes as a file that is already there, Shale does not save it again: the note links the existing file and shows the file's own name as the text of the link, for example `[[z_media/2026/11/report.pdf|Bericht Q4.pdf]]`. Files below 4 KiB (icons, tracking pixels) and files in your other folders are never linked this way, and files already in the vault are not touched.
+
+Before Shale links an existing file it **reads it** and compares its content; the same name, size and time are not enough, because another program can change a file and keep both. In the Import dialog this happens before anything is imported: you see "Looking for files the vault has already…", Import is off meanwhile, and **Cancel** ends it with nothing imported. On a slow network folder it takes as long as reading those files. A file that cannot be read, or that changes while or after it is read, is not linked: Shale saves the new file instead. A picture you bring in with **Paste as Markdown** is always saved as a new file.
 
 **Size limits.** Shale refuses an input that is far bigger than any real one, and says so instead of using all the memory: a Word or PDF file over 256 MB, an iCalendar file over 32 MB (or with more than 100 000 events), a chat file that is longer than its message said. A mailbox of Thunderbird is searched up to 16 GB and a search keeps at most 1 000 messages.
 

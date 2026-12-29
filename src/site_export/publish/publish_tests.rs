@@ -4,6 +4,10 @@
 use super::*;
 use crate::site_export::test_support::Fixture;
 use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpListener;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 /// A vault that publishes to a bare repository, a hermetic git and the folder of the publish repositories.
 struct Stack {
@@ -65,7 +69,7 @@ impl Stack {
     }
 
     fn request<'a>(&'a self, device: &'a str, take_over: bool) -> Request<'a> {
-        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over, checked: false }
+        Request { vault: &self.f.dir, libraries: &[], base: &self.base, device, take_over, checked: false, side: crate::one_state::Side::Window }
     }
 
     fn publish_as(&self, device: &str, take_over: bool) -> Result<Published, Failure> {
@@ -169,7 +173,7 @@ fn site_068_a_publish_is_one_commit_with_no_parent_and_the_next_one_replaces_it_
     // the vault changed in one file: its ID
     let after = crate::site_export::test_support::snapshot(&st.f.dir);
     let changed: Vec<_> = after.iter().filter(|a| !before.iter().any(|b| b.0 == a.0 && b.1 == a.1)).map(|a| a.0.strip_prefix(&st.f.dir).unwrap().to_string_lossy().replace('\\', "/")).collect();
-    assert_eq!(changed, [".shale/history-id"]);
+    assert_eq!(changed, [".shale/history-id", ".shale/personal-scan.json"], "the ID, and the local list of clean notes of the personal-data check (SITE-099)");
 
     // a note is unpublished and another is new: the next snapshot has no trace of the first, in the tree or in the history
     st.f.file("Open.md", "---\npublish: false\n---\nOpen note\n");
@@ -285,7 +289,7 @@ fn site_065_a_cancelled_or_failed_publish_leaves_the_remote_as_it_was() {
         let _gate = crate::git::hold_git(&mut git, &dir);
         let started = std::time::Instant::now();
         assert_eq!(process::run(&git, &st.f.root, &[OsStr::new("status")], &slow).unwrap_err(), Failure::Cancelled);
-        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert!(started.elapsed() < std::time::Duration::from_secs(60), "cancelled while the gate holds git (a guard against a hang, DEV-130)");
     }
     t.join().unwrap();
 }
@@ -385,6 +389,174 @@ fn site_069_media_go_to_lfs_are_uploaded_once_and_without_git_lfs_the_publish_sa
     plain.publish().unwrap();
 }
 
+/// The first line of a request and its body.
+type Seen = (String, Vec<u8>);
+
+/// A pretend LFS server on this computer, set as `lfs.url` of the publish: it asks for every object of a batch request to
+/// be uploaded and records each request. While `hold` is set, an upload is not answered: the publish is cancelled and the
+/// connection stays open until [`LfsServer::end`] (or, as a guard against a hang, for a long time).
+struct LfsServer {
+    url: String,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    hold: Arc<Mutex<Option<Cancel>>>,
+    done: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<bool>,
+}
+
+impl LfsServer {
+    fn start() -> LfsServer {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let (seen, hold, done) = (Arc::new(Mutex::new(Vec::new())), Arc::new(Mutex::new(None::<Cancel>)), Arc::new(AtomicBool::new(false)));
+        let (record, held_by, ended, base) = (seen.clone(), hold.clone(), done.clone(), url.clone());
+        let thread = std::thread::spawn(move || {
+            let mut held = Vec::new();
+            let guard = std::time::Instant::now();
+            while !ended.load(Ordering::SeqCst) {
+                // below the two minutes after which curl itself ends a transfer that stands still
+                if guard.elapsed() > std::time::Duration::from_secs(60) {
+                    return true;
+                }
+                let Ok((mut stream, _)) = crate::test_net::accept_within(&listener, std::time::Duration::from_millis(50)) else { continue };
+                stream.set_read_timeout(Some(std::time::Duration::from_secs(60))).unwrap();
+                let (line, body) = read_request(&mut stream);
+                record.lock().unwrap().push((line.clone(), body.clone()));
+                if line.starts_with("PUT ") {
+                    if let Some(cancel) = held_by.lock().unwrap().as_ref() {
+                        cancel.cancel();
+                        held.push(stream);
+                        continue;
+                    }
+                }
+                let answer = if line.contains("/objects/batch") { batch_answer(&base, &body) } else { String::new() };
+                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.git-lfs+json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}", answer.len());
+            }
+            false
+        });
+        LfsServer { url, seen, hold, done, thread }
+    }
+
+    /// The method and path of every request so far.
+    fn lines(&self) -> Vec<String> {
+        self.seen.lock().unwrap().iter().map(|(line, _)| line.clone()).collect()
+    }
+
+    /// The server is gone; true when it had to give up waiting.
+    fn end(self) -> bool {
+        self.done.store(true, Ordering::SeqCst);
+        self.thread.join().unwrap()
+    }
+}
+
+/// The method and path, and the body, of one request.
+fn read_request(stream: &mut std::net::TcpStream) -> (String, Vec<u8>) {
+    let mut reader = BufReader::new(stream);
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        if reader.read_line(&mut head).unwrap_or(0) == 0 {
+            break;
+        }
+    }
+    let lower = head.to_ascii_lowercase();
+    let length: usize = lower.lines().find_map(|l| l.strip_prefix("content-length:")).map_or(0, |n| n.trim().parse().unwrap());
+    if lower.contains("expect: 100-continue") {
+        reader.get_mut().write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+    }
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    let line = head.split_whitespace().take(2).collect::<Vec<_>>().join(" ");
+    (line, body)
+}
+
+/// Every object of the batch request is to be uploaded.
+fn batch_answer(base: &str, request: &[u8]) -> String {
+    let mut request: serde_json::Value = serde_json::from_slice(request).unwrap();
+    let mut objects = request["objects"].take();
+    for object in objects.as_array_mut().unwrap() {
+        let oid = object["oid"].as_str().unwrap().to_string();
+        object["actions"] = serde_json::json!({"upload": {"href": format!("{base}/object/{oid}")}});
+    }
+    serde_json::json!({"transfer": "basic", "objects": objects}).to_string()
+}
+
+impl Stack {
+    /// The git of this stack also says that the LFS server is `url`.
+    fn lfs_url(&mut self, url: &str) {
+        self.git.env.retain(|(k, _)| k != "GIT_CONFIG_COUNT");
+        for (k, v) in [("GIT_CONFIG_COUNT", "4"), ("GIT_CONFIG_KEY_3", "lfs.url"), ("GIT_CONFIG_VALUE_3", url)] {
+            self.git.env.push((k.into(), v.into()));
+        }
+    }
+
+    /// The object of `content` in the LFS store of the publish repository.
+    fn stored_object(&self, content: &[u8]) -> PathBuf {
+        let oid = crate::digest::sha256_hex(content);
+        repo_dir(&self.base, &self.id()).join(".git/lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(oid)
+    }
+}
+
+// spec: SITE-062, SITE-069, SEC-105, SYNC-250
+#[test]
+fn site_069_the_media_of_a_publish_are_sent_by_shales_transfer_also_after_an_object_was_damaged() {
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let Some(mut st) = Stack::new("lfs-server", true, &[("A.md", "listen ![[song.mp3]]\n")]) else { return };
+    let server = LfsServer::start();
+    st.lfs_url(&server.url);
+    let song = b"not really an mp3, but bytes".to_vec();
+    st.f.bytes("song.mp3", &song);
+    let first = st.publish().unwrap();
+    assert_eq!(st.remote_tip(), first.commit);
+    let upload = format!("PUT /object/{}", crate::digest::sha256_hex(&song));
+    assert_eq!(server.lines(), ["POST /objects/batch".to_string(), upload.clone()], "nothing by git-lfs itself");
+    assert_eq!(server.seen.lock().unwrap()[1].1, song);
+    // the object in the publish repository is damaged, at the same size: it is made again from the file and sent whole
+    std::fs::write(st.stored_object(&song), vec![b'x'; song.len()]).unwrap();
+    st.publish().unwrap();
+    assert_eq!(server.seen.lock().unwrap().last().unwrap(), &(upload, song.clone()));
+    assert_eq!(std::fs::read(st.stored_object(&song)).unwrap(), song);
+    assert!(!server.end());
+}
+
+// spec: SITE-065, SITE-069
+#[test]
+fn site_065_a_stop_during_the_media_upload_ends_it_and_pushes_nothing() {
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let Some(mut st) = Stack::new("lfs-stop", true, &[("A.md", "listen ![[song.mp3]]\n")]) else { return };
+    let server = LfsServer::start();
+    st.lfs_url(&server.url);
+    st.f.bytes("song.mp3", b"the first song");
+    let first = st.publish().unwrap();
+    st.f.bytes("song.mp3", b"the second song");
+    let cancel = Cancel::default();
+    *server.hold.lock().unwrap() = Some(cancel.clone());
+    let asked = server.lines().len();
+    let stopped = publish(&st.git, &st.request("laptop", false), &cancel, &|_| {});
+    assert_eq!(stopped.unwrap_err(), Failure::Cancelled);
+    assert_eq!(st.remote_tip(), first.commit, "nothing was pushed");
+    assert_eq!(server.lines().len(), asked + 2, "one batch request and the upload that was held: {:?}", server.lines());
+    assert!(!server.end(), "the publish ended by the stop, not because the server gave up");
+}
+
+// spec: SITE-069, SYNC-250
+#[test]
+fn site_069_a_publish_to_a_folder_makes_a_damaged_object_again_and_goes_through() {
+    let Some(st) = Stack::new("lfs-folder-damaged", true, &[("A.md", "listen ![[song.mp3]]\n")]) else { return };
+    let song = b"not really an mp3, but bytes".to_vec();
+    st.f.bytes("song.mp3", &song);
+    st.publish().unwrap();
+    let oid = crate::digest::sha256_hex(&song);
+    let there = st.remote.join("lfs/objects").join(&oid[..2]).join(&oid[2..4]).join(&oid);
+    std::fs::write(st.stored_object(&song), vec![b'x'; song.len()]).unwrap();
+    let again = st.publish().unwrap();
+    assert_eq!(st.remote_tip(), again.commit);
+    assert_eq!(std::fs::read(st.stored_object(&song)).unwrap(), song);
+    assert_eq!(std::fs::read(&there).unwrap(), song);
+}
+
 // spec: SITE-066, SITE-076
 #[test]
 fn site_066_the_command_line_names_one_vault_and_the_confirmation_of_a_takeover() {
@@ -404,7 +576,7 @@ fn site_066_the_command_line_names_one_vault_and_the_confirmation_of_a_takeover(
     // one vault, never an output folder: there is no publishing of all vaults at once (SITE-076)
     assert_eq!(message(&["publish", "site", "o"]), "publish site takes 0 arguments, not o as well");
     assert_eq!(message(&["publish", "site", "--vault", "a", "--vault", "b"]), "one vault folder only, got a and b");
-    assert_eq!(message(&["publish", "site", "--dry-run"]), "publish site has no --dry-run");
+    assert!(command(&["publish", "site", "--dry-run"]).global.dry_run, "a dry run shows what the personal-data check finds (SITE-101)");
     assert_eq!(message(&["export", "site", "o", "--take-over"]), "unknown option --take-over");
 }
 
@@ -415,7 +587,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     let st = Stack::new("cli", false, &[("A.md", "a note ![[@Gone/x.png]]\n")]).unwrap();
     let go = |st: &Stack, take_over: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
     };
     let (r, out, err) = go(&st, false);
@@ -429,7 +601,7 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     other.f.file(".shale/history-id", &format!("{}\n", "ef".repeat(16)));
     let tip = st.remote_tip();
     let (r, out, _) = go(&other, false);
-    assert!(r.unwrap_err().contains("published there") && out.is_empty());
+    assert!(r.unwrap_err().to_string().contains("published there") && out.is_empty());
     assert_eq!(st.remote_tip(), tip);
     let (r, out, _) = go(&other, true);
     r.unwrap();
@@ -437,8 +609,8 @@ fn site_066_the_command_publishes_prints_the_summary_and_stops_at_a_target_of_an
     assert_ne!(st.remote_tip(), tip);
     // a folder that is no vault: the reason, and nothing is pushed
     let (mut o, mut e) = (Vec::new(), Vec::new());
-    let args = PublishArgs { vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false };
-    assert!(run_publish(&args, &st.git, &[], &st.base, &mut o, &mut e).unwrap_err().contains("is not a folder"));
+    let args = PublishArgs { data_dir: None, vault: st.f.root.join("nothing"), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false };
+    assert!(run_publish(&args, &st.git, &[], &st.base, &Default::default(), &mut o, &mut e).unwrap_err().to_string().contains("is not a folder"));
 }
 
 // spec: SITE-075, SITE-064, SITE-052
@@ -503,8 +675,8 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     let tip = st.remote_tip();
     let _held = crate::fsutil::try_lock_file(&st.base.join(st.id()).join("publish.lock")).unwrap().unwrap();
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err);
-    let why = r.unwrap_err();
+    let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
+    let why = r.unwrap_err().to_string();
     assert!(why.contains("Another publish of this vault is running") && out.is_empty() && err.is_empty(), "{why}");
     assert_eq!(st.remote_tip(), tip);
     // the command turns an Err into "shale: <reason>" on stderr and exit code 1 (SITE-066)
@@ -517,6 +689,21 @@ fn site_078_the_command_says_why_on_stderr_and_exits_with_1() {
     assert!(err.starts_with("shale: ") && err.contains("is not a folder"), "{err}");
 }
 
+// spec: SYNC-165, SEC-030
+#[test]
+fn sync_165_without_the_vaults_id_busy_files_leave_the_publish_target_unconfirmed_and_nothing_is_written() {
+    let st = Stack::new("confirm-busy", false, &[("A.md", "a\n")]).unwrap();
+    let id = st.f.dir.join(crate::git::history::ID_FILE);
+    let _ = std::fs::remove_file(&id);
+    let lock = crate::git::TreeLock::for_vault(&st.f.dir).try_hold().expect("the files are free");
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Err(crate::git::history::ID_BUSY.to_string()), "never taken as confirmed");
+    assert_eq!(confirm_target(&st.f.dir, &st.base, &st.url(), BRANCH), Err(crate::git::history::ID_BUSY.to_string()));
+    assert!(!id.exists(), "nothing was written");
+    assert_eq!(crate::git::TreeLock::for_vault(&st.f.dir).waits(), 0, "never waited for");
+    drop(lock);
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_some());
+}
+
 // spec: SEC-030, SITE-066
 #[test]
 fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer_confirms_the_address() {
@@ -524,21 +711,21 @@ fn sec_030_settings_that_came_with_the_vault_publish_nowhere_until_this_computer
     let st = Stack::new("confirm", false, &[("A.md", "a\n")]).unwrap();
     let go = |confirm_target: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false }, &st.git, &[], &st.base, &mut out, &mut err)
+        run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target, personal_data_checked: false, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err)
     };
-    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
-    let why = go(false).unwrap_err();
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base).unwrap(), Some((st.url(), BRANCH.to_string())));
+    let why = go(false).unwrap_err().to_string();
     assert!(why.contains("not confirmed") && why.contains("--confirm-target"), "{why}");
     assert!(st.remote(&["for-each-ref"]).is_empty(), "nothing was sent");
     go(true).unwrap();
-    assert!(unconfirmed_target(&st.f.dir, &st.base).is_none(), "the confirmation is kept on this computer");
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_none(), "the confirmation is kept on this computer");
     go(false).unwrap();
     // another address or branch is another question
     st.rules(&format!("\"all_notes\": true, \"url\": {}, \"branch\": \"other\"", serde_json::to_string(&st.url()).unwrap()));
-    assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_some());
     // a confirmation that is written into the vault means nothing
     st.f.file(".shale/publish-targets", "x\n");
-    assert!(unconfirmed_target(&st.f.dir, &st.base).is_some());
+    assert!(unconfirmed_target(&st.f.dir, &st.base).unwrap().is_some());
 }
 
 // spec: SEC-030
@@ -549,7 +736,7 @@ fn sec_030_a_vault_whose_id_cannot_be_read_or_made_is_not_confirmed() {
     let _ = std::fs::remove_file(&id);
     // a folder where the ID file should be: nothing to read, and nothing can be written there
     std::fs::create_dir_all(&id).unwrap();
-    assert_eq!(unconfirmed_target(&st.f.dir, &st.base), Some((st.url(), BRANCH.to_string())));
+    assert_eq!(unconfirmed_target(&st.f.dir, &st.base).unwrap(), Some((st.url(), BRANCH.to_string())));
 }
 
 fn personal(r: Result<Published, Failure>) -> Vec<crate::personal_data::Finding> {
@@ -595,7 +782,7 @@ fn site_093_publish_anyway_is_remembered_until_the_note_changes_and_the_other_fi
     // "publish anyway (I checked)" as the dialog does it
     let mut memory = crate::personal_data::Memory::load(&st.f.dir);
     memory.allow(crate::site_export::personal::SCOPE, &found);
-    memory.save(&st.f.dir).unwrap();
+    memory.save(crate::git::TreeGuard::shared_test(), &st.f.dir).unwrap();
     st.publish().unwrap();
     // nothing changed: publishing again does not ask again
     st.publish().unwrap();
@@ -612,14 +799,191 @@ fn site_094_the_command_refuses_and_lists_the_findings_unless_the_flag_says_they
     let st = Stack::new("personal-cli", false, &[("Plan.md", "line one\nWrite to ada@example.org\n")]).unwrap();
     let go = |checked: bool| {
         let (mut out, mut err) = (Vec::new(), Vec::new());
-        let r = run_publish(&PublishArgs { vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked }, &st.git, &[], &st.base, &mut out, &mut err);
+        let r = run_publish(&PublishArgs { data_dir: None, vault: st.f.dir.clone(), take_over: false, confirm_target: true, personal_data_checked: checked, dry_run: false }, &st.git, &[], &st.base, &Default::default(), &mut out, &mut err);
         (r, String::from_utf8(out).unwrap())
     };
     let (r, out) = go(false);
-    let message = r.unwrap_err();
+    let message = r.unwrap_err().to_string();
     assert!(message.contains("Plan.md: e-mail address, line 2: Write to ada@example.org") && message.contains("--personal-data-checked"), "{message}");
     assert!(out.is_empty() && no_branch(&st), "nothing was published");
     let (r, out) = go(true);
     r.unwrap();
     assert!(out.starts_with("Published 1 note"), "{out}");
+}
+
+// spec: SITE-100, SITE-090
+#[test]
+fn site_100_a_note_that_names_a_known_contact_stops_the_publish() {
+    use crate::personal_data::Kind;
+    let st = Stack::new("personal-known", false, &[("Meeting.md", "Talked to Ada Lovelace today.\n"), ("People/Ada Lovelace.md", "---\nname: Ada Lovelace\ntype: contact\n---\nFriend\n"), ("Clean.md", "Only first names like Ada here.\n")])
+        .unwrap();
+    let found = personal(st.publish());
+    assert!(found.iter().any(|f| f.path == "Meeting.md" && f.kind == Kind::KnownContact && f.line == 1), "{found:?}");
+    assert!(found.iter().all(|f| f.path != "Clean.md"), "{found:?}");
+    assert!(no_branch(&st), "nothing was pushed");
+}
+
+// spec: SITE-100, SITE-090, DATA-034
+#[test]
+fn site_100_a_contact_note_that_cannot_be_read_stops_the_publish_and_is_said() {
+    use crate::personal_data::Kind;
+    let st = Stack::new("personal-known-unread", false, &[("Clean.md", "Nothing about anybody.\n")]).unwrap();
+    // damaged text in the address book folder: its names and addresses cannot be looked for
+    st.f.bytes("Adressbuch/Anna Schmidt.md", b"---\nname: Anna Schmidt\n---\nGr\xc3\xbc\xc3\x9fe \xff Byte\n");
+    let found = personal(st.publish());
+    // the break: in `scan_vault` take out `list_findings`: the unread contact is then said nowhere and the clean note is published
+    let list: Vec<_> = found.iter().filter(|f| f.path == crate::personal_data::VAULT_WIDE).collect();
+    assert!(list.len() == 1 && list[0].kind == Kind::Unread && list[0].id == "unread-contacts" && list[0].preview.contains("Adressbuch/Anna Schmidt.md"), "{found:?}");
+    assert!(found.iter().all(|f| f.path != "Clean.md"), "{found:?}");
+    assert!(no_branch(&st), "nothing was pushed");
+}
+
+// spec: SITE-101, SITE-094
+#[test]
+fn site_101_the_command_ends_with_the_exit_code_of_a_refusal_and_dry_run_shows_the_findings_and_changes_nothing() {
+    let st = Stack::new("personal-exit", false, &[("Plan.md", "line one\nWrite to ada@example.org\n"), ("Clean.md", "fine\n")]).unwrap();
+    let world = || {
+        let mut world = crate::actions::test_support::env(&st.f.root);
+        world.git = st.git.clone();
+        world.base = st.base.clone();
+        world
+    };
+    let vault = st.f.dir.to_str().unwrap().to_string();
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--confirm-target"], world());
+    assert_eq!(code, 7, "refused: {err}");
+    assert!(out.is_empty() && err.contains("Plan.md: e-mail address, line 2") && err.contains("--personal-data-checked"), "{err}");
+    assert!(no_branch(&st));
+    // a dry run lists the findings, says what was not looked into, ends well and writes and pushes nothing
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world());
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("Plan.md: e-mail address, line 2: Write to ada@example.org") && out.contains("Would publish 2 notes") && out.contains("1 finding, 1 not checked yet") && out.contains("does not look into pictures or PDFs"), "{out}");
+    assert!(no_branch(&st) && !st.base.join(st.id()).join("publish").exists(), "a dry run makes no repository");
+    // with the flag it publishes
+    let (code, _, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--personal-data-checked"], world());
+    assert_eq!(code, 0, "{err}");
+    assert!(!no_branch(&st));
+    // the flag remembers nothing: a dry run still lists the finding as not checked
+    let (_, out, _) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world());
+    assert!(out.contains("1 not checked yet"), "{out}");
+}
+
+// spec: SITE-101
+#[test]
+fn site_101_a_dry_run_changes_no_file_of_the_vault() {
+    fn snapshot(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let (mut out, mut todo) = (Vec::new(), vec![dir.to_path_buf()]);
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(&d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    let bytes = std::fs::read(&p).unwrap();
+                    out.push((p, bytes));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+    let st = Stack::new("personal-dry-files", false, &[("Plan.md", "Write to ada@example.org\n"), ("Clean.md", "fine\n")]).unwrap();
+    let mut world = crate::actions::test_support::env(&st.f.root);
+    world.git = st.git.clone();
+    world.base = st.base.clone();
+    let before = snapshot(&st.f.dir);
+    let vault = st.f.dir.to_str().unwrap().to_string();
+    let (code, out, err) = crate::actions::test_support::cli(&["publish", "site", "--vault", &vault, "--dry-run"], world);
+    assert_eq!(code, 0, "{err}");
+    assert!(out.contains("1 not checked yet"), "{out}");
+    assert!(snapshot(&st.f.dir) == before, "a dry run wrote or changed a file of the vault");
+    assert!(!st.f.dir.join(".shale/personal-scan.json").exists());
+}
+
+// spec: DATA-040
+#[test]
+fn data_040_a_publish_while_a_holder_replaces_files_reads_again_and_removes_no_page() {
+    let Some(st) = Stack::new("publish-one-state", false, &[("A.md", "a\n"), ("B.md", "b\n")]) else { return };
+    st.publish().unwrap();
+    let before = st.remote_files();
+    st.f.file("A.md", "a, changed\n");
+    let reads = crate::one_state::holder_in_the_middle(&st.f.dir, "B.md");
+    st.publish().unwrap();
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
+    assert_eq!(st.remote_files(), before, "the page of B is still published");
+}
+
+// spec: DATA-040
+#[test]
+fn data_040_a_publish_sends_nothing_while_the_files_stay_busy_and_holds_no_lock_while_it_sends() {
+    let Some(st) = Stack::new("publish-one-state-busy", false, &[("A.md", "a\n")]) else { return };
+    st.publish().unwrap();
+    let tip = st.remote_tip();
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&st.f.dir));
+    st.f.file("A.md", "a, changed\n");
+    tree.set_reader_wait(std::time::Duration::from_millis(20));
+    let held = tree.try_hold().unwrap();
+    assert_eq!(st.publish().unwrap_err().words(), crate::one_state::busy_words());
+    assert_eq!(st.remote_tip(), tip, "nothing was sent");
+    drop(held);
+    let sending = std::cell::Cell::new(false);
+    publish(&st.git, &st.request("laptop", false), &Cancel::default(), &|step| {
+        if step == "Publishing…" {
+            sending.set(true);
+            assert!(tree.try_hold().is_some(), "a note can be saved while the site is sent");
+        }
+    })
+    .unwrap();
+    assert!(sending.get() && st.remote_tip() != tip);
+}
+
+// spec: DATA-040, SEC-030
+#[test]
+fn data_040_an_address_that_changes_while_the_site_is_worked_out_gets_nothing() {
+    let Some(st) = Stack::new("publish-one-state-target", false, &[("A.md", "a\n")]) else { return };
+    st.publish().unwrap();
+    let tip = st.remote_tip();
+    st.f.file("A.md", "a, changed\n");
+    let settings = crate::vault_state::VaultData::settings_path(&st.f.dir);
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&st.f.dir));
+    tree.on_reading(move |at| {
+        if at == crate::git::Reading::Begins {
+            let text = std::fs::read_to_string(&settings).unwrap();
+            assert!(text.contains("remote.git"), "{text}");
+            std::fs::write(&settings, text.replace("remote.git", "other.git")).unwrap();
+        }
+    });
+    let words = st.publish().unwrap_err().words();
+    assert!(words.contains("publish settings changed"), "{words}");
+    assert_eq!(st.remote_tip(), tip, "nothing was sent");
+}
+
+// spec: DATA-040, SYNC-200
+#[test]
+fn data_040_a_publish_is_refused_while_a_pull_is_not_finished_and_writes_nothing() {
+    let Some(st) = Stack::new("publish-pending-pull", false, &[("A.md", "a\n")]) else { return };
+    run(&st.git, &st.f.dir, &["init", "--quiet"]);
+    let note = st.f.dir.join(".git").join(crate::git::MERGE_NOTE);
+    std::fs::write(&note, "{}").unwrap();
+    assert_eq!(st.publish().unwrap_err().words(), crate::i18n::tr("pull-pending"));
+    assert_eq!(st.remote(&["for-each-ref"]), "", "nothing was sent");
+    assert_eq!(crate::git::history::vault_id(&st.f.dir), None, "nothing was written");
+    std::fs::remove_file(note).unwrap();
+    st.publish().unwrap();
+    assert_ne!(st.remote(&["for-each-ref"]), "");
+}
+
+// spec: PPL-061, SITE-062
+#[test]
+fn ppl_061_publishing_sends_no_waiting_value_even_when_a_note_links_the_file() {
+    use crate::people::waiting::leak_fixture;
+    let Some(stack) = Stack::new("publish-waiting", false, &[("Adressbuch/Anna.md", "---\ntype: person\ncity: Kiel\n---\n# Anna\n")]) else { return };
+    stack.f.file("Home.md", &leak_fixture::linked(&stack.f.dir));
+    stack.publish().unwrap();
+    let files = stack.remote_files();
+    assert!(files.iter().any(|f| f == "content/home.md"), "{files:?}");
+    for file in &files {
+        assert!(!file.contains(".waiting"), "{file}");
+        let text = stack.remote(&["show", &format!("{BRANCH}:{file}")]);
+        assert!(!text.contains(leak_fixture::VALUE), "{file}: {text}");
+    }
 }

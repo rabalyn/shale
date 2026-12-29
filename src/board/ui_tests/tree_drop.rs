@@ -180,6 +180,8 @@ fn board_035_a_drop_on_a_folder_of_the_file_list_still_moves_the_file() {
     w.tree_drag("Free", to);
     assert!(w.painted("Move “Free”") || w.hl.text.iter().any(|(t, _)| t.contains("Move “Free” into")), "the file list's own hint shows");
     w.drop_at(to);
+    w.app.finish_move_job();
+    w.hl.frames(&mut w.app, 2);
     assert!(w.dir.join("Plain Folder/Free.md").exists() && !w.dir.join("Free.md").exists());
     assert_eq!(w.board_text(), FLOW);
 }

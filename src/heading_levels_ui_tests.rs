@@ -24,7 +24,7 @@ impl Fx {
         app.open(Path::new(NOTE), false);
         let mut hl = Headless::new();
         hl.frames(&mut app, 4);
-        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.to_string();
+        app.notes.get_mut(Path::new(NOTE)).unwrap().text = text.into();
         hl.frames(&mut app, 3);
         Fx { app, hl, _dir: dir, _clock }
     }
@@ -63,7 +63,7 @@ impl Fx {
 
 const DEEP: &str = "## Plan\ntext\n### Steps\n```\n## code\n```\n$$\n### math\n$$\n";
 
-// spec: EDIT-115
+// spec: EDIT-115, EDIT-284
 #[test]
 fn edit_115_the_bar_shows_above_the_text_in_the_editor_and_in_the_reading_view_and_only_when_levels_are_missing() {
     let mut fx = Fx::new("shown", DEEP);
@@ -163,4 +163,24 @@ fn edit_117_the_cross_hides_the_bar_for_the_note_in_every_tab_and_view_and_it_st
     fx.hl.frames(&mut fx.app, 3);
     fx.app.notes.get_mut(Path::new("Notes and links.md")).unwrap().text = "## X\n".into();
     assert!(fx.bar().is_some(), "another note");
+}
+
+const BOARD: &str = "---\ntype: board\n---\n## Doing\nquery: status:doing\n\n## Done\nquery: status:done\n";
+
+fn lanes(text: &str) -> Vec<String> {
+    crate::board::file::Board::parse(text).lanes.iter().map(|l| l.name.clone()).collect()
+}
+
+// spec: BOARD-002, EDIT-115, EDIT-116
+#[test]
+fn board_002_edit_115_a_board_note_has_no_heading_bar_and_nothing_moves_its_lanes() {
+    let mut fx = Fx::new("board", BOARD);
+    assert_eq!(fx.bar(), None, "the lanes are headings that carry meaning");
+    assert!(!fx.has("Move all up by 1"));
+    fx.set_reading(true);
+    assert_eq!(fx.bar(), None, "also in the reading view");
+    fx.app.shift_headings(Path::new(NOTE));
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), BOARD);
+    assert_eq!(lanes(&fx.text()), ["Doing", "Done"]);
 }

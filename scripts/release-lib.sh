@@ -8,6 +8,7 @@
 # (the date of a changelog section, default today); LAND_* is passed on to land.sh. A release also
 # runs scripts/bench-release.sh (BUILD-034): BENCH_SKIP=yes leaves it out, BENCH_ALLOW=yes lets a
 # performance regression pass (make-release.sh --skip-bench, --allow-perf-regression).
+# coverage_record_check (DEV-128, #979) asks scripts/coverage-check.sh (in this folder) for a passed check of the code of origin/main.
 # SHALE_PREV_PUBLISHED, when set (also empty), is used instead of asking gh for the last published
 # release (published_release below).
 
@@ -73,12 +74,20 @@ last_release() {
   git tag --list 'v*' | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true
 }
 
-# set_version <folder> <version>: Cargo.toml's package version and the `shale` entry of Cargo.lock
+# set_version <folder> <version>: the one version of Shale and of every first-class add-on (FORGE-038, #1270): the first
+# `version = "..."` line of the root Cargo.toml (`[workspace.package]`; a plain `[package]` version in older layouts), the
+# `version` of every crates/*/manifest.toml, and the entries of Cargo.lock of the package `shale` and of every `shale-*` crate
+# (the add-ons and the protocol crate, which say `version.workspace = true`). The internal crates (serde_yaml, test-dir) keep theirs.
 set_version() {
-  local dir=$1 v=$2
+  local dir=$1 v=$2 m
   sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$dir/Cargo.toml"
+  for m in "$dir"/crates/*/manifest.toml; do
+    [ -f "$m" ] || continue
+    sed -i "0,/^version = \".*\"/s//version = \"$v\"/" "$m"
+  done
   awk -v v="$v" '
-    /^name = "shale"$/ { on = 1; print; next }
+    /^\[\[package\]\]/ { on = 0 }
+    /^name = "shale(-[^"]*)?"$/ { on = 1; print; next }
     on && /^version = / { print "version = \"" v "\""; on = 0; next }
     { print }
   ' "$dir/Cargo.lock" > "$dir/Cargo.lock.new"
@@ -180,6 +189,18 @@ github_code_scanning() {
     return 0
   fi
   die "$msg"
+}
+
+# hayro_watch_note: a reminder, never a check (BUILD-071, #1278). hayro publishes its hangs and crashes as ordinary issues, not as
+# advisories, so `cargo audit` does not see them; a release asks for a look at the issues closed upstream since the vendored version
+# and at the three open ones Shale waits for. Printed only, because the look needs the network and a person's judgement.
+hayro_watch_note() {
+  local v
+  v=$(git show "refs/remotes/$REMOTE/main:Cargo.toml" 2>/dev/null | sed -n 's|^hayro = { path = "vendor/hayro-\([0-9][0-9.]*\)".*|\1|p' | head -n 1) || true
+  [ -n "$v" ] || return 0
+  echo "note: hayro $v is vendored (BUILD-071): read the issues LaurenzV/hayro closed since its release and the open ones #1052, #1588, #1865:"
+  echo "  gh api 'repos/LaurenzV/hayro/issues?state=closed&since=<date of hayro $v>&per_page=100' -q '.[] | \"#\\(.number) \\(.title)\"'"
+  echo "  gh issue view 1052 -R LaurenzV/hayro; and 1588, 1865; a Shale patch of vendor/PATCHES.md is dropped when its fix is released"
 }
 
 # release_issue <x.y.z>: the number of the open issue "Release x.y.z", made when there is none
@@ -311,6 +332,23 @@ extension_version_check() {
   die "the extension changed since v$last but its version in extension/manifest.json is $new (v$last had $old): raise it, a store takes an upload only with a higher version"
 }
 
+# coverage_record_check <kind> <commit> <dry-run: yes|no> (DEV-128, #979): the CI job `coverage` fails a tag when the total line coverage is
+# more than 0.5 points below the baseline, which has stopped releases after the tag was made. So no tag is made, and nothing changed, unless
+# scripts/coverage-check.sh holds a passed check for the code of the commit (a land.sh that measured made it; the hash of the code ignores the
+# version, the changelog and documents, so the version bump of this very run keeps it valid). A dry run only says it.
+coverage_record_check() {
+  local out
+  if out=$(bash "$LIB_DIR/coverage-check.sh" passed "$2" 2>&1); then
+    echo "$out"
+    return 0
+  fi
+  if [ "$3" = yes ]; then
+    echo "(--dry-run) the $1 would stop here: $out"
+    return 0
+  fi
+  die "$out; nothing was changed or tagged"
+}
+
 tag_and_push() {
   local kind=$1 v=$2 issue=$3 dry=$4 tag="v$2" common wt branch base bump_commit merge tip msg note bench_rc
   is_semver "$v" || die "$v is not a semver version (x.y.z or x.y.z-rc.n)"
@@ -323,6 +361,7 @@ tag_and_push() {
   [ -z "$(git ls-remote --tags "$REMOTE" "refs/tags/$tag")" ] || die "the tag $tag exists on $REMOTE already"
   local main prev
   main=$(git rev-parse "refs/remotes/$REMOTE/main")
+  coverage_record_check "$kind" "$main" "$dry"
   if [ "$(version_at "$main")" = "$v" ]; then
     # the bump of an earlier run landed but was not tagged (its check failed, #348): tag it now
     echo "$kind tag: $tag (the version $v is on $REMOTE/main already, an earlier run landed it without a tag; this run checks and tags $(git rev-parse --short "$main"))"

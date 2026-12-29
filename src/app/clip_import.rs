@@ -14,8 +14,10 @@ use std::time::{Duration, Instant};
 /// The task of the import of clips (CLIP-067): it cannot be cancelled, what it has not reached waits in the spool.
 pub const CLIP_IMPORT: Key = Key::new("clip-import");
 
-/// How often the spool is looked at while no import runs (CLIP-009): the fallback when the ping of the native host
-/// (CLIP-067) did not arrive or no Shale was running when the clip was stored.
+/// How soon after a look the spool is looked at again, when a frame comes (CLIP-009). The frames themselves come from
+/// the ping of the native host (CLIP-067), from anything else that wakes the window, and at least once a minute from
+/// the safety frame (PERF-024): the fallback when the ping did not arrive or no Shale was running when the clip was
+/// stored. The window no longer wakes every few seconds for it.
 const LOOK_EVERY: Duration = Duration::from_secs(3);
 
 /// The state of the importer.
@@ -28,6 +30,8 @@ pub struct ClipImport {
     looked: Option<Instant>,
     /// The clips that go through the Import dialog and the first-clip question (CLIP-071, CLIP-073).
     pub(super) dialog: super::clip_dialog::ClipDialog,
+    /// Set to stop the job's wait for the lock on the vault's files; the job ends with the program otherwise (SYNC-151).
+    pub(super) stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
     /// What the person was last told about clips that wait, so the same words are not said every few seconds.
     said: Option<String>,
 }
@@ -40,6 +44,13 @@ impl ClipImport {
     /// The next frame looks at the spool, not after the pause (the ping of the native host, CLIP-067).
     pub fn look_now(&mut self) {
         self.looked = None;
+    }
+
+    /// A look has just been made and the next by time is an hour away: only the ping of the native host can start an import
+    /// now (a test of CLIP-067 needs no wait for the real pause, DEV-130).
+    #[cfg(test)]
+    pub fn looked_just_now_and_the_next_is_far(&mut self) {
+        self.looked = Some(Instant::now() + Duration::from_secs(3600));
     }
 
     /// For the list of running jobs that a test waits for (DEV-041).
@@ -81,7 +92,6 @@ impl ShaleApp {
             return;
         }
         let Some(spool) = self.clip_import.spool.clone() else { return };
-        ctx.request_repaint_after(LOOK_EVERY);
         // the clips stay in the spool while the clip folder is moved, or laid out by a newer Shale (ADDON-028)
         if self.sources_blocked().is_some() {
             return;
@@ -95,7 +105,8 @@ impl ShaleApp {
         let Some(task) = self.busy.begin(CLIP_IMPORT, "Importing saved web pages…") else { return };
         let repaint = ctx.clone();
         let config = crate::config::config_path();
-        let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::time::now()), move || repaint.request_repaint());
+        let stop = std::sync::Arc::clone(&self.clip_import.stop);
+        let rx = crate::jobs::spawn(move || crate::clip::import::import_spool(&spool, &|| crate::clip::import_target(config.as_deref()), crate::time::now(), &stop), move || repaint.request_repaint());
         self.clip_import.job = Some((rx, task));
     }
 
@@ -141,8 +152,16 @@ impl ShaleApp {
         self.clip_register(&report.imported);
         match report.imported.as_slice() {
             [] => {}
-            [one] => self.toast(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))),
-            many => self.toast(format!("Saved {} web pages", many.len())),
+            [one] => self.say(crate::messages::Message::new(format!("Saved web page: {}", crate::vault::rel_to_string(&one.note))).open(crate::messages::Target::Note(one.note.clone()))),
+            many => {
+                let text = format!("Saved {} web pages", many.len());
+                // their folder, when they are all in one
+                let folder = many.first().and_then(|n| n.note.parent()).filter(|f| many.iter().all(|n| n.note.parent() == Some(*f)));
+                match folder {
+                    Some(folder) => self.toast_note(text, folder.to_path_buf()),
+                    None => self.toast(text),
+                }
+            }
         }
         for (file, request) in &report.requests {
             self.clip_apply_request(file, request);

@@ -21,7 +21,7 @@ struct Outside {
 impl<'a> Device<'a> for Outside {
     fn draw_path(&mut self, _: &BezPath, _: DrawProps<'a>, _: &DrawMode) {}
     fn push_clip_path(&mut self, _: &ClipPath) {}
-    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode) {}
+    fn push_transparency_group(&mut self, _: f32, _: Option<SoftMask<'a>>, _: BlendMode, _: bool, _: bool) {}
     fn draw_glyph_run(&mut self, run: &GlyphRun<'_, 'a>, p: DrawProps<'a>, _: &DrawMode) {
         // a lone glyph is not text of the note: the page number of the scientific poster is drawn at
         // y = -125 pt of every poster, also of one that fits

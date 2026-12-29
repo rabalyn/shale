@@ -119,12 +119,12 @@ fn a_cut_block_is_the_persons_own_text_and_is_never_changed() {
 fn the_file_is_written_only_when_the_text_changes_and_never_made_for_nothing() {
     let env = Env::new("ignore-write");
     let v = env.folder("vault");
-    ignore::write(&v, &ignore::Doc::default()).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &ignore::Doc::default()).unwrap();
     assert!(!v.join(ignore::FILE).exists(), "no empty .gitignore is made");
-    ignore::write_raw(&v, "x\n").unwrap();
+    ignore::write_raw(crate::git::TreeGuard::shared_test(), &v, "", "x\n").unwrap();
     assert_eq!(ignore::read_raw(&v).unwrap(), "x\n");
     // the expert's editor writes the text as it is
-    ignore::write_raw(&v, "# only a comment\n\n\n*.a\n").unwrap();
+    ignore::write_raw(crate::git::TreeGuard::shared_test(), &v, "x\n", "# only a comment\n\n\n*.a\n").unwrap();
     assert_eq!(ignore::read_raw(&v).unwrap(), "# only a comment\n\n\n*.a\n");
 }
 
@@ -243,9 +243,9 @@ fn a_file_name_with_special_characters_is_stopped_literally() {
     write(&v, name, "1\n");
     write(&v, "A/x.md", "2\n");
     env.git(&v, &["add", "-A"]);
-    ignore::stop_tracking(&env.git, &v, &[name.to_string()]).unwrap();
+    assert_eq!(ignore::stop_tracking(&env.git, &v, &[PathBuf::from(name)]).unwrap(), 1);
     assert_eq!(env.git(&v, &["ls-files"]), "A/x.md");
-    ignore::stop_tracking(&env.git, &v, &[]).unwrap();
+    assert_eq!(ignore::stop_tracking(&env.git, &v, &[]).unwrap(), 0);
 }
 
 // spec: SYNC-094
@@ -284,8 +284,8 @@ fn sec_056_a_linked_gitignore_is_neither_read_nor_written_through() {
         return;
     }
     assert!(ignore::read_raw(&v).is_err(), "a link is not read");
-    assert!(ignore::write_raw(&v, "*.log\n").is_err());
-    assert!(ignore::apply_defaults(&v, &sources().rules()).is_err());
+    assert!(ignore::write_raw(crate::git::TreeGuard::shared_test(), &v, "", "*.log\n").is_err());
+    assert!(ignore::apply_defaults(crate::git::TreeGuard::shared_test(), &v, &sources().rules()).is_err());
     assert_eq!(std::fs::read_to_string(outside.join("target")).unwrap(), "keep me\n", "nothing was written behind the link");
 }
 

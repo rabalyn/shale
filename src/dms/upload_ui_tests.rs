@@ -96,7 +96,7 @@ fn dms_052_the_paperless_link_comes_next_to_the_local_one_and_the_origin_is_reco
     let o = origin_of(Path::new("docs/Scan.pdf"), "https://p.example", 77, 1_795_000_000, "ab");
     assert_eq!((o.file.as_str(), o.id, o.base.as_str(), o.downloaded, o.sha256.as_str()), ("docs/Scan.pdf", 77, "https://p.example", 1_795_000_000, "ab"));
     let dir = test_dir::TestDir::new("dms-052");
-    crate::dms::origin::record(dir.path(), o.clone()).unwrap();
+    crate::dms::origin::record(crate::git::TreeGuard::shared_test(), dir.path(), o.clone()).unwrap();
     assert_eq!(crate::dms::origin::load(dir.path()), vec![o]);
 }
 
@@ -189,7 +189,7 @@ fn dms_055_the_upload_is_a_task_that_gives_the_checksum_and_ends_when_the_server
     std::fs::write(&file, b"%PDF-1.4 a scan").unwrap();
     let busy = Busy::default();
     let meta = UploadMeta { title: Some("Scan".into()), ..UploadMeta::default() };
-    let job = start(&busy, &fake.address(), Secret::new(crate::dms::fake_server::TOKEN), file.clone(), meta.clone(), || {}).expect("the task starts");
+    let job = start(&busy, &fake.address(), Secret::new(crate::dms::fake_server::TOKEN), dir.path().to_path_buf(), file.clone(), meta.clone(), || {}).expect("the task starts");
     let (done, sha256) = wait(&job).unwrap();
     assert_eq!(done, Uploaded::Done { id: 77 });
     assert_eq!(sha256, crate::digest::sha256_hex(b"%PDF-1.4 a scan"));
@@ -204,9 +204,33 @@ fn dms_055_the_upload_is_a_task_that_gives_the_checksum_and_ends_when_the_server
             Response::json(404, &json!({}))
         }
     });
-    let first = start(&busy, &slow.address(), Secret::new("tok"), file.clone(), meta.clone(), || {}).expect("the task starts");
-    assert!(start(&busy, &slow.address(), Secret::new("tok"), file, meta, || {}).is_none(), "the same file is uploaded once at a time");
+    let first = start(&busy, &slow.address(), Secret::new("tok"), dir.path().to_path_buf(), file.clone(), meta.clone(), || {}).expect("the task starts");
+    assert!(start(&busy, &slow.address(), Secret::new("tok"), dir.path().to_path_buf(), file, meta, || {}).is_none(), "the same file is uploaded once at a time");
     let (answer, _) = wait(&first).unwrap();
     assert_eq!(answer, Uploaded::Duplicate { id: 9, title: "Already there".into() }, "a duplicate comes back as a question, nothing was sent");
     assert!(slow.requests().iter().all(|r| r.method != "POST"));
+}
+
+// spec: DATA-041
+// Read the file in `start` with `limits::read_capped` alone (without `one_state::read`) and it is sent while the files are held.
+#[test]
+fn data_041_a_file_is_not_uploaded_to_paperless_while_the_files_of_the_vault_are_being_changed() {
+    let fake = server();
+    let (dir, _) = vault_with_scan("data-041-dms");
+    let file = dir.path().join("docs").join("Scan.pdf");
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(dir.path()));
+    tree.set_reader_wait(std::time::Duration::from_millis(20));
+    let held = tree.try_hold().expect("free");
+    let busy = Busy::default();
+    let go = || start(&busy, &fake.address(), Secret::new(crate::dms::fake_server::TOKEN), dir.path().to_path_buf(), file.clone(), UploadMeta::default(), || {}).expect("the task starts");
+    let Err(why) = wait(&go()) else { panic!("uploaded while the files were held") };
+    assert!(why.to_string().contains(&crate::one_state::busy_words()), "{why}");
+    assert!(fake.requests().is_empty(), "nothing went to the server");
+    drop(held);
+    // a holder that comes in the middle of the reading: the file is read again, and the whole file is sent
+    let reads = crate::one_state::holder_in_the_middle(dir.path(), "docs/Scan.pdf");
+    let (done, sha256) = wait(&go()).unwrap();
+    assert_eq!(done, Uploaded::Done { id: 77 });
+    assert_eq!(sha256, crate::digest::sha256_hex(b"%PDF-1.4 a scan"));
+    assert_eq!(reads.load(std::sync::atomic::Ordering::SeqCst), 2);
 }

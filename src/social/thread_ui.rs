@@ -63,7 +63,7 @@ pub fn show(ui: &mut Ui, st: &mut SocialState, entry: &SocialAccountEntry, tab: 
             back = r.clicked();
             ui.label(RichText::new("Conversation").strong().size(crate::fonts::px(15.0)).color(theme::palette().text_strong));
             if snapshot.as_ref().is_some_and(|s| s.1.is_none() && s.2.is_none()) {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
             }
         });
     });

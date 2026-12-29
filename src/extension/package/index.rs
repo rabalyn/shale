@@ -27,6 +27,10 @@ pub struct Entry {
     /// What the add-on will ask for, to show before the install (the manifest is the truth, EXT-028).
     #[serde(default)]
     pub capabilities: Capabilities,
+    /// The links a first-party add-on asks for before it is installed (EXT-242), as the raw entries of a manifest's `[[links]]` (EXT-238): they are
+    /// checked by [`Entry::read_links`], and one that is not valid is ignored without refusing the index.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "shale_source_protocol::link_entries")]
+    pub links: Vec<serde_json::Value>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +79,12 @@ impl Entry {
     /// What the package of this entry must be.
     pub fn expected(&self, target: Target) -> Expected<'_> {
         Expected { id: &self.id, version: &self.version, target }
+    }
+
+    /// The links of the entry checked by the rules of EXT-238 to EXT-240. The page's sections of an add-on that is not installed are not known, so only
+    /// the shape of a section id is checked (EXT-242). What is refused is left out.
+    pub fn read_links(&self) -> shale_source_protocol::Links {
+        shale_source_protocol::read_links(&self.links, None)
     }
 
     fn check(&self) -> Result<(), String> {

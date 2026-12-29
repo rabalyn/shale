@@ -110,6 +110,8 @@ struct W {
     underlined: Vec<String>,
     /// Where the last frame painted each text.
     text_rects: Vec<(String, Rect)>,
+    /// What was put on the clipboard last.
+    copied: Option<String>,
     /// What the last frame filled: rectangles and their colour.
     fills: Vec<(Rect, Color32)>,
     /// The size of the window the frames are run in.
@@ -127,6 +129,9 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         // these tests drive the Linux/Windows defaults (Ctrl+H, the Alt keys of the buttons); macOS has other ones (KEY-019, MAIL-229)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // (the two actions that move the keyboard one place have no default key since KEY-075: the tests of the pane moves bind Ctrl+H / Ctrl+L, as a person can)
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.cfg.mail_sync_minutes = 0;
         // the watched folders have their own tests; here they would add connections that other tests count
         app.mail.watch.enabled = false;
@@ -145,7 +150,7 @@ impl W {
         app.show_view(View::mail(), false);
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx);
-        let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], underlined: vec![], text_rects: vec![], fills: vec![], size: Vec2::new(1500.0, 900.0) };
+        let mut w = W { app, ctx, t: 0.0, server, dir, account, offline, texts: vec![], underlined: vec![], text_rects: vec![], copied: None, fills: vec![], size: Vec2::new(1500.0, 900.0) };
         w.until("the mail store opens", |a| a.mail.ready_store().is_some());
         w
     }
@@ -163,6 +168,11 @@ impl W {
         let app = &mut self.app;
         let mut out = self.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
+        for c in &out.platform_output.commands {
+            if let egui::OutputCommand::CopyText(t) = c {
+                self.copied = Some(t.clone());
+            }
+        }
         let mut texts = vec![];
         let mut text_rects = vec![];
         let mut fills = vec![];
@@ -249,7 +259,9 @@ impl W {
 
     fn click(&mut self, key: &str) {
         let mut r = self.rect(key);
-        if self.app.modal.is_some() {
+        // (the questions of the compose window are dialogs of their own, also when no modal is open)
+        let asking = self.app.mail.compose.as_ref().is_some_and(|c| c.ask.is_some() || !c.disk_asks.is_empty());
+        if self.app.modal.is_some() || asking {
             // a dialog is centred and may still be changing its size: wait until the control
             // stays where it is
             let mut same = 0;
@@ -587,6 +599,9 @@ fn nav_048_the_mail_accounts_dialog_sets_its_sections_apart() {
 #[test]
 fn removing_an_account_clears_its_password_and_keeps_its_mail() {
     let mut w = W::new("remove", true);
+    // the password goes after a save that holds the list without the account in the settings file (CFG-096, #1547): this window keeps a settings file of its own
+    let _settings = crate::config::testing::TestConfig::new("mail-remove");
+    w.app.config_kept = true;
     w.sync_and_wait();
     let root = w.app.mail.root.clone();
     let emls = |root: &Path| -> usize {
@@ -603,6 +618,7 @@ fn removing_an_account_clears_its_password_and_keeps_its_mail() {
     w.click("md:done");
     assert!(w.app.cfg.mail_accounts.is_empty());
     let id = w.account.id.clone();
+    // (a background job, after the save)
     w.until("the secret is cleared", move |_| secrets::mail_secret(&id, MailSecret::Password).is_none());
     assert_eq!(emls(&root), before, "the local copy stays");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("stays in")), "{:?}", w.app.toasts);
@@ -867,8 +883,8 @@ fn opening_trash_lists_it_on_demand_and_a_message_is_loaded_with_its_button() {
     let listed_before = w.server.state().verbs().iter().filter(|v| v.starts_with("EXAMINE \"Trash\"")).count();
     assert_eq!(listed_before, 0, "the sync did not look into Trash");
     w.open_folder("Trash");
-    assert!(matches!(w.app.mail.listings.get(&trash), Some(ListingState::Loading) | Some(ListingState::Done(_))), "opening Trash starts the listing");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    assert!(matches!(w.app.mail.paging.listings.get(&trash), Some(ListingState::Loading) | Some(ListingState::Done(_))), "opening Trash starts the listing");
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter"]);
     w.frame(vec![]);
     assert!(w.shows("not downloaded"), "rows say so");
@@ -890,6 +906,114 @@ fn opening_trash_lists_it_on_demand_and_a_message_is_loaded_with_its_button() {
     assert_eq!(examines(&w), n);
     // and still nothing that changes a mailbox
     assert!(w.server.state().verbs().iter().all(|v| !v.starts_with("SELECT") && !v.starts_with("STORE")));
+}
+
+/// Trash with one mail more, the last to arrive there (the highest UID) and the oldest by date; a listing takes `limit` headers.
+fn paged_trash(tag: &str, limit: usize) -> (W, i64) {
+    let mut w = W::new(tag, true);
+    w.server.state().add_message("Trash", dated("Moved late", "Bob <bob@x.de>", "An old mail, deleted last.", 1), NOW - 13 * 86_400);
+    w.sync_and_wait();
+    w.app.mail.paging.limit = limit;
+    let trash = w.folder_id("Trash");
+    w.open_folder("Trash");
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == limit);
+    (w, trash)
+}
+
+// spec: MAIL-258, EXT-464
+#[test]
+fn mail_258_the_end_of_a_listed_folder_brings_the_next_headers_until_there_are_none() {
+    let (mut w, trash) = paged_trash("older", 1);
+    assert_eq!(w.subjects(), vec!["Moved late"]);
+    w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+    w.click("mail:older");
+    w.until("the second page", move |a| a.mail.total == 2 && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
+    assert_eq!(w.subjects(), vec!["Spam offer", "Moved late"], "each mail takes its place by date");
+    // a key on the last row asks too
+    w.app.mail.move_cursor(1);
+    w.app.mail.move_cursor(1);
+    w.until("the last page", move |a| a.mail.total == 3 && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
+    assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter", "Moved late"]);
+    w.frame(vec![]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left: no line");
+}
+
+// spec: MAIL-261
+#[test]
+fn mail_261_the_list_reaches_past_a_message_without_headers_and_says_that_it_could_not_be_read() {
+    let mut w = W::new("unreadable", true);
+    let uid = w.server.state().add_message("Trash", dated("Moved late", "Bob <bob@x.de>", "An old mail, deleted last.", 1), NOW - 13 * 86_400);
+    w.sync_and_wait();
+    w.server.state().silent_uids = vec![uid];
+    w.app.mail.paging.limit = 1;
+    let trash = w.folder_id("Trash");
+    w.open_folder("Trash");
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))));
+    for wanted in 1..=2 {
+        w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+        w.click("mail:older");
+        w.until("the next page", move |a| a.mail.total == wanted && !a.mail.paging.older.get(&trash).is_some_and(|o| o.loading));
+    }
+    w.frame(vec![]);
+    assert_eq!(w.subjects(), vec!["Spam offer", "Old newsletter"]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left to ask for: the line ends");
+    assert!(w.app.mail.rects.iter().any(|r| r.0 == "mail:unread"), "the list says that one could not be read");
+}
+
+// spec: MAIL-259
+#[test]
+fn mail_259_an_open_menu_stays_on_its_mail_when_a_page_comes_in_above_it() {
+    let (mut w, trash) = paged_trash("oldermenu", 1);
+    w.until("the row is on screen", |a| a.mail.rects.iter().any(|r| r.0 == "mail:row:0"));
+    w.app.mail.cursor = Some(0);
+    w.app.mail.open_menu_by_key();
+    let cfg = w.app.cfg.clone();
+    w.app.mail.load_older(&cfg, trash);
+    w.until("the second page", |a| a.mail.total == 2);
+    let target = w.app.mail.kbd.menu.as_ref().map(|m| m.target);
+    assert_eq!(target, Some(crate::mail::keys::MenuTarget::Message(1)), "the menu moved with its mail");
+    assert_eq!(w.subjects()[1], "Moved late");
+}
+
+// spec: MAIL-260, MAIL-259, EXT-464
+#[test]
+fn mail_260_the_end_of_the_hits_of_a_search_brings_the_next_ones_until_there_are_none() {
+    let mut w = W::new("morehits", true);
+    w.sync_and_wait();
+    let search = |w: &mut W| {
+        // (every address of the seed ends in x.de)
+        w.app.mail.query = "x".into();
+        w.app.mail.search_now();
+        w.until("the hits", |a| !a.mail.searching && a.mail.results.is_some());
+        w.app.mail.results.as_ref().unwrap().iter().map(|m| m.id).collect::<Vec<_>>()
+    };
+    let all = search(&mut w);
+    assert!(all.len() >= 3, "{all:?}");
+    w.app.mail.clear_search();
+    w.app.mail.paging.hits.page = 1;
+    assert_eq!(search(&mut w), all[..1]);
+    w.until("the line says that there is more", |a| a.mail.rects.iter().any(|r| r.0 == "mail:older"));
+    w.app.mail.cursor = Some(0);
+    w.click("mail:older");
+    w.until("the second page", |a| !a.mail.searching && a.mail.list_len() == 2);
+    assert_eq!(w.app.mail.cursor, Some(0), "the cursor stays on its mail");
+    w.app.mail.cursor = Some(1);
+    w.app.mail.open_menu_by_key();
+    let cfg = w.app.cfg.clone();
+    w.app.mail.load_tail(&cfg);
+    w.until("the third page", |a| !a.mail.searching && a.mail.list_len() == 3);
+    let target = w.app.mail.kbd.menu.as_ref().map(|m| m.target);
+    assert_eq!(target, Some(crate::mail::keys::MenuTarget::Message(1)), "the menu stays with its mail");
+    w.app.mail.kbd.menu = None;
+    for n in 4..=all.len() {
+        // a key on the last row asks too
+        w.app.mail.cursor = Some(n - 2);
+        w.app.mail.move_cursor(1);
+        w.until("the next page", move |a| !a.mail.searching && a.mail.list_len() == n);
+    }
+    assert_eq!(w.app.mail.results.as_ref().unwrap().iter().map(|m| m.id).collect::<Vec<_>>(), all, "the rows shown stay, every hit is reached");
+    w.frame(vec![]);
+    assert!(!w.app.mail.rects.iter().any(|r| r.0 == "mail:older"), "nothing is left: no line");
 }
 
 // spec: MAIL-055
@@ -1413,7 +1537,7 @@ fn import_hands_the_stored_mail_to_the_import_dialog_and_writes_nothing_until_im
     // several marked mails, one of them not downloaded: the others go, the dialog says why
     w.open_folder("Trash");
     let trash = w.folder_id("Trash");
-    w.until("Trash is listed", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    w.until("Trash is listed", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     w.open_folder("INBOX");
     w.frame(vec![]);
     w.press(Key::J, Modifiers::NONE);
@@ -1494,6 +1618,7 @@ fn fifty_thousand_messages_lay_out_only_the_visible_rows_and_a_steady_frame_runs
         texts: vec![],
         underlined: vec![],
         text_rects: vec![],
+        copied: None,
         fills: vec![],
         size: Vec2::new(1500.0, 900.0),
     };
@@ -1586,7 +1711,7 @@ fn an_oauth2_account_signs_in_through_the_dialog_syncs_renews_its_token_and_asks
     use crate::http_test_client::{http_get, try_http_get};
     use crate::mail::oauth_fake_tests::FakeOAuth;
     use std::sync::atomic::{AtomicBool, Ordering};
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let provider = FakeOAuth::start();
@@ -1764,10 +1889,14 @@ fn keys_mark_read_flag_delete_and_move_work_on_the_cursor_and_on_the_marked_mail
     let mut w = inbox_with_cursor("keys2");
     // u: read (the list is bold and dotted for unread, plain for read); the server is told
     assert!(w.has("mail:unread:0"));
+    // the pretend server cannot answer while the test holds its state (#1128)
+    let state = w.server.state.clone();
+    let held = state.lock().unwrap();
     w.press(Key::U, Modifiers::NONE);
     w.frame(vec![]);
     assert!(!w.has("mail:unread:0"), "read mail is not marked as unread");
     assert!(w.has("mail:pending-mark:0"), "while the server has not answered, the row says so");
+    drop(held);
     w.settle_ops();
     w.frame(vec![]);
     assert_eq!(w.server_flags("INBOX", 3), vec!["\\Seen"]);
@@ -1911,7 +2040,7 @@ fn delete_in_trash_asks_first_and_names_the_count_and_only_the_confirmation_dele
     w.sync_and_wait();
     w.open_folder("Trash");
     let trash = w.folder_id("Trash");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     w.frame(vec![]);
     // another program flagged mail 2 as deleted: it must survive "delete forever" of mail 1
     w.server.state().set_flags("Trash", 2, &["\\Deleted"]);
@@ -2003,30 +2132,32 @@ fn opening_a_message_marks_it_read_after_the_delay_only_if_the_setting_is_on_and
     }
     assert!(w.server_flags("INBOX", 1).is_empty());
     drop(w);
-    // on, with a delay: not at once, then yes
+    // on, with a delay: not at once, then yes (the delay is a long one and the test moves the clock of the delay, DEV-130)
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     let mut w = W::new("markread-on", true);
     w.app.cfg.mail_mark_read = true;
-    w.app.cfg.mail_mark_read_secs = 1;
+    w.app.cfg.mail_mark_read_secs = 60;
     w.sync_and_wait();
     w.until("the Inbox is open", |a| a.mail.total == 3);
     w.open_mail("Invoice 2026");
-    let opened = Instant::now();
     for _ in 0..8 {
         w.frame(vec![]);
-        std::thread::sleep(Duration::from_millis(10));
     }
-    assert!(opened.elapsed() < Duration::from_millis(900) && w.server_flags("INBOX", 1).is_empty(), "not before the delay");
+    assert!(w.server_flags("INBOX", 1).is_empty(), "not before the delay");
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::from_secs(60)));
     w.until("it is marked read", |a| a.mail.pending_total == 0 && a.mail.open.as_ref().is_some_and(|o| o.msg.is_seen()));
     w.settle_ops();
     assert_eq!(w.server_flags("INBOX", 1), vec!["\\Seen"]);
     assert!(w.server.state().verbs().iter().all(|v| !v.contains("BODY[") || v.contains("BODY.PEEK[")), "bodies are always fetched with PEEK");
-    // closing the message before the delay: it stays unread
+    // closing the message before the delay: it stays unread, however far the clock moves afterwards
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     w.open_mail("Lunch plans");
     w.press(Key::Escape, Modifiers::NONE);
-    std::thread::sleep(Duration::from_millis(1100));
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::from_secs(3600)));
     for _ in 0..5 {
         w.frame(vec![]);
     }
+    super::ui::READ_CLOCK_SKEW.with(|c| c.set(Duration::ZERO));
     assert!(w.server_flags("INBOX", 2).is_empty(), "a message closed before the delay was not read");
 }
 
@@ -2293,6 +2424,24 @@ impl W {
     fn drafts_on_disk(&self) -> Vec<crate::mail::outbox::DraftInfo> {
         crate::mail::outbox::Outbox::new(&self.app.mail.root).list_drafts(None)
     }
+}
+
+// spec: MEDIA-033
+#[test]
+fn media_033_text_naming_a_file_stays_text_in_a_mail() {
+    let (mut w, _smtp) = compose_world("pastetext", 1);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let out = test_dir::TestDir::new("mailui-pastetext-out");
+    let f = out.join("x.png");
+    std::fs::write(&f, b"x").unwrap();
+    let pasted = format!("x-special/nautilus-clipboard\ncopy\n{}\n", crate::media::intake::file_uri(&f));
+    w.write_body("");
+    let mut raw = RawInput { events: vec![Event::Paste(pasted.clone())], ..Default::default() };
+    assert_eq!(crate::media::clipboard::Watch::default().arrive(&w.ctx, &mut raw, &crate::media::clipboard::Reader::none()), None);
+    w.frame(raw.events);
+    w.frame(vec![]);
+    assert!(w.compose_field("body").contains(&pasted), "{}", w.compose_field("body"));
+    assert!(w.app.mail.compose.as_ref().unwrap().draft.attachments.is_empty() && w.app.drag.paste.running.is_empty());
 }
 
 // spec: MAIL-150, MAIL-151, MAIL-132, MAIL-141, MAIL-128
@@ -2765,6 +2914,897 @@ fn attachments_come_from_the_vault_and_notes_and_addresses_from_the_people_notes
     w.click("mail:compose:att-add");
     assert!(w.app.mail.compose.as_ref().unwrap().error.as_deref().is_some_and(|e| e.contains("nonexistent")));
     assert!(w.app.mail.compose.as_ref().unwrap().draft.attachments.is_empty());
+}
+
+/// A note with a comment and an own version, both holding SECRET.
+const PRIVATE_NOTE: &str = "# Priv\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2\n<!-- /shale: mine -->\nend\n";
+
+// spec: MAIL-127, #1482
+#[test]
+fn mail_127_attach_note_says_how_many_comments_go_along_and_the_old_notice_for_the_versions_stays() {
+    let (mut w, _smtp) = compose_world("attach-private", 0);
+    std::fs::write(w.dir.join("Priv.md"), PRIVATE_NOTE).unwrap();
+    std::fs::write(w.dir.join("Quiet.md"), "# Quiet\nnothing\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the notes", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Priv.md") && v.files.iter().any(|f| f.0 == "Quiet.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for name in ["priv", "quiet"] {
+        w.click("mail:compose:att-note");
+        w.settle();
+        w.type_text(name);
+        w.frame(vec![]);
+        w.click("mail:picker:0");
+    }
+    w.frame(vec![]);
+    // the comment goes along; the own version was left out as before (OWN-020), so it is not counted
+    assert!(w.shows("Priv.md: This note holds 1 comment. It is sent with the file."), "{:?}", w.texts);
+    assert!(!w.shows("version of your own"), "{:?}", w.texts);
+    assert!(w.shows("1 of your versions was not attached"), "the old notice is still there: {:?}", w.texts);
+    // a note with nothing private has no line, and the text of the note is never painted
+    assert!(!w.shows("Quiet.md: This note holds") && !w.shows("SECRET"), "{:?}", w.texts);
+    // nothing was changed in the bytes
+    let atts = w.app.mail.compose.as_ref().unwrap().draft.attachments.clone();
+    let text = String::from_utf8(atts[0].data.to_vec()).unwrap();
+    assert!(text.contains("%%SECRET%%") && !text.contains("SECRET2"), "{text:?}");
+    w.frame(vec![]);
+    assert!(Arc::ptr_eq(&atts[0].data, &w.app.mail.compose.as_ref().unwrap().draft.attachments[0].data));
+    // removing the attachment removes its line
+    w.click("mail:compose:att-remove:0");
+    w.frame(vec![]);
+    assert!(!w.shows("This note holds"), "{:?}", w.texts);
+}
+
+// spec: MAIL-127, MAIL-253, #1482, #1491
+#[test]
+fn mail_127_a_note_picked_from_disk_by_path_is_counted_with_its_versions_and_a_reopened_draft_says_it_again() {
+    let (mut w, _smtp) = compose_world("attach-private-path", 0);
+    let path = w.dir.join("Own.md");
+    std::fs::write(&path, PRIVATE_NOTE).unwrap();
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:att-path", &path.display().to_string());
+    w.click("mail:compose:att-add");
+    w.settle();
+    // the note holds private parts, so it is asked about first (MAIL-253); the whole note carries the person's versions too
+    assert!(w.app.mail.compose.as_ref().unwrap().draft.attachments.is_empty());
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    assert!(w.shows("Own.md: the whole note is attached, with 1 comment and 1 version of your own."), "{:?}", w.texts);
+    assert!(!w.shows("SECRET"), "{:?}", w.texts);
+    let draft = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    assert_eq!(draft.attachments[0].data.as_slice(), PRIVATE_NOTE.as_bytes(), "the bytes are the file");
+    // a draft that is opened again
+    w.app.mail.compose = Some(crate::mail::compose_ui::Compose::from_saved(draft, 0));
+    w.frame(vec![]);
+    assert!(w.shows("Own.md: the whole note is attached, with 1 comment and 1 version of your own."), "{:?}", w.texts);
+    // the bytes of an attachment that is replaced are counted again
+    w.app.mail.compose.as_mut().unwrap().draft.attachments[0].data = Arc::new(b"plain\n".to_vec());
+    w.frame(vec![]);
+    assert!(!w.shows("This note holds") && !w.shows("the whole note is attached"), "{:?}", w.texts);
+}
+
+/// A note with umlauts, a comment and an own version, all holding SECRET.
+const ENCODED_NOTE: &str = "# Größe\nÄpfel, Übermut, Café, naïve, déjà vu, “quotes” – 5 €\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2 äöü\n<!-- /shale: mine -->\nend ß\n";
+
+/// The notes in other encodings of #1486, by file name: what is written to the vault and what the name is called in the picker.
+fn encoded_notes() -> Vec<(&'static str, Vec<u8>)> {
+    use crate::encoding::Charset;
+    let damaged = ["Größe, Übergröße, Äpfel %%SECRET%% ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+    vec![
+        ("alpha.md", Charset::Windows1252.encode_single(ENCODED_NOTE).unwrap()),
+        ("bravo.md", Charset::encode_utf16(PRIVATE_NOTE, true, true)),
+        ("charlie.md", Charset::encode_utf16(PRIVATE_NOTE, false, true)),
+        ("delta.md", Charset::encode_utf16(PRIVATE_NOTE, true, false)),
+        ("echo.md", Charset::encode_utf16(PRIVATE_NOTE, false, false)),
+        ("foxtrot.md", damaged),
+    ]
+}
+
+/// "Attach note" for the note whose name starts with `query`, through the picker.
+fn attach_note_by_picker(w: &mut W, query: &str) {
+    w.click("mail:compose:att-note");
+    w.settle();
+    w.type_text(query);
+    w.frame(vec![]);
+    assert!(w.has("mail:picker:0"), "the picker offers the file {query}");
+    w.click("mail:picker:0");
+    w.frame(vec![]);
+}
+
+// spec: MAIL-127, OWN-020, #1486
+// Put `from_utf8_lossy` back in `MailView::attach_from_vault` (or in `attach_note_checked`) and the umlauts are U+FFFD: this fails.
+#[test]
+fn mail_127_a_windows_1252_note_is_attached_as_whole_utf8_text_without_its_own_versions() {
+    let (mut w, _smtp) = compose_world("attach-1252", 0);
+    let (name, bytes) = encoded_notes().remove(0);
+    std::fs::write(w.dir.join(name), &bytes).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == name)));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    attach_note_by_picker(&mut w, "alpha");
+    let c = w.app.mail.compose.as_ref().unwrap();
+    assert!(c.error.is_none(), "{:?}", c.error);
+    let text = String::from_utf8(c.draft.attachments[0].data.to_vec()).expect("UTF-8");
+    assert!(!text.contains('\u{FFFD}'), "{text:?}");
+    assert!(text.starts_with("# Größe\nÄpfel, Übermut, Café, naïve, déjà vu, “quotes” – 5 €\nhello %%SECRET%%\n"), "{text:?}");
+    assert!(text.ends_with("end ß\n") && !text.contains("SECRET2") && !text.contains("shale: mine"), "{text:?}");
+    assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
+    assert_eq!(std::fs::read(w.dir.join(name)).unwrap(), bytes, "the file on disk is not changed");
+}
+
+// spec: MAIL-127, #1527
+// Take `if v.cut {` away in the picker of `compose_ui.rs` (or set `cut` never) and the line is missing in every case: this fails;
+// show the line only under `hits.is_empty()` and the case with hits fails; drop the condition and the case without `cut` fails.
+#[test]
+fn mail_127_a_cut_vault_list_says_so_in_both_pickers_with_hits_and_with_none() {
+    let (mut w, _smtp) = compose_world("picker-cut", 0);
+    std::fs::write(w.dir.join("Plan.md"), "# The plan\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let line = "files of this vault are searched. Any other file can be attached with a drag from the file list.";
+    for (cut, button) in [(false, "mail:compose:att-vault"), (true, "mail:compose:att-vault"), (false, "mail:compose:att-note"), (true, "mail:compose:att-note")] {
+        w.app.mail.vault.as_mut().unwrap().cut = cut;
+        w.click(button);
+        w.settle();
+        w.type_text("plan");
+        w.frame(vec![]);
+        assert!(w.has("mail:picker:0"), "a hit for plan");
+        assert_eq!(w.shows(line), cut, "with a hit, cut = {cut}, {button}");
+        w.type_text("zzzzqq");
+        w.frame(vec![]);
+        assert!(!w.has("mail:picker:0"), "no hit");
+        assert_eq!(w.shows(line), cut, "with no hit, cut = {cut}, {button}");
+        w.app.mail.compose.as_mut().unwrap().picker = None;
+        w.frame(vec![]);
+    }
+}
+
+/// What the menu of the file list does for the file `rel` ("Attach to mail", MAIL-249), whether the mail view's list of vault files holds it or not.
+fn attach_by_menu(w: &mut W, rel: &str) {
+    w.app.actions.push(crate::app::Action::AttachToMail(PathBuf::from(rel)));
+    w.frame(vec![]);
+    w.frame(vec![]);
+}
+
+/// Make the mail view's list of vault files lack `name`, as a vault of more than 50,000 files does for the files after the first 50,000 (the list is not made again while the vault does not change).
+fn forget_in_list(w: &mut W, name: &str) {
+    let v = w.app.mail.vault.as_mut().expect("the mail view knows the vault");
+    assert!(v.files.iter().any(|f| f.0 == name), "{name} was in the list");
+    v.files.retain(|f| f.0 != name);
+}
+
+// spec: MAIL-127, OWN-020, MAIL-249, #1500
+// Put `v.files.iter().any(|(f, n)| f == rel && *n)` back in `MailView::attach_from_vault` (instead of `vault::kind_of`): the note beyond the list keeps its own version and its check line, and the notice about what was left out is missing.
+#[test]
+fn mail_127_a_note_that_the_capped_list_lacks_is_attached_as_a_note_just_like_one_in_the_list() {
+    let (mut w, _smtp) = compose_world("attach-beyond", 0);
+    let text = "# Plan\nhello %%SECRET%%\n\n<!-- shale: mine -->\nSECRET2\n<!-- /shale: mine -->\nend\n\n<!-- shale: check 1 sha256-64 a=0123456789abcdef -->\n";
+    std::fs::write(w.dir.join("Plan.md"), text).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    // the note is in the list: the bytes and the notices to compare with
+    attach_by_menu(&mut w, "Plan.md");
+    assert_eq!(att_names(&w), ["Plan.md"]);
+    let listed = compose_of(&w).draft.attachments[0].data.to_vec();
+    let listed_notices = compose_of(&w).private_notices();
+    let listed_said = compose_of(&w).notes.clone();
+    assert!(!String::from_utf8_lossy(&listed).contains("SECRET2"), "the own version is left out");
+    assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
+    // the same note, now missing from the list
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.draft.attachments.clear();
+    c.notes.clear();
+    w.frame(vec![]);
+    forget_in_list(&mut w, "Plan.md");
+    attach_by_menu(&mut w, "Plan.md");
+    assert!(compose_of(&w).error.is_none(), "{:?}", compose_of(&w).error);
+    assert_eq!(att_names(&w), ["Plan.md"]);
+    let beyond = compose_of(&w).draft.attachments[0].data.to_vec();
+    assert_eq!(beyond, listed, "the same bytes as for a note in the list");
+    assert_eq!(compose_of(&w).private_notices(), listed_notices, "the same notices of the comment");
+    assert_eq!(compose_of(&w).notes, listed_said, "the same notice about what was left out");
+    assert!(listed_notices.iter().any(|n| n == "Plan.md: This note holds 1 comment. It is sent with the file."), "{listed_notices:?}");
+    assert!(w.shows("1 of your versions was not attached"), "{:?}", w.texts);
+    let beyond = String::from_utf8(beyond).unwrap();
+    assert!(!beyond.contains("SECRET2") && !beyond.contains("shale: check") && beyond.contains("%%SECRET%%"), "{beyond:?}");
+    assert_eq!(std::fs::read_to_string(w.dir.join("Plan.md")).unwrap(), text, "the file on disk is not changed");
+}
+
+// spec: MAIL-127, OWN-020, #1500
+// Same line as above: the note beyond the list with a marker without its partner is attached as a plain file, with the marker and the text after it.
+#[test]
+fn mail_127_a_note_beyond_the_list_with_a_marker_without_partner_is_not_attached_and_the_error_names_it() {
+    let (mut w, _smtp) = compose_world("attach-beyond-bad", 0);
+    std::fs::write(w.dir.join("Bad.md"), "# Bad\n<!-- shale: mine -->\nSECRET\n").unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Bad.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    forget_in_list(&mut w, "Bad.md");
+    attach_by_menu(&mut w, "Bad.md");
+    let c = compose_of(&w);
+    assert!(c.draft.attachments.is_empty(), "nothing is attached");
+    let e = c.error.clone().unwrap_or_default();
+    assert!(e.contains("“Bad”") && e.contains("line 2") && !e.contains("SECRET"), "{e}");
+    assert!(!w.shows("SECRET"), "{:?}", w.texts);
+}
+
+// spec: MAIL-127, OWN-020, #1500
+// Make the note test `name.ends_with(".md")` (case sensitive): `Plan.MD` goes as a plain file. Make it `ends_with(".md")` without the drawing test: `Draw.excalidraw.md` loses its version.
+#[test]
+fn mail_127_beyond_the_list_the_kind_comes_from_the_name_a_note_in_any_case_a_drawing_and_a_data_file_as_they_are() {
+    let (mut w, _smtp) = compose_world("attach-beyond-kinds", 0);
+    let files: [(&str, &[u8]); 3] = [("Plan.MD", PRIVATE_NOTE.as_bytes()), ("Draw.excalidraw.md", PRIVATE_NOTE.as_bytes()), ("data.csv", b"a,b\n%%x%%\n")];
+    for (name, bytes) in files {
+        std::fs::write(w.dir.join(name), bytes).unwrap();
+    }
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the files", |a| a.mail.vault.as_ref().is_some_and(|v| files.iter().all(|f| v.files.iter().any(|g| g.0 == f.0))));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (name, _) in files {
+        forget_in_list(&mut w, name);
+        attach_by_menu(&mut w, name);
+    }
+    let atts = compose_of(&w).draft.attachments.clone();
+    assert_eq!(atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Plan.MD", "Draw.excalidraw.md", "data.csv"], "{:?}", compose_of(&w).error);
+    let plan = String::from_utf8(atts[0].data.to_vec()).unwrap();
+    assert!(plan.contains("%%SECRET%%") && !plan.contains("SECRET2") && !plan.contains("shale: mine"), "Plan.MD is a note: {plan:?}");
+    assert_eq!(atts[1].data.as_slice(), PRIVATE_NOTE.as_bytes(), "a drawing goes as it is");
+    assert_eq!(atts[2].data.as_slice(), b"a,b\n%%x%%\n", "a data file goes as it is");
+}
+
+// spec: MAIL-127, OWN-020, #1486
+// With `from_utf8_lossy` back, every one of these is attached (damaged, own versions not recognised): the error is missing and the attachment list is not empty.
+// Without the NUL check of `compose::note_text`, the two files without a byte order mark are attached with their NUL bytes.
+#[test]
+fn mail_127_a_note_that_cannot_be_read_as_text_is_not_attached_and_says_so() {
+    let (mut w, _smtp) = compose_world("attach-unreadable", 0);
+    let notes = encoded_notes();
+    for (name, bytes) in &notes[1..] {
+        std::fs::write(w.dir.join(name), bytes).unwrap();
+    }
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the notes", |a| a.mail.vault.as_ref().is_some_and(|v| notes[1..].iter().all(|n| v.files.iter().any(|f| f.0 == n.0))));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (name, bytes) in &notes[1..] {
+        attach_note_by_picker(&mut w, name.trim_end_matches(".md"));
+        let c = w.app.mail.compose.as_ref().unwrap();
+        assert!(c.draft.attachments.is_empty(), "{name}: nothing is attached");
+        let e = c.error.clone().unwrap_or_default();
+        assert!(e.contains(&format!("“{name}” was not attached")) && e.contains("Convert it to UTF-8, or attach it from disk as it is"), "{name}: {e}");
+        assert!(w.shows(&format!("“{name}” was not attached")), "{name}: {:?}", w.texts);
+        assert!(!w.shows("SECRET"), "{name}: the text is nowhere: {:?}", w.texts);
+        assert_eq!(&std::fs::read(w.dir.join(name)).unwrap(), bytes, "{name}: the file on disk is not changed");
+        // the picker stays open after a refusal, for another choice: close it before the next note
+        let c = w.app.mail.compose.as_mut().unwrap();
+        assert!(c.picker.take().is_some(), "{name}: the picker is still there");
+        c.error = None;
+        w.frame(vec![]);
+    }
+}
+
+// spec: MAIL-127, #1486
+// With `from_utf8_lossy` back in `Compose::refresh_private`, the UTF-16 files (with and without mark) get no line, and the damaged one gets none either.
+#[test]
+fn mail_127_a_note_from_disk_is_counted_in_utf16_too_and_a_note_nothing_reads_is_said_and_all_bytes_stay() {
+    let (mut w, _smtp) = compose_world("attach-disk-encoded", 0);
+    let notes = encoded_notes();
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (name, bytes) in &notes {
+        std::fs::write(w.dir.join(name), bytes).unwrap();
+        let path = w.dir.join(name);
+        w.typ("mail:compose:att-path", &path.display().to_string());
+        w.click("mail:compose:att-add");
+        w.settle();
+        // every one of them is asked about first (MAIL-253); here the whole note is attached
+        assert!(w.has("mail:compose:disk:0:whole"), "{name}: the question is open");
+        w.click("mail:compose:disk:0:whole");
+        w.frame(vec![]);
+        let atts = w.app.mail.compose.as_ref().unwrap().draft.attachments.clone();
+        assert_eq!(atts.last().unwrap().data.as_slice(), bytes.as_slice(), "{name}: the bytes are the file");
+        assert!(!w.shows("SECRET"), "{name}: {:?}", w.texts);
+        if *name == "foxtrot.md" {
+            assert!(w.shows(&format!("{name}: Shale could not check this note for comments and versions of your own. It is sent as it is.")), "{:?}", w.texts);
+        } else {
+            assert!(w.shows(&format!("{name}: the whole note is attached, with 1 comment and 1 version of your own.")), "{name}: {:?}", w.texts);
+        }
+        // one attachment at a time, so that the window never grows past what it paints
+        w.app.mail.compose.as_mut().unwrap().draft.attachments.clear();
+        w.frame(vec![]);
+    }
+}
+
+// ------------------------------------------------------------ MAIL-253: the question before a note from disk is attached
+
+/// A second note with a comment, holding OTHER.
+const OTHER_NOTE: &str = "# Other\n%%OTHER%% x\n";
+
+/// The note `name` with `bytes` written into the vault folder, typed as a path and attached with the button: the question opens. Returns the path.
+fn ask_by_path(w: &mut W, name: &str, bytes: &[u8]) -> PathBuf {
+    let path = w.dir.join(name);
+    std::fs::write(&path, bytes).unwrap();
+    // the window as it is now: an error that a test set without a frame moves the fields
+    w.frame(vec![]);
+    w.typ("mail:compose:att-path", &path.display().to_string());
+    w.click("mail:compose:att-add");
+    w.settle();
+    path
+}
+
+fn compose_of(w: &W) -> &crate::mail::compose_ui::Compose {
+    w.app.mail.compose.as_ref().expect("a compose window is open")
+}
+
+fn att_names(w: &W) -> Vec<String> {
+    compose_of(w).draft.attachments.iter().map(|a| a.name.clone()).collect()
+}
+
+fn ask_names(w: &W) -> Vec<String> {
+    compose_of(w).disk_asks.iter().map(|q| q.name().to_string()).collect()
+}
+
+/// Apply what the compose view would ask for, without a click (where two dialogs would lie over each other).
+fn apply_out(w: &mut W, out: crate::mail::compose_ui::ComposeOut) {
+    let cfg = w.app.cfg.clone();
+    w.app.mail.apply_compose_out(&cfg, out);
+}
+
+// spec: MAIL-253, #1491
+// Take out `.map(crate::mail::disk_note::judge)` and the `Ask` arm in `MailView::attach_from_disk` (attach every file at once): the first assertions fail.
+// Make `answer_disk_note` take `whole()` for `DiskAnswer::Stripped`: the secret is in the attachment and the line says "the whole note".
+#[test]
+fn mail_253_a_note_from_disk_with_private_parts_asks_first_shows_them_and_each_choice_does_what_it_says() {
+    let (mut w, _smtp) = compose_world("disk-ask", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let path = ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    // nothing is attached before the click; the field is cleared because the file is waiting
+    assert!(compose_of(&w).draft.attachments.is_empty());
+    assert_eq!(ask_names(&w), ["Own.md"]);
+    assert!(compose_of(&w).path.is_empty());
+    // the window: the name, what the note holds, each part with its kind and lines and its text
+    assert!(w.shows("What should go with this note?") && w.shows("Own.md"), "{:?}", w.texts);
+    assert!(w.shows("It holds 1 comment and 1 version of your own."), "{:?}", w.texts);
+    assert!(w.shows("Comment, line 2") && w.shows("Your version, lines 4 to 6"), "{:?}", w.texts);
+    assert!(w.shows("%%SECRET%%") && w.shows("SECRET2"), "the text of the parts is shown: {:?}", w.texts);
+    assert!(w.has("mail:compose:disk:0:strip") && w.has("mail:compose:disk:0:whole") && w.has("mail:compose:disk:0:cancel") && !w.has("mail:compose:disk:cancel-all"));
+    // one click: the copy without them
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    assert!(ask_names(&w).is_empty() && !w.has("mail:compose:disk:0:strip"), "the question is gone");
+    let a = compose_of(&w).draft.attachments[0].clone();
+    assert_eq!(a.choice, Some(crate::mail::compose::PrivateChoice::Stripped { comments: 1, versions: 1 }));
+    let text = String::from_utf8(a.data.to_vec()).unwrap();
+    assert!(text.starts_with("# Priv\nhello ") && text.contains("\nend\n") && !text.contains("SECRET") && !text.contains("shale"), "{text:?}");
+    assert!(w.shows("Own.md: attached without 1 comment and 1 version of your own."), "{:?}", w.texts);
+    assert!(!w.shows("SECRET") && !w.shows("This note holds"), "{:?}", w.texts);
+    assert!(compose_of(&w).rev > 0, "the draft changed");
+    assert_eq!(std::fs::read(&path).unwrap(), PRIVATE_NOTE.as_bytes(), "the file on disk is not changed");
+    // one click: the whole note, the very bytes of the file
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    let a = compose_of(&w).draft.attachments[1].clone();
+    assert_eq!((a.data.as_slice(), a.choice), (PRIVATE_NOTE.as_bytes(), Some(crate::mail::compose::PrivateChoice::Whole)));
+    assert!(w.shows("Own.md: the whole note is attached, with 1 comment and 1 version of your own."), "{:?}", w.texts);
+    // one click: not at all
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    w.click("mail:compose:disk:0:cancel");
+    w.frame(vec![]);
+    assert!(ask_names(&w).is_empty() && att_names(&w).len() == 2, "{:?}", att_names(&w));
+    assert_eq!(std::fs::read(&path).unwrap(), PRIVATE_NOTE.as_bytes());
+}
+
+// spec: MAIL-253, #1491
+// Make `answer_disk_note` read the file again (`read_for_attachment`) instead of using the question's bytes: the changed file is attached.
+#[test]
+fn mail_253_a_file_that_changed_on_disk_after_the_question_opened_attaches_the_bytes_that_were_read() {
+    let (mut w, _smtp) = compose_world("disk-changed", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let path = ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    std::fs::write(&path, "changed meanwhile\n").unwrap();
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    assert_eq!(compose_of(&w).draft.attachments[0].data.as_slice(), PRIVATE_NOTE.as_bytes());
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    std::fs::write(&path, "changed again, %%SECRET%%\n").unwrap();
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    let text = String::from_utf8(compose_of(&w).draft.attachments[1].data.to_vec()).unwrap();
+    assert!(text.starts_with("# Priv\n") && !text.contains("SECRET") && !text.contains("changed"), "{text:?}");
+}
+
+// spec: MAIL-253, #1491
+// Make `attach_from_disk` set `c.error` inside the loop (before the later files are attached): the error of the first file is cleared by `touch`.
+// Replace `c.disk_asks.push(q)` by `c.disk_asks = vec![q]`: the second picked note replaces the first.
+#[test]
+fn mail_253_several_files_get_a_choice_each_plain_ones_attach_at_once_and_no_error_is_hidden() {
+    let (mut w, _smtp) = compose_world("disk-several", 0);
+    for (name, text) in [("Plain.md", "# Plain\n"), ("Own.md", PRIVATE_NOTE), ("Other.md", OTHER_NOTE)] {
+        std::fs::write(w.dir.join(name), text).unwrap();
+    }
+    let files = vec![w.dir.join("missing.bin"), w.dir.join("Plain.md"), w.dir.join("Own.md"), w.dir.join("Other.md")];
+    w.app.pick = crate::file_picker::Host::with_native(Arc::new(Answers(files)));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.click("mail:compose:att-browse");
+    w.until("the two questions are open", |a| a.mail.compose.as_ref().is_some_and(|c| c.disk_asks.len() == 2));
+    w.settle();
+    assert_eq!(att_names(&w), ["Plain.md"], "the plain note is attached at once");
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")), "the error of the first file is not hidden: {:?}", compose_of(&w).error);
+    assert_eq!(ask_names(&w), ["Own.md", "Other.md"]);
+    assert!(w.shows("Do not attach any of them") && w.has("mail:compose:disk:1:strip") && w.shows("OTHER") && w.shows("SECRET2"), "{:?}", w.texts);
+    // a choice each: the second one without its comment, then the first one whole
+    w.click("mail:compose:disk:1:strip");
+    w.frame(vec![]);
+    assert_eq!((att_names(&w), ask_names(&w)), (vec!["Plain.md".to_string(), "Other.md".to_string()], vec!["Own.md".to_string()]));
+    w.click("mail:compose:disk:0:whole");
+    w.frame(vec![]);
+    let atts = compose_of(&w).draft.attachments.clone();
+    assert_eq!(atts.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["Plain.md", "Other.md", "Own.md"]);
+    use crate::mail::compose::PrivateChoice;
+    assert_eq!(atts.iter().map(|a| a.choice).collect::<Vec<_>>(), [None, Some(PrivateChoice::Stripped { comments: 1, versions: 0 }), Some(PrivateChoice::Whole)]);
+    assert_eq!(atts[1].data.as_slice(), "# Other\n x\n".as_bytes());
+    // more files picked while a question is open join the list; one button leaves out all that are open
+    let (own, other) = (w.dir.join("Own.md"), w.dir.join("Other.md"));
+    apply_out(&mut w, crate::mail::compose_ui::ComposeOut { attach_files: vec![own], ..Default::default() });
+    apply_out(&mut w, crate::mail::compose_ui::ComposeOut { attach_files: vec![other], ..Default::default() });
+    assert_eq!(ask_names(&w), ["Own.md", "Other.md"]);
+    w.settle();
+    w.click("mail:compose:disk:cancel-all");
+    w.frame(vec![]);
+    assert!(ask_names(&w).is_empty() && att_names(&w).len() == 3, "{:?}", att_names(&w));
+}
+
+// spec: MAIL-253, #1491
+// Take out the `undecided_words` test at the top of `compose_send` (and of `compose_queue`, `compose_close`): the mail goes out with a question open, or the window closes.
+// Take out the `if let Some(c) = self.compose.as_mut().filter(|c| before.is_some() && c.error == before)` block in `apply_disk_answers`: the refusal stays after Cancel.
+#[test]
+fn mail_253_while_a_question_is_open_the_mail_cannot_be_sent_or_closed_and_after_the_answer_it_can() {
+    use crate::mail::compose_ui::{Ask, ComposeOut};
+    let (mut w, smtp) = compose_world("disk-send", 1);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let said = "Decide first what is attached of “Own.md”.";
+    // the button is disabled and says why
+    w.click("mail:compose:send");
+    assert!(w.compose_open() && w.items().is_empty() && smtp.state().commands.is_empty());
+    // the shortcut
+    w.ctrl_enter();
+    assert!(w.compose_open() && w.items().is_empty() && smtp.state().commands.is_empty());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    assert!(w.shows(said), "said in the compose window: {:?}", w.texts);
+    // "Send anyway"
+    w.app.mail.compose.as_mut().unwrap().error = None;
+    w.app.mail.compose.as_mut().unwrap().ask = Some(Ask::Confirm(vec![crate::mail::compose::Confirm::NoBody]));
+    apply_out(&mut w, ComposeOut { confirm_yes: true, ..Default::default() });
+    assert!(w.compose_open() && w.items().is_empty() && smtp.state().commands.is_empty());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    w.app.mail.compose.as_mut().unwrap().ask = None;
+    // closing
+    w.app.mail.compose.as_mut().unwrap().error = None;
+    apply_out(&mut w, ComposeOut { close: true, ..Default::default() });
+    assert!(w.compose_open() && compose_of(&w).ask.is_none(), "the window did not close and asked nothing else");
+    assert_eq!(compose_of(&w).error.as_deref(), Some(said));
+    // leaving the question out takes its refusal away; any other error stays
+    apply_out(&mut w, ComposeOut { disk_answer: Some((0, crate::mail::compose_ui::DiskAnswer::Cancel)), ..Default::default() });
+    assert!(ask_names(&w).is_empty() && compose_of(&w).error.is_none(), "the refusal went with the question: {:?}", compose_of(&w).error);
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let missing = w.dir.join("missing.bin");
+    apply_out(&mut w, ComposeOut { attach_files: vec![missing], ..Default::default() });
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")));
+    apply_out(&mut w, ComposeOut { disk_cancel_all: true, ..Default::default() });
+    assert!(ask_names(&w).is_empty() && compose_of(&w).error.as_deref().is_some_and(|e| e.contains("missing.bin")), "another error stays");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    // the answer, and then the mail goes (the choice is in it)
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    w.ctrl_enter();
+    w.until("sent", |_| smtp.state().received.len() == 1);
+    let m = crate::mail::parse(&smtp.state().received[0].data);
+    assert_eq!(m.attachments.len(), 1);
+    assert!(!String::from_utf8_lossy(&m.attachments[0].data).contains("SECRET"), "the copy without the parts went");
+}
+
+// spec: MAIL-253, #1491
+// Make the Enter of the path field attach (call `answer_disk_note` for the first question when a question opens): the attachment list is not empty after Enter.
+// Take out `.lock_focus(c.disk_asks.is_empty())` in `compose_view` (use `.lock_focus(true)`): Tab stops in the text of the mail and never reaches the buttons.
+#[test]
+fn mail_253_enter_attaches_nothing_tab_reaches_every_button_and_esc_leaves_the_note_out() {
+    let (mut w, _smtp) = compose_world("disk-keys", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let path = w.dir.join("Own.md");
+    std::fs::write(&path, PRIVATE_NOTE).unwrap();
+    w.typ("mail:compose:att-path", &path.display().to_string());
+    w.press(Key::Enter, Modifiers::NONE);
+    w.settle();
+    assert_eq!(ask_names(&w), ["Own.md"], "Enter in the path field opened the question");
+    for _ in 0..3 {
+        w.press(Key::Enter, Modifiers::NONE);
+    }
+    assert!(compose_of(&w).draft.attachments.is_empty() && ask_names(&w) == ["Own.md"], "Enter attaches nothing");
+    // Tab walks to every button of the question
+    let mut reached = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        w.press(Key::Tab, Modifiers::NONE);
+        let Some(id) = w.ctx.memory(|m| m.focused()) else { continue };
+        let Some(r) = w.ctx.read_response(id) else { continue };
+        for which in ["strip", "whole", "cancel"] {
+            if r.rect == w.rect(&format!("mail:compose:disk:0:{which}")) {
+                reached.insert(which);
+            }
+        }
+    }
+    assert_eq!(reached.len(), 3, "reached: {reached:?}");
+    assert!(compose_of(&w).draft.attachments.is_empty(), "no Tab or Enter attached anything");
+    // Esc: the note is left out, the window stays
+    w.esc();
+    assert!(w.compose_open() && ask_names(&w).is_empty() && compose_of(&w).draft.attachments.is_empty());
+    assert!(!w.has("mail:compose:disk:0:whole"));
+}
+
+// spec: MAIL-253, #1491
+// Take out `c.crypting.is_none()` in `answer_disk_note` (and the `enabled` of the buttons): the click decides while signing runs.
+#[test]
+fn mail_253_nothing_is_decided_while_signing_or_encrypting_runs() {
+    let (mut w, _smtp) = compose_world("disk-crypting", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    w.app.mail.compose.as_mut().unwrap().crypting = Some(Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    w.frame(vec![]);
+    w.click("mail:compose:disk:0:whole");
+    apply_out(&mut w, crate::mail::compose_ui::ComposeOut { disk_answer: Some((0, crate::mail::compose_ui::DiskAnswer::Whole)), ..Default::default() });
+    assert!(compose_of(&w).draft.attachments.is_empty() && ask_names(&w) == ["Own.md"]);
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.frame(vec![]);
+    w.click("mail:compose:disk:0:whole");
+    assert_eq!(att_names(&w), ["Own.md"]);
+}
+
+// spec: MAIL-253, #1491
+// Take out the `stop.store(true, Ordering::SeqCst)` block in `attach_from_disk`: the job is not stopped. Take out `.filter(|_| added)`: it is stopped by files that all failed.
+// Take out `std::mem::take(&mut c.stopped_by_files)` in `queue_failed` (use `false`): the words are "Cancelled." instead.
+#[test]
+fn mail_253_files_that_arrive_while_signing_stop_the_sending() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let (mut w, _smtp) = compose_world("disk-sign", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    std::fs::write(w.dir.join("Own.md"), PRIVATE_NOTE).unwrap();
+    std::fs::write(w.dir.join("Plain.md"), "# Plain\n").unwrap();
+    let flag = Arc::new(AtomicBool::new(false));
+    w.app.mail.compose.as_mut().unwrap().crypting = Some(flag.clone());
+    let pick = |w: &mut W, name: &str| {
+        let p = w.dir.join(name);
+        apply_out(w, crate::mail::compose_ui::ComposeOut { attach_files: vec![p], ..Default::default() });
+    };
+    // every file failed to read: the job goes on
+    pick(&mut w, "missing.bin");
+    assert!(!flag.load(Ordering::SeqCst) && !compose_of(&w).stopped_by_files);
+    // a question
+    pick(&mut w, "Own.md");
+    assert!(flag.load(Ordering::SeqCst) && compose_of(&w).stopped_by_files);
+    assert_eq!(ask_names(&w), ["Own.md"]);
+    // a plain file
+    flag.store(false, Ordering::SeqCst);
+    pick(&mut w, "Plain.md");
+    assert!(flag.load(Ordering::SeqCst));
+    assert_eq!(att_names(&w), ["Plain.md"]);
+    // the job ends with its own "Cancelled.": the window says why instead, once
+    let words = "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.";
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.app.mail.queue_failed("Cancelled.".into());
+    assert_eq!(compose_of(&w).error.as_deref(), Some(words));
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(compose_of(&w).disk_asks.len() == 1, "the question is open");
+    w.app.mail.queue_failed("Cancelled.".into());
+    assert_eq!(compose_of(&w).error.as_deref(), Some("Cancelled."));
+}
+
+/// A compose window with a mail written and one question open, as a job that signs would have left it; and the mail queued from that draft, as the job does.
+fn late_files_world(tag: &str) -> (W, crate::mail::outbox::Item, FakeSmtp) {
+    let (mut w, smtp) = compose_world(tag, 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let att = crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(att);
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    let draft = compose_of(&w).draft.clone();
+    let item = crate::mail::send::queue_draft(&ob, &acct, &draft, 10, crate::time::now(), &crate::today::today_string()).unwrap();
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.crypting = Some(Arc::new(std::sync::atomic::AtomicBool::new(true)));
+    c.stopped_by_files = true;
+    (w, item, smtp)
+}
+
+// spec: MAIL-253, #1491
+// Take out the `ob.undo(…)` branch in `MailView::queued_ok` (call `finish_queued` at once): the window closes and the question is lost.
+#[test]
+fn mail_253_a_mail_queued_after_files_arrived_is_taken_back_and_the_window_stays_as_it_is() {
+    let (mut w, item, smtp) = late_files_world("disk-late");
+    assert_eq!(w.items().len(), 1, "the job queued it");
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.compose_open() && ask_names(&w) == ["Own.md"], "the window stays with its question");
+    assert!(w.items().is_empty(), "the outbox has no entry for it any more");
+    let words = "Files were added while the mail was being signed or encrypted, so it was not sent. Look at them and send again.";
+    assert_eq!(compose_of(&w).error.as_deref(), Some(words));
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(smtp.state().commands.is_empty() && smtp.state().received.is_empty(), "nothing reached the server");
+    // the draft is in Drafts again, and the window saves over it
+    let ob = w.app.mail.outbox.clone().unwrap();
+    assert!(ob.load_draft(&item.account, &item.id).is_ok());
+    w.app.mail.compose.as_mut().unwrap().crypting = None;
+    w.app.mail.compose.as_mut().unwrap().draft.subject = "Plans, later".into();
+    w.app.mail.compose.as_mut().unwrap().touch();
+    assert!(w.app.mail.compose_save());
+    assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans, later");
+}
+
+// spec: MAIL-253, MAIL-130, #1458
+// Take out the `c.touch();` before the words in the `None` arm of `queued_ok`: the window counts as saved (the save before the job), `unsaved()` is false, `flush_draft` writes nothing
+// and the draft cannot be loaded. Put it after `c.error = …`: the touch clears the words.
+#[test]
+fn mail_253_a_queued_mail_whose_entry_cannot_be_read_leaves_the_window_unsaved_so_that_the_text_is_saved_again() {
+    let (mut w, item, smtp) = late_files_world("disk-late-damaged");
+    let entry = w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.json", item.id));
+    std::fs::write(&entry, b"{ damaged").unwrap();
+    let damaged = std::fs::read(&entry).unwrap();
+    // the state after the save of #1458 just before the job: the draft is on disk as the window has it
+    {
+        let c = w.app.mail.compose.as_mut().unwrap();
+        c.saved_rev = Some(c.rev);
+    }
+    assert!(!compose_of(&w).unsaved());
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.compose_open(), "the window stays");
+    let words = "Shale could not tell whether the mail was sent.";
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with(words)), "{:?}", compose_of(&w).error);
+    assert!(compose_of(&w).unsaved(), "the text is in no draft any more: it counts as changed");
+    // closing the app: the flush writes it, and the words stay
+    assert_eq!(w.app.mail.flush_draft(), Ok(()));
+    assert!(!compose_of(&w).unsaved());
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with(words)), "the save does not take the words away: {:?}", compose_of(&w).error);
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let (d, problems) = ob.load_draft(&item.account, &item.id).unwrap();
+    assert!(problems.is_empty(), "{problems:?}");
+    let window = compose_of(&w).draft.clone();
+    assert_eq!((d.subject.as_str(), d.body.as_str(), d.attachments.len()), (window.subject.as_str(), window.body.as_str(), window.attachments.len()));
+    assert!(d.body.contains("Hello Bob"), "{:?}", d.body);
+    assert_eq!(std::fs::read(&entry).unwrap(), damaged, "the damaged entry is as it was, byte for byte");
+    w.frame(vec![]);
+    assert!(w.shows(words), "{:?}", w.texts);
+    assert!(smtp.state().commands.is_empty() && smtp.state().received.is_empty(), "nothing reached the server");
+}
+
+// spec: MAIL-253, #1491
+// Take out the `self.notices.push(…)` in `queued_ok`: the window closes with nothing said. Make it call `queue_failed` whatever `undo` says: the window claims it was not sent.
+#[test]
+fn mail_253_a_mail_that_is_already_on_its_way_is_not_claimed_unsent_and_says_what_it_went_without() {
+    for state in ["sending", "sent"] {
+        let (mut w, item, _smtp) = late_files_world(&format!("disk-gone-{state}"));
+        let ob = w.app.mail.outbox.clone().unwrap();
+        let later = crate::time::now() + 100;
+        ob.begin_send(&item.account, &item.id, later).unwrap();
+        if state == "sent" {
+            ob.finish(&item.account, &item.id, crate::mail::outbox::Outcome::Sent, later).unwrap();
+        }
+        w.app.mail.queued_ok(item);
+        assert!(!w.compose_open(), "{state}: the window is done");
+        assert_eq!(w.app.mail.notices.last().map(String::as_str), Some("The mail was already on its way and went without the files you added last."), "{state}");
+    }
+}
+
+// spec: MAIL-253, #1491
+// Take out the `ob.list(…)` state in `queued_ok` (decide by the answer of `undo` alone): the window closes and says the mail was on its way, though it was never sent.
+// Take out the `c.touch()` there: the next autosave does not write the draft.
+#[test]
+fn mail_253_an_undo_that_fails_after_it_marked_the_entry_is_still_a_mail_taken_back() {
+    let (mut w, item, smtp) = late_files_world("disk-undo-fails");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    // the attachment file of the queued mail is gone: `undo` marks the entry Undone and then cannot read it
+    let file = w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.att", item.id)).join(&item.draft.attachments[0].file);
+    assert!(file.is_file(), "{}", file.display());
+    std::fs::remove_file(&file).unwrap();
+    w.app.mail.queued_ok(item.clone());
+    assert!(w.app.mail.notices.is_empty(), "{:?}", w.app.mail.notices);
+    assert!(w.compose_open() && ask_names(&w) == ["Own.md"], "the window stays with its question");
+    assert_eq!(ob.list(None).iter().map(|i| i.state).collect::<Vec<_>>(), [crate::mail::outbox::State::Undone], "the entry was marked");
+    assert!(compose_of(&w).error.as_deref().is_some_and(|e| e.starts_with("Files were added while the mail was being signed")));
+    assert!(smtp.state().commands.is_empty());
+    // autosave would write it: the window counts as unsaved
+    assert!(compose_of(&w).unsaved() && compose_of(&w).last_edit.is_some());
+    assert!(w.app.mail.compose_save());
+    assert_eq!(ob.load_draft(&item.account, &item.id).unwrap().0.subject, "Plans");
+}
+
+// spec: MAIL-253, MAIL-134, #1507
+// Take out the `Undone` arm of `Outbox::queue`: the second queue is refused and the window can never send the mail.
+#[test]
+fn mail_253_the_window_of_an_undo_that_failed_after_the_mark_sends_the_mail_once() {
+    let (mut w, item, _smtp) = late_files_world("disk-undo-then-send");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    std::fs::remove_file(w.app.mail.root.join("outbox").join(&item.account).join(format!("{}.att", item.id)).join(&item.draft.attachments[0].file)).unwrap();
+    w.app.mail.queued_ok(item.clone());
+    assert_eq!(ob.list(None).iter().map(|i| i.state).collect::<Vec<_>>(), [crate::mail::outbox::State::Undone]);
+    // the window sends again the normal way
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    let draft = compose_of(&w).draft.clone();
+    let now = crate::time::now();
+    let queued = crate::mail::send::queue_draft(&ob, &acct, &draft, 0, now, &crate::today::today_string()).unwrap();
+    assert_eq!(queued.state, crate::mail::outbox::State::Queued);
+    assert_eq!(ob.list(None).len(), 1);
+    assert!(w.drafts_on_disk().is_empty());
+    assert!(ob.begin_send(&item.account, &item.id, now).is_ok());
+    assert!(ob.begin_send(&item.account, &item.id, now).is_err(), "it goes out once");
+}
+
+// spec: MAIL-254, #1512
+// Take out the `Found::Unreadable(p, why) => return Err(cannot_read(&p, &why)),` arm of `Outbox::queue`: the window queues over the damaged entry and closes.
+#[test]
+fn mail_254_a_window_whose_mail_has_an_entry_that_cannot_be_read_says_why_keeps_everything_and_sends_nothing() {
+    let (mut w, smtp) = compose_world("entry-damaged", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:to", "bob@x.de");
+    w.typ("mail:compose:subject", "Plans");
+    w.write_body("Hello Bob");
+    let att = crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"x".to_vec()), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(att);
+    let (account, id) = {
+        let d = &compose_of(&w).draft;
+        (d.account.clone(), d.id.clone())
+    };
+    let json = w.app.mail.root.join("outbox").join(&account).join(format!("{id}.json"));
+    std::fs::create_dir_all(json.parent().unwrap()).unwrap();
+    std::fs::write(&json, b"{ not json").unwrap();
+    w.click("mail:compose:send");
+    assert!(w.compose_open(), "the window stays");
+    let error = compose_of(&w).error.clone().unwrap_or_default();
+    assert!(error.contains("cannot read") && error.contains("Look in Sent") && error.contains(&json.display().to_string()), "{error}");
+    w.frame(vec![]);
+    assert!(w.shows("Look in Sent"), "{:?}", w.texts);
+    assert!(compose_of(&w).draft.body.contains("Hello Bob") && compose_of(&w).draft.attachments.len() == 1);
+    assert_eq!(std::fs::read(&json).unwrap(), b"{ not json", "the entry is as it was");
+    for _ in 0..20 {
+        w.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "nothing went out");
+}
+
+// spec: MAIL-253, #1491
+// Take out the `stopped_by_files` test at the top of `queued_ok`: a mail that was queued as usual is taken back again.
+#[test]
+fn mail_253_a_mail_queued_with_no_file_added_meanwhile_finishes_the_window_as_before() {
+    let (mut w, item, _smtp) = late_files_world("disk-plain");
+    w.app.mail.compose.as_mut().unwrap().stopped_by_files = false;
+    w.app.mail.queued_ok(item);
+    assert!(!w.compose_open() && w.items().len() == 1);
+}
+
+// spec: MAIL-253, #1491
+// Make `answer_disk_note` remove the question before `add_attachment` is tried: a file over the limit is lost with its error.
+#[test]
+fn mail_253_a_file_that_does_not_fit_stays_in_the_window_with_the_error_said_there() {
+    let (mut w, _smtp) = compose_world("disk-limit", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let rest = 50;
+    let big = crate::mail::compose::Att { name: "big.bin".into(), mime: "application/octet-stream".into(), data: Arc::new(vec![0u8; crate::mail::compose::MAX_ATTACHMENTS_TOTAL - rest]), ..Default::default() };
+    w.app.mail.compose.as_mut().unwrap().draft.attachments.push(big);
+    w.click("mail:compose:disk:0:whole");
+    // (the window of the question grows to the line of the error)
+    w.settle();
+    assert_eq!((att_names(&w), ask_names(&w)), (vec!["big.bin".to_string()], vec!["Own.md".to_string()]), "the whole note (80 bytes) does not fit");
+    assert!(w.shows("The attachments together may not be bigger than 25 MB"), "said in the window: {:?}", w.texts);
+    // the copy without the parts (about 19 bytes) fits
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    assert_eq!((att_names(&w), ask_names(&w)), (vec!["big.bin".to_string(), "Own.md".to_string()], Vec::<String>::new()));
+}
+
+// spec: MAIL-253, #1491
+// Make `Compose::undecided_words` ignore `disk_asks` for the draft (put the undecided file into `draft.attachments`): the saved draft would hold it; the first assertion fails.
+// Take out `choice` of the serialized `Att` (`skip`): the reopened draft has no choice and no line.
+#[test]
+fn mail_253_a_saved_and_reopened_draft_does_not_ask_again_and_keeps_its_line() {
+    let (mut w, _smtp) = compose_world("disk-reopen", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:subject", "Saved");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    assert!(w.app.mail.compose_save());
+    let (account, id) = {
+        let d = &compose_of(&w).draft;
+        (d.account.clone(), d.id.clone())
+    };
+    let (saved, _) = w.app.mail.outbox.clone().unwrap().load_draft(&account, &id).unwrap();
+    assert!(saved.attachments.is_empty(), "a draft saved while a question is open holds no undecided file");
+    w.click("mail:compose:disk:0:strip");
+    w.frame(vec![]);
+    assert!(w.app.mail.compose_save());
+    w.app.mail.compose = None;
+    w.app.mail.open_draft(&account, &id);
+    w.settle();
+    assert!(ask_names(&w).is_empty(), "no file is asked about again");
+    let a = compose_of(&w).draft.attachments[0].clone();
+    assert_eq!(a.choice, Some(crate::mail::compose::PrivateChoice::Stripped { comments: 1, versions: 1 }));
+    assert!(!String::from_utf8_lossy(&a.data).contains("SECRET"));
+    assert!(w.shows("Own.md: attached without 1 comment and 1 version of your own."), "{:?}", w.texts);
+}
+
+// spec: MAIL-253, MAIL-127, #1491
+// Make `attach_from_vault` call `attach_from_disk`: the vault note is asked about.
+#[test]
+fn mail_253_a_note_from_the_vault_picker_is_not_asked_about() {
+    let (mut w, _smtp) = compose_world("disk-vault", 0);
+    std::fs::write(w.dir.join("Priv.md"), PRIVATE_NOTE).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Priv.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.click("mail:compose:att-vault");
+    w.settle();
+    w.type_text("priv");
+    w.frame(vec![]);
+    w.click("mail:picker:0");
+    w.frame(vec![]);
+    assert_eq!(att_names(&w), ["Priv.md"]);
+    assert!(ask_names(&w).is_empty() && compose_of(&w).draft.attachments[0].choice.is_none());
+    assert!(w.shows("1 of your versions was not attached"), "the old notice is as before: {:?}", w.texts);
+}
+
+// spec: MAIL-253, #1491
+// Put the text of a part into `rec(rects, format!(…))`, the title, or `q.error`: the secret is in a key or a title.
+#[test]
+fn mail_253_the_text_of_a_part_is_painted_only_as_the_part_and_in_no_title_key_error_or_line() {
+    let (mut w, _smtp) = compose_world("disk-nosecret", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    ask_by_path(&mut w, "Own.md", PRIVATE_NOTE.as_bytes());
+    let c = compose_of(&w);
+    assert!(c.error.is_none() && c.notes.is_empty());
+    assert!(w.app.mail.rects.iter().all(|r| !r.0.contains("SECRET")), "no key of a control holds the text");
+    let painted: Vec<&String> = w.texts.iter().map(|t| &t.0).filter(|t| t.contains("SECRET")).collect();
+    assert!(painted.iter().all(|t| t.as_str() == "%%SECRET%%" || t.as_str() == "SECRET2"), "{painted:?}");
+    assert!(!format!("{:?}", c.disk_asks).contains("SECRET"), "Debug holds no text");
+    assert!(c.private_notices().is_empty());
+    // nothing of it after the answer either
+    w.click("mail:compose:disk:0:cancel");
+    w.frame(vec![]);
+    assert!(!w.shows("SECRET"), "{:?}", w.texts);
+}
+
+// spec: MAIL-253, MAIL-127, #1491
+// Take out the `c.comments == 0 && c.versions == 0 && c.doubt.is_none()` guard of the `Stripped` arm in `Compose::private_notices`: "attached without" is said for bytes that still hold them.
+#[test]
+fn mail_253_the_line_says_what_was_chosen_and_falls_back_to_the_warning_when_the_bytes_say_otherwise() {
+    use crate::mail::compose::{Att, Draft, PrivateChoice};
+    let lines = |bytes: &[u8], choice: Option<PrivateChoice>| {
+        let att = Att { name: "Plan.md".into(), mime: "text/markdown".into(), data: Arc::new(bytes.to_vec()), file: String::new(), choice };
+        let mut c = crate::mail::compose_ui::Compose::new(Draft { attachments: vec![att], ..Draft::default() });
+        c.refresh_private();
+        c.private_notices()
+    };
+    let stripped = |comments, versions| Some(PrivateChoice::Stripped { comments, versions });
+    assert_eq!(lines(b"plain\n", stripped(2, 1)), ["Plan.md: attached without 2 comments and 1 version of your own."]);
+    assert_eq!(lines(b"plain\n", stripped(1, 0)), ["Plan.md: attached without 1 comment."]);
+    assert_eq!(lines(b"plain\n", stripped(0, 3)), ["Plan.md: attached without 3 versions of your own."]);
+    // the bytes still hold a comment: the normal warning
+    assert_eq!(lines(b"a %%b%%\n", stripped(1, 0)), ["Plan.md: This note holds 1 comment. It is sent with the file."]);
+    // the whole note, singular and plural
+    assert_eq!(lines(PRIVATE_NOTE.as_bytes(), Some(PrivateChoice::Whole)), ["Plan.md: the whole note is attached, with 1 comment and 1 version of your own."]);
+    assert_eq!(lines(b"%%a%% %%b%%\n", Some(PrivateChoice::Whole)), ["Plan.md: the whole note is attached, with 2 comments."]);
+    // a doubt and an unreadable text keep the existing words
+    let doubt = lines(b"a %%x%%\nb %% c", Some(PrivateChoice::Whole));
+    assert!(doubt.len() == 1 && doubt[0].starts_with("Plan.md: This note holds 1 comment.") && doubt[0].contains("Line 2 has a") && !doubt[0].contains("whole note is attached"), "{doubt:?}");
+    let damaged = ["Größe %%SECRET%% ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+    assert_eq!(lines(&damaged, Some(PrivateChoice::Whole)), ["Plan.md: Shale could not check this note for comments and versions of your own. It is sent as it is."]);
+    // no choice: as before; a whole note with nothing in it: no line
+    assert_eq!(lines(PRIVATE_NOTE.as_bytes(), None), ["Plan.md: This note holds 1 comment and 1 version of your own. They are sent with the file."]);
+    assert!(lines(b"plain\n", Some(PrivateChoice::Whole)).is_empty());
 }
 
 // ------------------------------------------------------------ phase 4: signing and encrypting (ADR-0011)
@@ -3407,6 +4447,35 @@ fn ctrl_h_and_ctrl_l_move_the_keyboard_across_the_panes_and_the_marker_follows()
     assert!(marked(&w, "list"));
 }
 
+// spec: KEY-079
+#[test]
+fn key_079_h_and_l_move_between_folders_list_and_mail() {
+    let mut w = inbox_with_a_long_mail("hl");
+    assert_eq!(w.app.mail.pane, Pane::List);
+    // l: into the pane to the right, and at the open mail it stays
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message);
+    w.press(Key::L, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Message, "nothing to the right of the message");
+    // h: out of the pane, to the list, to the folders; at the folders it stays (it does not leave for the sidebar)
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::List);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    w.press(Key::H, Modifiers::NONE);
+    assert_eq!(w.app.mail.pane, Pane::Folders);
+    assert!(w.app.tree.sel.is_none(), "h does not go on into the file list");
+    // Shift+J / Shift+K: the next / previous folder (Ctrl+J / Ctrl+K stay as the keys of a field that has the keyboard)
+    let inbox = w.folder_id("INBOX");
+    w.press(Key::J, Modifiers::SHIFT);
+    assert_ne!(w.app.mail.folder, Some(inbox), "Shift+J: next folder");
+    w.press(Key::K, Modifiers::SHIFT);
+    assert_eq!(w.app.mail.folder, Some(inbox), "Shift+K: back");
+    // the other mail keys do not change: Shift+L is still load, and l is no load key
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_LOAD), "Shift+L");
+    assert_eq!(w.app.keymap.display(crate::keys::Action::MAIL_PANE_IN), "l");
+}
+
 // spec: MAIL-064
 #[test]
 fn j_and_k_act_in_the_pane_that_has_the_keyboard_only() {
@@ -3521,7 +4590,7 @@ fn sync_load_attachments_search_scope_and_the_password_field_work_from_the_keybo
     // Shift+L loads a message that is not here
     w.open_folder("Trash");
     let trash = w.folder_id("Trash");
-    w.until("the listing arrives", move |a| matches!(a.mail.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
+    w.until("the listing arrives", move |a| matches!(a.mail.paging.listings.get(&trash), Some(ListingState::Done(_))) && a.mail.total == 2);
     w.open_row(0);
     assert!(matches!(w.app.mail.open.as_ref().map(|o| &o.body), Some(Body::NeedsDownload)));
     w.press(Key::L, Modifiers::SHIFT);
@@ -3558,9 +4627,15 @@ impl W {
 
     /// The same with the text of the mail and the words of the server (or of the connection) given.
     fn put_in_outbox_with(&mut self, subject: &str, kind: u8, body: &str, error: &str) {
+        let account = self.account.id.clone();
+        self.put_in_outbox_for(&account, subject, kind, body, error);
+    }
+
+    /// The same for the account with this id, set up or not.
+    fn put_in_outbox_for(&mut self, account: &str, subject: &str, kind: u8, body: &str, error: &str) {
         let ob = Outbox::new(&self.app.mail.root);
         let real = crate::time::now();
-        let d = crate::mail::outbox::tests::draft(&self.account.id, subject, body);
+        let d = crate::mail::outbox::tests::draft(account, subject, body);
         let b = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now: real, ..Default::default() }).unwrap();
         ob.queue(&d, &b, real, real + 3600, "2026-11-14").unwrap();
         if kind > 0 {
@@ -4242,7 +5317,7 @@ fn the_buttons_of_an_open_message_are_reachable_in_narrow_windows() {
             w.reach(&format!("mail:{b}"));
         }
         let message = w.rect("mail:pane:message");
-        assert!(message.width() >= 280.0 && w.rect("mail:body").contains_rect(message), "the message pane is whole in the view at {size:?}: {message:?}");
+        assert!(message.width() >= 280.0 && w.rect("mail:body").contains_rect(message), "the message pane is whole in the view at {size:?}: {message:?} in {:?}", w.rect("mail:body"));
     }
 }
 
@@ -4384,7 +5459,7 @@ fn alt_keys_do_nothing_while_the_search_field_has_the_keyboard() {
 fn job_032_the_browser_sign_in_is_a_listed_task_that_cancel_and_closing_the_dialog_stop_and_success_ends() {
     use crate::mail::oauth_fake_tests::{pretend_browser, FakeOAuth, Visit};
     use crate::mail::ui::{SignInState, MAIL_SIGNIN};
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
+    if !crate::test_net::curl_usable() {
         return;
     }
     let provider = FakeOAuth::start();
@@ -4490,4 +5565,989 @@ fn the_address_completion_learns_only_the_people_that_were_written_to() {
     for sender in ["dora@x.de", "carol@x.de", "n@x.de"] {
         assert!(!known.contains(&sender.to_string()), "{sender} only wrote to the person: {known:?}");
     }
+}
+
+// spec: PERF-024, MAIL-233
+#[test]
+fn perf_024_a_mail_that_arrives_in_the_watched_folder_wakes_the_window_with_no_frame_and_shows_in_a_few_frames() {
+    let mut w = W::new("watch-wake", true);
+    w.sync_and_wait();
+    w.until("the Inbox is open", |a| a.mail.total == 3);
+    w.app.mail.watch.enabled = true;
+    let st = w.server.state.clone();
+    w.until("the folder is watched with IDLE", move |_| st.lock().unwrap().verbs().iter().any(|v| v == "IDLE"));
+    let wakes = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = wakes.clone();
+    w.ctx.set_repaint_observer(move |info| {
+        if info.delay.is_zero() {
+            count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    });
+    // no frame runs from here until the thread of the watching has asked for one
+    w.server.state().add_message("INBOX", dated("Just arrived", "Eve <eve@x.de>", "hello", 20), NOW);
+    let t0 = Instant::now();
+    while wakes.load(std::sync::atomic::Ordering::SeqCst) == 0 {
+        assert!(t0.elapsed() < Duration::from_secs(30), "the watching never woke the window");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // the frames that follow are the window's own: the list is read again while the view is busy
+    w.until("the new mail is in the list", |a| a.mail.total == 4);
+}
+
+// ---------------------------------------------------------------- MAIL-255: an account that is not in the settings (#1510)
+
+/// The pretend SMTP server of `smtp` wired into the first account of the settings (as `compose_world` does).
+fn wire_smtp(w: &mut W, smtp: &FakeSmtp) {
+    {
+        let a = &mut w.app.cfg.mail_accounts[0];
+        a.smtp_host = "localhost".into();
+        a.smtp_port = smtp.port;
+        a.from_name = "Ada Lovelace".into();
+        a.from_address = "ada@example.com".into();
+    }
+    let (settings, user, password) = {
+        let g = smtp.state();
+        (smtp.settings(), g.user.clone(), g.password.clone())
+    };
+    w.app.mail.smtp_factory = Arc::new(move |_, _| {
+        Ok(Arc::new(crate::mail::send::tests::TestSmtp { settings: settings.clone(), user: user.clone(), password: password.clone(), connects: std::sync::atomic::AtomicUsize::new(0) }) as Arc<dyn crate::mail::send::SmtpConnector>)
+    });
+}
+
+/// Frames with short pauses: whatever a job would start has had its chance.
+fn quiet(w: &mut W, frames: usize) {
+    for _ in 0..frames {
+        w.frame(vec![]);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// A mail that is due now, queued on disk for `account` (set up or not).
+fn queue_due_for(w: &W, account: &crate::config::MailAccount, subject: &str) -> crate::mail::outbox::Item {
+    let mut d = crate::mail::send::new_draft(account);
+    d.to = "bob@x.de".into();
+    d.subject = subject.into();
+    d.body = "words".into();
+    crate::mail::send::queue_draft(&Outbox::new(&w.app.mail.root), account, &d, 0, crate::time::now(), &crate::today::today_string()).unwrap()
+}
+
+// spec: MAIL-255, #1510
+// Take out the `self.hold_away_mail();` call in `tick_local`: the mail stays Queued while the account is away, and when it is back it is sent (the server gets it).
+// Take out the `is_away` branch in `apply_local_out` for `retry` only for the last step: Retry of a mail that is marked works as before (this test then still passes: the
+// refusal has its own test below).
+#[test]
+fn mail_255_a_queued_mail_of_an_account_that_dropped_out_waits_for_the_person_when_it_is_back_also_after_a_restart_and_retry_sends_it_once() {
+    let (mut w, smtp) = compose_world("away-hold", 0);
+    let acct = w.app.cfg.mail_accounts[0].clone();
+    // the account drops out of the settings (edited, damaged, rolled back or synced)
+    w.app.cfg.mail_accounts.clear();
+    w.frame(vec![]);
+    let item = queue_due_for(&w, &acct, "Waited for weeks");
+    w.app.mail.refresh_local();
+    w.until("the mail is marked", |a| a.mail.local_items.iter().any(|i| i.state == OutState::Failed));
+    let on_disk = w.items();
+    assert_eq!((on_disk.len(), on_disk[0].state), (1, OutState::Failed));
+    assert_eq!(on_disk[0].error.as_deref(), Some(crate::mail::ui::AWAY_MARK_WHY));
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("1 mail for an account that is not in Shale's settings was not sent")), "{:?}", w.app.toasts);
+    // the account is back in the same run: nothing goes out by itself
+    w.app.cfg.mail_accounts = vec![acct.clone()];
+    quiet(&mut w, 40);
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "the server got nothing");
+    assert_eq!(w.items()[0].state, OutState::Failed);
+    // a restart (a new view over the same folder): still nothing
+    w.restart(|_| {});
+    wire_smtp(&mut w, &smtp);
+    w.until("the store is open and the check is done", |a| a.mail.ready_store().is_some() && a.mail.outbox.is_some() && a.mail.outbox_ready());
+    quiet(&mut w, 40);
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "after the restart too");
+    assert_eq!(w.items()[0].state, OutState::Failed);
+    // it is under the account again, as a failed mail with the reason, and Retry sends it exactly once
+    let id = acct.id.clone();
+    w.click(&format!("mail:outbox:{id}"));
+    w.until("the entry is listed", |a| a.mail.rects.iter().any(|r| r.0 == "mail:outbox:0"));
+    w.click("mail:outbox:0");
+    w.frame(vec![]);
+    assert!(w.shows("was not sent") && w.shows("not in Shale's settings"), "the reason is shown: {:?}", w.texts);
+    w.click("mail:outbox:retry");
+    w.until("sent", |_| smtp.state().received.len() == 1);
+    quiet(&mut w, 40);
+    assert_eq!(smtp.state().received.len(), 1, "exactly once");
+    assert_eq!(w.items()[0].id, item.id);
+    assert_eq!(w.items()[0].state, OutState::Sent);
+}
+
+// spec: MAIL-255, #1510
+// Take out the `self.hold_away_mail();` call in `tick_local`: the mail of the missing account is still Queued at the end.
+// Make `send_due` list the mails of every account (`ob.list(None)`): the mail of the missing account is sent through the other one and the server gets two.
+#[test]
+fn mail_255_the_mail_of_a_missing_account_is_not_sent_through_another_account_and_the_other_accounts_mail_goes_as_usual() {
+    let (mut w, smtp) = compose_world("away-two", 0);
+    let live = w.app.cfg.mail_accounts[0].clone();
+    // the same server settings, another id: were its mail sent through the live account, the server would get it
+    let gone = crate::config::MailAccount { id: "mail77".into(), ..live.clone() };
+    queue_due_for(&w, &gone, "Away mail");
+    queue_due_for(&w, &live, "Live mail");
+    w.app.mail.refresh_local();
+    w.until("the live mail went out", |_| smtp.state().received.len() == 1);
+    w.until("the other is marked", |a| a.mail.local_items.iter().any(|i| i.account == "mail77" && i.state == OutState::Failed));
+    quiet(&mut w, 40);
+    let got = smtp.state().received.clone();
+    assert_eq!(got.len(), 1, "only the live mail");
+    assert!(String::from_utf8_lossy(&got[0].data).contains("Subject: Live mail"));
+    let away = w.items().into_iter().find(|i| i.account == "mail77").unwrap();
+    assert_eq!((away.state, away.error.as_deref()), (OutState::Failed, Some(crate::mail::ui::AWAY_MARK_WHY)));
+}
+
+// spec: MAIL-255, #1510
+// Take out the `for a in self.away_accounts()` block of `folder_pane`: no entry shows the mails of the missing account and the first assertion fails.
+// Take out the `if self.is_away(&a)` branch of `out.retry` in `apply_local_out`: the key press (Shift+S) puts the mail in the queue.
+// Replace `add_enabled_ui(!off, …)` in `outbox_detail` by `add_enabled_ui(true, …)`: the click on Retry works.
+#[test]
+fn mail_255_the_drafts_and_mails_of_an_account_that_is_not_in_the_settings_are_shown_and_cannot_be_sent() {
+    let (mut w, smtp) = compose_world("away-pane", 30);
+    let gone = "mail77".to_string();
+    let ob = Outbox::new(&w.app.mail.root);
+    ob.save_draft(&crate::mail::outbox::tests::draft(&gone, "Old draft", "words"), NOW).unwrap();
+    w.put_in_outbox_for(&gone, "Failed away", 1, "the text", "550 no such user");
+    w.put_in_outbox_for(&gone, "Unsure away", 2, "the text", "no answer");
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.shows("Not in the settings: ada@example.com"), "named by the sender address: {:?}", w.texts);
+    assert!(w.has(&format!("mail:drafts:{gone}")) && w.has(&format!("mail:outbox:{gone}")));
+    assert!(w.shows_exactly("Drafts  (1)") && w.shows_exactly("Outbox  (2)"), "the same entries with their counts: {:?}", w.texts);
+    // a draft opens (for reading, copying, editing); From says it is not an account of the settings; Send is refused with the reason that exists
+    w.click(&format!("mail:drafts:{gone}"));
+    w.click("mail:draft:0");
+    assert!(w.compose_open());
+    w.frame(vec![]);
+    assert!(w.shows("Not in the settings: ada@example.com  ·"), "From does not look like the first account: {:?}", w.texts);
+    w.click("mail:compose:send");
+    assert!(w.app.mail.compose.as_ref().unwrap().error.as_deref().is_some_and(|e| e.contains("does not exist")), "{:?}", w.app.mail.compose.as_ref().unwrap().error);
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    // the outbox: Retry and Send again are off by mouse and by key
+    w.click(&format!("mail:outbox:{gone}"));
+    let at = |w: &W, subject: &str| w.app.mail.local_items.iter().filter(|i| i.account == "mail77").position(|i| i.subject == subject).unwrap();
+    let state_of = |w: &W, subject: &str| w.items().into_iter().find(|i| i.subject == subject).unwrap().state;
+    let i = at(&w, "Failed away");
+    w.click(&format!("mail:outbox:{i}"));
+    w.frame(vec![]);
+    w.click("mail:outbox:retry");
+    quiet(&mut w, 10);
+    assert_eq!(state_of(&w, "Failed away"), OutState::Failed, "the click did nothing");
+    w.press_text(Key::S, Modifiers::SHIFT, "S");
+    assert_eq!(state_of(&w, "Failed away"), OutState::Failed, "the key did nothing");
+    assert!(w.app.mail.problems.iter().any(|p| p.starts_with("Retry: ") && p.contains("not in Shale's settings")), "{:?}", w.app.mail.problems);
+    w.app.mail.problems.clear();
+    // the list without the line of the problems
+    w.frame(vec![]);
+    let i = at(&w, "Unsure away");
+    w.click(&format!("mail:outbox:{i}"));
+    w.frame(vec![]);
+    w.click("mail:outbox:send-again");
+    w.press_text(Key::S, Modifiers::SHIFT, "S");
+    quiet(&mut w, 10);
+    assert_eq!(state_of(&w, "Unsure away"), OutState::Unsure);
+    assert!(w.app.mail.problems.iter().any(|p| p.starts_with("Send again: ")), "{:?}", w.app.mail.problems);
+    assert!(smtp.state().received.is_empty() && smtp.state().commands.is_empty(), "nothing went out");
+    // Edit takes the mail back into the editor, Discard puts it in the trash
+    w.click("mail:outbox:edit");
+    assert!(w.compose_open(), "Edit works");
+    assert!(w.items().iter().all(|i| i.subject != "Unsure away"));
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    w.click(&format!("mail:outbox:{gone}"));
+    let i = at(&w, "Failed away");
+    w.click(&format!("mail:outbox:{i}"));
+    w.frame(vec![]);
+    w.click("mail:outbox:discard");
+    assert!(w.items().is_empty(), "Discard works: {:?}", w.items());
+    // the drafts are still there, whole
+    assert_eq!(w.drafts_on_disk().iter().filter(|d| d.account == "mail77").count(), 2, "the draft and the one Edit made");
+}
+
+// spec: MAIL-255, #1510
+// Take out the `&& self.compose.is_none() && self.away_accounts().is_empty()` of the first `StoreState::Ready(_)` arm in `show`: only "No mail account yet" is drawn.
+#[test]
+fn mail_255_with_no_account_at_all_the_panes_show_the_mails_of_the_missing_one_with_the_add_button_and_a_draft_opens() {
+    let (mut w, _smtp) = compose_world("away-none", 30);
+    let acct = w.account.id.clone();
+    Outbox::new(&w.app.mail.root).save_draft(&crate::mail::outbox::tests::draft(&acct, "Kept draft", "words"), NOW).unwrap();
+    w.put_in_outbox("Kept mail", 1);
+    w.app.cfg.mail_accounts.clear();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(!w.shows("No mail account yet"), "the panes are shown: {:?}", w.texts);
+    assert!(w.has("mail:add-account") && w.has(&format!("mail:drafts:{acct}")) && w.has(&format!("mail:outbox:{acct}")));
+    assert!(w.shows("Not in the settings: Test mail"), "the name it had in this run: {:?}", w.texts);
+    // a draft opens, and the window is drawn although there is no account
+    w.click(&format!("mail:drafts:{acct}"));
+    w.click("mail:draft:0");
+    assert!(w.compose_open() && w.has("mail:compose:send"), "the compose window is drawn");
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    // without a draft or a mail the old page is back
+    w.app.mail.compose = None;
+    let ob = Outbox::new(&w.app.mail.root);
+    for d in ob.list_drafts(None) {
+        ob.discard_draft(&d.account, &d.id, "2026-11-14").unwrap();
+    }
+    for i in ob.list(None) {
+        ob.discard(&i.account, &i.id, "2026-11-14").unwrap();
+    }
+    w.app.mail.refresh_local();
+    w.frame(vec![]);
+    w.frame(vec![]);
+    assert!(w.shows("No mail account yet"));
+}
+
+// spec: MAIL-255, #1510
+// Take out the `!waits_for_person(i)` in `queued_text`: the strip says "will be sent in …" for a mail that is not sent by itself and offers Undo for it.
+#[test]
+fn mail_255_the_strip_does_not_promise_a_send_for_a_mail_of_a_missing_account() {
+    let (mut w, _smtp) = compose_world("away-strip", 30);
+    // the mark cannot be written, so the mail stays Queued (held back in memory) with a time in the future
+    w.app.mail.outbox.as_ref().unwrap().crash_at_step(0);
+    w.put_in_outbox_for("mail77", "Away and queued", 0, "the text", "");
+    quiet(&mut w, 10);
+    assert!(w.app.mail.local_items.iter().any(|i| i.subject == "Away and queued" && i.state == OutState::Queued));
+    assert!(!w.has("mail:undo-send") && !w.shows("will be sent"), "no promise: {:?}", w.texts);
+    // the mail of an account of the settings has its countdown
+    w.put_in_outbox("Live and queued", 0);
+    w.frame(vec![]);
+    assert!(w.has("mail:undo-send") && w.shows("“Live and queued” will be sent"), "{:?}", w.texts);
+}
+
+// spec: MAIL-255, #1510
+// Take out the `if !std::mem::take(&mut d.remove_confirmed) { … }` block in `Done`: the account goes at once, without a question.
+// Take out the `d.remove_ask = None;` in the Cancel button of the question: the question stays open after Cancel.
+#[test]
+fn mail_255_removing_an_account_with_drafts_and_unsent_mails_asks_first_counts_them_and_keeps_every_file() {
+    let (mut w, _smtp) = compose_world("remove-ask", 30);
+    let acct = w.account.id.clone();
+    let ob = Outbox::new(&w.app.mail.root);
+    for (i, subject) in ["One", "Two"].iter().enumerate() {
+        ob.save_draft(&crate::mail::outbox::tests::draft(&acct, subject, "words"), NOW + i as i64).unwrap();
+    }
+    w.put_in_outbox("Failed mail", 1);
+    w.put_in_outbox("Unsure mail", 2);
+    let snap = |w: &W| -> Vec<(PathBuf, Vec<u8>)> {
+        let mut v: Vec<(PathBuf, Vec<u8>)> = ["drafts", "outbox", ".trash"].iter().flat_map(|k| walk_files(&w.app.mail.root.join(k))).map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+        v.sort();
+        v
+    };
+    let before = snap(&w);
+    assert!(!before.is_empty());
+    w.app.open_mail_settings();
+    w.settle();
+    w.click("md:remove");
+    w.click("md:done");
+    w.settle();
+    assert_eq!(w.app.cfg.mail_accounts.len(), 1, "nothing changed yet");
+    assert!(w.shows("Remove the account “Test mail”? It has 2 drafts and 2 mails that were not sent. They stay on this computer and are shown in Mail under “Not in the settings”; nothing is sent from them."), "{:?}", w.texts);
+    // Cancel: back in the dialog, nothing changed, the question is gone
+    w.click("md:remove-no");
+    w.settle();
+    assert!(!w.shows("Remove the account") && w.app.modal.is_some() && w.app.cfg.mail_accounts.len() == 1);
+    // Done asks again, Remove removes
+    w.click("md:done");
+    w.settle();
+    assert!(w.shows("Remove the account “Test mail”?"));
+    w.click("md:remove-yes");
+    w.until("the account is gone", |a| a.cfg.mail_accounts.is_empty());
+    assert!(w.app.modal.is_none());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("2 drafts and 2 mails that were not sent") && t.contains("Not in the settings")), "{:?}", w.app.toasts);
+    quiet(&mut w, 10);
+    assert_eq!(snap(&w), before, "every file is as it was");
+    assert!(w.shows("Not in the settings: Test mail") && w.shows_exactly("Drafts  (2)") && w.shows_exactly("Outbox  (2)"), "{:?}", w.texts);
+}
+
+// ---------------------------------------------------------------- MAIL-256: changing From of a saved draft (#1526)
+
+const FROM_OLD: &str = "acct-a";
+const FROM_NEW: &str = "acct-b";
+const FROM_THIRD: &str = "acct-c";
+
+/// Every file below `dir` with its bytes, by its path below `dir` (with "/", so the expectations read the same on every system).
+fn tree(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    fn walk(p: &Path, base: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        for e in std::fs::read_dir(p).into_iter().flatten().flatten() {
+            let q = e.path();
+            if q.is_dir() {
+                walk(&q, base, out);
+            } else {
+                let name = q.strip_prefix(base).unwrap().components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                out.push((name, std::fs::read(&q).unwrap()));
+            }
+        }
+    }
+    let mut v = vec![];
+    walk(dir, dir, &mut v);
+    v.sort();
+    v
+}
+
+/// Every file of drafts, outbox and trash with its bytes: what looking must not change (#1516).
+fn mail_files(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut v: Vec<(PathBuf, Vec<u8>)> = ["drafts", "outbox", ".trash"].iter().flat_map(|k| walk_files(&root.join(k))).map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect();
+    v.sort();
+    v
+}
+
+fn drafts_dir(w: &W, account: &str) -> PathBuf {
+    w.app.mail.root.join("drafts").join(account)
+}
+
+/// The names of the files in the local trash.
+fn trash_names(w: &W) -> Vec<String> {
+    tree(&w.app.mail.root.join(".trash")).into_iter().map(|f| f.0).collect()
+}
+
+/// Is the draft file of `id` under `account` in the trash?
+fn trashed(w: &W, account: &str, id: &str) -> bool {
+    trash_names(w).iter().any(|n| n.contains(&format!("drafts/{account}/{id}.json")))
+}
+
+/// A window on a draft that was saved under `FROM_OLD` with the attachment a.txt (5 bytes) and opened again.
+fn open_saved_draft(tag: &str) -> (W, FakeSmtp, String) {
+    let (mut w, smtp) = compose_world(tag, 0);
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let mut d = crate::mail::compose::new_draft(FROM_OLD, "Ada", "ada@example.com", "");
+    d.to = "bob@x.de".into();
+    d.subject = "Plans".into();
+    d.body = "Text".into();
+    d.attachments.push(crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"hello".to_vec()), ..Default::default() });
+    ob.save_draft(&d, crate::time::now()).unwrap();
+    w.app.mail.open_draft(FROM_OLD, &d.id);
+    w.settle();
+    assert!(w.compose_open(), "the draft is open");
+    (w, smtp, d.id)
+}
+
+/// The attachment of the window is one whose bytes were not read back (its file is named, its bytes are empty).
+fn unread(w: &mut W) {
+    w.app.mail.compose.as_mut().unwrap().draft.attachments[0].data = Arc::new(vec![]);
+}
+
+/// The attachment is attached again (a new one with its bytes, no file yet).
+fn attach_again(w: &mut W) {
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.draft.attachments[0] = crate::mail::compose::Att { name: "a.txt".into(), mime: "text/plain".into(), data: Arc::new(b"hello".to_vec()), ..Default::default() };
+    c.touch();
+}
+
+/// The accounts have titles that are not their ids, as the panes show them: the words of the window use the titles.
+fn title_accounts(w: &mut W) {
+    w.app.mail.account_names.insert(FROM_OLD.into(), "Work mail".into());
+    w.app.mail.account_names.insert(FROM_NEW.into(), "Private mail".into());
+    w.app.mail.account_names.insert(FROM_THIRD.into(), "Club mail".into());
+}
+
+fn change_from(w: &mut W, account: &str) {
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.draft.account = account.into();
+    c.touch();
+}
+
+/// A file where the folder of today's trash for drafts has to be, so that putting a draft away fails (nothing is moved); `unblock` heals it.
+fn block_trash(w: &W) -> PathBuf {
+    let dir = w.app.mail.root.join(".trash").join(crate::today::today_string());
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("drafts"), b"in the way").unwrap();
+    dir.join("drafts")
+}
+
+// spec: MAIL-256, #1526
+// Take out the `if !gaps.is_empty() { return Ok(Retired::Kept(gaps)); }` of `Outbox::retire_draft`: the old copy goes to the trash although the new draft lacks the file, and
+// the assertion that the old folder is as it was fails.
+// Take out the `if o.note != words {` check of `Compose::settle_old_copies` (push the line every time): the notes grow with every save and `notes.len() == 1` fails.
+// Take out the `c.settle_old_copies(…)` call in `compose_save`: the old copy is never put away after the attachment is removed or attached again.
+#[test]
+fn mail_256_changing_from_with_an_attachment_that_was_not_read_keeps_the_old_draft_and_says_so_once_until_it_is_solved() {
+    for how in ["removed", "attached again"] {
+        let (mut w, _smtp, id) = open_saved_draft(&format!("from-keep-{}", how.len()));
+        let ob = w.app.mail.outbox.clone().unwrap();
+        title_accounts(&mut w);
+        let old_dir = drafts_dir(&w, FROM_OLD);
+        let before = tree(&old_dir);
+        assert!(before.iter().any(|f| f.0.ends_with("a.txt") && f.1 == b"hello"), "the old draft holds the file: {:?}", before.iter().map(|f| &f.0).collect::<Vec<_>>());
+        unread(&mut w);
+        change_from(&mut w, FROM_NEW);
+        let problems = w.app.mail.problems.len();
+        for _ in 0..3 {
+            assert!(w.app.mail.compose_save(), "{how}: the draft is saved under the new account");
+        }
+        assert_eq!(tree(&old_dir), before, "{how}: the old draft is exactly as it was");
+        assert!(drafts_dir(&w, FROM_NEW).join(format!("{id}.json")).is_file(), "{how}: the new draft is saved");
+        let c = compose_of(&w);
+        assert_eq!(c.notes.len(), 1, "{how}: told once over three saves: {:?}", c.notes);
+        assert!(c.notes[0].contains("a.txt") && c.notes[0].contains("Work mail") && c.notes[0].contains("Private mail"), "{how}: the titles: {:?}", c.notes);
+        assert!(!c.notes[0].contains(FROM_OLD) && !c.notes[0].contains(FROM_NEW), "{how}: no account id: {:?}", c.notes);
+        assert_eq!(w.app.mail.problems.len(), problems, "{how}: no problem line, the window says it");
+        assert!(trash_names(&w).is_empty(), "{how}: nothing in the trash");
+        // the person removes the attachment, or attaches the file again: the next save puts the old copy away
+        if how == "removed" {
+            let c = w.app.mail.compose.as_mut().unwrap();
+            c.draft.attachments.clear();
+            c.touch();
+        } else {
+            attach_again(&mut w);
+        }
+        assert!(w.app.mail.compose_save());
+        assert!(!old_dir.join(format!("{id}.json")).exists(), "{how}: the old draft is gone from Drafts");
+        assert!(trashed(&w, FROM_OLD, &id), "{how}: and in the trash: {:?}", trash_names(&w));
+        let c = compose_of(&w);
+        assert!(c.notes.is_empty() && c.old_copies.is_empty(), "{how}: the line goes with the copy: {:?}", c.notes);
+        let (d, problems) = ob.load_draft(FROM_NEW, &id).unwrap();
+        assert!(problems.is_empty(), "{how}: {problems:?}");
+        assert_eq!(d.attachments.len(), usize::from(how != "removed"), "{how}");
+    }
+}
+
+// spec: MAIL-256, #1526
+// Take out `waiting.push(o);` in `settle_old_copies`: the copy is forgotten after the failed discard and the last assertions fail.
+// Turn the `Err(e) => Some(format!(…))` arm of `settle_old_copies` into `Err(_) => None`: the failure is not told.
+#[test]
+fn mail_256_a_discard_of_the_old_copy_that_fails_is_told_once_and_done_at_the_next_save_that_works() {
+    let (mut w, _smtp, id) = open_saved_draft("from-fail");
+    // the day of the trash folder does not change while the test runs
+    let _clock = crate::time::pin_now(crate::time::now());
+    title_accounts(&mut w);
+    let old_dir = drafts_dir(&w, FROM_OLD);
+    let before = tree(&old_dir);
+    let block = block_trash(&w);
+    change_from(&mut w, FROM_NEW);
+    for _ in 0..3 {
+        assert!(w.app.mail.compose_save(), "the new draft is saved although the old copy cannot be put away");
+    }
+    assert_eq!(tree(&old_dir), before, "nothing of the old copy moved");
+    let c = compose_of(&w);
+    assert_eq!(c.notes.len(), 1, "told once: {:?}", c.notes);
+    assert!(c.notes[0].contains("could not be moved to the trash") && c.notes[0].contains("Work mail") && c.notes[0].contains(&old_dir.display().to_string()), "{:?}", c.notes);
+    assert!(!c.notes[0].contains("still in Drafts"), "it is not promised that the text is listed: {:?}", c.notes);
+    std::fs::remove_file(block).unwrap();
+    assert!(w.app.mail.compose_save());
+    assert!(!old_dir.join(format!("{id}.json")).exists(), "tried again at the next save: gone");
+    assert!(trashed(&w, FROM_OLD, &id), "{:?}", trash_names(&w));
+    let c = compose_of(&w);
+    assert!(c.notes.is_empty() && c.old_copies.is_empty(), "{:?}", c.notes);
+}
+
+// spec: MAIL-256, #1526
+// Take out the `self.old_copies.push(…)` in `Compose::saved_under`: the first old copy is forgotten when the sender is changed again, and `old_copies` is empty.
+#[test]
+fn mail_256_a_to_b_to_c_remembers_every_old_copy_and_puts_each_away_when_the_draft_is_whole() {
+    let (mut w, _smtp, id) = open_saved_draft("from-abc");
+    let a_dir = drafts_dir(&w, FROM_OLD);
+    let a_before = tree(&a_dir);
+    unread(&mut w);
+    change_from(&mut w, FROM_NEW);
+    assert!(w.app.mail.compose_save());
+    let b_dir = drafts_dir(&w, FROM_NEW);
+    let b_before = tree(&b_dir);
+    change_from(&mut w, FROM_THIRD);
+    assert!(w.app.mail.compose_save());
+    assert_eq!(tree(&a_dir), a_before, "A is as it was");
+    assert_eq!(tree(&b_dir), b_before, "B is as it was");
+    let c = compose_of(&w);
+    assert_eq!(c.old_copies.iter().map(|o| o.account.as_str()).collect::<Vec<_>>(), [FROM_OLD, FROM_NEW]);
+    assert_eq!(c.notes.len(), 2, "{:?}", c.notes);
+    attach_again(&mut w);
+    assert!(w.app.mail.compose_save());
+    assert!(trashed(&w, FROM_OLD, &id) && trashed(&w, FROM_NEW, &id), "{:?}", trash_names(&w));
+    assert!(drafts_dir(&w, FROM_THIRD).join(format!("{id}.json")).is_file());
+    let c = compose_of(&w);
+    assert!(c.old_copies.is_empty() && c.notes.is_empty(), "{:?}", c.notes);
+}
+
+// spec: MAIL-256, #1526
+// Take out the `retain` of `Compose::saved_under` (the account the draft is under now is no old copy): A stays in the list of old copies and is put away as soon as the
+// draft under A is whole, so `trashed(A)` holds and its assertion fails.
+#[test]
+fn mail_256_a_to_b_and_back_to_a_keeps_a_and_puts_b_away() {
+    let (mut w, _smtp, id) = open_saved_draft("from-aba");
+    unread(&mut w);
+    change_from(&mut w, FROM_NEW);
+    assert!(w.app.mail.compose_save());
+    assert_eq!(compose_of(&w).notes.len(), 1);
+    change_from(&mut w, FROM_OLD);
+    assert!(w.app.mail.compose_save());
+    let a_dir = drafts_dir(&w, FROM_OLD);
+    assert!(a_dir.join(format!("{id}.json")).is_file(), "A is the draft again");
+    assert!(tree(&a_dir).iter().any(|f| f.0.ends_with("a.txt") && f.1 == b"hello"), "with its file: {:?}", tree(&a_dir).iter().map(|f| &f.0).collect::<Vec<_>>());
+    assert!(trashed(&w, FROM_NEW, &id), "B is the old copy now and goes: {:?}", trash_names(&w));
+    assert!(!trashed(&w, FROM_OLD, &id), "A is never put away");
+    let c = compose_of(&w);
+    assert!(c.old_copies.is_empty() && c.notes.is_empty(), "{:?}", c.notes);
+}
+
+// spec: MAIL-256, #1526
+// Take out the `!` before `self.att_whole(…)` in `Outbox::draft_gaps`: every attachment counts as a gap, the old copy stays and the first assertion fails.
+#[test]
+fn mail_256_with_every_attachment_readable_the_old_copy_goes_at_once() {
+    let (mut w, _smtp, id) = open_saved_draft("from-whole");
+    change_from(&mut w, FROM_NEW);
+    assert!(w.app.mail.compose_save());
+    assert!(!drafts_dir(&w, FROM_OLD).join(format!("{id}.json")).exists());
+    assert!(trashed(&w, FROM_OLD, &id), "{:?}", trash_names(&w));
+    let (d, problems) = w.app.mail.outbox.clone().unwrap().load_draft(FROM_NEW, &id).unwrap();
+    assert!(problems.is_empty() && d.attachments[0].data.as_slice() == b"hello");
+    let c = compose_of(&w);
+    assert!(c.notes.is_empty() && c.old_copies.is_empty());
+}
+
+// spec: MAIL-256, #1526
+// Take out the `self.problems.extend(told);` of `finish_queued`: the failure is not told and the first assertion fails.
+// Replace the `ob.discard_draft(…)` loop in `finish_queued` by `let _ = …`: the same.
+#[test]
+fn mail_256_a_queued_mail_whose_old_copy_cannot_be_put_away_gives_a_problem_line_naming_the_folder() {
+    let (mut w, _smtp, id) = open_saved_draft("from-queued");
+    let _clock = crate::time::pin_now(crate::time::now());
+    title_accounts(&mut w);
+    let ob = w.app.mail.outbox.clone().unwrap();
+    let old_dir = drafts_dir(&w, FROM_OLD);
+    let before = tree(&old_dir);
+    block_trash(&w);
+    change_from(&mut w, FROM_NEW);
+    let d = compose_of(&w).draft.clone();
+    let now = crate::time::now();
+    let built = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now, ..Default::default() }).unwrap();
+    let item = ob.queue(&d, &built, now, now + 60, &crate::today::today_string()).unwrap();
+    let problems = w.app.mail.problems.len();
+    w.app.mail.queued_ok(item);
+    assert!(!w.compose_open(), "the window is done");
+    assert_eq!(w.app.mail.problems.len(), problems + 1, "{:?}", w.app.mail.problems);
+    let line = w.app.mail.problems.last().unwrap();
+    assert!(line.contains(&old_dir.display().to_string()) && line.contains("do not send it again") && line.contains("Work mail"), "{line}");
+    assert!(!line.contains("still in Drafts"), "{line}");
+    assert_eq!(tree(&old_dir), before, "the old draft is as it was");
+    assert!(old_dir.join(format!("{id}.json")).is_file());
+}
+
+// spec: MAIL-256, #1526
+// Take out `old_accounts("")` in `compose_discard` (use only `saved_account` and the draft's account again): the copy under A stays in Drafts after Discard.
+#[test]
+fn mail_256_discarding_the_window_puts_every_remembered_copy_away() {
+    let (mut w, _smtp, id) = open_saved_draft("from-discard");
+    unread(&mut w);
+    change_from(&mut w, FROM_NEW);
+    assert!(w.app.mail.compose_save());
+    change_from(&mut w, FROM_THIRD);
+    assert!(w.app.mail.compose_save());
+    assert_eq!(compose_of(&w).old_copies.len(), 2);
+    w.app.mail.compose.as_mut().unwrap().ask = Some(crate::mail::compose_ui::Ask::Close);
+    w.frame(vec![]);
+    w.click("mail:compose:discard");
+    assert!(!w.compose_open());
+    assert!(w.drafts_on_disk().is_empty(), "no draft in any account: {:?}", w.drafts_on_disk().len());
+    for account in [FROM_OLD, FROM_NEW, FROM_THIRD] {
+        assert!(trashed(&w, account, &id), "{account}: {:?}", trash_names(&w));
+    }
+}
+
+impl W {
+    /// The file of the outbox entry with this subject.
+    fn entry_file(&self, subject: &str) -> PathBuf {
+        let i = self.items().into_iter().find(|i| i.subject == subject).unwrap_or_else(|| panic!("no {subject:?} in the outbox"));
+        self.app.mail.root.join("outbox").join(&i.account).join(format!("{}.json", i.id))
+    }
+
+    /// The file of the draft with this subject.
+    fn draft_file(&self, subject: &str) -> PathBuf {
+        let d = self.drafts_on_disk().into_iter().find(|d| d.subject == subject).unwrap_or_else(|| panic!("no {subject:?} among the drafts"));
+        self.app.mail.root.join("drafts").join(&d.account).join(format!("{}.json", d.id))
+    }
+
+    /// Is a text drawn that holds this part, in the colour of warnings?
+    fn warns(&self, part: &str) -> bool {
+        self.texts.iter().any(|(t, c)| t.contains(part) && *c == crate::theme::palette().link_missing)
+    }
+
+    /// Read the lists again and draw.
+    fn look(&mut self) {
+        self.app.mail.refresh_local();
+        self.frame(vec![]);
+        self.frame(vec![]);
+    }
+}
+
+// spec: MAIL-254, #1516
+// Take out the `damage_label(ui, damage.as_deref());` line of the `LocalView::Outbox` arm of `local_list`: the Outbox pane says nothing and the first assertion fails.
+// Take out the `damage_label(ui, damage.as_deref());` line of the `LocalView::Drafts` arm of `local_list`: the Drafts pane says nothing and the draft assertion fails.
+// Take out the `+ self.damaged_files("outbox", account).len()` in `outbox_count`: the row says "Outbox  (1)" instead of 2.
+// Take out the `+ self.damaged_files("drafts", account).len()` in `drafts_count`: the row says "Drafts  (1)" instead of 2.
+// Take out the `self.local_damage = Damage { … };` line of `refresh_local`: the line stays when the file is repaired (or never comes).
+#[test]
+fn mail_254_the_panes_say_how_many_cannot_be_read_and_where_and_the_line_goes_with_the_fault() {
+    let (mut w, _smtp) = compose_world("unread-panes", 30);
+    let acct = w.account.id.clone();
+    let root = w.app.mail.root.clone();
+    let ob = Outbox::new(&root);
+    ob.save_draft(&crate::mail::outbox::tests::draft(&acct, "Fine draft", "words"), NOW).unwrap();
+    ob.save_draft(&crate::mail::outbox::tests::draft(&acct, "Broken draft", "words"), NOW + 1).unwrap();
+    w.put_in_outbox("Fine mail", 1);
+    w.put_in_outbox("Broken mail", 1);
+    let (item_file, draft_file) = (w.entry_file("Broken mail"), w.draft_file("Broken draft"));
+    let (good_item, good_draft) = (std::fs::read(&item_file).unwrap(), std::fs::read(&draft_file).unwrap());
+    std::fs::write(&item_file, b"{ not json").unwrap();
+    std::fs::write(&draft_file, b"").unwrap();
+    let before = mail_files(&root);
+    w.look();
+    assert!(w.shows_exactly("Outbox  (2)") && w.shows_exactly("Drafts  (2)"), "the unreadable ones are counted: {:?}", w.texts);
+    // the Outbox pane: how many, that they may have been sent, where
+    w.click(&format!("mail:outbox:{acct}"));
+    assert!(w.shows("1 mail in the outbox cannot be read"), "{:?}", w.texts);
+    assert!(w.shows("look in Sent before you send it again"), "{:?}", w.texts);
+    assert!(w.warns(&item_file.display().to_string()), "the path of the file, in the warning colour: {:?}", w.texts);
+    assert!(w.shows("Fine mail"), "the readable one is listed: {:?}", w.texts);
+    w.click("mail:outbox:0");
+    assert!(w.app.mail.outbox_sel.is_some(), "and can be selected");
+    // the Drafts pane
+    w.click(&format!("mail:drafts:{acct}"));
+    assert!(w.warns("1 draft cannot be read") && w.shows(&draft_file.display().to_string()), "{:?}", w.texts);
+    assert!(w.shows("Fine draft"));
+    assert_eq!(mail_files(&root), before, "looking changed nothing");
+    w.click("mail:draft:0");
+    assert!(w.compose_open(), "the readable draft opens");
+    w.app.mail.compose = None;
+    w.frame(vec![]);
+    // repaired: the lines go at the next look
+    std::fs::write(&item_file, &good_item).unwrap();
+    std::fs::write(&draft_file, &good_draft).unwrap();
+    w.look();
+    assert!(!w.shows("cannot be read"), "{:?}", w.texts);
+    assert!(w.shows_exactly("Outbox  (2)") && w.shows_exactly("Drafts  (2)"), "{:?}", w.texts);
+    // gone: the same
+    std::fs::write(&item_file, b"{ not json").unwrap();
+    w.look();
+    w.click(&format!("mail:outbox:{acct}"));
+    assert!(w.shows("1 mail in the outbox cannot be read"));
+    std::fs::remove_file(&item_file).unwrap();
+    w.look();
+    assert!(!w.shows("cannot be read"), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, #1516
+// Take out the `&& damage.is_none()` of the Outbox arm of `local_list`: "Nothing waits to be sent." is drawn beside the line.
+// Take out the `&& damage.is_none()` of the Drafts arm of `local_list`: "No drafts." is drawn beside the line.
+#[test]
+fn mail_254_a_pane_with_nothing_readable_still_shows_the_line_and_not_the_words_for_empty() {
+    let (mut w, _smtp) = compose_world("unread-empty", 30);
+    let acct = w.account.id.clone();
+    Outbox::new(&w.app.mail.root).save_draft(&crate::mail::outbox::tests::draft(&acct, "Only draft", "words"), NOW).unwrap();
+    w.put_in_outbox("Only mail", 1);
+    std::fs::write(w.entry_file("Only mail"), b"{ not json").unwrap();
+    std::fs::write(w.draft_file("Only draft"), b"").unwrap();
+    w.look();
+    w.click(&format!("mail:outbox:{acct}"));
+    assert!(w.warns("1 mail in the outbox cannot be read") && !w.shows("Nothing waits to be sent."), "{:?}", w.texts);
+    assert!(w.shows_exactly("Outbox  (1)"), "it is not 0: {:?}", w.texts);
+    w.click(&format!("mail:drafts:{acct}"));
+    assert!(w.warns("1 draft cannot be read") && !w.shows("No drafts."), "{:?}", w.texts);
+    // two files: the folder, not one path
+    let second = w.app.mail.root.join("drafts").join(&acct).join("second.json");
+    std::fs::write(&second, b"x").unwrap();
+    w.look();
+    let folder = w.app.mail.root.join("drafts").join(&acct);
+    assert!(w.warns("2 drafts cannot be read") && w.shows(&folder.display().to_string()), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, MAIL-255, #1516
+// Take out the `.chain(files)` in `away_accounts`: the account of the damaged mail is not shown (and with no account at all "No mail account yet" is).
+#[test]
+fn mail_254_an_account_not_in_the_settings_with_only_unreadable_entries_is_shown_and_with_no_account_at_all_the_panes_are() {
+    let (mut w, _smtp) = compose_world("unread-away", 30);
+    w.put_in_outbox_for("mail77", "Away broken", 1, "the text", "550 no such user");
+    std::fs::write(w.entry_file("Away broken"), b"{ not json").unwrap();
+    let before = mail_files(&w.app.mail.root);
+    w.look();
+    assert!(w.shows("Not in the settings: mail77") && w.has("mail:outbox:mail77") && w.has("mail:drafts:mail77"), "{:?}", w.texts);
+    w.click("mail:outbox:mail77");
+    assert!(w.warns("1 mail in the outbox cannot be read") && w.shows_exactly("Outbox  (1)"), "{:?}", w.texts);
+    assert_eq!(mail_files(&w.app.mail.root), before);
+    // the same with no account at all
+    w.app.cfg.mail_accounts.clear();
+    w.look();
+    assert!(!w.shows("No mail account yet") && w.has("mail:add-account") && w.has("mail:outbox:mail77"), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, MAIL-255, #1516
+// Take out the `cannot_read: …` line in `unsent_of`: the account has "nothing", so it is removed without the question.
+// Take out the `if u.cannot_read > 0 { … }` part of `unsent_words`: the question has no words for it.
+#[test]
+fn mail_254_removing_an_account_whose_mails_cannot_be_read_asks_and_names_them_and_keeps_every_file() {
+    let (mut w, _smtp) = compose_world("unread-remove", 30);
+    let acct = w.account.id.clone();
+    w.put_in_outbox("Broken mail", 1);
+    std::fs::write(w.entry_file("Broken mail"), b"{ not json").unwrap();
+    let before = mail_files(&w.app.mail.root);
+    assert!(!before.is_empty());
+    w.look();
+    w.app.open_mail_settings();
+    w.settle();
+    w.click("md:remove");
+    w.click("md:done");
+    w.settle();
+    assert_eq!(w.app.cfg.mail_accounts.len(), 1, "nothing changed yet");
+    assert!(w.shows("Remove the account “Test mail”? It has 1 that cannot be read. They stay on this computer"), "{:?}", w.texts);
+    w.click("md:remove-yes");
+    w.until("the account is gone", |a| a.cfg.mail_accounts.is_empty());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("1 that cannot be read") && t.contains("Not in the settings")), "{:?}", w.app.toasts);
+    quiet(&mut w, 10);
+    assert_eq!(mail_files(&w.app.mail.root), before, "every file is as it was");
+    assert!(w.shows("Not in the settings: Test mail") && w.has(&format!("mail:outbox:{acct}")), "{:?}", w.texts);
+}
+
+// spec: MAIL-254, MAIL-255, #1516
+// Take out the `folders: …` line in `unsent_of`: the question does not come for an account whose folders cannot be read.
+// Take out the `Err(_) => { … folders.push(UnreadableFolder { kind, account: Some(acct), … }` arm of `survey`: no line, no question.
+// Unix only: Windows may answer NotFound (not NotADirectory) when a file stands where a folder should be, so the kind is not portable.
+#[cfg(unix)]
+#[test]
+fn mail_254_a_folder_that_cannot_be_read_is_shown_with_its_path_and_asks_before_the_account_is_removed() {
+    let (mut w, _smtp) = compose_world("unread-folder", 30);
+    let acct = w.account.id.clone();
+    let root = w.app.mail.root.clone();
+    Outbox::new(&root).save_draft(&crate::mail::outbox::tests::draft(&acct, "A draft", "words"), NOW).unwrap();
+    w.put_in_outbox("A mail", 1);
+    for kind in ["drafts", "outbox"] {
+        std::fs::remove_dir_all(root.join(kind).join(&acct)).unwrap();
+        std::fs::write(root.join(kind).join(&acct), b"in the way").unwrap();
+    }
+    let before = mail_files(&root);
+    w.look();
+    w.click(&format!("mail:outbox:{acct}"));
+    let outbox = root.join("outbox").join(&acct);
+    assert!(w.warns(&format!("The folder {} cannot be read", outbox.display())) && !w.shows("Nothing waits to be sent."), "{:?}", w.texts);
+    assert!(w.warns("Outbox") && w.shows_exactly("Outbox"), "no number, but the warning colour: {:?}", w.texts);
+    w.click(&format!("mail:drafts:{acct}"));
+    assert!(w.warns(&format!("The folder {} cannot be read", root.join("drafts").join(&acct).display())) && !w.shows("No drafts."), "{:?}", w.texts);
+    w.app.open_mail_settings();
+    w.settle();
+    w.click("md:remove");
+    w.click("md:done");
+    w.settle();
+    assert!(w.shows("It has 2 folders that cannot be read."), "{:?}", w.texts);
+    w.click("md:remove-no");
+    w.settle();
+    assert_eq!(w.app.cfg.mail_accounts.len(), 1);
+    assert_eq!(mail_files(&root), before, "the files in the way are as they were");
+}
+
+// spec: MAIL-256, #1526
+// Take out the `c.settle_old_copies(&ob, &date, &titles);` in the `Undone` arm of `MailView::queued_ok`: the old copy stays in Drafts of the old account after the undo.
+#[test]
+fn mail_256_a_mail_taken_back_after_files_arrived_puts_the_old_copy_away_when_the_draft_under_the_new_account_is_whole() {
+    let (mut w, _smtp, id) = open_saved_draft("from-undone");
+    let ob = w.app.mail.outbox.clone().unwrap();
+    change_from(&mut w, FROM_NEW);
+    let d = compose_of(&w).draft.clone();
+    let now = crate::time::now();
+    let built = crate::mail::compose::build(&d, &crate::mail::compose::BuildOptions { now, ..Default::default() }).unwrap();
+    let item = ob.queue(&d, &built, now, now + 600, &crate::today::today_string()).unwrap();
+    assert!(drafts_dir(&w, FROM_OLD).join(format!("{id}.json")).is_file(), "the old copy is there before the undo");
+    w.app.mail.compose.as_mut().unwrap().stopped_by_files = true;
+    w.app.mail.queued_ok(item);
+    assert!(w.compose_open(), "the window stays");
+    let (back, problems) = ob.load_draft(FROM_NEW, &id).unwrap();
+    assert!(problems.is_empty() && back.attachments[0].data.as_slice() == b"hello", "the undone draft under the new account is whole: {problems:?}");
+    assert!(!drafts_dir(&w, FROM_OLD).join(format!("{id}.json")).exists(), "the old copy is gone from Drafts");
+    assert!(trashed(&w, FROM_OLD, &id), "{:?}", trash_names(&w));
+    let c = compose_of(&w);
+    assert!(c.old_copies.is_empty() && c.saved_account.as_deref() == Some(FROM_NEW));
+}
+
+// spec: TXT-011
+#[test]
+fn txt_011_select_all_of_the_open_message_takes_its_headers_and_whole_body_also_what_is_scrolled_away() {
+    let mut w = W::new("select-all", true);
+    let body = (0..200).map(|i| format!("body line {i}")).collect::<Vec<_>>().join("\r\n");
+    w.server.state().add_message("INBOX", dated("Long letter", "Dora <dora@x.de>", &body, 14), NOW - 3600);
+    w.sync_and_wait();
+    w.open_mail("Long letter");
+    w.frame(vec![]);
+    let at = w.text_rects.iter().find(|(t, _)| t.starts_with("body line 0")).expect("the body is painted").1.left_top() + Vec2::new(10.0, 5.0);
+    let button = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+    w.frame(vec![Event::PointerMoved(at)]);
+    w.frame(vec![button(at, PointerButton::Secondary, true)]);
+    w.frame(vec![button(at, PointerButton::Secondary, false)]);
+    w.settle();
+    let entry = w.text_rects.iter().find(|(t, _)| t == "Select all").expect("the menu").1.center();
+    w.click_at(entry, Modifiers::NONE);
+    w.frame(vec![Event::Copy]);
+    w.frame(vec![]);
+    let copied = w.copied.clone().expect("copied");
+    for part in ["Long letter", "dora@x.de", "body line 0", "body line 199"] {
+        assert!(copied.contains(part), "{part}: {copied:?}");
+    }
+    assert!(!copied.contains("Lunch plans"), "nothing of the list beside it: {copied:?}");
+}
+
+// spec: DATA-041
+// Read with `read_for_attachment` in `MailView::read_to_attach` (without `one_state::at_once`) and the held file is attached; drop the `unsaved` check and the old text of
+// the unsaved note is attached; drop `save_before_send` in `attach_vault_files` and the menu refuses instead of attaching the typed text.
+#[test]
+fn data_041_a_vault_file_is_attached_whole_or_not_at_all_and_typed_text_is_saved_first() {
+    let (mut w, _smtp) = compose_world("attach-one-state", 0);
+    std::fs::write(w.dir.join("Plan.md"), "saved\n").unwrap();
+    std::fs::write(w.dir.join("data.bin"), [1u8, 2, 3]).unwrap();
+    w.app.actions.push(crate::app::Action::Rescan);
+    w.until("the vault knows the note", |a| a.mail.vault.as_ref().is_some_and(|v| v.files.iter().any(|f| f.0 == "Plan.md")));
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.settle();
+    // a sync, a restore or a move has the files: nothing is read, and the mail stays as it is
+    let tree = crate::git::TreeLock::for_vault(&crate::known_vaults::canonical(&w.dir));
+    let held = tree.try_hold().expect("free");
+    assert!(!w.app.mail.attach_from_vault("data.bin"));
+    let c = w.app.mail.compose.as_ref().unwrap();
+    assert_eq!(c.error, Some(crate::one_state::busy_words()));
+    assert!(c.draft.attachments.is_empty());
+    drop(held);
+    assert!(w.app.mail.attach_from_vault("data.bin"));
+    // typed text that is only in memory: the view refuses, the menu of the file list saves it first
+    let note = PathBuf::from("Plan.md");
+    w.app.open(&note, false);
+    let doc = w.app.notes.get_mut(&note).unwrap();
+    doc.text.push_str("typed\n");
+    doc.dirty = true;
+    doc.last_edit = crate::scheduler::now();
+    w.app.mail.vault.as_mut().expect("the mail view knows the vault").unsaved = vec![note.clone()];
+    assert!(!w.app.mail.attach_from_vault("Plan.md"));
+    assert_eq!(w.app.mail.compose.as_ref().unwrap().draft.attachments.len(), 1);
+    w.app.attach_vault_files(std::slice::from_ref(&note));
+    let c = w.app.mail.compose.as_ref().unwrap();
+    assert_eq!(c.draft.attachments.len(), 2, "{:?}", c.error);
+    assert!(String::from_utf8_lossy(&c.draft.attachments[1].data).contains("typed"));
+    assert!(std::fs::read_to_string(w.dir.join(&note)).unwrap().contains("typed"));
+}
+
+fn in_field(w: &W, f: crate::mail::compose_ui::Field) -> bool {
+    w.ctx.memory(|m| m.has_focus(crate::mail::compose_ui::field_id(f)))
+}
+
+/// Click into an address field and type, then one more frame for the list.
+fn type_into(w: &mut W, field: &str, text: &str) {
+    w.click(&format!("mail:compose:{field}"));
+    w.type_text(text);
+    w.frame(vec![]);
+}
+
+// spec: MAIL-262
+#[test]
+fn mail_262_tab_and_enter_take_the_marked_address_and_the_field_keeps_the_keyboard() {
+    use crate::mail::compose_ui::Field;
+    let (mut w, _smtp) = compose_world("suggest-take", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    for (field, f, key) in [("to", Field::To, Key::Tab), ("cc", Field::Cc, Key::Enter), ("bcc", Field::Bcc, Key::Tab)] {
+        type_into(&mut w, field, "bo");
+        assert!(w.has("mail:suggest:0"), "{field}: a suggestion is offered");
+        w.press(key, Modifiers::NONE);
+        assert_eq!(w.compose_field(field), "Bob <bob@x.de>, ", "{field}");
+        assert!(in_field(&w, f), "{field}: the next address can be typed");
+        assert!(!w.has("mail:suggest:0"), "{field}: the list is closed");
+    }
+    // without a list Tab moves on as before, and Enter leaves the field
+    type_into(&mut w, "to", "zz");
+    assert!(!w.has("mail:suggest:0"));
+    w.press(Key::Tab, Modifiers::NONE);
+    assert!(in_field(&w, Field::Cc) && !in_field(&w, Field::To));
+    w.press(Key::Enter, Modifiers::NONE);
+    assert!(!in_field(&w, Field::Cc));
+}
+
+// spec: MAIL-262
+#[test]
+fn mail_262_arrows_move_the_mark_and_shift_tab_still_goes_back() {
+    use crate::mail::compose_ui::{suggestions, Field};
+    let (mut w, _smtp) = compose_world("suggest-arrows", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    let c = w.app.mail.compose.as_mut().unwrap();
+    c.contacts.push(("Zora Quux".into(), "zora@q.de".into()));
+    c.contacts.push(("Zed Quux".into(), "zed@q.de".into()));
+    let listed = suggestions(&c.contacts, "quux", "", 6);
+    assert_eq!(listed.len(), 2);
+    let taken = |i: usize| format!("{} <{}>, ", listed[i].0, listed[i].1);
+    type_into(&mut w, "to", "quux");
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(w.compose_field("to"), taken(1), "Enter takes the second");
+    type_into(&mut w, "cc", "quux");
+    w.press(Key::ArrowDown, Modifiers::NONE);
+    w.press(Key::ArrowUp, Modifiers::NONE);
+    w.press(Key::Tab, Modifiers::NONE);
+    assert_eq!(w.compose_field("cc"), taken(0), "Tab takes the first again");
+    type_into(&mut w, "cc", "bo");
+    w.press(Key::Tab, Modifiers::SHIFT);
+    assert!(in_field(&w, Field::To), "Shift+Tab goes back");
+    assert_eq!(w.compose_field("cc"), format!("{}bo", taken(0)), "nothing was taken");
+}
+
+// spec: MAIL-262
+#[test]
+fn mail_262_esc_closes_the_list_and_keeps_the_text_and_the_field() {
+    use crate::mail::compose_ui::Field;
+    let (mut w, _smtp) = compose_world("suggest-esc", 10);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    type_into(&mut w, "to", "bo");
+    assert!(w.has("mail:suggest:0"));
+    w.esc();
+    assert!(!w.has("mail:suggest:0") && w.compose_open(), "Esc closes the list, not the window");
+    assert_eq!(w.compose_field("to"), "bo");
+    assert!(in_field(&w, Field::To));
+    // typing opens it again
+    w.type_text("b");
+    w.frame(vec![]);
+    assert!(w.has("mail:suggest:0"), "typing opens the list again");
+    w.esc();
+    w.press(Key::Tab, Modifiers::NONE);
+    assert!(in_field(&w, Field::Cc), "with the list closed Tab moves on");
+    assert_eq!(w.compose_field("to"), "bob", "nothing was taken");
+}
+
+// spec: MAIL-263
+#[test]
+fn mail_263_the_toolbar_goes_on_to_another_row_in_a_narrow_view() {
+    let mut w = W::new("narrow-bar", true);
+    w.size = Vec2::new(700.0, 900.0);
+    w.settle();
+    let keys = ["mail:compose", "mail:accounts", "mail:search", "mail:scope-all", "mail:scope-folder"];
+    let bar: Vec<Rect> = keys.iter().map(|k| w.rect(k)).collect();
+    for (i, a) in bar.iter().enumerate() {
+        assert!(a.left() >= 0.0 && a.right() <= w.size.x, "{} is inside the window: {a:?}", keys[i]);
+        for b in &bar[i + 1..] {
+            assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{keys:?} {bar:?}");
+        }
+    }
+    assert!(bar.iter().any(|r| r.top() > bar[0].bottom()), "a second row: {bar:?}");
+}
+
+// spec: DEV-240
+#[test]
+fn dev_240_no_layout_faults_in_the_mail_view_with_an_account() {
+    use crate::layout_check::{Look, CONDITIONS};
+    let mut look = Look::default();
+    // the four conditions of the table, and the narrow view in which the toolbar was cut (MAIL-263)
+    let narrow = Vec2::new(700.0, 900.0);
+    for (i, (condition, size)) in CONDITIONS.iter().map(|c| (c, c.size())).chain([(&CONDITIONS[0], narrow)]).enumerate() {
+        let mut w = W::new(&format!("layout-{i}"), true);
+        condition.apply(&mut w.app, &w.ctx);
+        // the narrow cases are a view of that width: the sidebars are shut, or wide ones would take it
+        if i >= CONDITIONS.len() {
+            (w.app.cfg.show_left, w.app.cfg.show_right) = (false, false);
+        }
+        w.size = size;
+        w.settle();
+        w.t += 0.05;
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        let raw = RawInput { screen_rect: Some(screen), time: Some(w.t), ..Default::default() };
+        let app = &mut w.app;
+        let mut out = w.ctx.run_ui(raw, |ui| app.run_frame(ui));
+        out.textures_delta.clear();
+        let wide = format!("{}, {} wide", condition.name, size.x);
+        // narrower than the three panes need, their strip scrolls sideways and cuts at the edge of the view (MAIL-225)
+        let body = w.rect("mail:body");
+        let sideways: &[Rect] = if body.width() < super::view::PANES_MIN_W { &[body] } else { &[] };
+        look.frame("mail with an account", &wide, &w.ctx, &out, screen, sideways);
+    }
+    look.finish();
 }

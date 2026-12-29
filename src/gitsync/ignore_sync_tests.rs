@@ -15,17 +15,17 @@ fn turning_sync_on_adds_the_block_once_and_never_touches_the_persons_lines() {
     write(&v, ignore::FILE, "# mine\n*.log\n");
     write(&v, "Adressbuch/Max.md", "---\ntype: person\n---\nMax\n");
     write(&v, "Note.md", "note\n");
-    connect(&env.git, &v, remote.to_str().unwrap()).unwrap();
-    assert!(ignore::apply_defaults(&v, &sources().rules()).unwrap());
+    connect(crate::git::TreeGuard::shared_test(), &env.git, &v, remote.to_str().unwrap()).unwrap();
+    assert!(ignore::apply_defaults(crate::git::TreeGuard::shared_test(), &v, &sources().rules()).unwrap());
     let text = ignore::read_raw(&v).unwrap();
     assert!(text.starts_with("# mine\n*.log\n"), "{text}");
     assert!(text.contains("/Adressbuch/\n") && text.contains("/Chat/\n"), "{text}");
     // a second time changes nothing, also when the person turned a rule off meanwhile
     let mut d = ignore::read(&v).unwrap();
     d.set_on("/Chat/", false);
-    ignore::write(&v, &d).unwrap();
+    ignore::write(crate::git::TreeGuard::shared_test(), &v, &d).unwrap();
     let before = ignore::read_raw(&v).unwrap();
-    assert!(!ignore::apply_defaults(&v, &sources().rules()).unwrap());
+    assert!(!ignore::apply_defaults(crate::git::TreeGuard::shared_test(), &v, &sources().rules()).unwrap());
     assert_eq!(ignore::read_raw(&v).unwrap(), before);
     // the sync keeps the address book out of the history, with the push check as well
     let o = Options { private_folders: sources().folders(), ..env.opts("test") };
@@ -64,7 +64,7 @@ fn every_address_book_gets_a_rule_and_a_file_in_the_second_book_is_held_by_the_p
     write(&v, "Firma/Leute/Berta.md", "Berta\n");
     let o = Options { private_folders: s.folders(), ..env.opts("test") };
     let r = sync(&env.git, &v, &o, &TreeLock::default()).unwrap();
-    assert!(!r.pushed);
+    assert!(r.pushed);
     assert_eq!(r.blocked.iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), vec!["Firma/Leute/Berta.md"]);
 }
 
@@ -80,12 +80,12 @@ fn a_tracked_file_that_is_ignored_now_is_found_and_git_rm_cached_stops_tracking_
     assert!(ignore::tracked_but_ignored(&env.git, &v).unwrap().is_empty());
     // the rule comes later: git keeps tracking the file, and keeps syncing it
     write(&v, ignore::FILE, "/Adressbuch/\n");
-    assert_eq!(ignore::tracked_but_ignored(&env.git, &v).unwrap(), vec!["Adressbuch/Max.md"]);
+    assert_eq!(ignore::tracked_but_ignored(&env.git, &v).unwrap(), vec![std::path::PathBuf::from("Adressbuch/Max.md")]);
     write(&v, "Adressbuch/Max.md", "Max, changed\n");
     sync(&env.git, &v, &env.opts("test"), &TreeLock::default()).unwrap();
     assert_eq!(env.git(&remote, &["show", "main:Adressbuch/Max.md"]), "Max, changed", "an ignore rule does not stop a tracked file");
 
-    ignore::stop_tracking(&env.git, &v, &["Adressbuch/Max.md".to_string()]).unwrap();
+    assert_eq!(ignore::stop_tracking(&env.git, &v, &[std::path::PathBuf::from("Adressbuch/Max.md")]).unwrap(), 1);
     assert!(ignore::tracked_but_ignored(&env.git, &v).unwrap().is_empty());
     assert!(v.join("Adressbuch/Max.md").exists(), "the file stays in the vault");
     let r = sync(&env.git, &v, &env.opts("test"), &TreeLock::default()).unwrap();

@@ -6,10 +6,14 @@
 //! complete, so a half-finished install is never used. Everything here runs in a job and
 //! reports progress through a [`Handle`].
 
-use super::compile::{compile_test_document, WorkDir};
+use super::addon::Addon;
+use super::compile::{compile_test_document, CompileError};
 use super::engine::{self, bin_dir_with, exe_name, managed_bin_dir, managed_root, partial_root, Engine, Kind};
-use super::proc::{self, Ending};
 use super::tool_policy::{self, Tool};
+use crate::http_curl::Origin;
+use crate::proc_run::{self as proc, Ending};
+use crate::sandbox::Target;
+use crate::work_dir::WorkDir;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
@@ -277,6 +281,9 @@ pub struct Env {
     pub data: PathBuf,
     /// The TeX Live repository to download from.
     pub repository: String,
+    /// The LaTeX add-on that compiles the test document after an install or an update (EXT-275); none: the add-on is not installed or not switched on, and the test document is not
+    /// compiled (Settings → Add-ons → LaTeX says where the add-on comes from).
+    pub latex: Option<Addon>,
 }
 
 /// What an install or update ended with.
@@ -388,9 +395,11 @@ pub(super) fn resolve_tries(repo: &str) -> usize {
 /// Is `error` (what resolving a mirror or `tlmgr` said) the sign of a mirror that could not be
 /// connected to, which a fresh mirror may cure (#772)? The connection failures of `curl` (exit
 /// codes 5, 6, 7, 28, 35, 52, 56, 60, and 22 with a 5xx answer) are; "package unknown", an answer
-/// 404 and every other error are not.
+/// 404 and every other error are not. A `curl` of a tool goes through the broker (SEC-106), whose failed connection is
+/// exit 97: read back as the code of the connection (as [`crate::sandbox::curl::unbrokered_exit`] does for Shale's own).
 pub(super) fn is_unreachable(error: &str) -> bool {
-    let curl_code = error.split("curl: (").nth(1).and_then(|r| r.split(')').next()).and_then(|c| c.trim().parse::<u32>().ok());
+    let curl_code = error.split("curl: (").nth(1).and_then(|r| r.split(')').next()).and_then(|c| c.trim().parse::<i32>().ok());
+    let curl_code = curl_code.map(|c| crate::sandbox::curl::unbrokered_exit(c, error));
     match curl_code {
         Some(22) => error.contains("error: 5"),
         Some(c) => matches!(c, 5 | 6 | 7 | 28 | 35 | 52 | 56 | 60),
@@ -410,23 +419,16 @@ pub(super) fn after_tries(error: String, tries: usize) -> String {
 fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
     let work = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let probe = format!("{repo}/{MIRROR_PROBE}");
-    // an https repository is only ever left for https; an http one is not made safer by refusing http
-    let protos = if repo.starts_with("http://") { "=http,https" } else { "=https" };
-    // follows redirects (to the mirror), writes only the probe file in the work folder (SEC-060)
-    let policy = crate::sandbox::curl::curl(&crate::sandbox::curl::Fetch { url: &probe, follows: true, output_dir: Some(work.path()), timeout: Duration::from_secs(120), max_bytes: Some(1_048_576), read_also: &[] });
-    let mut c = crate::program::confined("curl", &policy);
-    c.args(["-q", "-sS", "-f", "-L", "--max-redirs", "5", "--proto", protos, "--proto-redir", protos, "--connect-timeout", "20", "--max-filesize", "1048576", "-w", "%{url_effective}\n", "-o"]).arg(work.path().join("probe")).arg(&probe);
-    let run = proc::run(c, Duration::from_secs(120), Some(&handle.cancel), |_| {}).map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-    match run.ending {
-        Ending::Cancelled => Err("cancelled".into()),
-        Ending::TimedOut => Err(format!("the repository {repo} did not answer")),
-        Ending::Exited(Some(0)) => {
-            let effective = run.tail.iter().rev().map(|l| l.trim()).find(|l| !l.is_empty()).unwrap_or("");
-            let mirror = effective.strip_suffix(MIRROR_PROBE).map(|m| m.trim_end_matches('/')).ok_or_else(|| format!("the repository {repo} sent its {MIRROR_PROBE} to {effective:?}, which is no TeX Live repository"))?;
-            check_repository(mirror).map(str::to_string)
-        }
-        Ending::Exited(_) => Err(format!("the repository {repo} could not be reached: {}", run.tail_text())),
-    }
+    // the core follows the redirects (to the mirror): public addresses and https only, one hop at a time (SEC-066);
+    // curl writes only the probe file in the work folder (SEC-060)
+    let request = crate::download::Request { url: &probe, max_bytes: 1_048_576, timeout: Duration::from_secs(120), allow_http: is_loopback_http(&probe), headers: &[] };
+    let effective = crate::download::fetch_to_file(&handle.cancel, &request, &work.path().join("probe")).map_err(|e| match e.as_str() {
+        "cancelled" => e,
+        "the download took too long and was stopped" => format!("the repository {repo} did not answer"),
+        _ => format!("the repository {repo} could not be reached: {e}"),
+    })?;
+    let mirror = effective.strip_suffix(MIRROR_PROBE).map(|m| m.trim_end_matches('/')).ok_or_else(|| format!("the repository {repo} sent its {MIRROR_PROBE} to {effective:?}, which is no TeX Live repository"))?;
+    check_repository(mirror).map(str::to_string)
 }
 
 /// Run `tlmgr` (made by `cmd` for a mirror) on `mirror`. When `tlmgr` finds that mirror older than
@@ -434,13 +436,13 @@ fn resolve_mirror_once(handle: &Handle, repo: &str) -> Result<String, String> {
 /// mirror of `repo` is chosen and tried, [`MIRROR_TRIES`] runs at most (#320); a second run installs
 /// (or updates) only what the first one skipped. The mirror the run that worked used is given back; when
 /// the last run still met damaged packages the error names every mirror tried.
-fn tlmgr_on_mirror(handle: &Handle, notify: &dyn Fn(), stage: Stage, repo: &str, mut mirror: String, cmd: impl Fn(&str, &Path) -> Command) -> Result<String, String> {
+fn tlmgr_on_mirror(handle: &Handle, notify: &dyn Fn(), stage: Stage, repo: &str, mut mirror: String, cmd: impl Fn(&str, &Path) -> Result<Command, String>) -> Result<String, String> {
     // the temporary folder of `tlmgr` is its own (SEC-060): not the shared one of the system
     let tmp = WorkDir::new().map_err(|e| format!("no temporary folder ({e})"))?;
     let mut runs = 1;
     let mut tried = vec![mirror.clone()];
     loop {
-        match step(handle, notify, stage, "tlmgr", cmd(&mirror, tmp.path())) {
+        match cmd(&mirror, tmp.path()).and_then(|c| step(handle, notify, stage, "tlmgr", c)) {
             Err(e) if (e.contains(OLDER_MIRROR) || e.contains(DAMAGED_MIRROR)) && runs < MIRROR_TRIES => {
                 runs += 1;
                 mirror = resolve_mirror(handle, repo)?;
@@ -488,19 +490,49 @@ fn tree_of(engine: &Engine) -> Vec<PathBuf> {
     engine.root().into_iter().collect()
 }
 
-/// `tlmgr <action> <names>` of `engine` on `mirror`, in the sandbox (SEC-060): it writes its tree and the private folder
-/// `tmp`, and connects to the mirror only.
-fn engine_tlmgr<S: AsRef<std::ffi::OsStr>>(engine: &Engine, mirror: &str, tmp: &Path, action: &[&str], names: &[S]) -> Command {
-    let ports = tool_policy::mirror_ports(mirror);
-    let mut tlmgr = engine.tool(tlmgr_name(), &Tool { write: &tree_of(engine), tmp: Some(tmp), ports: &ports, timeout: Some(STEP_TIMEOUT) });
-    tlmgr.args(["--repository", mirror]).args(action).args(names);
-    tlmgr
+/// What the run of a TeX tool may reach through its broker (SEC-106): the mirror's host and port, and nothing else.
+/// Only a mirror on the host of the repository `repo` that the person named may be on this computer or its network
+/// (SEC-060); any other is a stranger's, on the public internet.
+pub(super) fn mirror_link(repo: &str, mirror: &str) -> crate::program::Link {
+    let origin = |url: &str| Origin::parse(url).ok().map(|o| (o.host, o.port));
+    let named = origin(repo) == origin(mirror) && crate::download::is_internal(mirror);
+    crate::sandbox::curl::link_for(mirror, "TeX Live", if named { Target::Private } else { Target::Public })
 }
+
+/// `tlmgr <action> <names>` of `engine` on `mirror` of the repository `repo`, in the sandbox (SEC-060): it writes its
+/// tree and the private folder `tmp`, and downloads from the mirror only, through the broker of its run (SEC-106).
+fn engine_tlmgr<S: AsRef<std::ffi::OsStr>>(engine: &Engine, repo: &str, mirror: &str, tmp: &Path, action: &[&str], names: &[S]) -> Result<Command, String> {
+    let tool = Tool { write: &tree_of(engine), tmp: Some(tmp), mirror: Some(mirror), timeout: Some(STEP_TIMEOUT) };
+    let mut tlmgr = engine.downloading_tool(tlmgr_name(), &tool, &mirror_link(repo, mirror))?;
+    tlmgr.args(["--repository", mirror]).args(action).args(names);
+    Ok(tlmgr)
+}
+
+/// `install-tl` of the unpacked installer `inst` with `policy`, downloading from `mirror` of `repo` through the broker
+/// of its run (SEC-106); on Windows its batch file, which connects itself.
+fn installer_command(inst: &Path, policy: &crate::sandbox::Policy, repo: &str, mirror: &str) -> Result<Command, String> {
+    if !tool_policy::BROKERED {
+        let mut c = crate::program::confined(inst.join("install-tl-windows.bat"), policy);
+        c.arg("-no-gui");
+        return Ok(c);
+    }
+    let mut c = engine::through_broker(std::ffi::OsStr::new("perl"), policy, mirror, &mirror_link(repo, mirror))?;
+    c.arg(inst.join("install-tl"));
+    Ok(c)
+}
+
+/// The file in a managed tree that makes a test run its tools confined.
+#[cfg(test)]
+pub(super) const CONFINE_IN_TESTS: &str = "confine-in-tests";
 
 /// The managed TeX Live as an engine: the programs of `root`.
 fn managed_engine(root: &Path) -> Result<Engine, String> {
     let bin = managed_bin_dir(root).ok_or_else(|| "no TeX Live programs were found in the installed folder".to_string())?;
-    Ok(Engine::new(Kind::Managed, bin))
+    let engine = Engine::new(Kind::Managed, bin);
+    // a test's tree with this file runs its tools confined, `tlmgr` through the broker, as a product build does
+    #[cfg(test)]
+    let engine = Engine { confine: root.join(CONFINE_IN_TESTS).exists(), ..engine };
+    Ok(engine)
 }
 
 fn tlmgr_name() -> &'static str {
@@ -530,14 +562,14 @@ pub fn install(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, St
     })?;
     // the font names database is built here, with the paths it will have from now on
     let repo = check_repository(&env.repository).unwrap_or(&env.repository);
-    let warning = fonts_after(managed_engine(&root), handle, notify, repo, &mut mirrors, "installed");
+    let warning = fonts_after(managed_engine(&root), env.latex.as_ref(), handle, notify, repo, &mut mirrors, "installed");
     Ok(Done { warning, mirrors })
 }
 
 /// The Fonts stage of an install or update, and the warning it ends with (none when the test
 /// document compiled): [`fonts`], with the mirrors named in what it says.
-fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>, what: &str) -> Option<String> {
-    let result = engine.and_then(|e| fonts(&e, handle, notify, repo, mirrors));
+fn fonts_after(engine: Result<Engine, String>, latex: Option<&Addon>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>, what: &str) -> Option<String> {
+    let result = engine.and_then(|e| fonts(&e, latex, handle, notify, repo, mirrors));
     result.err().map(|e| {
         let from = Done { warning: None, mirrors: mirrors.clone() }.source_text();
         format!("TeX Live is {what}{}, but the test document did not compile: {e}", if from.is_empty() { String::new() } else { format!(" {from}") })
@@ -550,13 +582,13 @@ fn fonts_after(engine: Result<Engine, String>, handle: &Handle, notify: &dyn Fn(
 /// incomplete from a mirror, a database that lacks it), the font packages are installed again from a
 /// freshly resolved mirror, the database is rebuilt and the test document is tried once more. The
 /// install itself is complete whatever happens here: every failure is only what the caller says.
-fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
+fn fonts(engine: &Engine, latex: Option<&Addon>, handle: &Handle, notify: &dyn Fn(), repo: &str, mirrors: &mut Vec<String>) -> Result<(), String> {
     let mut update = engine.tool("luaotfload-tool", &Tool { write: &tree_of(engine), timeout: Some(STEP_TIMEOUT), ..Tool::default() });
     update.arg("--update");
     // a failed update is not the end: the first LuaLaTeX run builds the database as well
     let update_failed = step(handle, notify, Stage::Fonts, "luaotfload-tool", update).err();
-    let first = match compile_test_document(engine) {
-        Ok(_) => return Ok(()),
+    let first = match test_compile(engine, latex) {
+        Ok(()) => return Ok(()),
         Err(e) => e,
     };
     if !first.font_problem() {
@@ -565,16 +597,24 @@ fn fonts(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirror
     let mut repair = || -> Result<(), String> {
         // a fresh mirror may be older than the installation as well: tried like the packages are (#320)
         let mirror = resolve_mirror(handle, repo)?;
-        let used = tlmgr_on_mirror(handle, notify, Stage::Fonts, repo, mirror, |m, tmp| engine_tlmgr(engine, m, tmp, &["install", "--reinstall"], &FONT_PACKAGES))?;
+        let used = tlmgr_on_mirror(handle, notify, Stage::Fonts, repo, mirror, |m, tmp| engine_tlmgr(engine, repo, m, tmp, &["install", "--reinstall"], &FONT_PACKAGES))?;
         add_mirror(mirrors, &used);
         let mut rebuild = engine.tool("luaotfload-tool", &Tool { write: &tree_of(engine), timeout: Some(STEP_TIMEOUT), ..Tool::default() });
         rebuild.args(["--update", "--force"]);
         step(handle, notify, Stage::Fonts, "luaotfload-tool", rebuild)
     };
     match repair() {
-        Ok(()) => compile_test_document(engine).map(|_| ()).map_err(|e| e.to_string()),
+        Ok(()) => test_compile(engine, latex).map_err(|e| e.to_string()),
         Err(why) => Err(format!("{first}\nThe fonts could not be installed again: {why}")),
     }
+}
+
+/// The test document compiled by the LaTeX add-on with `engine` (the managed TeX Live that was installed or updated); without the add-on there is nothing to compile it with and
+/// nothing is said (the install is complete either way).
+fn test_compile(engine: &Engine, latex: Option<&Addon>) -> Result<(), CompileError> {
+    let Some(addon) = latex else { return Ok(()) };
+    let compiler = addon.compiler(engine).map_err(|why| CompileError::said(format!("The LaTeX add-on could not be started ({why})")))?;
+    compile_test_document(compiler).map(|_| ())
 }
 
 /// `text`, and `note` (what an earlier step said) after it.
@@ -583,6 +623,12 @@ fn with_note(text: String, note: Option<String>) -> String {
         Some(n) => format!("{text}\n{n}"),
         None => text,
     }
+}
+
+/// The arguments of `tar` unpacking the installer's `archive` into `into`. As root, tar would give the files the owner named in
+/// the archive, which fails in a container that does not have that owner (#1122).
+pub(super) fn unpack_args(archive: &Path, into: &Path) -> [std::ffi::OsString; 6] {
+    ["-xf".into(), archive.into(), "-C".into(), into.into(), "--strip-components=1".into(), "--no-same-owner".into()]
 }
 
 /// Everything up to a complete tree in `partial`.
@@ -606,7 +652,7 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     // the system's tar: bsdtar on Windows 10 and later reads the zip as well
     // it reads the archive and writes only in the installer's folder, so no member of it can write anywhere else (SEC-060)
     let mut tar = crate::program::confined("tar", &tool_policy::tar(&archive, &inst, STEP_TIMEOUT));
-    tar.arg("-xf").arg(&archive).arg("-C").arg(&inst).arg("--strip-components=1");
+    tar.args(unpack_args(&archive, &inst));
     step(handle, notify, Stage::Unpack, "tar", tar).map_err(|e| format!("the installer could not be unpacked: {e}"))?;
     let profile_file = work.path().join("texlive.profile");
     crate::fsutil::create_new(&profile_file, profile(partial, platform).as_bytes()).map_err(|e| format!("the install profile could not be written ({e})"))?;
@@ -615,22 +661,16 @@ fn install_into(env: &Env, partial: &Path, handle: &Handle, notify: &dyn Fn()) -
     let tmp = work.path().join("tmp");
     std::fs::create_dir(&tmp).map_err(|e| e.to_string())?;
     let policy = tool_policy::installer(&inst, &profile_file, partial, &tmp, &mirror, STEP_TIMEOUT);
-    let mut install_tl = if cfg!(windows) {
-        let mut c = crate::program::confined(inst.join("install-tl-windows.bat"), &policy);
-        c.arg("-no-gui");
-        c
-    } else {
-        let mut c = crate::program::confined("perl", &policy);
-        c.arg(inst.join("install-tl"));
-        c
-    };
+    let mut install_tl = installer_command(&inst, &policy, repo, &mirror)?;
     install_tl.env("TMPDIR", &tmp).env("TEMP", &tmp).env("TMP", &tmp);
     install_tl.args(["-no-interaction", "-profile"]).arg(&profile_file).args(["-repository", &mirror]).current_dir(&inst);
     step(handle, notify, Stage::Base, "install-tl", install_tl)?;
     let bin = bin_dir_with(partial, tlmgr_name()).ok_or("install-tl made no tlmgr")?;
     // `tlmgr` of the tree that was just made, as the engine of its programs
-    let fresh = Engine { confine: true, ..Engine::new(Kind::Managed, bin.clone()) };
-    let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(&fresh, m, tmp, &["install"], &packages()))?;
+    let fresh = Engine::new(Kind::Managed, bin.clone());
+    #[cfg(test)]
+    let fresh = Engine { confine: true, ..fresh };
+    let used = tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(&fresh, repo, m, tmp, &["install"], &packages()))?;
     add_mirror(&mut mirrors, &used);
     if !bin.join(exe_name("lualatex")).is_file() || !bin.join(exe_name("biber")).is_file() {
         return Err("the install finished but lualatex or biber is missing".into());
@@ -649,7 +689,7 @@ pub fn update(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, Str
     notify();
     let mirror = resolve_mirror(handle, repo)?;
     let mut mirrors = vec![mirror.clone()];
-    let used = tlmgr_on_mirror(handle, notify, Stage::Update, repo, mirror, |m, tmp| engine_tlmgr(&engine, m, tmp, &["update", "--self", "--all"], &[] as &[&str]))?;
+    let used = tlmgr_on_mirror(handle, notify, Stage::Update, repo, mirror, |m, tmp| engine_tlmgr(&engine, repo, m, tmp, &["update", "--self", "--all"], &[] as &[&str]))?;
     add_mirror(&mut mirrors, &used);
     // the packages of the list the installation lacks, such as one that was put on the list after it was made (TEX-053)
     let lacking = WorkDir::new().map_err(|e| format!("no temporary folder ({e})")).and_then(|w| engine::missing_in(&engine, w.path())).unwrap_or_default();
@@ -658,7 +698,7 @@ pub fn update(env: &Env, handle: &Handle, notify: &dyn Fn()) -> Result<Done, Str
         add_mirror(&mut mirrors, &used);
     }
     // a new TeX Live may have new fonts and a new kernel: the database again, and the test document
-    let warning = fonts_after(Ok(engine), handle, notify, repo, &mut mirrors, "updated");
+    let warning = fonts_after(Ok(engine), env.latex.as_ref(), handle, notify, repo, &mut mirrors, "updated");
     Ok(Done { warning, mirrors })
 }
 
@@ -670,7 +710,7 @@ fn mirror_of(mirrors: &[String]) -> String {
 /// `tlmgr install` of these packages of the list on `mirror` (and on fresh ones as in [`tlmgr_on_mirror`]);
 /// the mirror that worked.
 fn install_on_mirror(engine: &Engine, handle: &Handle, notify: &dyn Fn(), repo: &str, mirror: String, names: &[String]) -> Result<String, String> {
-    tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(engine, m, tmp, &["install"], names))
+    tlmgr_on_mirror(handle, notify, Stage::Packages, repo, mirror, |m, tmp| engine_tlmgr(engine, repo, m, tmp, &["install"], names))
 }
 
 /// Install the packages of the list that the managed TeX Live lacks (TEX-052): `tlmgr install` of

@@ -10,6 +10,10 @@
 
 use std::ops::Range;
 
+/// The characters that start something the index of a note reads (a link, a tag, a task, a fence, a comment): a line without one
+/// holds nothing of it.
+const SPECIAL: &[u8] = b"[]#`~%<>";
+
 /// The whole lines in which an old and a new text differ: both texts are equal before `start` (the start of
 /// a line) and equal from the end of the region (the end of a line, before its `\n`, or the end of the text).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -39,6 +43,16 @@ fn common_suffix(a: &[u8], b: &[u8], max: usize) -> usize {
         i += BLOCK;
     }
     i + a[..a.len() - i].iter().rev().zip(b[..b.len() - i].iter().rev()).take(n - i).take_while(|(x, y)| x == y).count()
+}
+
+/// What the text box changed in a text the editor follows: the revisions before and after, the lines it changed and the old text of them
+/// (the old text as a whole is not kept, EDIT-292).
+#[derive(Clone, Debug)]
+pub struct Edited {
+    pub from: u64,
+    pub to: u64,
+    pub span: Span,
+    pub old: String,
 }
 
 impl Span {
@@ -94,7 +108,6 @@ impl Span {
     /// starts with or that opens a fence or a comment, and the change is neither in the first line (it may
     /// make a front matter) nor in a front matter, nor does it touch a `---` where a front matter may start.
     pub fn plain_for_index(&self, old: &str, new: &str) -> bool {
-        const SPECIAL: &[u8] = b"[]#`~%<>";
         let (o, n) = self.regions(old, new);
         if self.start == 0 || o.bytes().chain(n.bytes()).any(|c| SPECIAL.contains(&c)) {
             return false;
@@ -106,23 +119,22 @@ impl Span {
         true
     }
 
+    /// Does the change only give the `modified:` property of a closed front matter another value (a save stamps it, VAULT-046)? That
+    /// leaves the index as it is, but for where things lie, when the old and the new region are each one line that starts with that key
+    /// (not indented, in any case), inside the front matter of both texts and not its first line, and neither has a character of
+    /// [`SPECIAL`]. Adding or removing the line, a value over several lines, and a `modified:` line of the body are not that.
+    pub fn plain_for_modified(&self, old: &str, new: &str) -> bool {
+        let (o, n) = self.regions(old, new);
+        let is_modified = |r: &str| !r.contains('\n') && r.split_once(':').is_some_and(|(k, _)| k.trim_end().eq_ignore_ascii_case("modified") && !k.starts_with(char::is_whitespace)) && !r.bytes().any(|c| SPECIAL.contains(&c));
+        // the closing `---` line is not part of the region, so the region ends before the end of the front matter
+        self.start > 0 && is_modified(o) && is_modified(n) && self.old_end < front_end(old) && self.new_end < front_end(new)
+    }
+
     /// Does the change leave the headings of the note (EDIT-195) as they are, but for where they lie? That is
     /// [`Span::plain_for_index`] and no `$` in the lines (a `$$` makes a formula that holds no heading).
     pub fn plain_for_headings(&self, old: &str, new: &str) -> bool {
         let (o, n) = self.regions(old, new);
         self.plain_for_index(old, new) && !o.contains('$') && !n.contains('$')
-    }
-
-    /// Does the change leave the web links of the note (EDIT-195) as they are, but for where they lie? That is
-    /// [`Span::plain_for_index`] and no address in the lines (`http`, `www.` or `mailto:` in any case: a bare
-    /// address is a link too).
-    pub fn plain_for_web(&self, old: &str, new: &str) -> bool {
-        let (o, n) = self.regions(old, new);
-        let address = |t: &str| {
-            let t = t.to_ascii_lowercase();
-            t.contains("http") || t.contains("www.") || t.contains("mailto:")
-        };
-        self.plain_for_index(old, new) && !address(o) && !address(n)
     }
 
     /// Does the change leave the fold blocks and the callouts of the note (EDIT-194) as they are? That is so
@@ -132,6 +144,22 @@ impl Span {
     /// blocks), not in the front matter or in its first line.
     pub fn plain_for_blocks(&self, old: &str, new: &str, headers: impl Fn(usize) -> bool) -> bool {
         let (o, n) = self.regions(old, new);
+        if old.starts_with("---") && self.start < front_end(old) {
+            return false;
+        }
+        self.plain_regions(o, new, n, headers)
+    }
+
+    /// [`Span::plain_for_blocks`] for a caller that has the old text of the changed lines only (`o`) and the new text whole: the lines before
+    /// the change are the same in both, so the front matter and the line number are read from the new text (EDIT-292).
+    pub fn plain_for_blocks_by(&self, o: &str, new: &str, headers: impl Fn(usize) -> bool) -> bool {
+        if new.starts_with("---") && self.start < front_end(new) {
+            return false;
+        }
+        self.plain_regions(o, new, &new[self.start..self.new_end], headers)
+    }
+
+    fn plain_regions(&self, o: &str, new: &str, n: &str, headers: impl Fn(usize) -> bool) -> bool {
         if self.start == 0 || o.contains('\n') || n.contains('\n') || o.trim().is_empty() || n.trim().is_empty() {
             return false;
         }
@@ -143,11 +171,8 @@ impl Span {
         if marked(o) || marked(n) {
             return false;
         }
-        if old.starts_with("---") && self.start < front_end(old) {
-            return false;
-        }
-        let line = count_lines(&old[..self.start]) - 1;
-        !headers(line)
+        // (the line is counted from the top: the index of the lines of the whole text is not made for it, EDIT-285)
+        !headers(crate::markdown::line_index::count_newlines(&new.as_bytes()[..self.start]))
     }
 }
 

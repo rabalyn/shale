@@ -1,4 +1,4 @@
-//! The dialog of the deleted notes (SYNC-040, SYNC-045) and the history part of Settings → Sync.
+//! The dialog of the deleted notes (SYNC-040, SYNC-045) and the history part of Settings → Add-ons → Sync.
 //! The panel and the comparison view are in `history/` (HIST-001…).
 
 use super::ShaleApp;
@@ -54,7 +54,7 @@ fn deleted_body(ui: &mut Ui, dlg: &mut DeletedList) -> Option<Deleted> {
     asked
 }
 
-/// The line of Settings → Sync that says what happens to old versions (SYNC-071, #479).
+/// The line of Settings → Add-ons → Sync that says what happens to old versions (SYNC-071, #479).
 pub(crate) fn thinning_note(local_only: bool) -> &'static str {
     if local_only {
         "Older versions are thinned: all of today, one per hour for a month, one per day for six months, one per week for two years, one per month after that"
@@ -64,7 +64,7 @@ pub(crate) fn thinning_note(local_only: bool) -> &'static str {
 }
 
 impl ShaleApp {
-    /// The "File history" part of Settings → Sync (SYNC-032, CFG-066). Returns whether a setting changed.
+    /// The "File history" part of Settings → Add-ons → Sync (SYNC-032, CFG-066). Returns whether a setting changed.
     pub(crate) fn history_settings_ui(&mut self, ui: &mut Ui, asks: &mut crate::settings::Asks) -> bool {
         let mut changed = false;
         ui.add_space(8.0);
@@ -82,6 +82,15 @@ impl ShaleApp {
                 let place = if own { "in the git repository of the vault (the .git folder)".to_string() } else { format!("on this computer, outside the vault, in {}", self.usage.places.history.display()) };
                 theme::hint(ui, format!("Versions are kept {place}. Nothing is written into the vault except a small file .shale/history-id."));
                 theme::hint(ui, thinning_note(!own));
+                if own {
+                    theme::hint(
+                        ui,
+                        format!(
+                            "Versions of files that the personal-data check holds back are kept on this computer only, in {}, and are never uploaded.",
+                            self.usage.places.history.with_file_name(crate::git::history::held::FOLDER).display()
+                        ),
+                    );
+                }
             }
         }
         let timing = ui.horizontal_wrapped(|ui| {

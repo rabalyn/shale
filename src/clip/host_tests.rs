@@ -242,9 +242,9 @@ fn clip_067_the_host_tells_a_running_shale_after_it_stored_a_clip_and_needs_none
     let paths = Paths { instance: Some(instance.clone()), ..home.paths() };
     let caller = args(&[&origin()]);
     // nobody runs: the reply is the same and comes at once
-    let start = std::time::Instant::now();
+    let before = crate::instance::calls_made();
     assert_eq!(talk(&caller, framed(clip_message().as_bytes()), &paths)["ok"], true);
-    assert!(start.elapsed() < std::time::Duration::from_secs(2));
+    assert_eq!(crate::instance::calls_made() - before, 1, "one try to tell the Shale, no wait for it to come up (counted, not timed, DEV-130)");
     assert_eq!(home.spooled().len(), 1);
     // a Shale runs: it is told after the clip is stored, and a hello (nothing stored) tells it nothing
     let running = crate::instance::listen(&instance).unwrap();

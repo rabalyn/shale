@@ -3,7 +3,9 @@
 
 use crate::busy::{self, Busy, Key};
 use crate::clickable::ComboBoxPointer;
+use crate::i18n::tr;
 use crate::import::{self, docx, Item, Source};
+use crate::media::dedup::{Held, Reuse};
 use crate::media::intake::Choice;
 use crate::source_folders::Source as Addon;
 use crate::theme;
@@ -13,6 +15,9 @@ use std::sync::Arc;
 
 /// The conversion of the Word files with pandoc, as a task of the busy registry (JOB-020).
 pub const IMPORT_CONVERT: Key = Key::new("import-convert");
+
+/// The look for the files in the vault that this import may link, as a task of the busy registry (JOB-020, IMP-101).
+pub const IMPORT_PROVE: Key = Key::new("import-prove");
 
 /// The result of pandoc for the item at this place of the list.
 pub type Converted = (usize, Result<Arc<docx::Prepared>, String>);
@@ -42,10 +47,17 @@ pub struct ImportDialog {
     /// pandoc runs for the Word files that are going on in a job, a task of the registry (IMP-035,
     /// JOB-020); letting go of the dialog stops it (JOB-010)
     pub converting: Option<busy::Job<Vec<Converted>>>,
+    /// the job that reads the files of the vault this import may link (IMP-101, #1531): the import on the window's thread
+    /// reads no file of the vault, it links what this job proved; letting go of the dialog stops it (JOB-010)
+    pub proving: Option<busy::Job<Option<Held>>>,
+    /// what the job came to, until the import is done: what it proved, or no reuse at all when it failed or had nothing to look for
+    pub proved: Option<Reuse>,
     busy: Busy,
     /// a note to add links to the new notes to (where it was dropped / the open note)
     pub link_into: Option<PathBuf>,
     pub link_on: bool,
+    /// the importer of an add-on whose button was pressed (`<add-on>/<importer>`, EXT-144): the window opens its dialog
+    pub importer: Option<String>,
     /// typed file path to add
     pub add_path: String,
     /// things that could not be taken (shown in the dialog)
@@ -72,6 +84,8 @@ pub enum ImportAction {
     Browse,
     /// add the file typed in `add_path`
     AddPath,
+    /// a link of an add-on in the row "More ways to import" (EXT-244): the window opens the add-on's page
+    AddonLink(crate::link_row::Click),
 }
 
 impl ImportDialog {
@@ -89,9 +103,12 @@ impl ImportDialog {
             skip_signatures: true,
             leave_out_quoted: false,
             converting: None,
+            proving: None,
+            proved: None,
             busy: Busy::default(),
             link_into,
             link_on,
+            importer: None,
             add_path: String::new(),
             notes,
             error: None,
@@ -189,6 +206,58 @@ impl ImportDialog {
         true
     }
 
+    /// Start what the import waits for before it writes anything: pandoc for the Word files (IMP-035), then the look for the files of the vault the items
+    /// may link (IMP-101). `Ok(true)`: a job runs, and the dialog calls the import again when it is done; `Ok(false)`: nothing to wait for. An error
+    /// when a conversion of another dialog still runs (JOB-005) and nothing starts.
+    pub fn start_jobs(&mut self, root: PathBuf) -> Result<bool, String> {
+        if self.converting.is_some() || self.start_conversion(root.clone())? {
+            return Ok(true);
+        }
+        Ok(self.start_proof(root))
+    }
+
+    /// Start the look for the files of the vault that the ticked items may link, in a task of the registry with Cancel (IMP-101, JOB-020). The
+    /// import links a file only after it was read, and reading takes time (a slow mount), so it is done here and never on the window's thread. True:
+    /// the job runs and the import waits for it. False: nothing to wait for, `proved` says what the import may link (nothing, when the index lists
+    /// no candidate of a size it would write, or when the task could not start: the import then writes its own files).
+    pub fn start_proof(&mut self, root: PathBuf) -> bool {
+        if self.proved.is_some() || self.proving.is_some() {
+            return self.proving.is_some();
+        }
+        let wanted = import::reuse::wanted(&self.items, &root);
+        let Some(mut task) = (!wanted.is_empty()).then(|| self.busy.begin(IMPORT_PROVE, tr("import-prove-task"))).flatten() else {
+            self.proved = Some(Reuse::Never);
+            return false;
+        };
+        let (cancel, labels, total) = (task.cancellable(), task.labeller(), wanted.len());
+        self.proving = Some(task.run(move || crate::media::dedup::check_held(&root, wanted, &cancel, &|n| labels.step(&format!("{n} of {total}"))), || {}));
+        true
+    }
+
+    /// Take the result of the look when the job has ended. True: the import goes on, with what was proved, or without any reuse when the job
+    /// failed (it never makes the import fail). A job that was cancelled in the list of tasks ends the import: the dialog says so, nothing is imported.
+    pub fn poll_proof(&mut self) -> bool {
+        let Some(job) = &self.proving else { return false };
+        let Ok(done) = job.try_recv() else { return false };
+        self.proving = None;
+        match done {
+            Ok(Some(held)) => self.proved = Some(Reuse::Held(held)),
+            Ok(None) => {
+                self.error = Some(tr("import-prove-cancelled"));
+                return false;
+            }
+            Err(_) => self.proved = Some(Reuse::Never),
+        }
+        true
+    }
+
+    /// Take the result of a job that has ended: true when the import goes on (the Word files are converted, or the look in the vault is done).
+    pub fn poll_jobs(&mut self) -> bool {
+        let converted = self.poll_conversion();
+        let proved = self.poll_proof();
+        converted || proved
+    }
+
     /// Forget the results of pandoc, so that the next Import runs it again (after a failure).
     pub fn forget_conversions(&mut self) {
         for it in &mut self.items {
@@ -227,6 +296,9 @@ impl ImportDialog {
 impl Drop for ImportDialog {
     fn drop(&mut self) {
         if let Some(job) = &self.converting {
+            job.cancel();
+        }
+        if let Some(job) = &self.proving {
             job.cancel();
         }
     }
@@ -406,7 +478,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         if rec("browse".into(), ui.button("Add files…")).on_hover_text("Choose one or more files: mails, events, notes, pictures, PDFs, sounds, videos, Word files or any other file").clicked() {
             action = Some(ImportAction::Browse);
         }
-        rec("add-path".into(), ui.add(egui::TextEdit::singleline(&mut d.add_path).hint_text("or type a path: ~/Downloads/message.eml").desired_width(320.0)));
+        rec("add-path".into(), crate::text_menu::edit(ui, &mut d.add_path, |t| t.hint_text("or type a path: ~/Downloads/message.eml").desired_width(320.0)));
         if rec("add".into(), ui.add_enabled(!d.add_path.trim().is_empty(), egui::Button::new("Add file"))).on_hover_text("Add an .eml, .ics or any other file").clicked() {
             action = Some(ImportAction::AddPath);
         }
@@ -442,7 +514,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             }
             let hint = if addon { "optional subfolder" } else { "Projects/New lecture hall" };
             let tip = if addon { "A subfolder of the source folder, made if needed; the folders of the year and the month always follow it" } else { "A new folder is made if needed" };
-            if rec("folder".into(), ui.add(egui::TextEdit::singleline(&mut d.folder).hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
+            if rec("folder".into(), crate::text_menu::edit(ui, &mut d.folder, |t| t.hint_text(hint).desired_width(if addon { 280.0 } else { 380.0 }))).on_hover_text(tip).changed() {
                 d.folder_follows = false;
             }
             let choices: Vec<String> = if addon {
@@ -470,7 +542,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         ui.end_row();
         ui.label(muted("Tags"));
         ui.vertical(|ui| {
-            rec("tags".into(), ui.add(egui::TextEdit::singleline(&mut d.tags).hint_text("e.g. lecture-hall-b, projector, status").desired_width(480.0)));
+            rec("tags".into(), crate::text_menu::edit(ui, &mut d.tags, |t| t.hint_text("e.g. lecture-hall-b, projector, status").desired_width(480.0)));
             if !tag_choices.is_empty() {
                 let current = import::parse_tags(&d.tags);
                 ui.horizontal_wrapped(|ui| {
@@ -530,13 +602,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     if d.items.iter().any(|i| matches!(i.source, Source::Docx { pandoc: Some(_), .. })) {
         rec("keep-docx".into(), crate::clickable::pointer(ui.checkbox(&mut d.keep_docx, "Keep the original .docx"))).on_hover_text("Copies each Word file into its import folder and names it in the note's properties");
     }
-    if d.converting.is_some() {
-        ui.horizontal(|ui| {
-            ui.add(egui::Spinner::new().size(14.0));
-            ui.label(muted("Converting the Word files with pandoc… Cancel stops it."));
-        });
-        ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
-    }
+    working_notice(ui, d);
     let included = || d.items.iter().filter(|i| i.include);
     let media = included().filter(|i| matches!(i.source, Source::Media { .. })).count();
     if included().any(|i| i.outside_media(&d.root)) {
@@ -544,9 +610,9 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     }
     if media > 0 {
         let what = if media == included().count() {
-            "Pictures, PDFs and audio files are saved as files in the media folder (no note, no folder or tags)."
+            "Pictures, PDFs, audio files and diagrams are saved as files in the media folder (no note, no folder or tags)."
         } else {
-            "Pictures, PDFs and audio files are saved as files in the media folder; folder and tags are for the notes."
+            "Pictures, PDFs, audio files and diagrams are saved as files in the media folder; folder and tags are for the notes."
         };
         ui.label(muted(what));
     }
@@ -566,9 +632,26 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     action
 }
 
+/// What the dialog says while a job runs before the import: the Word files are converted (IMP-035), or the files of the vault the import may link are
+/// read (IMP-101); Import is off meanwhile and Cancel stops the job.
+fn working_notice(ui: &mut Ui, d: &ImportDialog) {
+    let words = if d.converting.is_some() {
+        "Converting the Word files with pandoc… Cancel stops it.".to_string()
+    } else if d.proving.is_some() {
+        tr("import-prove-running")
+    } else {
+        return;
+    };
+    ui.horizontal(|ui| {
+        ui.add(crate::spinner::Spinner::new().size(14.0));
+        ui.label(egui::RichText::new(words).size(12.0).color(theme::palette().muted));
+    });
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
+}
+
 /// The dialog's footer (NAV-028): the error of the last try and the buttons, below the
 /// scrolling content. Call it after [`show`] in the same frame.
-pub fn footer(ui: &mut Ui, d: &mut ImportDialog) -> Option<ImportAction> {
+pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, Option<String>)], links: &crate::link_row::Links) -> Option<ImportAction> {
     let mut action = None;
     if let Some(e) = &d.error {
         ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
@@ -580,13 +663,35 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog) -> Option<ImportAction> {
     };
     ui.horizontal(|ui| {
         let label = if n == 1 { "Import 1 item".to_string() } else { format!("Import {n} items") };
-        if rec("import", ui.add_enabled(n > 0 && d.converting.is_none(), egui::Button::new(egui::RichText::new(label).strong()))).clicked() {
+        if rec("import", ui.add_enabled(n > 0 && d.converting.is_none() && d.proving.is_none(), egui::Button::new(egui::RichText::new(label).strong()))).clicked() {
             action = Some(ImportAction::Import);
         }
         if rec("cancel", ui.button("Cancel")).clicked() {
             action = Some(ImportAction::Cancel);
         }
     });
+    // the row "More ways to import" (EXT-239, EXT-244): the links of the add-ons, then the importers whose add-on has no link here (EXT-144)
+    if !importers.is_empty() || !links.is_empty() {
+        ui.label(egui::RichText::new(tr("import-more-ways")).size(12.0).color(theme::palette().muted));
+        if let Some(click) = crate::link_row::show(ui, links) {
+            action = Some(ImportAction::AddonLink(click));
+        }
+        if !importers.is_empty() {
+            ui.horizontal_wrapped(|ui| {
+                for (key, label, off) in importers {
+                    // an importer of an add-on that is switched off says so plainly and does not open (EXT-144)
+                    let button = ui.add_enabled(off.is_none(), egui::Button::new(label));
+                    let button = match off {
+                        Some(why) => button.on_disabled_hover_text(why),
+                        None => button,
+                    };
+                    if rec(&format!("importer-{key}"), button).clicked() {
+                        d.importer = Some(key.clone());
+                    }
+                }
+            });
+        }
+    }
     action
 }
 
@@ -607,7 +712,7 @@ mod tests {
             let mut out = self.ctx.run_ui(raw, |ui| {
                 egui::CentralPanel::default().show(ui, |ui| {
                     let body = show(ui, d, folders, tags);
-                    res = footer(ui, d).or(body);
+                    res = footer(ui, d, &[], &Default::default()).or(body);
                 });
             });
             out.textures_delta.clear();

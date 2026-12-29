@@ -1,0 +1,170 @@
+{
+ "total_count": 4,
+ "incomplete_results": false,
+ "items": [
+  {
+   "number": 5,
+   "title": "Hostile: bidi \u202eexe.txt\u202c and zero\u200bwidth",
+   "state": "open",
+   "state_reason": null,
+   "labels": [
+    {
+     "name": "feature",
+     "color": "a2eeef"
+    },
+    {
+     "name": "perf",
+     "color": "fbca04"
+    }
+   ],
+   "user": {
+    "login": "labowner",
+    "avatar_url": "https://avatars.example.invalid/u/1"
+   },
+   "assignees": [],
+   "comments": 2,
+   "created_at": "2026-12-14T15:30:31Z",
+   "updated_at": "2026-12-14T15:30:35Z",
+   "closed_at": null,
+   "html_url": "https://github.com/labowner/forge-lab/issues/5",
+   "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+   "body": "Trojan \u2066source\u2069 \u202e reversed \u202c text^G",
+   "reactions": {
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+   },
+   "milestone": null
+  },
+  {
+   "number": 4,
+   "title": "Hostile: vault link [[secret note]] and ![[embed.png]]",
+   "state": "open",
+   "state_reason": null,
+   "labels": [
+    {
+     "name": "question",
+     "color": "d876e3"
+    },
+    {
+     "name": "feature",
+     "color": "a2eeef"
+    },
+    {
+     "name": "addons",
+     "color": "0e8a16"
+    }
+   ],
+   "user": {
+    "login": "labowner",
+    "avatar_url": "https://avatars.example.invalid/u/1"
+   },
+   "assignees": [],
+   "comments": 0,
+   "created_at": "2026-12-14T15:30:29Z",
+   "updated_at": "2026-12-14T15:30:29Z",
+   "closed_at": null,
+   "html_url": "https://github.com/labowner/forge-lab/issues/4",
+   "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+   "body": "See [[Private/Diary]] and ![[../../etc/passwd]] and [x](file:///etc/passwd)",
+   "reactions": {
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+   },
+   "milestone": null
+  },
+  {
+   "number": 6,
+   "title": "Hostile: huge body",
+   "state": "closed",
+   "state_reason": "completed",
+   "labels": [
+    {
+     "name": "security",
+     "color": "b60205"
+    }
+   ],
+   "user": {
+    "login": "labowner",
+    "avatar_url": "https://avatars.example.invalid/u/1"
+   },
+   "assignees": [],
+   "comments": 1,
+   "created_at": "2026-12-14T15:30:37Z",
+   "updated_at": "2026-12-14T15:30:41Z",
+   "closed_at": "2026-12-14T15:30:41Z",
+   "html_url": "https://github.com/labowner/forge-lab/issues/6",
+   "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+   "body": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+   "reactions": {
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+   },
+   "milestone": null
+  },
+  {
+   "number": 3,
+   "title": "Hostile: raw HTML <script>alert(1)</script>",
+   "state": "closed",
+   "state_reason": "completed",
+   "labels": [
+    {
+     "name": "question",
+     "color": "d876e3"
+    },
+    {
+     "name": "addons",
+     "color": "0e8a16"
+    },
+    {
+     "name": "docs",
+     "color": "0075ca"
+    }
+   ],
+   "user": {
+    "login": "labowner",
+    "avatar_url": "https://avatars.example.invalid/u/1"
+   },
+   "assignees": [],
+   "comments": 3,
+   "created_at": "2026-12-14T15:30:20Z",
+   "updated_at": "2026-12-14T15:30:27Z",
+   "closed_at": "2026-12-14T15:30:27Z",
+   "html_url": "https://github.com/labowner/forge-lab/issues/3",
+   "repository_url": "https://api.github.com/repos/labowner/forge-lab",
+   "body": "<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n<details><summary>x</summary>y</details>",
+   "reactions": {
+    "total_count": 0,
+    "+1": 0,
+    "-1": 0,
+    "laugh": 0,
+    "hooray": 0,
+    "confused": 0,
+    "heart": 0,
+    "rocket": 0,
+    "eyes": 0
+   },
+   "milestone": null
+  }
+ ]
+}

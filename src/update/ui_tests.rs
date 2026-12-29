@@ -178,7 +178,9 @@ fn upd_019_quitting_the_window_starts_the_new_program_after_everything_is_saved(
     while std::fs::read_to_string(&started).map_or(true, |t| t.trim().is_empty()) && start.elapsed() < Duration::from_secs(30) {
         std::thread::sleep(Duration::from_millis(10));
     }
-    assert_eq!(std::fs::read_to_string(&started).unwrap_or_default().trim(), crate::update::install::RESTARTED, "the new program was started");
+    let written = std::fs::read_to_string(&started).unwrap_or_default();
+    let want = format!("{} {} {}", crate::update::install::RESTARTED, crate::update::install::AFTER_UPDATE, crate::instance::run_started());
+    assert_eq!(written.trim(), want, "the new program was started, and told which run is the old one");
 }
 
 // spec: UPD-009

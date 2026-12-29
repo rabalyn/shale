@@ -10,7 +10,7 @@
 use crate::extension::services::state::StateService;
 use crate::fsutil;
 use crate::vault_state::VaultData;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -45,8 +45,11 @@ fn in_old_file(root: &Path) -> Devices {
 pub fn load(root: &Path) -> Devices {
     let mut devices = in_settings(root);
     for (id, me) in in_old_file(root) {
-        if !devices.contains_key(&id) && !me.is_empty() && claim(root, &id, &me).is_ok() {
-            devices.insert(id, me);
+        if !devices.contains_key(&id) && !me.is_empty() {
+            // busy: the old file says it all the same, and it is written at a later load
+            if claim(root, &id, &me).map_or_else(|e| e.kind() == io::ErrorKind::ResourceBusy, |_| true) {
+                devices.insert(id, me);
+            }
         }
     }
     devices
@@ -61,7 +64,10 @@ pub fn is_here(devices: &Devices, addon: &str, me: &str) -> bool {
 pub fn claim(root: &Path, addon: &str, me: &str) -> io::Result<Devices> {
     // (a link that leaves the vault is never written through, SEC-056)
     fsutil::ensure_no_links(root, &VaultData::settings_path(root))?;
-    StateService::new(root, addon).handle(&json!({"op": "set", "key": KEY, "value": me})).map_err(|e| io::Error::other(e.message))?;
+    // tried once, never waited for: the window calls this (SYNC-160)
+    let lock = crate::git::TreeLock::for_vault(root);
+    let tree = lock.try_hold().ok_or_else(|| io::Error::new(io::ErrorKind::ResourceBusy, "the vault's files are being changed (a sync or a save): nothing was changed, try again in a moment"))?;
+    StateService::new(root, addon).set_held(KEY.to_string(), Value::String(me.to_string()), &tree).map_err(|e| io::Error::other(e.message))?;
     let mut devices = in_settings(root);
     devices.insert(addon.to_string(), me.to_string());
     Ok(devices)

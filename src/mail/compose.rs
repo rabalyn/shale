@@ -36,6 +36,17 @@ pub struct Att {
     pub data: Arc<Vec<u8>>,
     /// The name of the file that holds the bytes beside a saved draft or mail (set by the outbox).
     pub file: String,
+    /// What the person chose when a note from disk held comments or versions of their own (MAIL-253, #1491); `None` for every other way in. Saved with the draft.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub choice: Option<PrivateChoice>,
+}
+
+/// What was chosen for a note from disk that holds comments or the person's own versions (MAIL-253, #1491): the copy without them (and how many
+/// of each it left out), or the whole note.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrivateChoice {
+    Stripped { comments: usize, versions: usize },
+    Whole,
 }
 
 /// A mail as the person is writing it.
@@ -285,7 +296,8 @@ pub fn build(draft: &Draft, opts: &BuildOptions) -> Result<Built, ComposeError> 
         b = b.user_agent(format!("Shale {}", env!("CARGO_PKG_VERSION")));
     }
     let text = {
-        let body = crlf(&draft.body);
+        // a link to a calendar event goes out as its words (CAL-056); a saved draft keeps it
+        let body = if opts.lenient { crlf(&draft.body) } else { crlf(&crate::event_link::drop_links(&draft.body)) };
         // a signature covers the exact bytes: trailing blanks and long lines are the first things a relay "fixes"
         let fragile = body.split("\r\n").any(|l| l.ends_with([' ', '\t']) || l.len() > 76);
         if opts.safe_transfer && fragile {
@@ -544,6 +556,38 @@ pub fn att_from_note(file_name: &str, markdown: &str) -> Att {
     Att { name, mime: "text/markdown".into(), data: Arc::new(markdown.as_bytes().to_vec()), ..Att::default() }
 }
 
+/// The text of the bytes of a note as the vault reads it ([`crate::vault::decode_note`]: UTF-8, or the single-byte set that fits), the reason when it cannot be read as text (MAIL-127, #1486).
+/// UTF-16 without a byte order mark is refused by `decode_note` itself (#1487): with ASCII text its bytes are valid UTF-8 with NUL bytes, in which no marker of an own version is found.
+/// Never a lossy copy.
+pub fn note_text(bytes: Vec<u8>) -> Result<String, String> {
+    crate::vault::decode_note(bytes).map(|(text, _)| text)
+}
+
+/// The text of the bytes of a note file from disk, for the count of what goes along with it (MAIL-127, #1486): as [`note_text`], and when that fails UTF-16 with or without a byte order mark
+/// as the text tab reads it (its lines ended by `\n`). Only the count reads this text; the bytes that go out are never changed.
+pub fn note_text_for_count(bytes: &[u8]) -> Result<String, String> {
+    use crate::encoding::Charset;
+    note_text(bytes.to_vec()).or_else(|why| match Charset::detect(bytes) {
+        Some(set @ (Charset::Utf16Le | Charset::Utf16Be)) => {
+            let le = set == Charset::Utf16Le;
+            let mark: &[u8] = if le { &[0xff, 0xfe] } else { &[0xfe, 0xff] };
+            Charset::decode_utf16(bytes.strip_prefix(mark).unwrap_or(bytes), le).map(|t| t.replace("\r\n", "\n").replace('\r', "\n")).ok_or(why)
+        }
+        _ => Err(why),
+    })
+}
+
+/// [`att_from_note`] for a note of the vault that goes out by mail: without its check line and the person's versions (OWN-020), and **not at all** (an error that names the line) when
+/// a marker has no partner.
+pub fn att_from_note_checked(file_name: &str, markdown: &str) -> Result<(Att, Option<String>), String> {
+    crate::markdown::export_prep::begin();
+    let own = crate::markdown::export_prep::private_out(markdown, file_name);
+    crate::markdown::export_prep::refused_as_error()?;
+    // what was left out is said in the notice line of the compose window ("1 of your versions was not attached")
+    let said = crate::markdown::export_prep::left_out_words(crate::markdown::export_prep::take_left_out(), "attached").map(|w| format!("{file_name}: {w}"));
+    Ok((att_from_note(file_name, &crate::event_link::drop_links(&own)), said))
+}
+
 /// The name of an attachment as a safe file name (for the files beside a draft).
 pub fn safe_file_name(name: &str) -> String {
     let n: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_') { c } else { '_' }).take(80).collect();
@@ -570,6 +614,24 @@ mod tests {
     fn header_block(bytes: &[u8]) -> String {
         let s = String::from_utf8_lossy(bytes).into_owned();
         s.split("\r\n\r\n").next().unwrap_or("").to_string()
+    }
+
+    // spec: MAIL-127, OWN-020, #1486
+    // Without the NUL check in `vault::decode_note` the two UTF-16 files without a mark come back as text with NUL bytes; with `from_utf8_lossy` instead of `decode_note` the Windows-1252 text is damaged.
+    #[test]
+    fn mail_127_note_text_reads_a_note_as_the_vault_does_and_refuses_what_is_no_text() {
+        use crate::encoding::Charset;
+        let text = "# Größe, Café\nhi %%c%%\n<!-- shale: mine -->\nmine\n<!-- /shale: mine -->\n";
+        assert_eq!(note_text(text.as_bytes().to_vec()).as_deref(), Ok(text));
+        assert_eq!(note_text(Charset::Windows1252.encode_single("Größe, Café, Äpfel, Übermut – “x” 5 €\n").unwrap()).as_deref(), Ok("Größe, Café, Äpfel, Übermut – “x” 5 €\n"));
+        for (le, bom) in [(true, true), (false, true), (true, false), (false, false)] {
+            let bytes = Charset::encode_utf16(text, le, bom);
+            assert!(note_text(bytes.clone()).is_err(), "le {le}, mark {bom}");
+            // the count reads UTF-16, with and without a mark, and the bytes are not touched
+            assert_eq!(note_text_for_count(&bytes).as_deref(), Ok(text), "le {le}, mark {bom}");
+        }
+        let damaged = ["Größe, Übergröße, Äpfel ".as_bytes(), &[0xff][..], " und mehr".as_bytes()].concat();
+        assert!(note_text(damaged.clone()).is_err() && note_text_for_count(&damaged).is_err());
     }
 
     // spec: MAIL-125
@@ -621,7 +683,7 @@ mod tests {
                 }
             }
         }
-        // lettre 0.11.24 writes a line break in a display name as a space (it panicked before)
+        // lettre 0.11.26 writes a line break in a display name as a space (it panicked before)
         let addr: lettre::Address = "ada@x.de".parse().unwrap();
         let shown = lettre::message::Mailbox::new(Some("Ada\r\nBcc: x@y.z".into()), addr).to_string();
         let m = lettre::Message::builder().from("a@x.de".parse().unwrap()).to(shown.parse().unwrap()).subject("s").body(String::from("b")).unwrap();
@@ -632,7 +694,7 @@ mod tests {
     // spec: MAIL-125
     #[test]
     fn a_quoted_local_part_is_never_sent_to_a_different_address() {
-        // lettre 0.11.24 keeps a quoted local part as written; it used to cut `"d "@example.com` down to `d@example.com`
+        // lettre 0.11.26 keeps a quoted local part as written; it used to cut `"d "@example.com` down to `d@example.com`
         for (to, quoted) in [("\"d \"@example.com", "\"d \"@example.com"), ("\"d e\"@example.com", "\"d e\"@example.com")] {
             let mut d = draft();
             d.to = to.into();
@@ -640,6 +702,18 @@ mod tests {
             assert_eq!(b.recipients, vec![quoted.to_string()], "{to}");
             assert!(header_block(&b.bytes).contains(&format!("To: {quoted}")), "{to}");
         }
+    }
+
+    // spec: MAIL-125
+    #[test]
+    fn an_address_literal_that_is_no_ip_address_is_refused_and_an_ip_literal_is_kept() {
+        // lettre 0.11.26 refuses `[text]` as a domain (it used to accept it and could not read it back from the headers)
+        let mut d = draft();
+        d.to = "bob@[not-an-ip]".into();
+        assert!(build(&d, &opts()).is_err());
+        d.to = "bob@[192.0.2.1]".into();
+        let b = build(&d, &opts()).unwrap();
+        assert_eq!(b.recipients, vec!["bob@[192.0.2.1]".to_string()]);
     }
 
     // spec: MAIL-125
@@ -922,5 +996,21 @@ mod tests {
         let plain = Draft { subject: "Re: x".into(), body: "thanks".into(), ..Draft::default() };
         assert!(!confirmations(&plain).contains(&Confirm::QuotesEncryptedInPlain));
         assert!(Confirm::QuotesEncryptedInPlain.question().contains("not encrypted"));
+    }
+
+    // spec: MAIL-253, #1491
+    // Take out `#[serde(default, …)]` on `Att::choice`: the draft JSON of before (no `choice`) no longer opens; take out `skip_serializing_if`: a draft with no choice gets a `choice` key.
+    #[test]
+    fn mail_253_a_draft_saved_before_opens_with_no_choice_and_a_choice_is_saved_and_comes_back() {
+        let old = r#"{"id":"d","attachments":[{"name":"Plan.md","mime":"text/markdown","file":"0-3-Plan.md"}]}"#;
+        let d: Draft = serde_json::from_str(old).unwrap();
+        assert_eq!(d.attachments[0].choice, None);
+        assert!(!serde_json::to_string(&d).unwrap().contains("choice"), "no choice, no key");
+        for choice in [PrivateChoice::Whole, PrivateChoice::Stripped { comments: 2, versions: 1 }] {
+            let mut with = d.clone();
+            with.attachments[0].choice = Some(choice);
+            let back: Draft = serde_json::from_str(&serde_json::to_string(&with).unwrap()).unwrap();
+            assert_eq!(back.attachments[0].choice, Some(choice));
+        }
     }
 }

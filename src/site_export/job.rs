@@ -1,5 +1,5 @@
 //! The publish in the window (SITE-065, SITE-072, SITE-074): the publish and the look at the target
-//! run as tasks of the busy registry, so that the page of Settings → Publishing and the indicator
+//! run as tasks of the busy registry, so that the page of Settings → Add-ons → Publishing and the indicator
 //! show them, a second one cannot start, and Cancel stops the publish with the remote as it was
 //! (JOB-003…JOB-006). The state of the page is [`PublishState`]; the page itself is
 //! `settings/publishing.rs`.
@@ -31,7 +31,7 @@ pub type TargetLook = ((String, String), Result<Option<Last>, String>);
 /// What the notes chosen by the rules were worked out for.
 type ChoiceKey = (u64, u64, PublishSettings, Vec<String>);
 
-/// The state of Settings → Publishing and of the publish.
+/// The state of Settings → Add-ons → Publishing and of the publish.
 #[derive(Default)]
 pub struct PublishState {
     job: Option<(PathBuf, busy::Job<Outcome>)>,
@@ -133,15 +133,25 @@ impl ShaleApp {
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         // the notes as they are now, and the rules as they are now: the publish reads both from the vault's files
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            self.toast(unsaved.message());
+            return;
+        }
         if let Err(e) = self.vdata.save() {
             self.toast(e);
             return;
         }
         // the address comes with the vault's settings: this computer confirms it once (SEC-030)
-        if let Some(target) = publish::unconfirmed_target(&root, &self.publish_base()) {
-            self.publishing.confirm = Some(target);
-            return;
+        match publish::unconfirmed_target(&root, &self.publish_base()) {
+            Ok(None) => {}
+            Ok(Some(target)) => {
+                self.publishing.confirm = Some(target);
+                return;
+            }
+            Err(busy) => {
+                self.toast(busy);
+                return;
+            }
         }
         self.publishing.takeover = None;
         self.publishing.personal = None;
@@ -162,7 +172,7 @@ impl ShaleApp {
                         c.request_repaint();
                     }
                 };
-                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false }, cancel, &say);
+                let r = publish::publish(&git, &Request { vault: &job_root, libraries: &libraries, base: &base, device: &device, take_over, checked: false, side: crate::one_state::Side::Window }, cancel, &say);
                 // a failed sign-in with an SSH key is looked at here, off the frame (SYNC-077)
                 let found = match &r {
                     Err(Failure::Error(e)) => diagnose::gather(&git, &job_root, &home, e),
@@ -201,7 +211,7 @@ impl ShaleApp {
         }
         self.publishing.looked_once = true;
         // an address that this computer has not confirmed is not contacted by itself (SEC-030)
-        if publish::unconfirmed_target(&root, &self.publish_base()).is_some() {
+        if !matches!(publish::unconfirmed_target(&root, &self.publish_base()), Ok(None)) {
             return;
         }
         let (git, base, facts, home, ctx) = (self.sync.git.clone(), self.publish_base(), self.publishing.facts.clone(), self.sync.setup.home().unwrap_or_default(), self.ctx.clone());
@@ -290,10 +300,13 @@ impl ShaleApp {
         }
         match answer {
             Some(true) => {
-                self.publishing.confirm = None;
                 let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
                 match publish::confirm_target(&root, &self.publish_base(), &url, &branch) {
-                    Ok(()) => self.start_publish(false),
+                    Ok(()) => {
+                        self.publishing.confirm = None;
+                        self.start_publish(false);
+                    }
+                    // the question stays, so the person can say yes again (the files may be busy)
                     Err(e) => self.toast(e),
                 }
             }
@@ -308,7 +321,13 @@ impl ShaleApp {
         }
         match r {
             Ok(done) => {
-                self.toast(done.summary.line());
+                // the address of the site as the person set it: it is checked like a link of a note when it opens
+                let address = self.vdata.settings.publish.site_address.trim().to_string();
+                let mut message = crate::messages::Message::new(done.summary.line());
+                if !address.is_empty() {
+                    message = message.link(crate::i18n::tr("message-open-site"), crate::messages::Target::Web(address));
+                }
+                self.say(message);
                 if let Some(key) = self.publish_key() {
                     self.publishing.target = Some((key, Ok(Some(Last { meta: done.meta.clone(), this_vault: true }))));
                 }

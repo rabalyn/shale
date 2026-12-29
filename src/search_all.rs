@@ -40,6 +40,12 @@ pub mod worker;
 use matcher::{Budget, Run, Stop};
 use query::{Checked, Expr, Needle, Term, TermKind};
 pub use snapshot::{SnapCache, Snapshot};
+
+/// How many snapshots of the vault this thread made (tests, PERF-033).
+#[cfg(test)]
+pub(crate) fn snapshots_made() -> usize {
+    snapshot::MADE.with(std::cell::Cell::get)
+}
 pub use worker::{Lease, Request, SearchWorker, Slot};
 
 /// How many hits one group of the picker lists at most.
@@ -101,7 +107,7 @@ impl<'a> Query<'a> {
     }
 
     /// The check of the text: the one the view made, else made now.
-    fn check(&self) -> std::borrow::Cow<'a, Checked> {
+    pub(crate) fn check(&self) -> std::borrow::Cow<'a, Checked> {
         self.checked.map_or_else(|| std::borrow::Cow::Owned(Checked::search(self.text, self.prefixes)), std::borrow::Cow::Borrowed)
     }
 
@@ -133,11 +139,12 @@ pub struct Stores<'a> {
 }
 
 impl Stores<'_> {
-    /// Is the store of the source open? (Notes always are; a source of an extension is asked.)
+    /// Is there anything of the source to search? (Notes always are; a source of an extension is
+    /// asked.) The post index is always open: with no post in it there is nothing to say (QUERY-006).
     fn is_open(&self, kind: Kind) -> bool {
         match kind {
             Kind::MAIL => self.mail.is_some(),
-            Kind::POSTS => self.posts.is_some(),
+            Kind::POSTS => self.posts.is_some_and(|p| p.count(None) > 0),
             Kind::CHAT => self.chat.is_some(),
             _ => true,
         }
@@ -177,7 +184,8 @@ impl Ctx<'_> {
     /// removed (or the vault is another). The mail and post indexes do not count their changes,
     /// so a new mail or post (and a chat message that was loaded) shows when the text is typed again.
     pub fn stamp(&self) -> (u64, u64) {
-        (self.vault.uid, self.vault.generation)
+        // (hits that an add-on's server search gave late move the second number too, so the list is made again for the same text, FRG-202)
+        (self.vault.uid, self.vault.generation ^ crate::search_sources::late_hits().rotate_left(40))
     }
 
     /// Is a chat account set up? Then Chat has a button and its loaded messages are searched.
@@ -234,6 +242,12 @@ fn matches_at(pat: &[char], text: &[char], fuel: &mut u64) -> Option<usize> {
 /// already. A pattern without wildcards is the plain search of the sidebar (same offsets). The
 /// characters compared are paid from `fuel`, which is empty (0) when the budget is used up.
 fn find_wild(line: &str, pat: &str, fuel: &mut u64) -> Option<Range<usize>> {
+    // (in a table row a bar is written `\|`: the name is found as it reads, NBX-016)
+    find_as_written(line, pat, fuel).or_else(|| (pat.contains('|') && line.contains("\\|")).then(|| find_as_written(line, &pat.replace('|', "\\|"), fuel)).flatten())
+}
+
+/// [`find_wild`] in the bytes of the line as they are.
+fn find_as_written(line: &str, pat: &str, fuel: &mut u64) -> Option<Range<usize>> {
     if !pat.contains(['*', '?']) {
         *fuel = fuel.saturating_sub(line.len().min(MAX_LINE_CHARS * 4) as u64);
         let start = markdown::find_ci(line, pat)?;
@@ -263,7 +277,11 @@ pub fn note_hits(vault: &Vault, query: &Query) -> Vec<Hit> {
     let notes = vault.search_snapshot();
     let checked = query.check();
     let Some(expr) = checked.expr() else { return vec![] };
-    scan_notes(&notes, query, expr, &mut Run::new(&notes, &AtomicBool::new(false), Budget::new(u64::MAX, Duration::from_secs(3600))))
+    // (as the search panel reads: a diagram's lines count)
+    let cancel = AtomicBool::new(false);
+    let mut run = Run::new(&notes, &cancel, Budget::new(u64::MAX, Duration::from_secs(3600)));
+    run.diagrams = true;
+    scan_notes(&notes, query, expr, &mut run)
 }
 
 /// The notes that match the query, in the order of the vault's files, and for each the lines of
@@ -303,8 +321,8 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
     let f = &s.file;
     let name = f.display_name();
     let before = out.len();
-    if let (Some(n), false) = (&s.note, texts.is_empty()) {
-        for (i, line) in n.text.lines().enumerate() {
+    if let (Some(n), false) = (s.text_note(run.diagrams), texts.is_empty()) {
+        for (i, line) in crate::own::output::search_lines(&n.text).enumerate() {
             let mut found = None;
             for pat in texts {
                 if found.is_none() {
@@ -317,7 +335,7 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
                 let lead = line.len() - line.trim_start().len();
                 let marks = shown_marks(&shown, found.start.saturating_sub(lead)..found.end.saturating_sub(lead));
                 let (rel, col) = (f.rel.clone(), found.start);
-                out.push(Hit::new(NOTES, shown, format!("{name}  ·  line {}", i + 1), Action::GotoMatch { rel, line: i, col }).marked(marks));
+                out.push(Hit::new(NOTES, shown, format!("{name}  ·  {}", markdown::line_numbers::label(markdown::front_matter_lines(&n.text), i)), Action::GotoMatch { rel, line: i, col }).marked(marks));
                 if out.len() >= query.limit || out.len() - before >= query.note_lines {
                     break;
                 }
@@ -339,6 +357,35 @@ fn note_lines(s: &snapshot::SnapNote, texts: &[Needle], query: &Query, run: &mut
         }
     }
     Ok(())
+}
+
+/// PPL-069: a value that waits is found as text of the note it belongs to: every text term of the query is in it or in the note's name, and
+/// at least one is in the value. The hit names the field and says that the value is not accepted.
+pub fn waiting_hits(notes: &Snapshot, waiting: &[crate::people::waiting::Entry], query: &Query, cancel: &AtomicBool) -> Vec<Hit> {
+    use crate::people::waiting::{title, What};
+    let checked = &*query.check();
+    let Some(expr) = checked.expr().filter(|_| query.listed().contains(Kind::NOTES) && !waiting.is_empty()) else { return Vec::new() };
+    let needles = expr.needles();
+    let mut run = Run::new(notes, cancel, Budget::standard());
+    let mut out = Vec::new();
+    for e in waiting {
+        let (What::Stored { field, value, .. } | What::New { field, value, .. }) = &e.what else { continue };
+        let name = title(&e.note);
+        let (mut in_value, mut all) = (false, !needles.is_empty());
+        for needle in &needles {
+            let found = run.find_needle(value, *needle).ok().flatten().is_some();
+            in_value |= found;
+            all &= found || run.find_needle(&name, *needle).ok().flatten().is_some();
+        }
+        if in_value && all {
+            let open = Action::Open { rel: e.note.clone(), new_tab: false };
+            out.push(Hit::new(NOTES, format!("{field}: {value}"), format!("{name}  ·  not accepted yet"), open));
+            if out.len() >= query.limit {
+                break;
+            }
+        }
+    }
+    out
 }
 
 /// One line of a note that a query block lists under it (QUERY-049): its text as the search lists
@@ -419,7 +466,7 @@ fn formula_hits(s: &snapshot::SnapNote, formula: &crate::math::svg::FormulaSvg, 
     for e in s.embedded_by.iter().take(query.note_lines) {
         let shown: String = e.text.chars().take(crate::search_render::MAX_SHOWN_CHARS).collect();
         let note = e.rel.file_name().map(|n| markdown::strip_md_ext(&n.to_string_lossy()).to_string()).unwrap_or_default();
-        out.push(Hit::new(NOTES, shown, format!("{note}  ·  line {}", e.line + 1), Action::GotoMatch { rel: e.rel.clone(), line: e.line, col: e.col }));
+        out.push(Hit::new(NOTES, shown, format!("{note}  ·  {}", markdown::line_numbers::label(e.front, e.line)), Action::GotoMatch { rel: e.rel.clone(), line: e.line, col: e.col }));
     }
     Ok(())
 }
@@ -483,9 +530,9 @@ pub struct Skipped {
 }
 
 impl Skipped {
-    /// "Mail: `status:` not supported"
+    /// "Mail: not searched for `status:`"
     pub fn message(&self) -> String {
-        format!("{}: `{}` not supported", self.kind.group(), self.what)
+        format!("{}: not searched for `{}`", self.kind.group(), self.what)
     }
 }
 
@@ -506,6 +553,15 @@ pub struct Found {
     pub skipped: Vec<Skipped>,
     /// The tags and properties of the notes, for a vocabulary request (QUERY-030); no hits.
     pub vocab: Option<std::sync::Arc<crate::search_form::vocab::Vocab>>,
+    /// The search failed because of an error in Shale (CRASH-012, #1463): there is no result. It is not "nothing found", and a view says so in plain words.
+    pub failed: bool,
+}
+
+impl Found {
+    /// What the worker answers when a search panicked: no result, marked as a failure.
+    pub fn failure() -> Found {
+        Found { failed: true, ..Found::default() }
+    }
 }
 
 /// What a source with only text and a few fields takes of a query: its terms side by side, as
@@ -539,6 +595,28 @@ fn foreign_text(checked: &Checked, expr: &Expr, fields: &[(&str, &str)]) -> Resu
     Ok(parts.join(" "))
 }
 
+/// The one add-on source that `query` lists alone and the text [`search_within`] gives it, none when it lists anything else, is blank or is not valid. It gets the text the very
+/// same way, so what a view says is asked is what the search of its list is for. No add-on is named: the source is any whose search is an add-on's (FRG-202).
+pub fn chosen_addon(query: &Query) -> Option<(crate::registry::Key, String)> {
+    if query.is_blank() {
+        return None;
+    }
+    let checked = &*query.check();
+    let expr = checked.expr()?;
+    let listed = query.listed();
+    let kind = Kind::all().find(|k| matches!(k.source().how, Searches::Addon(_)) && listed == Selection::only(*k))?;
+    let text = foreign_text(checked, expr, &[]).ok()?;
+    let text = text.trim();
+    (!text.is_empty()).then(|| (kind.source().key.clone(), text.to_string()))
+}
+
+/// A view of the search draws `query`: says what it asks of an add-on's server ([`crate::search_sources::search_drawn`]) and gives the query back, so that a caller that must
+/// not grow has no line to add.
+pub fn note_drawn(query: Query<'_>) -> Query<'_> {
+    crate::search_sources::search_drawn(chosen_addon(&query));
+    query
+}
+
 /// Search every source for the query, without its prefix: notes, then mail (while the mail
 /// store is open), then posts. Which of them are listed is [`Query::listed`]'s to say. None when
 /// `cancel` was set: the search was given up and its hits are not to be used (QUERY-017).
@@ -553,10 +631,12 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
     let Some(expr) = checked.expr() else { return Some(Found::default()) };
     let _flow = tracing::info_span!("flow.vault_search", peer = "search_view").entered();
     let mut run = Run::new(notes, cancel, budget);
+    run.diagrams = true;
     let mut hits = tracing::info_span!("flow.vault_search.search_notes", peer = "vault").in_scope(|| scan_notes(notes, query, expr, &mut run));
     let mut counts = Counts::default();
     counts.set(Kind::NOTES, hits.len());
     let mut skipped = Vec::new();
+    let mut own_stopped = false;
     let stores = Stores { mail, posts, chat };
     // (the other sources, in the order of the registry: each takes the query as text when it has no term that its fields lack)
     for kind in Kind::all() {
@@ -570,24 +650,47 @@ pub fn search_within(notes: &Snapshot, mail: Option<&Connection>, posts: Option<
         if cancel.load(Ordering::Relaxed) {
             return None;
         }
+        // (an add-on whose notes are layout notes sends no `changes`: its source also reads the notes of its family folders with the whole
+        // query language, as the search of notes does, EXT-282)
+        let mut own = Vec::new();
+        let mut scoped = false;
+        if let Searches::Addon(addon) = how {
+            if let Some(scope) = addon.notes().filter(|s| !s.is_empty()) {
+                scoped = true;
+                let only = notes.restricted(|n| n.note.as_ref().is_some_and(|i| scope.admits(&n.file.rel, &i.text)));
+                let mut within = Run::new(&only, cancel, budget);
+                own = scan_notes(&only, query, expr, &mut within);
+                own_stopped |= within.stopped == Some(Stop::Budget);
+                for h in &mut own {
+                    h.group = kind.group();
+                }
+            }
+        }
         match foreign_text(checked, expr, fields) {
             Ok(text) => {
                 let found = match how {
                     Searches::Text { run, .. } => run(&stores, &Query { text: &text, ..*query }),
-                    Searches::Addon(addon) => Some(addon.run(&text, query.limit)),
+                    // (an add-on is told whether the person chose it alone: only then may it ask a server for the text, FRG-202)
+                    Searches::Addon(addon) => Some(addon.run_chosen(&text, query.limit, query.listed() == Selection::only(kind))),
                     Searches::Notes => None,
                 };
-                if let Some(found) = found {
+                if let Some(mut found) = found {
+                    found.append(&mut own);
                     counts.set(kind, found.len());
                     hits.extend(found);
                 }
             }
             // (a source whose store is closed is not asked, so it does not skip either)
+            // (a query with terms that the index lacks is still run over the notes of the add-on)
+            Err(_) if scoped => {
+                counts.set(kind, own.len());
+                hits.append(&mut own);
+            }
             Err(what) if stores.is_open(kind) => skipped.push(Skipped { kind, what }),
             Err(_) => {}
         }
     }
-    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None })
+    (!cancel.load(Ordering::Relaxed)).then_some(Found { hits, counts: Some(counts), stopped_early: own_stopped || run.stopped == Some(Stop::Budget), lane: Vec::new(), lines: MatchLines::new(), skipped, vocab: None, failed: false })
 }
 
 /// [`search_in`] of what a [`Ctx`] reads, here and now (tests).
@@ -713,6 +816,8 @@ pub struct Results {
     /// the list is partial: the search ended early (QUERY-010)
     stopped_early: bool,
     skipped: Vec<Skipped>,
+    /// the search that made the list failed: there is no result, and the list is empty (CRASH-012, #1463)
+    failed: bool,
     listed: Option<Selection>,
     made_for: Option<(String, (u64, u64))>,
     made_at: Option<Instant>,
@@ -836,6 +941,7 @@ impl Results {
         self.counts = found.counts;
         self.stopped_early = found.stopped_early;
         self.skipped = found.skipped;
+        self.failed = found.failed;
         (self.hits, self.unlisted) = found.hits.into_iter().partition(|h| is_listed(h, listed));
         self.listed = Some(listed);
         self.made_for = Some((text, stamp));
@@ -871,6 +977,11 @@ impl Results {
         self.made_for.as_ref().map(|(t, _)| t.as_str())
     }
 
+    /// Did the search that made the list fail because of an error in Shale? Then the empty list is no result: a view says so and never "nothing found" (CRASH-012, #1463).
+    pub fn failed(&self) -> bool {
+        self.failed
+    }
+
     /// Has a list been made at all (an empty one is "nothing found")?
     pub fn is_made(&self) -> bool {
         self.made_for.is_some()
@@ -892,6 +1003,16 @@ mod tests {
     fn wildcard_find(line: &str, pat: &str) -> Option<Range<usize>> {
         let mut fuel = u64::MAX;
         find_wild(line, pat, &mut fuel)
+    }
+
+    // spec: NBX-016
+    #[test]
+    fn nbx_016_a_name_with_a_bar_is_found_in_a_table_row_too() {
+        let row = "| [A1\\|22/224](https://netbox.example.test/1/) |";
+        assert_eq!(wildcard_find(row, "a1|22"), Some(3..9));
+        assert_eq!(wildcard_find(row, "a1|2*4"), Some(3..13));
+        assert_eq!(wildcard_find(row, "a1|23"), None);
+        assert_eq!(wildcard_find("A1|22 plain", "a1|22"), Some(0..5));
     }
 
     // spec: NAV-023, NAV-057
@@ -1031,15 +1152,27 @@ mod tests {
         (Vault::open(&dir).unwrap(), dir)
     }
 
+    // spec: EDIT-334
+    #[test]
+    fn edit_334_a_hit_names_the_line_the_gutter_shows_and_a_hit_in_the_front_matter_says_properties() {
+        let (_, dir) = fixture();
+        write_formula(&dir, "Formulas/a.svg", "\\alpha + x^2");
+        std::fs::write(dir.join("Task.md"), "---\nstatus: zebrafish\n---\nzebrafish task\n![[Formulas/a.svg]]\n").unwrap();
+        let v = Vault::open(&dir).unwrap();
+        let row = |t: &str, d: &str| (t.to_string(), d.to_string());
+        assert_eq!(rows(&v, "zebrafish"), [row("status: zebrafish", "Task  ·  properties"), row("zebrafish task", "Task  ·  line 1")]);
+        assert_eq!(rows(&v, "\\alpha")[1], row("![[Formulas/a.svg]]", "Task  ·  line 2"), "an embed of a formula too");
+    }
+
     // spec: QUERY-002, QUERY-004
     #[test]
     fn query_004_fields_select_notes_and_text_terms_find_the_lines_inside_them() {
         let (v, _dir) = properties_fixture();
         let rows = |q: &str| note_hits(&v, &Query::picker(q)).into_iter().map(|h| (h.title, h.detail)).collect::<Vec<_>>();
         let row = |t: &str, d: &str| (t.to_string(), d.to_string());
-        assert_eq!(rows("status:doing banana"), [row("banana task", "Task  ·  line 4"), row("more banana", "Task  ·  line 5")], "the lines of the selected note only");
+        assert_eq!(rows("status:doing banana"), [row("banana task", "Task  ·  line 1"), row("more banana", "Task  ·  line 2")], "the lines of the selected note only");
         assert_eq!(rows("status:doing"), [row("Task", "note")], "no text term: the note itself");
-        assert_eq!(rows("banana status:todo"), [row("banana idle", "Idle  ·  line 4")], "the order of the terms does not matter");
+        assert_eq!(rows("banana status:todo"), [row("banana idle", "Idle  ·  line 1")], "the order of the terms does not matter");
         let by_field = note_hits(&v, &Query::picker("status:doing"));
         assert!(matches!(&by_field[0].action, Action::Open { rel, new_tab: false } if rel == std::path::Path::new("Task.md")));
         assert!(by_field[0].marks.is_empty());
@@ -1093,7 +1226,7 @@ mod tests {
         let mail = mail_db_with(&[("banana".into(), 1_700_000_000)]);
         let ctx = Ctx { vault: &v, mail: Some(&mail), posts: &posts, chat: None };
         let found = search(&ctx, &Query::picker("in:dev banana"));
-        assert!(found.skipped.iter().any(|s| s.message() == "Mail: `in:` not supported"), "{:?}", found.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
+        assert!(found.skipped.iter().any(|s| s.message() == "Mail: not searched for `in:`"), "{:?}", found.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
     }
 
     // spec: QUERY-031
@@ -1114,6 +1247,34 @@ mod tests {
             assert_eq!(titles("no-backlinks"), ["Alone", "Hub"]);
             assert_eq!(titles("NOT orphan AND NOT no-backlinks"), ["Leaf"]);
         }
+    }
+
+    // spec: QUERY-031, NAV-072
+    #[test]
+    fn query_031_the_words_leave_out_the_notes_below_the_template_folders() {
+        let dir = test_dir::TestDir::new("orphan-templates");
+        for (name, text) in [
+            ("Own.md", "mine\n"),
+            ("templates/notes/Weekly.md", "template\n"),
+            ("templates/notes/Work/Deep.md", "nested\n"),
+            ("templates/tex/Paper.md", "tex\n"),
+            ("templates/notes-old/Kept.md", "named like the start of a template folder\n"),
+        ] {
+            let f = dir.join(name);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, text).unwrap();
+        }
+        let v = Vault::open(&dir).unwrap();
+        for q in ["orphan", "no-backlinks"] {
+            let mut t: Vec<String> = note_hits(&v, &Query::sidebar(q)).into_iter().map(|h| h.title).collect();
+            t.sort();
+            assert_eq!(t, ["Kept", "Own"], "{q}");
+        }
+        std::fs::rename(dir.join("templates/notes/Weekly.md"), dir.join("Weekly.md")).unwrap();
+        let v = Vault::open(&dir).unwrap();
+        let mut t: Vec<String> = note_hits(&v, &Query::sidebar("orphan")).into_iter().map(|h| h.title).collect();
+        t.sort();
+        assert_eq!(t, ["Kept", "Own", "Weekly"], "moved out of the templates folder it is listed again");
     }
 
     // spec: QUERY-031, NAV-076, IMP-076
@@ -1197,6 +1358,18 @@ mod tests {
         assert_eq!(hits.iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["banana task", "more banana"]);
         assert_eq!(all_hits(&ctx, &Query::picker("m: subject:banana")).iter().map(|h| h.title.as_str()).collect::<Vec<_>>(), ["Banana order"], "a prefix, then a field of mail");
     }
+    // spec: EXT-318, FRG-202
+    #[test]
+    fn frg_202_the_state_of_the_data_moves_when_hits_of_an_add_on_come_late() {
+        let (v, _dir) = properties_fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let before = ctx.stamp();
+        crate::search_sources::late_hits_arrived();
+        assert_ne!(ctx.stamp(), before, "late hits: the list is made again for the same text");
+        assert_eq!(ctx.stamp().0, before.0, "it is still the same vault");
+    }
+
     // spec: QUERY-006, QUERY-031
     // spec: QUERY-006
     #[test]
@@ -1209,32 +1382,36 @@ mod tests {
         posts.add("acct", "home", &[p]);
         let ctx = Ctx { vault: &v, mail: Some(&db), posts: &posts, chat: None };
         let skipped = |q: &str| search(&ctx, &Query::picker(q)).skipped.iter().map(Skipped::message).collect::<Vec<_>>();
-        assert_eq!(skipped("status:doing banana"), ["Mail: `status:` not supported", "Posts: `status:` not supported"]);
+        assert_eq!(skipped("status:doing banana"), ["Mail: not searched for `status:`", "Posts: not searched for `status:`"]);
         let found = search(&ctx, &Query::picker("status:doing banana"));
         assert_eq!(found.counts.map(|c| (c.get(Kind::NOTES), c.get(Kind::MAIL), c.get(Kind::POSTS))), Some((2, 0, 0)), "skipped, not an empty result: nothing of them is counted or listed");
         assert!(found.hits.iter().all(|h| h.group == NOTES));
-        assert_eq!(skipped("#todo"), ["Mail: `#` not supported", "Posts: `#` not supported"]);
-        assert_eq!(skipped("path:Fruit/ x"), ["Mail: `path:` not supported", "Posts: `path:` not supported"]);
-        assert_eq!(skipped("due:overdue"), ["Mail: `due:` not supported", "Posts: `due:` not supported"]);
-        assert_eq!(skipped("blocked"), ["Mail: `blocked` not supported", "Posts: `blocked` not supported"]);
-        assert_eq!(skipped("orphan"), ["Mail: `orphan` not supported", "Posts: `orphan` not supported"]);
-        assert_eq!(skipped("no-backlinks"), ["Mail: `no-backlinks` not supported", "Posts: `no-backlinks` not supported"]);
-        assert_eq!(skipped("banana OR cherry"), ["Mail: `OR` not supported", "Posts: `OR` not supported"], "the operators too");
-        assert_eq!(skipped("banana -cherry"), ["Mail: `NOT` not supported", "Posts: `NOT` not supported"]);
+        assert_eq!(skipped("#todo"), ["Mail: not searched for `#`", "Posts: not searched for `#`"]);
+        assert_eq!(skipped("path:Fruit/ x"), ["Mail: not searched for `path:`", "Posts: not searched for `path:`"]);
+        assert_eq!(skipped("due:overdue"), ["Mail: not searched for `due:`", "Posts: not searched for `due:`"]);
+        assert_eq!(skipped("blocked"), ["Mail: not searched for `blocked`", "Posts: not searched for `blocked`"]);
+        assert_eq!(skipped("orphan"), ["Mail: not searched for `orphan`", "Posts: not searched for `orphan`"]);
+        assert_eq!(skipped("no-backlinks"), ["Mail: not searched for `no-backlinks`", "Posts: not searched for `no-backlinks`"]);
+        assert_eq!(skipped("banana OR cherry"), ["Mail: not searched for `OR`", "Posts: not searched for `OR`"], "the operators too");
+        assert_eq!(skipped("banana -cherry"), ["Mail: not searched for `NOT`", "Posts: not searched for `NOT`"]);
         assert!(skipped("banana").is_empty() && skipped("banana AND republic").is_empty(), "text, side by side or ANDed, they all take");
         assert!(skipped("from:ada banana").is_empty(), "a field they have is passed on");
-        assert_eq!(skipped("to:me banana"), ["Posts: `to:` not supported"], "mail has to:, posts have not");
+        assert_eq!(skipped("to:me banana"), ["Posts: not searched for `to:`"], "mail has to:, posts have not");
         let mails = |q: &str| search(&ctx, &Query::picker(q)).hits.iter().filter(|h| h.group == MAIL).count();
         assert_eq!((mails("from:ann banana"), mails("from:zed banana")), (1, 0), "from: limits the mail to its sender");
         // no mail store: it is not skipped, it is not there
         let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
-        assert_eq!(search(&ctx, &Query::picker("status:doing")).skipped.iter().map(Skipped::message).collect::<Vec<_>>(), ["Posts: `status:` not supported"]);
+        assert_eq!(search(&ctx, &Query::picker("status:doing")).skipped.iter().map(Skipped::message).collect::<Vec<_>>(), ["Posts: not searched for `status:`"]);
+        // no post to search: nothing is said of the posts (#1691)
+        let empty = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &empty, chat: None };
+        assert!(search(&ctx, &Query::picker("#todo")).skipped.is_empty());
         // the views name only the sources they list
         let mut r = Results::default();
         let mut w = SearchWorker::default();
         let found = Found { skipped: vec![Skipped { kind: Kind::MAIL, what: "status:".into() }, Skipped { kind: Kind::POSTS, what: "status:".into() }], ..Default::default() };
         r.refresh(&mut w, &ask("x", (1, 1), false, false, Selection::all()), here(|| found));
-        assert_eq!(r.skipped(Selection::only(Kind::MAIL)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: `status:` not supported"]);
+        assert_eq!(r.skipped(Selection::only(Kind::MAIL)).map(Skipped::message).collect::<Vec<_>>(), ["Mail: not searched for `status:`"]);
         assert_eq!(r.skipped(Selection::only(Kind::NOTES)).count(), 0);
     }
 
@@ -1330,6 +1507,37 @@ mod tests {
         w.cancel(Slot::PICKER);
     }
 
+    // spec: CRASH-012, QUERY-014
+    #[test]
+    fn crash_012_a_list_that_a_failed_search_made_says_so_and_the_next_search_works() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        fn first_panics(_: &mut worker::Conns, _: &Request, _: &std::sync::atomic::AtomicBool) -> Option<Found> {
+            assert!(CALLS.fetch_add(1, Ordering::SeqCst) > 0, "the search crashed");
+            Some(Found { hits: vec![hit(NOTES, "a")], ..Default::default() })
+        }
+        let (v, _dir) = fixture();
+        let posts = PostIndex::in_memory();
+        let ctx = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
+        let mut w = SearchWorker::with_runner(first_panics);
+        let mut r = Results::default();
+        let queue = |w: &mut SearchWorker| Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))));
+        let wait = |r: &mut Results, w: &mut SearchWorker, text: &str| {
+            r.refresh(w, &ask(text, (1, 1), false, true, Selection::all()), queue);
+            let end = Instant::now() + Duration::from_secs(30);
+            while r.is_pending() {
+                assert!(Instant::now() < end, "the worker never answered");
+                std::thread::sleep(Duration::from_millis(1));
+                r.refresh(w, &ask(text, (1, 1), false, false, Selection::all()), queue);
+            }
+        };
+        wait(&mut r, &mut w, "b");
+        assert!(r.is_made() && r.hits().is_empty(), "there is a list and it is empty");
+        assert!(r.failed(), "and the list says that the search failed: an empty list of a failed search is not \"nothing found\"");
+        wait(&mut r, &mut w, "c");
+        assert!(!r.failed() && r.hits().len() == 1, "the next search works, and the failure is gone");
+    }
+
     // spec: QUERY-007
     #[test]
     fn query_007_the_check_of_the_view_goes_with_the_query_to_the_search() {
@@ -1423,7 +1631,7 @@ mod tests {
         assert!(all_hits(&ctx, &default_without).iter().all(|h| h.group != CHAT));
         // a field chat lacks: skipped with a notice, not counted
         let skipped = search(&ctx, &Query::picker("status:doing release"));
-        assert!(skipped.skipped.iter().any(|s| s.message() == "Chat: `status:` not supported"), "{:?}", skipped.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
+        assert!(skipped.skipped.iter().any(|s| s.message() == "Chat: not searched for `status:`"), "{:?}", skipped.skipped.iter().map(Skipped::message).collect::<Vec<_>>());
         assert_eq!(skipped.counts.unwrap().get(Kind::CHAT), 0);
         // no chat state or no account: no chat source at all, and nothing to skip
         let none = Ctx { vault: &v, mail: None, posts: &posts, chat: None };
@@ -1711,7 +1919,7 @@ mod tests {
         v.rescan();
         assert_eq!(rows(&v, "delta")[1], row("![[g.svg]]", "Uses  ·  line 2"));
         // moved
-        v.rename(std::path::Path::new("Formulas/g.svg"), std::path::Path::new("Moved/g2.svg"), true).unwrap();
+        v.rename(crate::git::TreeGuard::shared_test(), std::path::Path::new("Formulas/g.svg"), std::path::Path::new("Moved/g2.svg"), true).unwrap();
         let moved = rows(&v, "delta");
         assert_eq!(moved[0], row("\\delta_12", "formula  ·  g2.svg  ·  in 1 note"));
         // an SVG that stops being a formula SVG

@@ -14,10 +14,12 @@
 //! is code that runs, not an API for tests. A stream goes to another process as `net/data` messages of the protocol,
 //! copied by [`relay`] (EXT-061), which the extension host's connection service uses (`extension::net`, EXT-062).
 
-mod grant;
+pub(crate) mod budget;
 pub mod http;
+pub(crate) mod idle_watch;
 pub(crate) mod relay;
 pub(crate) mod stream;
+pub(crate) mod stream_log;
 #[cfg(test)]
 pub(crate) mod stream_tests;
 #[cfg(test)]
@@ -26,7 +28,11 @@ mod tests;
 use std::sync::Arc;
 use zeroize::Zeroizing;
 
-pub use grant::Grant;
+pub use crate::grant::Grant;
+
+/// How long a connection to one address may take to be made (SEC-078, ADR-0065 section 5.5): 10 s. The mail client's
+/// `Limits` start from it, so every stream the host opens, for an extension or for its own mail, has it.
+pub use crate::netlimits::CONNECT_TIMEOUT;
 
 /// What the host adds to a request of an account. Never shown: `Debug` says only the kind.
 #[derive(Clone)]
@@ -39,6 +45,12 @@ pub enum Credentials {
     Bearer(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
     /// `Authorization: Token token=<token>` (Zammad's user token, EXT-060); asked for at each request, like Bearer.
     Token(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `Cookie: <cookies>` (the pasted session of a sink, EXT-135); asked for at each request, already cleaned to `name=value` pairs.
+    Cookie(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `x-api-key: <value>` (EXT-443).
+    ApiKey(Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>),
+    /// `Authorization: Token <value>`, or `Bearer <value>` when the value begins with `bearer_prefix` (EXT-443).
+    AuthToken { secret: Arc<dyn Fn() -> Result<Zeroizing<String>, String> + Send + Sync>, bearer_prefix: Option<String> },
 }
 
 impl Credentials {
@@ -64,6 +76,9 @@ impl std::fmt::Debug for Credentials {
             Credentials::Basic { .. } => "Credentials::Basic(..)",
             Credentials::Bearer(_) => "Credentials::Bearer(..)",
             Credentials::Token(_) => "Credentials::Token(..)",
+            Credentials::Cookie(_) => "Credentials::Cookie(..)",
+            Credentials::ApiKey(_) => "Credentials::ApiKey(..)",
+            Credentials::AuthToken { .. } => "Credentials::AuthToken(..)",
         })
     }
 }

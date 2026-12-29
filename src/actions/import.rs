@@ -15,6 +15,19 @@ fn describe(it: &Item) -> String {
     format!("{} “{}”", it.kind(), it.title)
 }
 
+/// What the dialog does to its items before they are shown: Word files, what was imported before, the continued
+/// threads, the people, and the presets of the settings.
+fn prepare(vault: &Vault, items: &mut Vec<Item>, cfg: &crate::config::Config, books: &[String], formats: &crate::extension::diagram::Formats) {
+    let word = if cfg.docx_import { import::Word::On(import::docx::locate(&cfg.pandoc_path)) } else { import::Word::Off };
+    import::word_items(items, &word);
+    import::diagram_items(items, &|p| formats.format_for(p).map(|m| m.suffix.to_string()));
+    import::mark_duplicates(vault, items);
+    import::find_continues(vault, items);
+    import::find_people(vault, books, items);
+    import::preset_how(items, cfg.outside_files.preset());
+    import::apply_skip_signatures(items, cfg.import_skip_signatures);
+}
+
 /// `import files <files…> --folder <folder> [--tag <tag>]…`: each mail, event, note (`.md`), picture, PDF,
 /// sound, video and Word file becomes what the dialog makes of it; other files are saved as attachments of
 /// one note. What was imported before (a message, an event) is skipped. `--dry-run` lists what would be
@@ -26,17 +39,15 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let paths: Vec<PathBuf> = inv.args.iter().map(|a| ctx.path(a)).collect();
     let cfg = &ctx.env.config;
     let lock = if ctx.global.dry_run { None } else { Some(ctx.exclusive_lock(&vault_root)?) };
+    // the writes hold the lock on the vault's files too (SYNC-150): in the window the command waits in steps for a running job
+    let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
     let mut vault = Vault::open(&vault_root).map_err(|e| Failure::failed(format!("could not open {}: {e}", vault_root.display())))?;
     let (mut items, mut problems) = import::items_from_paths(&paths);
-    let word = if cfg.docx_import { import::Word::On(import::docx::locate(&cfg.pandoc_path)) } else { import::Word::Off };
-    import::word_items(&mut items, &word);
-    import::mark_duplicates(&vault, &mut items);
-    import::find_continues(&vault, &mut items);
     let settings = crate::vault_state::load::<crate::vault_state::VaultSettings>(&crate::vault_state::VaultData::settings_path(&vault_root)).value;
     let books = settings.book_folders();
-    import::find_people(&vault, &books, &mut items);
-    import::preset_how(&mut items, cfg.outside_files.preset());
-    import::apply_skip_signatures(&mut items, cfg.import_skip_signatures);
+    // what the installed add-ons claim, of those that are switched on (EXT-519)
+    let formats = crate::extension::app::AddonsApp::real(ctx.env.data_dir.clone()).file_formats(&cfg.enabled_addons, &Default::default());
+    prepare(&vault, &mut items, cfg, &books, &formats);
     let mut warnings: Vec<String> = items.iter().filter_map(Item::warning).collect();
     let (skipped, todo): (Vec<&Item>, Vec<&Item>) = items.iter().partition(|i| !i.include);
     let mut text = String::new();
@@ -83,8 +94,12 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         other_books: books,
         header_list: cfg.import_header_list,
         cut: import::mail_segments::TextCut { skip_signatures: cfg.import_skip_signatures, leave_out_quoted: cfg.import_leave_out_quoted },
+        // the command line has no window to keep waiting: it reads the files it may link, under the exclusive vault lock it holds anyway (IMP-101)
+        reuse: crate::media::dedup::Reuse::Read,
     };
-    let done = import::import(&mut vault, &todo_items, &opts);
+    let Some(tree) = tree else { return Err(Failure::failed("The vault's files are not locked, so nothing was imported.")) };
+    let done = import::import(&tree, &mut vault, &todo_items, &opts);
+    drop(tree);
     drop(lock);
     for n in &done.notes {
         text.push_str(&format!("note {}\n", rel_to_string(n)));
@@ -110,9 +125,7 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     if l > 0 {
         parts.push(format!("linked {} where {}", plural(l, "file", "files"), if l == 1 { "it is" } else { "they are" }));
     }
-    let mut line = parts.join(", ");
-    line.push('.');
-    text.push_str(&line);
+    text.push_str(&format!("{}.", parts.join(", ")));
     // what could not be read, and what failed while importing
     let failed: Vec<String> = problems.into_iter().chain(done.errors).collect();
     let data = json!({
@@ -126,54 +139,79 @@ pub fn files(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     Ok(Outcome { warnings, failed, exit: Some(exit), ..Outcome::new(text, data) })
 }
 
-/// `import dokuwiki <source> --folder <folder>` (CLI-039, IMP-088): the data of a DokuWiki, a tar or a folder, becomes a folder
-/// of notes, its media files go to the media folder, and a report note lists what could not be converted. Under the exclusive
-/// vault lock (CLI-013). `--dry-run` reads and converts everything and says what would be made.
-pub fn dokuwiki(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+/// The window or the command line cancelling an import, and the line of progress it says.
+struct Cli<'a, 'b> {
+    ctx: &'a Ctx<'b>,
+}
+
+impl crate::importers::run::Control for Cli<'_, '_> {
+    fn cancelled(&self) -> bool {
+        self.ctx.cancel.is_cancelled()
+    }
+
+    fn progress(&mut self, step: &str) {
+        (self.ctx.say)(step);
+    }
+}
+
+/// `import <importer> <source> --folder <folder>` (EXT-144, CLI-039): the importer of an add-on (named by its key `<add-on>/<id>` or its
+/// `cli_alias`) reads a folder or an archive and proposes notes and files, which become a new folder of notes and files of the media folder
+/// (IMP-088 to IMP-098, EXT-143 to EXT-148), under the exclusive vault lock (CLI-013). `--dry-run` reads and converts everything and says
+/// what would be made.
+pub fn addon(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
+    use crate::importers::{catalog, run::Stop, start};
     let vault_root = ctx.vault(None)?;
     let folder = import::clean_folder(inv.value("folder").unwrap_or_default()).map_err(|e| Failure::usage(format!("--folder: {e}")))?;
-    let source = ctx.path(inv.args.first().map(String::as_str).unwrap_or_default());
+    let importer = catalog::find(&ctx.env.importers.importers(&ctx.env.config.enabled_addons), inv.arg(0).unwrap_or_default()).map_err(Failure::usage)?;
+    // an importer of an add-on that is switched off does not run: the reason says how to turn it on, and nothing is started
+    if let Some(why) = importer.off_reason() {
+        return Err(Failure::failed(why));
+    }
+    let source = ctx.path(inv.arg(1).unwrap_or_default());
     let lock = if ctx.global.dry_run { None } else { Some(ctx.exclusive_lock(&vault_root)?) };
+    // the importer writes while this is held (SYNC-150): in the window the command waits in steps for a running job
+    let tree = lock.as_ref().map(|l| l.tree(&ctx.cancel)).transpose()?;
     (ctx.say)(&format!("reading {}", source.display()));
-    let plan = crate::dokuwiki_import::plan(&source, &vault_root, &folder).map_err(Failure::failed)?;
-    let r = &plan.report;
-    let place = rel_to_string(&folder);
-    let counts = |n: usize, what: &str| format!("{n} {what}{}", if n == 1 { "" } else { "s" });
-    let findings = r.unknown.len() + r.lossy.len() + r.broken.len();
-    let mut text = String::new();
-    if ctx.global.dry_run {
-        text.push_str(&format!("would import {} ({} of them folder notes) and {} into “{place}”.\n", counts(r.pages, "page"), r.folder_notes, counts(r.media, "media file")));
-    } else {
-        (ctx.say)(&format!("importing {} and {} into “{place}”", counts(r.pages, "page"), counts(r.media, "media file")));
-        crate::dokuwiki_import::write(&plan, &vault_root).map_err(Failure::failed)?;
-        text.push_str(&format!("Imported {} ({} of them folder notes) and {} into “{place}”.\n", counts(r.pages, "page"), r.folder_notes, counts(r.media, "media file")));
-    }
-    for (title, items) in [("kept as text", &r.unknown), ("no clean Markdown form", &r.lossy), ("not in the source", &r.broken)] {
-        for (what, ids) in items {
-            text.push_str(&format!("{title}: {what} ({})\n", counts(ids.len(), "page")));
-        }
-    }
-    text.push_str(&if findings == 0 { "Nothing needed a report.".to_string() } else { format!("{} to look at, listed in “{place}/DokuWiki import report”.", counts(findings, "thing")) });
-    text.push('\n');
+    let request = start::Request { importer: &importer, source: &source, vault_root: &vault_root, folder: &folder, dry_run: ctx.global.dry_run };
+    let done = start::start(&ctx.env.importers.world(), &request, &mut Cli { ctx }).map_err(|stop| match stop {
+        Stop::Cancelled => Failure::new(Exit::Interrupted, stop.to_string()),
+        Stop::Failed(why) => Failure::failed(why),
+    })?;
+    drop(tree);
     drop(lock);
+    let (place, s) = (&done.folder, &done.summary);
+    let mut text = format!("{} {} into “{place}”.\n", if done.dry_run { "would import" } else { "Imported" }, s.headline);
+    for line in &s.lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    let report = s.report.as_deref().map(|r| format!("{place}/{}", r.trim_end_matches(".md"))).unwrap_or_default();
+    text.push_str(&if s.findings == 0 { "Nothing needed a report.".to_string() } else { format!("{} to look at, listed in “{report}”.", plural_things(s.findings)) });
+    text.push('\n');
     let data = json!({
         "vault": vault_root,
+        "importer": importer.key(),
         "folder": place,
-        "pages": r.pages,
-        "folderNotes": r.folder_notes,
-        "media": r.media,
-        "kept": r.unknown.keys().collect::<Vec<_>>(),
-        "lossy": r.lossy.keys().collect::<Vec<_>>(),
-        "broken": r.broken.keys().collect::<Vec<_>>(),
-        "dryRun": ctx.global.dry_run,
+        "notes": done.notes,
+        "media": done.media,
+        "summary": s.headline,
+        "lines": s.lines,
+        "findings": s.findings,
+        "report": report,
+        "dryRun": done.dry_run,
     });
-    Ok(Outcome { warnings: r.notes.clone(), ..Outcome::new(text, data) })
+    Ok(Outcome { warnings: s.notes.clone(), ..Outcome::new(text, data) })
+}
+
+/// "1 thing" or "3 things".
+fn plural_things(n: u64) -> String {
+    format!("{n} thing{}", if n == 1 { "" } else { "s" })
 }
 
 #[cfg(test)]
 mod tests {
-    use crate::actions::lock::VaultLock;
     use crate::actions::test_support::{cli, env};
+    use crate::vault_lock::VaultLock;
 
     const MAIL: &str = "From: Ada <ada@example.org>\r\nTo: me@example.org\r\nSubject: Plan\r\nDate: Thu, 20 Nov 2025 10:00:00 +0000\r\nMessage-ID: <plan-1@example.org>\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHello there.\r\n";
 
@@ -244,54 +282,5 @@ mod tests {
         assert_eq!((code, out.as_str()), (6, ""));
         assert!(err.contains("is in use"), "{err}");
         drop(window);
-    }
-
-    // spec: CLI-039, IMP-088, IMP-097
-    #[test]
-    fn cli_039_import_dokuwiki_makes_a_folder_of_notes_and_a_dry_run_makes_nothing() {
-        let (d, v) = world("cli-dokuwiki");
-        let at = v.to_str().unwrap();
-        std::fs::create_dir_all(d.join("wiki/data/pages/ns")).unwrap();
-        std::fs::write(d.join("wiki/data/pages/start.txt"), "====== Old ======\nSee [[ns:page]].\n").unwrap();
-        std::fs::write(d.join("wiki/data/pages/ns/page.txt"), "====== Page ======\n<fancy>x</fancy>\n").unwrap();
-        let src = d.join("wiki");
-        let src = src.to_str().unwrap();
-        // a dry run reads, converts and writes nothing
-        let (code, out, err) = cli(&["import", "dokuwiki", src, "--folder", "Old wiki", "--dry-run", "--vault", at], env(&d));
-        assert_eq!(code, 0, "{err}");
-        assert!(out.starts_with("would import 2 pages (1 of them folder notes) and 0 media files into “Old wiki”."), "{out}");
-        assert!(out.contains("kept as text: <fancy> markup") && out.contains("1 thing to look at"), "{out}");
-        assert!(!v.join("Old wiki").exists());
-        // the import
-        let (code, out, err) = cli(&["import", "dokuwiki", src, "--folder", "Old wiki", "--vault", at], env(&d));
-        assert_eq!(code, 0, "{err}");
-        assert!(out.starts_with("Imported 2 pages"), "{out}");
-        assert!(err.contains("importing 2 pages"), "{err}");
-        let root = std::fs::read_to_string(v.join("Old wiki/Old wiki.md")).unwrap();
-        assert!(root.contains("# Old") && root.contains("[[Old wiki/ns/page]]"), "{root}");
-        assert!(std::fs::read_to_string(v.join("Old wiki/DokuWiki import report.md")).unwrap().contains("<fancy>"));
-        // the same folder again is refused, and nothing changes
-        let (code, out, err) = cli(&["import", "dokuwiki", src, "--folder", "Old wiki", "--json", "--vault", at], env(&d));
-        assert_eq!((code, out.contains("\"error\"")), (1, true), "{err}");
-        assert!(err.contains("in the vault already"), "{err}");
-        // a folder outside the vault and a missing --folder are usage errors, a missing source is a failure
-        assert_eq!(cli(&["import", "dokuwiki", src, "--folder", "../x", "--vault", at], env(&d)).0, 2);
-        assert_eq!(cli(&["import", "dokuwiki", src, "--vault", at], env(&d)).0, 2);
-        assert_eq!(cli(&["import", "dokuwiki", d.join("none").to_str().unwrap(), "--folder", "Other", "--vault", at], env(&d)).0, 1);
-    }
-
-    // spec: CLI-039, CLI-013
-    #[test]
-    fn cli_039_a_vault_a_window_has_open_is_busy_for_the_dokuwiki_import() {
-        let (d, v) = world("cli-dokuwiki-busy");
-        let at = v.to_str().unwrap();
-        std::fs::create_dir_all(d.join("wiki/data/pages")).unwrap();
-        std::fs::write(d.join("wiki/data/pages/start.txt"), "x\n").unwrap();
-        let window = VaultLock::acquire(&d.join("data"), &v, true, None).unwrap().unwrap();
-        let (code, out, err) = cli(&["import", "dokuwiki", d.join("wiki").to_str().unwrap(), "--folder", "Old", "--vault", at], env(&d));
-        assert_eq!((code, out.as_str()), (6, ""));
-        assert!(err.contains("is in use"), "{err}");
-        drop(window);
-        assert!(!v.join("Old").exists());
     }
 }

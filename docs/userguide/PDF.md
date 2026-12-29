@@ -1,3 +1,6 @@
+---
+created: 2026-11-16T18:29:35+01:00
+---
 Back to [[Start here]].
 
 # Export
@@ -6,6 +9,8 @@ Notes and drawings export to PDF from the note menu, with no external tools: the
 selectable (fonts are embedded), web links stay clickable and drawings are vector. A dialog
 sets paper size, margins, fonts and more. The default path is `<vault>/exports/<name>.pdf`, so
 the export shows up in the vault.
+Two notes called the same share that path (`Work/Plan.md` and `Home/Plan.md` both go to `exports/Plan.pdf`), so a file that is there is never replaced
+without asking: the first press of **Export** says so, and the second one, for the same note and file, replaces it.
 The same note can also become a Word file: see [[Import#Export to Word]].
 
 A **Table of contents** (a checkbox in the dialog, on by default) puts a *Contents* page after the title: the
@@ -22,6 +27,14 @@ Paragraphs are reflowed as in Markdown: the lines of a paragraph you wrapped by 
 Highlights (`==text==`) and the colours of [[Editor]] (`<mark style="background: …">` behind the text, `<span style="color: …">` as the text colour) are printed as written, with the tags left out and the text still selectable.
 
 Footnotes are printed as on screen: a reference is a small raised label that links to its definition, which is printed where it stands in the note with its label raised and its text a little smaller. `<u>` is underlined, `<sub>` and `<sup>` are lowered and raised in a smaller size, and `<br>` in a table cell starts a new line in the cell (see [[Editor]]).
+
+**A footnote inside a footnote** (`[^1]: see also [^2]`) is printed where it stands in the built-in PDF. Word, LaTeX and Typst have no footnote in a footnote, so there the inner text goes into the outer footnote in parentheses (`see also (the inner words)`), once for each outer footnote; a mark that would only repeat words that are there already is left out. A footnote that holds a block (code, a list or a table), or that is nested too deep or too long, stays as its mark and the export's warnings say which.
+
+A footnote definition that no mark uses (`[^9]: words` with no `[^9]` in the text) is not in a Word, LaTeX, Typst or website export, and the warnings of the export name it (the note, the label and the line, never the words). The built-in PDF prints definitions where they stand and says nothing.
+
+**Raw HTML with an address** (#1504): in the built-in PDF, the LaTeX and Typst exports and the books of them, a tag you typed as HTML never prints its address. `<a href="https://example.org">the site</a>` becomes a link with the same words (also a mail or phone address); `<a href="Private/Plan.md">the plan</a>` and every other address (a note, a file, `file:///…`) is only the words. A tag that loads something and cannot be drawn (`<video>`, `<audio>`, `<source>`, `<iframe>`, `<object>`, `<embed>`, `<picture>`, `<img>` of the web …) goes and the words between stay, and so does any other tag with an address that is no web address. A word in angle brackets that is no real tag, as in `cp <source> <dest>`, is printed as you typed it. `<mark>`, `<u>`, `<sub>` and the other tags stay as before, and code and formulas are never changed. A link in angle brackets to a file (`<file:///home/…>`) is printed as "(link to a file)", also in the Word export. The warnings name the note and the lines where something was left out, never the address. The website has its own rule ([[Publishing a vault]]).
+
+A note you **embed** (`![[Other]]`) keeps its own footnotes in an export: `[^1]` of the embedded note and `[^1]` of the note around it are two footnotes, each with its own text, also when the same note is embedded twice. `![[Other#Heading]]` and `![[Other#^block]]` bring the definitions their text uses along. A footnote mark whose definition the embedded note does not have is printed as its label in brackets; it never takes the text of a footnote of the note around it.
 
 Math is typeset as on screen (see [[Editor]]): inline formulas sit on the baseline of their line, which is as tall as they need, display formulas are centred, and a formula in a table cell is drawn in its cell. The formulas are vector outlines of the glyphs of the math font and filled rules for bars and roots, so they stay sharp at any zoom; they are drawings, not text, so they cannot be selected or searched. A formula Shale cannot typeset is printed as code. A formula SVG (`![[… formula 1.svg]]`, see [[Editor#A formula as an SVG file]]) is printed as the math of the TeX in the file, in the line or centred on its own line, not as a picture.
 
@@ -50,11 +63,11 @@ page's text), the heights as least heights. Tick "Export plain text (tables as r
 text lines)" in the dialog to get the raw `| a | b |` lines instead; the box is off each time
 the dialog opens, so nothing is stored in the settings.
 
-![[pdf-export-dialog.png]]
+![[pdf-export-dialog.webp]]
 
 # Fonts of an export
 
-![[pdf-export-fonts.png]]
+![[pdf-export-fonts.webp]]
 
 The row **Fonts** of the export dialog has three fields: the **Text** font, the **Headings** font (the title, the headings,
 the contents and the page numbers) and the **Code** font. They start with what the note says (`print-font`,
@@ -170,8 +183,16 @@ first chapter on. The paper, margins, text size, embeds, plain tables and page n
 to the whole book, **Include images from the web** too (a failed download is a link with its alt text and one warning, as for a note); **Title page**, **Table of contents**, **Page break after the table of contents** (the introduction starts a new page after the
 contents) and **Each note on a new page** are boxes of the
 dialog, and the folded **Reading order** shows the tree as it will be printed (the notes left out are
-greyed), so you can check it before you export. The export runs in the background, with **Cancel**.
-The dialog can also write the book through a LaTeX template (below).
+greyed), so you can check it before you export. You can change that order right there: drag a line by its
+handle at its left onto another line of the same folder, or select a line and press **Alt+Up** or **Alt+Down**. A
+part moves with its chapters, a note that is left out can be moved too, and the numbers and the export follow
+at once. **Save as the folder's order** writes the new order into the `order:` property of the folder's
+note (a folder without a folder note gets one, named like the folder, with only `order:`), **Reset** goes back
+to the saved one. The dialog also says when something is wrong with the book's properties: a note that has
+`order:`, `latex-template:`, a title page's `subtitle:` and the like but is not its folder's note, so a PDF of the whole folder would not read them (the note's own export still uses its template and title page; the button **Make
+it the folder's note** adds `folder-note: true`), or a `bibliography:` that names a file the vault does not
+have (it lists the `.bib` files that are there). The export runs in the background, with **Cancel**.
+The dialog can also write the book through a LaTeX template (below). The LaTeX engine is the LaTeX add-on: without it the dialog says so and a button opens its page ([[Add-ons]]).
 The default path is `<vault>/exports/<folder name>.pdf`.
 
 Nothing has to be renamed: a folder prints as a book when it follows this convention.
@@ -190,7 +211,9 @@ Handbook/                     the book: its title is the folder note's `title`, 
 ```
 
 - **Chapters are notes.** Every note of the folder and its subfolders is a chapter, except one with
-  `export: false` in its properties. Pictures, drawings, PDFs, sounds and videos are no chapters: they are
+  `export: false` in its properties, or one that Shale cannot read (damaged text): it is left out, and the warnings name it
+  with the reason. Exporting such a note alone is an error that names it, and a note that embeds it shows "Note “X” could
+  not be read" in its place. If the folder's own note cannot be read, the export stops and says so. Pictures, drawings, PDFs, sounds and videos are no chapters: they are
   printed where a note embeds them. Folders that start with `.` or `_`, the folders `exports` and `templates`
   of the vault and folders without a chapter are left out.
 - **The folder note** introduces a folder: `index.md`, else `README.md`, else the note named like the
@@ -242,6 +265,17 @@ the ones above.
   book are their text. LaTeX numbers the parts, chapters and headings (under **Number headings**), makes the
   contents, the running heads and the bookmarks.
 - Pictures with the same name in different folders stay two pictures.
+- **The note of a book is the book.** When the folder note of a subfolder makes its folder a book of its own (it has
+  `bibliography:`, `thesis-part:` or `latex-template:`, see "A book inside a book" above), **Export to PDF…** of that
+  note exports the book, the same as **Export to PDF…** of the folder: the dialog says "the book “…” with 3 chapters",
+  shows the **Reading order**, and has a box **Only this note**. Tick it for the note alone, which is only its title page
+  and the text of the note itself; clear it to get the book again. A note in the top folder of the vault is no such note:
+  it is always exported alone. (The command line, `export pdf <note>`, always exports the note it is given.)
+- **A chapter on its own has its book's title page.** Export a single note of a book of its own through a template and the
+  dialog starts from the book's folder note: the template of its `latex-template:` and every field of the kind that the
+  note does not have itself (title, subtitle, author, reviewers, department, …), each marked **from the book “…”**
+  beside the box. The note's own properties win, and a value you type is yours. The PDF is the chapter alone under the
+  book's title page.
 
 This guide is such a book (its thesis sample is a book of its own and is not in it): "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
 (every release has it as `shale-userguide-<version>.pdf`).
@@ -268,7 +302,7 @@ pages, rendered in the background). PDFs dropped on the window go through [[Impo
 # Export with your university's LaTeX template: the guided setup
 
 Besides the built-in export, a note (or a folder, above) can be exported through a **LaTeX template**, for example the
-corporate design of the TU Darmstadt. You do not have to know what TeX is: **Settings → LaTeX → Set up
+corporate design of the TU Darmstadt. You do not have to know what TeX is: **Settings → Add-ons → LaTeX → Set up
 LaTeX export…** takes you through it in five steps, and it opens by itself the first time you choose
 **LaTeX template** in the export dialog of a vault where something is still missing (and from the
 **Set up…** button next to each hint of that dialog: no TeX, no templates, no logo). Each step says in
@@ -278,16 +312,17 @@ goes a step back and **Cancel** leaves, with the export dialog or Settings back 
 What it costs: the built-in export needs nothing. The LaTeX export needs a program called TeX, and if
 your computer has none that is new enough, Shale installs its own in a folder of its own: **about
 100 MB to download and 330 MB on disk**, shown before anything is downloaded. You can remove it again in
-Settings → LaTeX.
+Settings → Add-ons → LaTeX.
 
-![[setup-tex.png]]
+![[setup-tex.webp]]
 
 1. **TeX.** If a usable TeX is found, the step says "Found: … ✓" and you go on. If not, it says so in a
    sentence and offers **Install (about 100 MB download, 330 MB on disk)**; only that button downloads
    anything. A bar shows the progress, **Cancel** stops it and removes what was downloaded. On
    Linux and macOS the installer needs `perl`; a computer without it is told so in words before anything is
    downloaded.
-2. **Templates.** Every entry of the template catalogue is a choice, with a line about what it is, where it
+2. **Templates.** Every entry of the template catalogue (it comes with the LaTeX add-on: without that add-on installed and
+   switched on the list is empty and says so) is a choice, with a line about what it is, where it
    comes from and its licence: **TU Darmstadt (tuda-ci)** is the recommended one (the version Shale was
    tested with, its checksum is checked), then the Hochschule Hannover (thesis and slides), the
    FH Hagenberg, DHBW Mannheim, kaobook, the Universität Stuttgart, TU Dortmund, TU Dresden and the MIT thesis.
@@ -296,61 +331,61 @@ Settings → LaTeX.
    and **From a GitHub repository** are there for the others. A set that is in the vault already is
    offered first (**Use this set**). Importing shows its progress and can be cancelled.
 
-   ![[setup-templates.png]]
+   ![[setup-templates.webp]]
 
 3. **Logo.** The templates put the university's logo on the title page, and the logo may not be shipped
    with Shale or with the templates: members of the TU Darmstadt get it from the page of the university
    library about LaTeX (the same page the tuda-ci README names, linked in the step with **Open that
    page**) in the university network. Give it to Shale by **dragging the file onto the window** (a PDF or
    a PNG), or type or paste where it is. **Later** skips the step: exports then carry a grey
-   placeholder and are not CI-conformant, and you can add the logo any time in Settings → LaTeX.
+   placeholder and are not CI-conformant, and you can add the logo any time in Settings → Add-ons → LaTeX.
 
    Below it is an optional second field, **Department logo**: if your department or institution (the
    HRZ, a faculty, …) has a logo of its own, give it the same way (**Use this department logo**). A file
    dropped on this step is the university's logo while that is still missing, and the department logo
    after that; a message says which. See "The department logo" below.
 
-   ![[setup-logo.png]]
+   ![[setup-logo.webp]]
 
    ![[setup-logo-drop.webm]]
 
 4. **Your details.** The **accent colour** (asked only for a set whose templates use one; the colours of the templates as swatches with their codes,
    `0a` to `11d`), the **language** of your documents (German, English, French, Spanish, Italian or Dutch), your **department** and,
    if you like, your **name**. They are written to the set's `settings.toml` and are kept when the set is
-   updated; the department and the name fill the fields of that name in the export dialog when a note
+   updated (a field that you did not touch in this step keeps what `settings.toml` holds, also when you edited the file by hand meanwhile); the department and the name fill the fields of that name in the export dialog when a note
    gives none.
 
-   ![[setup-details.png]]
+   ![[setup-details.webp]]
 
 5. **Test page.** Shale makes a small PDF from a sample note with your templates and your details
    and opens it. When it works the step says **All set. Export a note with its ⋯ menu → Export to PDF… →
    Engine: LaTeX template.**
 
-   ![[setup-test-done.png]]
+   ![[setup-test-done.webp]]
 
    When it does not, it shows what went
    wrong in words, **Run again** tries once more and **Save the .tex** writes the document into the vault's
    `exports` folder, to look at it or to ask someone.
 
-   ![[setup-test-failed.png]]
+   ![[setup-test-failed.webp]]
 
 The files you drop on the window while the setup is open belong to it: on the logo step a PDF or PNG
 becomes the university's logo (the department logo once that is there), on the templates step a `.zip`, a `.tar.gz` or a folder is imported as the templates; they
-are never imported into the vault as notes. The same works in Settings → LaTeX: a dropped archive or
+are never imported into the vault as notes. The same works in Settings → Add-ons → LaTeX: a dropped archive or
 folder is imported, a dropped PDF or PNG becomes the logo of the only set that has a logo slot (or of the
 set whose **Choose logo…** or **Choose department logo…** is open, for that logo).
 
 The setup opens by itself only once per vault (finishing or cancelling it both count); run it again from
-Settings → LaTeX whenever you like. The steps are the buttons of Settings → LaTeX (below), put in order.
+Settings → Add-ons → LaTeX whenever you like. The steps are the buttons of Settings → Add-ons → LaTeX (below), put in order.
 
 # LaTeX export: the TeX it needs
 
 A note can also be exported through LaTeX templates (the first ones are the TU Darmstadt classes
 `tuda-ci`; they are imported into your vault, and the export dialog uses them: see "LaTeX export:
-a note through a template" below). That needs **LuaLaTeX** and **biber**. **Settings → LaTeX** sets up
+a note through a template" below). That needs **LuaLaTeX** and **biber**. **Settings → Add-ons → LaTeX** sets up
 the TeX and checks it:
 
-![[settings-latex.png]]
+![[settings-latex.webp]]
 
 - **Which TeX is used.** Shale looks for a `lualatex` on your computer (in `PATH`): it is accepted
   when its LaTeX kernel is from 2022-06-01 or newer (the templates need that) and `biber` is next
@@ -399,6 +434,11 @@ the TeX and checks it:
   three times at most. If the redirector sends Shale to a mirror that is down, Shale asks it for
   another one, three times at most; only then does the message say that the repository could not
   be reached and that trying again may help. An address of your own (a local mirror) is tried once.
+  On Linux and macOS the TeX installer has no network of its own: its downloads go through the
+  connection helper of the run ([[Connection security and keys]]), which reaches that one mirror and
+  nothing else: a mirror that sends a file on to another server fails with an error (a redirect on
+  the same server works).
+  On Windows the installer downloads by itself.
 - After an install or update Shale builds TeX's font list once and compiles the test document. If
   that fails because a font cannot be loaded (a mirror that handed out a package incompletely),
   Shale installs the font packages again from another mirror and tries once more. The message that
@@ -440,11 +480,12 @@ templates/tex/tuda/
   README.md           a note for people browsing the vault
 ```
 
-**Settings → LaTeX → Template sets** lists the sets of the open vault with their name, version,
+**Settings → Add-ons → LaTeX → Template sets** lists the sets of the open vault with their name, version,
 source, number of document kinds and the state of the logo (and "department logo: department_logo.png"
 when there is one), and has these buttons:
 
-- The **Template catalogue** has an **Import …** button for every entry, one-click sets whose files
+- The **Template catalogue** comes with the LaTeX add-on (the list is empty and says so while the add-on is not installed or
+  not switched on) and has an **Import …** button for every entry, one-click sets whose files
   Shale fetches at a fixed version (a commit) when you press it, and never ships: the Hochschule
   Hannover (**Abschlussarbeit** and **Folien**, in the colour and with the logo of your faculty), the FH
   Oberösterreich in Hagenberg, DHBW Mannheim (iodhbwm), kaobook, the Universität Stuttgart (cover and
@@ -458,10 +499,13 @@ when there is one), and has these buttons:
   ([tuda-ci](https://github.com/tudace/tuda_latex_templates), 11 kinds: publication, report,
   exercise sheet, thesis, doctoral thesis, slides, letter, poster, scientific poster, leaflet and
   announcement). It downloads the version Shale was tested with (4.06, a fixed commit whose
-  checksum is checked: a different file is refused), makes the class files with docstrip using your
-  TeX, and puts the finished set into the vault in one step. Every entry is imported the same way (and
+  checksum is checked: a different file is refused). Shale downloads it, and then the **LaTeX** add-on
+  (Settings → Add-ons) builds the set in its sandbox, without a network connection: it reads the archive,
+  makes the class files with docstrip using your TeX, and lays the files out. Shale checks what the add-on
+  made and puts the finished set into the vault in one step. Every entry is imported the same way (and
   **Update set** fetches the same entry again). A progress bar shows where it is, and
-  **Cancel** stops it; a cancelled or failed import leaves the vault as it was.
+  **Cancel** stops it; a cancelled or failed import leaves the vault as it was. Without the LaTeX add-on
+  (not installed or switched off) these imports are not possible; Shale's own thesis set below needs no add-on.
 - **Import thesis templates (KOMA-Script)** imports Shale's own set "Thesis (KOMA-Script)" for people
   outside the TU Darmstadt: two kinds, **Thesis (book)** (`scrbook`) and **Thesis (report)** (`scrreprt`),
   made with the KOMA-Script classes that every TeX Live has. Nothing is downloaded (the files are part of
@@ -474,9 +518,9 @@ when there is one), and has these buttons:
 - **Import from GitHub…** takes a repository address (`https://github.com/owner/repository`) and
   optionally a branch, tag or commit. **Import from file or folder…** takes the path of a `.zip` or
   `.tar.gz` file or of a folder. Shale does not know the document kinds of such a set: it imports the
-  files and says so; the kinds must be added by hand (see below). Archives are read by Shale itself
-  and anything that could write outside the set's folder (`..`, absolute paths, links) refuses the
-  whole archive.
+  files and says so; the kinds must be added by hand (see below). Archives are read by the LaTeX add-on
+  in its sandbox, and anything that could write outside the set's folder (`..`, absolute paths, links)
+  refuses the whole archive, as does an archive that would unpack to far more than its own size.
 - **Update set** imports the set again from where it came from. The old folder of the set is
   moved to the vault's `.trash` (so changes you made by hand to a class or a kind are not lost),
   the new files are put in place, and your `settings.toml` and your logos are kept.
@@ -511,7 +555,7 @@ Both come with every TeX Live: nothing has to be installed beyond the TeX of Sha
 offers the set on its templates step (**A thesis outside the TU Darmstadt (KOMA-Script)**) and the export
 dialog lists it under **Template set**.
 
-![[export-dialog-thesis-set.png]]
+![[export-dialog-thesis-set.webp]]
 
 ## The logo
 
@@ -531,7 +575,7 @@ compile, never in your vault. Documents with the placeholder must not be used as
 
 Departments and institutions have a logo of their own, which documents show together with the
 university's. Every set has an optional second slot for it, `logo/department_logo.pdf` or `.png`.
-**Choose department logo…** (Settings → LaTeX → Template sets) takes the path of a PDF or PNG of at most
+**Choose department logo…** (Settings → Add-ons → LaTeX → Template sets) takes the path of a PDF or PNG of at most
 5 MB and copies it there (a PDF or PNG dropped on the window while its form is open does the same, and so
 does the second field of the logo step of the guided setup); a logo that was there goes to the vault's
 trash. **Remove department logo** moves it to the trash and clears the setting. The set's status says
@@ -647,8 +691,11 @@ A kind that cannot be read is shown in red in the list of sets with the reason.
 # Typst export: a note or a folder without TeX
 
 Open the export dialog of a note (**⋯ → Export to PDF…**) or of a folder and choose **Typst** at the top, next to
-**Built-in** and **LaTeX template**. Typst is a typesetting program that is part of Shale: the PDF is
-made inside the app in a fraction of a second, with no TeX Live to install and no download. A board
+**Built-in** and **LaTeX template**. Typst is a typesetting program that comes as an **add-on**, the **Typst** add-on
+(Settings → Add-ons → Typst): the PDF is made by the add-on, shut in its sandbox, in a few seconds, with no TeX Live to install and
+no download. The add-on is **not installed until you choose to**: while it is missing or switched off, the dialog says so under the
+engine choice with a button (**Click here to open the install and setup of Typst**, or **Click here to enable Typst**) that opens the
+add-on's page, and **Export** stays off for Typst only (the other engines and your note are untouched). A board
 and a drawing have no Typst choice.
 
 - **Template**: **Thesis** (a book: the first `#` heading is the title, `##` a chapter, with a title page and
@@ -684,13 +731,14 @@ and a drawing have no Typst choice.
   so the books of their own share the one at the end (a key that two of their `.bib` files define differently is an error that
   names it), and a link `[[Note]]` to another note of the book jumps to its chapter (a link to a note outside the book prints its text). From the command line:
   `shale export pdf Thesis -o thesis.pdf --engine typst`.
-- **What the Typst export leaves out, with a warning.** Only pictures of the vault itself are printed (a picture outside the vault, or one reached through a link, is left out), and from the web only those Shale fetched itself (and no PDF or SVG file from outside the vault); a picture over 64 MB is left out too. Only links to `http`, `https`, `mailto`, `tel` and places in the document are links in the PDF: any other address (a `file:` address, a path, `javascript:`) prints its link text. A compile that takes more than 60 seconds stops with an error, and Cancel stops the wait.
-- The release is about 33 MB larger because Typst is built in; the decision is in the Typst record
-  (ADR-0053).
+- **What the Typst export leaves out, with a warning.** Only pictures of the vault itself are printed (a picture outside the vault, or one reached through a link, is left out), and from the web only those Shale fetched itself (and no PDF or SVG file from outside the vault); a picture over 64 MB is left out too. Only links to `http`, `https`, `mailto`, `tel` and places in the document are links in the PDF: any other address (a `file:` address, a path, `javascript:`) prints its link text. A compile that takes more than 60 seconds is ended with an error, and Cancel ends it too: the add-on is a program of its own, so nothing is left running.
+- Typst is an add-on because the compiler is large: Shale without it is about 25 MB smaller. Pictures and fonts you chose are handed to the add-on as links to
+  your own files where the system allows it, not as copies; the add-on sees only the files of this one export, no vault, no network and no other program. On Windows
+  the add-on runs inside Shale for now, without that confinement; on macOS it is a program of its own in the sandbox, as on Linux. The decisions are in the Typst records (ADR-0053, ADR-0073).
 
 # LaTeX export: a note through a template
 
-![[pdf-export-dialog-latex.png]]
+![[pdf-export-dialog-latex.webp]]
 
 Open the export dialog of a note (**⋯ → Export to PDF…**) and choose **LaTeX template** at the top, next to
 **Built-in**, which stays the default and works as described under "Export" above. A drawing is
@@ -700,7 +748,7 @@ always exported with the built-in engine.
   of the set: publication, report, exercise sheet, thesis, doctoral thesis, slides, letter, poster,
   scientific poster, leaflet and announcement for TU Darmstadt; Thesis (book) and Thesis (report) for the
   KOMA-Script set. A vault without a set says so and
-  points to Settings → LaTeX → Template sets.
+  points to Settings → Add-ons → LaTeX → Template sets.
 - The **fields** of the kind are text boxes, filled from the note's properties (below); a field
   with a star must have a value. The page size, margins, text size, title and page numbers are not
   in the dialog: the template decides them. **Table of contents** is there for the kinds that have
@@ -712,10 +760,10 @@ always exported with the built-in engine.
   **Bibliography** and the choice **Citation
   style** are for the thesis syntax (see "A thesis through LaTeX" below); the bibliography box is on
   when the note, or the vault in Settings, names a `.bib` file.
-- A line under the fields says which TeX is used, or **No TeX: install it in Settings → LaTeX**
+- A line under the fields says which TeX is used, or **No TeX: install it in Settings → Add-ons → LaTeX**
   (**Export** is off then). A red warning says that the set's logo is missing: the PDF then has a flat grey
   rectangle where the university's logo goes and is not CI-conformant; it says to choose the logo in
-  Settings → LaTeX → Template sets → **Choose logo…** (see "The logo"). Next to the hints for a
+  Settings → Add-ons → LaTeX → Template sets → **Choose logo…** (see "The logo"). Next to the hints for a
   missing TeX, missing templates and a missing logo is a **Set up…** button that opens the guided setup
   (above) at that step.
 - **Export** writes the note as a LaTeX document and compiles it in the background: the dialog shows
@@ -748,11 +796,12 @@ always exported with the built-in engine.
 
 ## A new document from a template
 
-![[latex-new-document.png]]
+![[latex-new-document.webp]]
 
 You do not have to write the properties of a template by hand. In the file list, right-click the empty
-space below the list (the document goes to the top of the vault) or a folder (**New document from a
-template here…**, the document goes into it), and choose **New document from a template…**.
+space below the list (the document goes to the top of the vault) or a folder (the document goes into
+it), choose **New note from template**, and in its **LaTeX** group **New LaTeX document…**. (The other
+groups of that menu are note templates, see [[Templates]].)
 
 - The dialog lists, for every template set of the vault, its kinds with their descriptions. Choose one.
   A field of the kind that lists its values (the type of a thesis, the month of a degree) has a
@@ -812,6 +861,11 @@ the LaTeX export of the folder) is **one document**:
   language for every chapter; the same properties in a chapter are ignored.
 - **References** find their label in any note of the book: `@fig:results` in chapter 1 can name a figure of
   chapter 4 and is written "Figure 4.2" (a link in the PDF).
+  The LaTeX export of a book follows the setting **Number headings** (Settings, Editor): with it off the
+  chapters have no numbers, so a reference to a chapter or section is written with its **title** (a link), never
+  `??`, the figures, tables and equations count on from 1 instead of per chapter (the export says so), and each
+  chapter title is the running head of its pages. The headings of the front matter (abstract, declaration) have
+  no numbers either way and are referred to by their title.
 - **One bibliography** for all the chapters: the top note's `bibliography:` (or the vault's default). A key cited
   in several chapters is one entry, only cited keys are printed, and the numbers of a numeric style follow the
   first citation in the whole book. The list is printed after the last chapter, in the contents, or where a
@@ -848,7 +902,7 @@ properties fill the fields of the kind:
 |---|---|
 | Publication, report | `title`* (the note's name), `subtitle`, `author`*, `date` |
 | Exercise sheet | `title`*, `subtitle`, `author`*, `term`, `sheet`, `date` |
-| Thesis | `title`*, `subtitle`, `author`*, `reviewer`, `department`, `institute`, `group`, `submissiondate`, `examdate` |
+| Thesis | `title`*, `subtitle`, `author`*, `reviewer`*, `department`* (the class stops without them; the department of the set's settings counts), `institute`, `group`, `submissiondate`, `examdate` |
 | Thesis (book), Thesis (report) of the KOMA-Script set | `title`* (the note's name), `subtitle`, `author`*, `supervisor`, `institution`, `date` |
 | Doctoral thesis | as the thesis, and `dedication` |
 | Slides | `title`*, `subtitle`, `author`*, `department`, `institute`, `date` |
@@ -926,3 +980,5 @@ block on its own, and set by LuaLaTeX. A formula SVG is written the same way, as
 not copied into the work folder. A formula Shale cannot read is written as code, as it is, and never
 reaches TeX: a note cannot run TeX commands through a formula. In a `\text{…}` a `%`, `#`, `&`, `^`, `_`,
 `$` or `~` must be written with a backslash (`\%`), else the formula is refused.
+
+PDF, Word, LaTeX and book exports leave out the hidden check line of a note and your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`; the export says how many ("3 of your versions were not exported").

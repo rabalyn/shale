@@ -59,7 +59,9 @@ fn call(server: &Server, method: &str, path: &str, token: &Secret, body: &str) -
     auth.push_str(token.expose());
     let headers = [auth.as_str(), "Accept: application/json", "Content-Type: application/json", "User-Agent: Shale"];
     let account = Account { url: String::new(), username: String::new(), password: Secret::default() };
-    let r = http_curl::request_with(method, &url, &headers, body, &account).map_err(ApiError::Network)?;
+    // the server is the one the person picked in the wizard (SEC-065); a redirect elsewhere is a question for them (SEC-066)
+    let grant = http_curl::server_grant("Git server", &api).map_err(ApiError::Network)?;
+    let r = http_curl::request_text_granted(method, &url, &headers, body, &account, &grant).map_err(|e| ApiError::Network(e.to_string()))?;
     Ok((r.status, r.body))
 }
 
@@ -131,4 +133,17 @@ pub fn create(server: &Server, token: &Secret, name: &str, description: &str) ->
     let mut info = repo_of(&v).ok_or_else(|| ApiError::Other("The server did not describe the new repository".into()))?;
     info.empty = true;
     Ok(info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: DEV-061
+    #[test]
+    fn dev_061_a_server_answer_with_hostile_nested_json_is_read_without_overflowing_the_stack() {
+        crate::limits::hostile_json_in_child("git::host::api::tests::dev_061_a_server_answer_with_hostile_nested_json_is_read_without_overflowing_the_stack", |payload| {
+            let _ = parse_login(&payload);
+        });
+    }
 }

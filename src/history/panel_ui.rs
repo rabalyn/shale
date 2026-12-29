@@ -62,6 +62,7 @@ impl ShaleApp {
             }
             return;
         }
+        self.trail_panel(ui);
         self.history_list(ui);
     }
 
@@ -80,7 +81,7 @@ impl ShaleApp {
             let b = ui.button("Open Settings \u{2192} Sync");
             self.history.panel.rects.push(("settings".into(), b.rect));
             if b.clicked() {
-                self.open_settings(SettingsTab::Sync);
+                self.open_settings(SettingsTab::SYNC);
             }
             return;
         }
@@ -127,6 +128,9 @@ impl ShaleApp {
                         }
                         if ui.button("Copy text").clicked() {
                             asked = Some(Do::Copy(v.clone()));
+                            ui.close();
+                        }
+                        if crate::text_select::more_entries(ui) {
                             ui.close();
                         }
                     });

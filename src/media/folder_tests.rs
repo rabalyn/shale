@@ -34,10 +34,10 @@ fn settings() -> Vec<Case> {
 fn vault_053_a_saved_file_goes_to_the_folder_of_the_setting_dated_or_not() {
     for (tag, choice, want) in settings() {
         let d = vault(&format!("media-save-{tag}"), choice);
-        let rel = save_bytes(&d, "photo.png", b"x", DATE).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &d, "photo.png", b"x", DATE).unwrap();
         assert_eq!(rel, want.join("261125_photo.png"), "{tag}");
         assert_eq!(fs::read(d.join(&rel)).unwrap(), b"x");
-        let second = save_bytes(&d, "photo.png", b"y", DATE).unwrap();
+        let second = save_bytes(crate::git::TreeGuard::shared_test(), &d, "photo.png", b"y", DATE).unwrap();
         assert_eq!(second, want.join("261125_photo 1.png"), "{tag}: a taken name gets a number in the same folder");
     }
 }
@@ -49,14 +49,14 @@ fn vault_053_a_picked_a_dropped_and_a_pasted_file_go_to_the_folder_of_the_settin
         let d = vault(&format!("media-pick-{tag}"), choice);
         let outside = TestDir::new(&format!("media-pick-out-{tag}"));
         fs::write(outside.join("cat.png"), b"cat").unwrap();
-        assert_eq!(import_file(&d, &outside.join("cat.png"), DATE).unwrap(), want.join("261125_cat.png"), "{tag}: a pick or a drop");
+        assert_eq!(import_file(crate::git::TreeGuard::shared_test(), &d, &outside.join("cat.png"), DATE).unwrap(), want.join("261125_cat.png"), "{tag}: a pick or a drop");
         let img = eframe::egui::ColorImage::new([2, 1], vec![eframe::egui::Color32::RED; 2]);
-        let link = paste_image_to_link(&d, &img, DATE).unwrap();
+        let link = paste_image_to_link(crate::git::TreeGuard::shared_test(), &d, &img, DATE).unwrap();
         let wanted = crate::vault::rel_to_string(&want.join("261125_Pasted image.png"));
         assert_eq!(link, format!("![[{wanted}]]"), "{tag}: a paste");
         // a file inside the vault is linked where it is, whatever the setting is
         fs::write(d.join("in.pdf"), b"p").unwrap();
-        assert_eq!(import_file(&d, &d.join("in.pdf"), DATE).unwrap(), PathBuf::from("in.pdf"));
+        assert_eq!(import_file(crate::git::TreeGuard::shared_test(), &d, &d.join("in.pdf"), DATE).unwrap(), PathBuf::from("in.pdf"));
     }
 }
 
@@ -79,7 +79,7 @@ fn vault_053_a_bad_setting_is_the_default_and_nothing_leaves_the_vault() {
         let d = TestDir::new("media-bad-setting");
         fs::create_dir_all(d.join(".shale")).unwrap();
         fs::write(d.join(".shale").join("settings.json"), format!(r#"{{"media": {{"folder": "{bad}"}}}}"#)).unwrap();
-        let rel = save_bytes(&d, "x.png", b"x", DATE).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &d, "x.png", b"x", DATE).unwrap();
         assert_eq!(rel, Path::new("z_media").join("2026").join("11").join("261125_x.png"), "{bad}");
     }
 }
@@ -91,7 +91,7 @@ fn vault_053_a_folder_that_is_a_link_out_of_the_vault_is_not_written_through() {
     let d = vault("media-link", Some(("Pics", false)));
     let outside = TestDir::new("media-link-out");
     std::os::unix::fs::symlink(&*outside, d.join("Pics")).unwrap();
-    assert!(save_bytes(&d, "a.png", b"x", DATE).is_err());
+    assert!(save_bytes(crate::git::TreeGuard::shared_test(), &d, "a.png", b"x", DATE).is_err());
     assert_eq!(fs::read_dir(&*outside).unwrap().count(), 0, "nothing was written through the link");
 }
 
@@ -104,7 +104,7 @@ fn vault_053_the_pictures_of_a_pasted_web_page_go_to_the_folder_of_the_setting()
         image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(4, 4, image::Rgb([3, 9, 9]))).write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
         let html = format!("<p><img src=\"data:image/png;base64,{}\" alt=\"a\"></p>", crate::encoding::base64_encode(&png));
         let now = 1_790_000_000;
-        let body = crate::clip::paste_markdown(&html, &d, now).unwrap();
+        let body = crate::clip::paste_markdown(Some(crate::git::TreeGuard::shared_test()), &html, &d, now).unwrap();
         let day = crate::time::civil_from_days(crate::time::utc_to_local(now).0);
         let folder = MediaFolder::load(&d).rel_dir(day);
         let link = body.strip_prefix("![[").and_then(|b| b.split("]]").next()).unwrap_or_else(|| panic!("{tag}: a picture link in {body:?}"));

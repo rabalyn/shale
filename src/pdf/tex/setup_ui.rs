@@ -85,6 +85,8 @@ pub fn show(ui: &mut Ui, st: &mut TexState, cfg: &TexConfig, acts: &mut Vec<Act>
         st.check_again(&ctx);
     }
     indicator(ui, st, cfg);
+    // the templates, the import and the test page are the LaTeX add-on's (EXT-275)
+    super::settings_ui::addon_note(ui, st);
     match st.setup.step {
         Step::Tex => tex_step(ui, st, cfg, acts),
         Step::Templates => templates_step(ui, st, acts),
@@ -161,7 +163,10 @@ fn templates_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     for (id, name) in existing {
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Existing(id), format!("Use “{name}” (already in your vault)")));
     }
-    // the catalogue (TEX-082): the first entry, TU Darmstadt, is the recommended one
+    // the catalogue (TEX-082): the first entry, TU Darmstadt, is the recommended one; it comes with the LaTeX add-on (EXT-272)
+    if let Some(note) = catalogue::missing_note() {
+        crate::theme::hint(ui, note);
+    }
     for (i, e) in catalogue::entries().iter().enumerate() {
         let name = if i == 0 { format!("{}  — recommended", e.name()) } else { e.name().to_string() };
         crate::clickable::pointer(ui.radio_value(&mut st.setup.choice, Choice::Catalogue(e.id.clone()), name));
@@ -205,7 +210,7 @@ fn logo_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
         }
         LogoStatus::Present(f) => {
             done_line(ui, format!("The logo is there: {f} ✓"));
-            crate::theme::hint(ui, "To use another one, choose it in Settings → LaTeX → Template sets.");
+            crate::theme::hint(ui, "To use another one, choose it in Settings → Add-ons → LaTeX → Template sets.");
         }
         LogoStatus::Missing => {
             crate::theme::paragraph(ui, "The templates put the university's logo on the title page. The logo may not be shipped with Shale or with the templates, so you need to get it yourself.");
@@ -227,7 +232,7 @@ fn logo_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
                     acts.push(Act::UseLogo);
                 }
             });
-            crate::theme::hint(ui, "Not now? Press Later: exports then carry a grey placeholder and are not CI-conformant. You can add the logo any time in Settings → LaTeX.");
+            crate::theme::hint(ui, "Not now? Press Later: exports then carry a grey placeholder and are not CI-conformant. You can add the logo any time in Settings → Add-ons → LaTeX.");
         }
     }
     department_logo(ui, st, acts);
@@ -278,7 +283,7 @@ fn details_step(ui: &mut Ui, st: &mut TexState) {
         return;
     };
     let id = set.id.clone();
-    crate::theme::paragraph(ui, "These choices are used for every PDF you make with these templates. You can run this setup again from Settings → LaTeX whenever you want to change them.");
+    crate::theme::paragraph(ui, "These choices are used for every PDF you make with these templates. You can run this setup again from Settings → Add-ons → LaTeX whenever you want to change them.");
     let (choices, uses_accent) = st.chosen_set().map(|s| (s.meta.accent.clone(), s.uses_accent())).unwrap_or_default();
     match choices {
         // what the templates call the accent and the values they take (HsH: the faculty, TEX-082)
@@ -342,7 +347,7 @@ fn test_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
     crate::theme::paragraph(ui, "Shale now makes a small PDF with your templates and your details, to show that everything works.");
     if st.setup.job.is_some() || st.setup.run_test {
         ui.horizontal(|ui| {
-            ui.spinner();
+            ui.add(crate::spinner::Spinner::new());
             crate::theme::paragraph(ui, "Making the test page… The first time can take a minute or two while TeX prepares its fonts.");
         });
         return;
@@ -356,7 +361,7 @@ fn test_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
                 Err(e) => crate::theme::problem(ui, format!("The test page could not be opened: {e}")),
             };
             if *placeholder {
-                crate::theme::problem(ui, "It carries a grey placeholder instead of the logo, so it is not CI-conformant. You can add the logo any time in Settings → LaTeX.");
+                crate::theme::problem(ui, "It carries a grey placeholder instead of the logo, so it is not CI-conformant. You can add the logo any time in Settings → Add-ons → LaTeX.");
             }
             for w in warnings {
                 crate::theme::hint(ui, w);
@@ -451,7 +456,14 @@ pub fn apply(st: &mut TexState, ctx: &Context, cfg: &TexConfig, acts: Vec<Act>) 
 fn save_failed_tex(st: &mut TexState) {
     let (Some(vault), Some(Outcome::Failed(f))) = (&st.sets.vault, &st.setup.outcome) else { return };
     let target = Path::new(&vault.root).join("exports").join("shale-test-page.pdf");
-    match save_tex(f, &target) {
+    // the folder is made in the vault, under the lock on its files, tried once (SYNC-149): busy, the page says so and nothing is made
+    let Some(tree) = vault.tree.try_hold() else {
+        st.setup.message = Some(Notice::new(crate::i18n::tr("export-tree-busy"), false));
+        return;
+    };
+    let saved = crate::vault::ExportPlace::of(&vault.root, &target, Some(&tree)).map_err(|e| e.to_string()).and_then(|place| save_tex(f, place));
+    drop(tree);
+    match saved {
         Ok(dir) => st.setup.saved_tex = Some(dir),
         Err(e) => st.setup.message = Some(Notice::new(e, false)),
     }

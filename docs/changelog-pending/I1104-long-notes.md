@@ -1,0 +1,3 @@
+### Changed
+
+- **A key typed in a long note costs less** (#1104): the line a byte is on, the number of lines and where a line starts are found once for a text and no longer counted from the top of the note thirty times in a frame; the line numbers of the gutter look at the rows near the screen only; the carousels, the fenced lines and the alignment wrappers of a text are found once or not read line by line when there are none; the front matter check of the tag list reads only the front matter; and the text box finds the byte of a char by counting 64 bytes at a time instead of walking the chars (PERF-070 to PERF-076).

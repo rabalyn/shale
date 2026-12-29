@@ -211,8 +211,8 @@ fn mail_env_password_account_syncs_end_to_end_and_changes_nothing_on_the_server(
     let again = sync(&store, "alice", &connector);
     assert!(again.errors.is_empty() && again.messages_added == 0, "{again:?}");
     // Trash is listed on request: headers only
-    let listed = fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &SyncOptions::default()).unwrap();
-    assert_eq!(listed, 2);
+    let listed = fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &Default::default(), &SyncOptions::default()).unwrap();
+    assert_eq!((listed.added, listed.left), (2, 0));
     let rows = store.reader().unwrap().folders(Some("alice")).unwrap();
     assert!(messages(&store, &rows, "Trash").iter().all(|m| m.state == STATE_HEADER));
 
@@ -519,7 +519,7 @@ fn mail_env_flag_unflag_move_delete_and_delete_forever_change_dovecot_as_asked_a
         // delete forever: only the chosen mail; another program's \Deleted mail in Trash survives
         put_message("Trash", "Scratch five");
         doveadm(&["flags", "add", "-u", USER, "\\Deleted", "mailbox", "Trash", "header", "Subject", "Scratch five"], None).unwrap();
-        fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &SyncOptions::default()).unwrap();
+        fetch_folder_listing(&store, &connector, "alice", "Trash", 100, &Default::default(), &SyncOptions::default()).unwrap();
         let rows = rows_now(&store);
         let trash_row = messages(&store, &rows, "Trash").into_iter().find(|m| m.subject == "Scratch four").expect("listed");
         ops::enqueue(&store, &[trash_row], &Action::DeleteForever(Confirmed::after_dialog(1)), now).unwrap();
@@ -1091,7 +1091,7 @@ fn mail_env_a_reply_thread_from_the_server_is_imported_into_a_chain_in_date_orde
         let m = all.iter().find(|m| m.subject == subject).unwrap_or_else(|| panic!("{subject} was not synced"));
         let mut items = vec![import::eml_item(store.read_raw(m).unwrap(), None)];
         import::find_continues(vault, &mut items);
-        let done = import::import(vault, &items, &options);
+        let done = import::import(crate::git::TreeGuard::shared_test(), vault, &items, &options);
         assert!(done.errors.is_empty(), "{:?}", done.errors);
         (done.notes[0].clone(), done)
     };
@@ -1120,7 +1120,7 @@ fn mail_env_a_reply_thread_from_the_server_is_imported_into_a_chain_in_date_orde
     let mut batch_vault = crate::vault::Vault::open(&batch_dir).unwrap();
     let mut items: Vec<import::Item> = ["Re: Re: Thread root", "Re: Thread root", "Thread root"].iter().map(|s| import::eml_item(store.read_raw(all.iter().find(|m| m.subject == *s).unwrap()).unwrap(), None)).collect();
     import::find_continues(&batch_vault, &mut items);
-    let done = import::import(&mut batch_vault, &items, &options);
+    let done = import::import(crate::git::TreeGuard::shared_test(), &mut batch_vault, &items, &options);
     assert!(done.errors.is_empty() && done.touched.is_empty(), "{done:?}");
     let [bt, bo, br] = [&done.notes[0], &done.notes[1], &done.notes[2]];
     let read = |p: &Path| std::fs::read_to_string(batch_vault.abs(p)).unwrap();
@@ -1217,4 +1217,34 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     }
     clean_sent(&acct.user, "Shale job031 test");
     clear_sink();
+}
+
+// spec: SEC-066, EXT-085
+#[test]
+#[ignore = "needs the containers: tests/mail-env/mail-env.sh up"]
+fn mail_env_sec_066_imap_and_smtp_connect_over_the_stream_the_host_resolved_and_checked() {
+    let _turn = turn();
+    use crate::connect::stream::{self, Kind, StreamAccount};
+    use crate::connect::Grant;
+    use crate::mail::host_connect::{Factory, ImapLogin, SmtpLogin};
+    use crate::mail::smtp_client::Smtp;
+    let factory: Factory = Arc::new(|_, _| Ok(Arc::new(PasswordAuth { user: "alice@shale.test".into(), password: "shale-test-pw".into() }) as Arc<dyn AuthFactory>));
+    // IMAP: the host resolves `localhost` once, connects to that address and checks the certificate against the name
+    let imap = StreamAccount { grant: Grant::new().own("localhost", &[IMAPS_PORT]), login: Arc::new(ImapLogin::with(MailSecurity::ImplicitTls, factory.clone(), ca_cert())), who: String::new() };
+    let stream = stream::open(&imap, Kind::Imap, "localhost", IMAPS_PORT).expect("the IMAP stream");
+    let mut client = Client::from_signed_in(stream, &Limits::default()).expect("the client on the stream");
+    let names: Vec<String> = client.list_folders().unwrap().into_iter().map(|f| f.name).collect();
+    assert!(names.iter().any(|n| n == "INBOX"), "{names:?}");
+    client.logout();
+    // SMTP, with STARTTLS and with TLS from the first byte
+    for (port, security) in [(SUBMISSION_PORT, MailSecurity::StartTls), (SUBMISSIONS_PORT, MailSecurity::ImplicitTls)] {
+        let smtp = StreamAccount { grant: Grant::new().own("localhost", &[port]), login: Arc::new(SmtpLogin::with(security, factory.clone(), ca_cert())), who: String::new() };
+        let stream = stream::open(&smtp, Kind::Smtp, "localhost", port).expect("the SMTP stream");
+        let settings = ConnectSettings { host: "localhost".into(), port, security, limits: Limits::default() };
+        let sender = Smtp::from_signed_in(stream, &settings).expect("the sender on the stream");
+        sender.quit();
+    }
+    // a host that is not granted is refused before any lookup
+    let e = stream::open(&imap, Kind::Imap, "evil.example", IMAPS_PORT).err().unwrap();
+    assert!(e.contains("may not connect"), "{e}");
 }

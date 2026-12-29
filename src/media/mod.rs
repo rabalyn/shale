@@ -5,6 +5,9 @@
 //! vault root as well.
 
 pub mod chime;
+pub mod clipboard;
+#[cfg(target_os = "macos")]
+mod clipboard_mac;
 pub mod copy_in;
 pub mod cover;
 pub mod decode;
@@ -22,7 +25,10 @@ pub mod linked;
 pub mod look;
 pub mod output;
 pub mod outside;
+pub mod paste_in;
+pub mod picture_file;
 pub mod player;
+pub mod remake;
 pub mod shared_edit;
 #[cfg(test)]
 pub mod testdata;
@@ -190,18 +196,57 @@ pub fn file_uri_path_for(uri: &str, windows: bool) -> Option<PathBuf> {
     Some(PathBuf::from(if windows { path.replace('/', "\\") } else { path.to_string() }))
 }
 
-/// The media files of pasted text: every non-empty line is a `file://` address or an absolute
-/// path of an existing image, PDF, audio or video file (what a file manager copies). None for any other text.
-pub fn pasted_files(text: &str) -> Option<Vec<PathBuf>> {
+/// The paths a pasted text names (EDIT-019): every non-empty line is a `file://` address or an absolute path (also in the double quotes of
+/// Windows' "Copy as path"). None for any other text, and for a path on another computer or a device, which is never asked about (SEC-036).
+/// Pure text: whether the files are there is [`may_be_files`].
+pub fn pasted_paths(text: &str) -> Option<Vec<PathBuf>> {
+    pasted_paths_for(text, cfg!(windows))
+}
+
+/// [`pasted_paths`] for Windows (`windows`) or for any other system, so that both forms can be tested everywhere.
+pub fn pasted_paths_for(text: &str, windows: bool) -> Option<Vec<PathBuf>> {
     let mut out = Vec::new();
     for l in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let p = if l.starts_with("file://") { file_uri_path(l)? } else { PathBuf::from(l) };
-        if !p.is_absolute() || media_kind(&p).is_none() || !p.is_file() {
+        let l = l.strip_prefix('"').and_then(|l| l.strip_suffix('"')).unwrap_or(l);
+        let path = if l.starts_with("file://") {
+            file_uri_path_for(l, windows)?
+        } else {
+            let b = l.as_bytes();
+            let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+            if windows && !drive || !windows && !l.starts_with('/') {
+                return None;
+            }
+            PathBuf::from(l)
+        };
+        if path.to_string_lossy().starts_with("//") || outside::network_host(&path).is_some() {
             return None;
         }
-        out.push(p);
+        out.push(path);
     }
     (!out.is_empty()).then_some(out)
+}
+
+/// Whether every path is a file that is there. The disk is asked on a thread of its own, which the caller waits for only briefly: a folder on a
+/// mount that does not answer must not hold the window. No answer in time counts as yes: the question is asked, and nothing is read before it
+/// is answered.
+pub fn may_be_files(paths: &[PathBuf]) -> bool {
+    may_be_files_with(paths, std::time::Duration::from_millis(200), Path::is_file)
+}
+
+fn may_be_files_with(paths: &[PathBuf], wait: std::time::Duration, is_file: impl Fn(&Path) -> bool + Send + 'static) -> bool {
+    let paths = paths.to_vec();
+    let answer = crate::jobs::spawn(move || paths.iter().all(|p| is_file(p)), || {});
+    answer.recv_timeout(wait).map_or(true, |found| found.unwrap_or(true))
+}
+
+/// The lock on the vault's files for a write that the window makes while it draws (a paste, a drop, a picked file), tried once and never waited for
+/// (SYNC-147, #1367): `slot` keeps the guard for the rest of the paste, so one paste of several things takes the lock once. False while a sync or
+/// another write holds it: the caller writes nothing, puts nothing into the note and tells the person to do it again.
+pub fn take_tree(slot: &mut Option<crate::git::TreeGuard>, vault_root: &Path) -> bool {
+    if slot.is_none() {
+        *slot = crate::git::TreeLock::for_vault(vault_root).try_hold();
+    }
+    slot.is_some()
 }
 
 /// A picture as PNG bytes (RGBA, from the clipboard).
@@ -213,46 +258,6 @@ pub(crate) fn png_bytes(img: &eframe::egui::ColorImage) -> Result<Vec<u8>, Strin
     let mut out = std::io::Cursor::new(Vec::new());
     buf.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(out.into_inner())
-}
-
-/// What pasting text or a picture into a note does (EDIT-019): saves the media into the vault, or
-/// links it where it is (`how`, MEDIA-019, for a file from outside the vault).
-/// `Some((text to insert, message))` if the paste was media (the message names what was saved or
-/// linked, or what failed); None for a paste that is just text.
-pub fn paste_text_to_links(vault_root: &Path, libraries: &[outside::Library], text: &str, how: intake::Choice, date: (i32, u32, u32)) -> Option<(String, String)> {
-    let files = pasted_files(text)?;
-    let mut links = Vec::new();
-    let mut saved = 0;
-    let mut linked = 0;
-    let mut failed = Vec::new();
-    for f in &files {
-        match intake::bring(vault_root, libraries, f, how, date) {
-            Ok(taken) => {
-                links.push(taken.link());
-                if matches!(taken, intake::Taken::Linked { .. }) {
-                    linked += 1;
-                } else {
-                    saved += 1;
-                }
-            }
-            Err(e) => failed.push(format!("“{}”: {e}", f.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())),
-        }
-    }
-    let mut parts = Vec::new();
-    match saved {
-        0 => {}
-        1 => parts.push("Saved 1 file to the media folder".to_string()),
-        n => parts.push(format!("Saved {n} files to the media folder")),
-    }
-    match linked {
-        0 => {}
-        1 => parts.push("Linked 1 file where it is".to_string()),
-        n => parts.push(format!("Linked {n} files where they are")),
-    }
-    if !failed.is_empty() {
-        parts.push(format!("could not copy {}", failed.join(", ")));
-    }
-    Some((links.join("\n"), parts.join("; ")))
 }
 
 /// True if pasted text is nothing but one `<img …>` tag: what a browser puts on the clipboard next
@@ -272,8 +277,25 @@ pub fn is_lone_img_tag(text: &str) -> bool {
 /// The picture on the system clipboard, if there is one: `None` for no picture, `Some(Err(sentence))` for one that is
 /// too big or does not fit its size (`limits::check_bitmap`, DEV-061).
 pub fn clipboard_image() -> Option<Result<eframe::egui::ColorImage, String>> {
-    let img = arboard::Clipboard::new().ok()?.get_image().ok()?;
-    Some(bitmap_to_image(img.width, img.height, &img.bytes))
+    match arboard::Clipboard::new().ok()?.get_image() {
+        Ok(img) => Some(bitmap_to_image(img.width, img.height, &img.bytes)),
+        // arboard reads a TIFF only on macOS: a screenshot tool or a browser may offer nothing but a PNG
+        #[cfg(target_os = "macos")]
+        Err(_) => clipboard_mac::png_picture(),
+        #[cfg(not(target_os = "macos"))]
+        Err(_) => None,
+    }
+}
+
+/// A PNG from the clipboard as an image, after the check of its size.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn image_of_png(png: &[u8]) -> Result<eframe::egui::ColorImage, String> {
+    let mut reader = image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_alloc = Some(crate::limits::MAX_IMAGE_PIXELS * 4);
+    reader.limits(limits);
+    let img = reader.decode().map_err(|e| e.to_string())?.into_rgba8();
+    bitmap_to_image(img.width() as usize, img.height() as usize, img.as_raw())
 }
 
 /// A clipboard bitmap (RGBA, four bytes a pixel) as an image, after the check of `limits::check_bitmap` and before
@@ -289,9 +311,9 @@ pub fn clipboard_html() -> Option<String> {
 }
 
 /// Saves a pasted picture as PNG in the media folder; returns the link to insert.
-pub fn paste_image_to_link(vault_root: &Path, img: &eframe::egui::ColorImage, date: (i32, u32, u32)) -> Result<String, String> {
+pub fn paste_image_to_link(tree: &crate::git::TreeGuard, vault_root: &Path, img: &eframe::egui::ColorImage, date: (i32, u32, u32)) -> Result<String, String> {
     let png = png_bytes(img)?;
-    let rel = save_bytes(vault_root, "Pasted image.png", &png, date).map_err(|e| format!("could not save the picture: {e}"))?;
+    let rel = save_bytes(tree, vault_root, "Pasted image.png", &png, date).map_err(|e| format!("could not save the picture: {e}"))?;
     Ok(link_for(&rel))
 }
 
@@ -339,8 +361,10 @@ pub fn image_widget(ctx: &eframe::egui::Context, abs: &Path, max_w: f32, max_h: 
 
 /// If the cursor sits after an unfinished `[!path`, returns (byte where `[!` starts, typed path).
 pub fn media_query(text: &str, cursor_byte: usize) -> Option<(usize, String)> {
-    let line_start = text[..cursor_byte].rfind('\n').map(|p| p + 1).unwrap_or(0);
-    let before = &text[line_start..cursor_byte];
+    // the list keeps its cursor from one frame to the next, and the text may have changed since (#1609)
+    let upto = text.get(..cursor_byte)?;
+    let line_start = upto.rfind('\n').map(|p| p + 1).unwrap_or(0);
+    let before = &upto[line_start..];
     let open = before.rfind("[!")?;
     // in a quote, `[!` starts a callout, and the list of its types opens (EDIT-169)
     if crate::insert_assist::callout_query(text, cursor_byte).is_some() {
@@ -454,7 +478,8 @@ pub fn media_rel_path(folder: &MediaFolder, file_name: &str, date: (i32, u32, u3
 /// Bring a file into the vault. Files already inside the vault are linked where they are;
 /// files from elsewhere are copied to the media folder (a number is added if the name is taken).
 /// Returns the vault-relative path to link to.
-pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+pub fn import_file(tree: &crate::git::TreeGuard, vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    tree.covers(vault_root)?;
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     let src_c = src.canonicalize()?;
     if let Ok(rel) = src_c.strip_prefix(&root) {
@@ -479,13 +504,15 @@ pub fn import_file(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::
 
 /// [`import_file`] for the Import dialog (IMP-104, IMP-102): a file from outside whose bytes the vault holds already
 /// is not copied again, its existing path comes back as [`dedup::Stored::Reused`]; a new file is copied as before
-/// (IMP-004's naming) and added to the index. A file that lies in the vault is linked where it is.
-pub fn import_file_deduped(vault_root: &Path, src: &Path, date: (i32, u32, u32)) -> io::Result<dedup::Stored> {
+/// (IMP-004's naming) and added to the index. A file that lies in the vault is linked where it is. `reuse` says how the
+/// vault's files are looked for: the Import dialog on the window's thread holds what a worker proved (IMP-101).
+pub fn import_file_deduped(tree: &crate::git::TreeGuard, vault_root: &Path, src: &Path, date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
+    tree.covers(vault_root)?;
     let root = vault_root.canonicalize().unwrap_or_else(|_| vault_root.to_path_buf());
     if let Ok(rel) = src.canonicalize()?.strip_prefix(&root) {
         return Ok(dedup::Stored::New(rel.to_path_buf()));
     }
-    dedup::store_file(vault_root, src, || import_file(vault_root, src, date))
+    dedup::store_file(vault_root, src, reuse, || import_file(tree, vault_root, src, date))
 }
 
 /// The bytes of the `YYMMDD_` that starts the name of every saved file, in a dated folder or not (VAULT-053).
@@ -522,15 +549,24 @@ fn numbered_media_path(folder: &MediaFolder, name: &str, date: (i32, u32, u32), 
     let safe = crate::markdown::link_safe_name(name);
     let prefix = DATE_PREFIX_LEN;
     let room = crate::fsutil::MADE_NAME_MAX - prefix;
-    let name = crate::fsutil::portable_name(&safe, room);
-    let name = if name.trim().is_empty() { "file".to_string() } else { name };
-    if i == 0 {
-        return media_rel_path(folder, &name, date);
-    }
-    let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-    let ext = Path::new(&name).extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
-    let suffix = format!(" {i}");
+    // an ending of two parts is kept whole and the cut and the number go before it (EXT-517)
+    let split = crate::git::double_ending(safe.as_bytes()).map(|n| safe.split_at(safe.len() - n));
+    let (stem, ext) = match split {
+        Some((stem, ext)) => (stem.to_string(), ext.to_string()),
+        None => {
+            let name = crate::fsutil::portable_name(&safe, room);
+            let name = if name.trim().is_empty() { "file".to_string() } else { name };
+            if i == 0 {
+                return media_rel_path(folder, &name, date);
+            }
+            let stem = Path::new(&name).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+            let ext = Path::new(&name).extension().map(|s| format!(".{}", s.to_string_lossy())).unwrap_or_default();
+            (stem, ext)
+        }
+    };
+    let suffix = if i == 0 { String::new() } else { format!(" {i}") };
     let stem = crate::fsutil::portable_name(&stem, room.saturating_sub(ext.len() + suffix.len()));
+    let stem = if stem.trim().is_empty() { "file".to_string() } else { stem };
     media_rel_path(folder, &format!("{stem}{suffix}{ext}"), date)
 }
 
@@ -603,7 +639,8 @@ pub(crate) fn outside_file_name(name: &str) -> String {
 }
 
 /// Store data (an e-mail attachment, a message) in the media folder under `name`.
-pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+pub fn save_bytes(tree: &crate::git::TreeGuard, vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<PathBuf> {
+    tree.covers(vault_root)?;
     let clean = outside_file_name(name);
     let clean = clean.as_str();
     let folder = MediaFolder::load(vault_root);
@@ -623,8 +660,10 @@ pub fn save_bytes(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u
 
 /// [`save_bytes`] for the Import dialog (IMP-104, IMP-102): bytes that the vault holds already are not written again,
 /// the existing path comes back as [`dedup::Stored::Reused`]; new bytes are saved as before and added to the index.
-pub fn save_bytes_deduped(vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32)) -> io::Result<dedup::Stored> {
-    dedup::store(vault_root, data, || save_bytes(vault_root, name, data, date))
+/// `reuse` says how the vault's files are looked for (IMP-101).
+pub fn save_bytes_deduped(tree: &crate::git::TreeGuard, vault_root: &Path, name: &str, data: &[u8], date: (i32, u32, u32), reuse: &dedup::Reuse) -> io::Result<dedup::Stored> {
+    tree.covers(vault_root)?;
+    dedup::store(vault_root, data, reuse, || save_bytes(tree, vault_root, name, data, date))
 }
 
 /// The markdown to insert: images, sounds and videos are embedded `![[…]]` (so they show a picture or
@@ -640,6 +679,21 @@ pub fn link_for(rel: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    // spec: EXT-517
+    #[test]
+    fn ext_517_a_numbered_or_cut_media_name_keeps_an_ending_of_two_parts() {
+        let folder = MediaFolder::default();
+        let date = (2026, 1, 2);
+        let name_of = |name: &str, i: u32| numbered_media_path(&folder, name, date, i).file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(name_of("Plan.drawio.xml", 0), "260102_Plan.drawio.xml");
+        assert_eq!(name_of("Plan.drawio.xml", 1), "260102_Plan 1.drawio.xml");
+        assert_eq!(name_of("photo.png", 1), "260102_photo 1.png");
+        for i in [0, 12] {
+            let cut = name_of(&format!("{}.drawio.xml", "a".repeat(300)), i);
+            assert!(cut.ends_with(".drawio.xml") && cut.len() <= crate::fsutil::MADE_NAME_MAX, "{cut}");
+        }
+    }
+
     // spec: DEV-061
     #[test]
     fn dev_061_a_clipboard_bitmap_with_too_many_pixels_is_refused_without_a_buffer() {
@@ -670,7 +724,7 @@ mod tests {
         let img = super::bitmap_to_image(2, 1, &[1, 2, 3, 255, 4, 5, 6, 255]).expect("a small bitmap is accepted");
         assert_eq!(img.size, [2, 1]);
         let d = test_dir::TestDir::new("media-clip-bitmap");
-        let link = super::paste_image_to_link(&d, &img, (2026, 1, 2)).expect("pasted");
+        let link = super::paste_image_to_link(crate::git::TreeGuard::shared_test(), &d, &img, (2026, 1, 2)).expect("pasted");
         assert!(link.starts_with("![["), "{link}");
     }
 
@@ -693,7 +747,7 @@ mod tests {
             println!("sec_056: no link can be made here, skipped");
             return;
         }
-        let rel = super::save_bytes(&d, "pic.png", b"x", date).unwrap();
+        let rel = super::save_bytes(crate::git::TreeGuard::shared_test(), &d, "pic.png", b"x", date).unwrap();
         assert_ne!(rel, first, "the link's name is taken");
         assert!(!gone.exists(), "nothing was written behind the link");
         assert_eq!(std::fs::read(d.join(&rel)).unwrap(), b"x");
@@ -715,6 +769,56 @@ mod tests {
     }
 
     use super::*;
+
+    // spec: EDIT-019, SEC-036
+    #[test]
+    fn edit_019_pasted_paths_of_every_system() {
+        let of = |text: &str, windows: bool| pasted_paths_for(text, windows).map(|p| p.iter().map(|p| p.to_string_lossy().into_owned()).collect::<Vec<_>>());
+        let one = |path: &str| Some(vec![path.to_string()]);
+        // Windows: a drive letter with either slash, "Copy as path" in quotes, a file address
+        assert_eq!(of(r"C:\Users\a b\x.pdf", true), one(r"C:\Users\a b\x.pdf"));
+        assert_eq!(of("\"D:/x.pdf\"\r\n", true), one("D:/x.pdf"));
+        assert_eq!(of("file:///C:/Users/a%20b/x.pdf", true), one(r"C:\Users\a b\x.pdf"));
+        // Linux and macOS
+        assert_eq!(of("/Users/a b/x.pdf", false), one("/Users/a b/x.pdf"));
+        assert_eq!(of("file:///Users/a%20b/x.pdf\nfile://localhost/tmp/y", false), Some(vec!["/Users/a b/x.pdf".into(), "/tmp/y".into()]));
+        // another computer or a device is never looked at, and any other text is text
+        for (text, windows) in [
+            (r"\\host\share\x", true),
+            ("//host/share/x", true),
+            (r"\\?\C:\x", true),
+            ("file://host/share/x", true),
+            ("file:////host/share/x", false),
+            ("/net/host/x", false),
+            ("/Network/Servers/x", false),
+            ("//host/x", false),
+            (r"C:\x", false),
+            ("/x", true),
+            (r"\x", true),
+            ("x.pdf", false),
+            ("~/x.pdf", false),
+            ("see /etc", false),
+            ("/a\nwords", false),
+            ("", false),
+            (" \n ", true),
+        ] {
+            assert_eq!(of(text, windows), None, "{text:?} {windows}");
+        }
+    }
+
+    // spec: EDIT-019
+    #[test]
+    fn edit_019_a_disk_that_does_not_answer_counts_as_there() {
+        use std::time::Duration;
+        let paths = vec![PathBuf::from("/x")];
+        let (go, wait_for_go) = std::sync::mpsc::channel::<()>();
+        let wait_for_go = std::sync::Mutex::new(wait_for_go);
+        let hanging = move |_: &Path| wait_for_go.lock().is_ok_and(|w| w.recv().is_ok() && false);
+        assert!(may_be_files_with(&paths, Duration::from_millis(1), hanging), "asked, and nothing read");
+        drop(go);
+        assert!(!may_be_files_with(&paths, Duration::from_secs(60), |_| false));
+        assert!(may_be_files_with(&paths, Duration::from_secs(60), |_| true));
+    }
 
     // spec: MAIL-241
     #[test]
@@ -750,7 +854,7 @@ mod tests {
     #[test]
     fn saved_names_work_in_links() {
         let root = test_dir::TestDir::new("media-hash");
-        let rel = save_bytes(&root, "Your receipt from Shop, Limited #2583-3353.eml", b"x", (2026, 11, 12)).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "Your receipt from Shop, Limited #2583-3353.eml", b"x", (2026, 11, 12)).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261112_Your receipt from Shop, Limited 2583-3353.eml");
         let mut v = crate::vault::Vault::open(&root).unwrap();
         v.rescan();
@@ -774,6 +878,9 @@ mod tests {
         assert_eq!(media_query("x [!~/Pic", 9), Some((2, "~/Pic".into())));
         assert_eq!(media_query("[!/", 3), Some((0, "/".into())));
         assert_eq!(media_query("[!", 2), Some((0, "".into())));
+        // a place of another text is none: behind the end, or inside a letter
+        assert_eq!(media_query("[!", 7), None);
+        assert_eq!(media_query("[!é", 3), None);
         assert_eq!(media_query("![[a]] [x]", 10), None);
         assert_eq!(media_query("[!/a] after", 11), None);
     }
@@ -814,44 +921,20 @@ mod tests {
         fs::write(home.join("cat.png"), b"meow").unwrap();
         let date = (2026, 11, 12);
         assert_eq!(media_rel_path(&MediaFolder::default(), "cat.png", date), PathBuf::from("z_media/2026/11/261112_cat.png"));
-        let rel = import_file(&vault, &home.join("cat.png"), date).unwrap();
+        let rel = import_file(crate::git::TreeGuard::shared_test(), &vault, &home.join("cat.png"), date).unwrap();
         assert_eq!(rel, PathBuf::from("z_media/2026/11/261112_cat.png"));
         assert_eq!(fs::read(vault.join(&rel)).unwrap(), b"meow");
         // same name again gets a number
-        let rel2 = import_file(&vault, &home.join("cat.png"), date).unwrap();
+        let rel2 = import_file(crate::git::TreeGuard::shared_test(), &vault, &home.join("cat.png"), date).unwrap();
         assert_eq!(rel2, PathBuf::from("z_media/2026/11/261112_cat 1.png"));
         // files already in the vault are linked in place
         fs::write(vault.join("in.pdf"), b"pdf").unwrap();
-        assert_eq!(import_file(&vault, &vault.join("in.pdf"), date).unwrap(), PathBuf::from("in.pdf"));
+        assert_eq!(import_file(crate::git::TreeGuard::shared_test(), &vault, &vault.join("in.pdf"), date).unwrap(), PathBuf::from("in.pdf"));
         assert_eq!(link_for(&rel), "![[z_media/2026/11/261112_cat.png]]");
         assert_eq!(link_for(Path::new("in.pdf")), "[[in.pdf]]");
         // spec: MEDIA-001
         assert_eq!(link_for(Path::new("z_media/a b.MP3")), "![[z_media/a b.MP3]]");
         assert_eq!(link_for(Path::new("clip.mp4")), "![[clip.mp4]]");
-    }
-
-    // spec: MEDIA-019, EDIT-019
-    #[test]
-    fn pasted_files_are_copied_or_linked_and_what_cannot_be_copied_is_named() {
-        let src = tmp("paste-src");
-        let vault = tmp("paste-vault");
-        fs::write(src.join("a.png"), b"p").unwrap();
-        fs::write(src.join("b b.mp4"), b"v").unwrap();
-        let list = format!("{}\n{}", src.join("a.png").display(), src.join("b b.mp4").display());
-        let date = (2026, 11, 22);
-        let (links, msg) = paste_text_to_links(&vault, &[], &list, intake::Choice::Copy, date).unwrap();
-        assert_eq!((links.as_str(), msg.as_str()), ("![[z_media/2026/11/261122_a.png]]\n![[z_media/2026/11/261122_b b.mp4]]", "Saved 2 files to the media folder"));
-        let abs = crate::fsutil::plain_path(src.canonicalize().unwrap());
-        let (links, msg) = paste_text_to_links(&vault, &[], &list, intake::Choice::Link, date).unwrap();
-        assert_eq!(links, format!("![](<{}>)\n![](<{}>)", intake::file_uri(&abs.join("a.png")), intake::file_uri(&abs.join("b b.mp4"))));
-        assert_eq!(msg, "Linked 2 files where they are");
-        let (_, msg) = paste_text_to_links(&vault, &[], &src.join("a.png").to_string_lossy(), intake::Choice::Link, date).unwrap();
-        assert_eq!(msg, "Linked 1 file where it is");
-        // a vault that cannot take a copy: the file is named; a link needs no copy
-        let blocked = src.join("a.png");
-        let (links, msg) = paste_text_to_links(&blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Copy, date).unwrap();
-        assert!(links.is_empty() && msg.starts_with("could not copy “b b.mp4”: "), "{msg}");
-        assert!(paste_text_to_links(&blocked, &[], &src.join("b b.mp4").to_string_lossy(), intake::Choice::Link, date).unwrap().1.starts_with("Linked 1 file"));
     }
 
     // spec: EDIT-003, CAL-018
@@ -866,16 +949,16 @@ mod tests {
     fn saved_media_names_are_portable_within_127_bytes_and_the_link_has_the_real_name() {
         let root = tmp("portable");
         let date = (2026, 11, 17);
-        let rel = save_bytes(&root, "Plan: v2? <final>.pdf", b"x", date).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "Plan: v2? <final>.pdf", b"x", date).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261117_Plan- v2- -final-.pdf");
         assert!(link_for(&rel).contains("261117_Plan- v2- -final-.pdf"), "the link uses the name the file got");
-        let rel = save_bytes(&root, "NUL.txt", b"x", date).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "NUL.txt", b"x", date).unwrap();
         assert!(rel.ends_with("261117_NUL_.txt"), "a device name gets its underscore: {rel:?}");
-        let rel = save_bytes(&root, "name...", b"x", date).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &root, "name...", b"x", date).unwrap();
         assert!(rel.ends_with("261117_name"), "{rel:?}");
         // long names keep their extension and a number fits as well
         let long = format!("{}.pdf", "ä".repeat(200));
-        let (a, b) = (save_bytes(&root, &long, b"1", date).unwrap(), save_bytes(&root, &long, b"2", date).unwrap());
+        let (a, b) = (save_bytes(crate::git::TreeGuard::shared_test(), &root, &long, b"1", date).unwrap(), save_bytes(crate::git::TreeGuard::shared_test(), &root, &long, b"2", date).unwrap());
         for r in [&a, &b] {
             let n = r.file_name().unwrap().to_string_lossy().into_owned();
             assert!(n.len() <= 127 && n.ends_with(".pdf"), "{n} is {} bytes", n.len());
@@ -886,7 +969,7 @@ mod tests {
         let src_dir = tmp("portable-src");
         let src = src_dir.join("Scan: 1?.png");
         fs::write(&src, b"png").unwrap();
-        let rel = import_file(&root, &src, date).unwrap();
+        let rel = import_file(crate::git::TreeGuard::shared_test(), &root, &src, date).unwrap();
         assert_eq!(crate::vault::rel_to_string(&rel), "z_media/2026/11/261117_Scan- 1-.png");
         assert!(root.join(&rel).exists());
     }
@@ -1019,15 +1102,15 @@ mod tests {
     #[test]
     fn a_saved_markdown_file_from_outside_is_a_file_and_not_a_note() {
         let d = test_dir::TestDir::new("media-md-attachment");
-        let rel = save_bytes(&d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &d, "plan\u{202E}.md", b"# x", (2026, 11, 12)).unwrap();
         assert!(rel.to_string_lossy().ends_with("plan.md.txt"), "{rel:?}");
         let kind = crate::vault::kind_of(&rel);
         assert!(!kind.is_note_or_drawing(), "{rel:?} is {kind:?}");
         assert!(matches!(kind, crate::vault::FileKind::Text | crate::vault::FileKind::Other), "{rel:?} is {kind:?}");
-        let rel = save_bytes(&d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
+        let rel = save_bytes(crate::git::TreeGuard::shared_test(), &d, "Sketch.excalidraw.md", b"x", (2026, 11, 12)).unwrap();
         let kind = crate::vault::kind_of(&rel);
         assert!(!kind.is_note_or_drawing(), "{rel:?} is {kind:?}");
         assert!(matches!(kind, crate::vault::FileKind::Text | crate::vault::FileKind::Other), "{rel:?} is {kind:?}");
-        assert!(save_bytes(&d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
+        assert!(save_bytes(crate::git::TreeGuard::shared_test(), &d, "a.pdf", b"x", (2026, 11, 12)).unwrap().to_string_lossy().ends_with("a.pdf"));
     }
 }

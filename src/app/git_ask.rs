@@ -35,7 +35,7 @@ impl ShaleApp {
         }
     }
 
-    /// Ask about the repository of `root` now (also: the button in Settings → Sync for a
+    /// Ask about the repository of `root` now (also: the button in Settings → Add-ons → Sync for a
     /// repository that was not trusted).
     pub(crate) fn ask_about_repo(&mut self, root: PathBuf) {
         let scan = git::known::git_dir(&root).map(|d| git::scan::scan(&d)).unwrap_or_default();
@@ -74,7 +74,7 @@ impl ShaleApp {
                 if ui.button(egui::RichText::new("Use git sync").strong()).on_hover_text("Trust this repository and keep auto sync on").clicked() {
                     answer = Some(Answer::Use);
                 }
-                if ui.button("Don't sync").on_hover_text("Turn auto sync off and run no git in this repository; the versions of your notes are kept outside the vault. You can decide again in Settings → Sync").clicked() {
+                if ui.button("Don't sync").on_hover_text("Turn auto sync off and run no git in this repository; the versions of your notes are kept outside the vault. You can decide again in Settings → Add-ons → Sync").clicked() {
                     answer = Some(Answer::Dont);
                 }
             });

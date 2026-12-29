@@ -78,7 +78,7 @@ pub fn show(ui: &mut Ui, tab: &mut BaseTab, vault: &Vault, rel: &Path, base_size
 impl crate::app::ShaleApp {
     /// The tab of the base `rel`: the views of the file, read-only (QUERY-045). A double click on a note opens it.
     pub(crate) fn base_view(&mut self, ui: &mut Ui, rel: PathBuf) {
-        let Some(vault) = &self.vault else { return };
+        let Some(vault) = self.vault.as_ref() else { return };
         let base_size = self.fonts.editor().rendered.size;
         let tab = self.base_tabs.entry(rel.clone()).or_default();
         if let Some((note, new_tab)) = show(ui, tab, vault, &rel, base_size) {

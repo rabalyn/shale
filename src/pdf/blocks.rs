@@ -15,6 +15,8 @@ pub enum Item {
     Number(u64),
     /// A task and whether it is done.
     Task(bool),
+    /// A line of an attendee list and whether the person is present (EDIT-469): no task.
+    Present(bool),
 }
 
 /// One line of a list.
@@ -33,6 +35,22 @@ pub struct QuoteLine {
     pub text: String,
 }
 
+/// One line of a paragraph.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ParaLine {
+    /// The line without the blanks around it (a trailing backslash stays).
+    pub text: String,
+    /// The line ends with two blanks or more and a line follows it: a hard line break (the Markdown
+    /// way, `\` at the end is the other and stays in `text`).
+    pub hard: bool,
+}
+
+impl From<&str> for ParaLine {
+    fn from(text: &str) -> Self {
+        ParaLine { text: text.to_string(), hard: false }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Block {
     /// A heading: its level as written (1 to 6), its text, and the line it is on.
@@ -42,7 +60,7 @@ pub enum Block {
         line: usize,
     },
     /// The lines of a paragraph.
-    Para(Vec<String>),
+    Para(Vec<ParaLine>),
     Quote(Vec<QuoteLine>),
     List(Vec<ListLine>),
     /// A fenced block: the language word and the lines.
@@ -130,12 +148,32 @@ pub fn parse(text: &str) -> Vec<Block> {
     parse_anchored(text, &HashMap::new())
 }
 
+/// The labels of the equations of a note with their ranges (`{#eq:x}`, EDIT-122).
+fn equation_labels(text: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    if !text.contains("{#eq:") {
+        return Vec::new();
+    }
+    markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
+}
+
+/// A line of a quote: `> a`, `>> b`, `> > b`; the depth is the number of marks in front of the text.
+fn quote_line(trimmed: &str) -> QuoteLine {
+    let mut rest = trimmed;
+    let mut depth = 0;
+    while let Some(r) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = r.trim_start();
+    }
+    QuoteLine { depth, text: rest.to_string() }
+}
+
 /// [`parse`], with an anchor in front of the block that starts on each line of `anchors` (a block
 /// that has an ID, LINK-009): a list item has it in front of its list.
 pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block> {
     // the callouts (TEX-068): their bodies are read as the blocks they hold, with the quote marks taken off (the lines stay where they were)
     let callouts = crate::callout::model::find(text);
     let unquoted = crate::callout::export::unquoted(text, &callouts);
+    let (in_box, source) = (crate::callout::attendees::box_lines(text, &callouts), text);
     let text = unquoted.as_str();
     let lang = crate::thesis::Lang::property(text).unwrap_or_default();
     let mut open_callouts: Vec<(usize, crate::callout::Kind)> = Vec::new();
@@ -149,15 +187,11 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     // the blocks that define abbreviations and terms are no text: the lists print them (TEX-050)
     let defining: Vec<usize> = crate::thesis::glossary::blocks(text).iter().map(|b| b.lines.start).collect();
     // the labels of equations (`{#eq:x}` after a display formula, EDIT-122)
-    let equation_labels: Vec<(std::ops::Range<usize>, String)> = if text.contains("{#eq:") {
-        markdown::citations::scan(text, None).into_iter().filter_map(|t| if let markdown::citations::Token::Label(l) = t { (l.kind == markdown::citations::Kind::Equation).then_some((l.range, l.id)) } else { None }).collect()
-    } else {
-        Vec::new()
-    };
+    let equation_labels = equation_labels(text);
     let mut out: Vec<Block> = Vec::new();
     let mut i = markdown::front_matter_lines(text);
     // lines of a paragraph, of a list and of a quote that are not yet closed
-    let mut para: Vec<String> = Vec::new();
+    let mut para: Vec<ParaLine> = Vec::new();
     let mut list: Vec<ListLine> = Vec::new();
     let mut quote: Vec<QuoteLine> = Vec::new();
     // the anchors of items in the middle of a list, written in front of it
@@ -165,6 +199,10 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
     macro_rules! close {
         () => {
             if !para.is_empty() {
+                // no line follows the last one: it breaks nothing
+                if let Some(last) = para.last_mut() {
+                    last.hard = false;
+                }
                 out.push(Block::Para(std::mem::take(&mut para)));
             }
             if !list.is_empty() {
@@ -185,7 +223,7 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
         }
         if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
             close!();
-            out.push(Block::CalloutStart { kind: c.drawn_kind(), title: c.shown_title(lang) });
+            out.push(Block::CalloutStart { kind: c.drawn_kind(), title: crate::callout::attendees::export_title(source, c, lang) });
             open_callouts.push((c.lines.end, c.drawn_kind()));
             i += 1;
             continue;
@@ -283,40 +321,41 @@ pub fn parse_anchored(text: &str, anchors: &HashMap<usize, String>) -> Vec<Block
         } else if let Some(level) = markdown::heading_level(line) {
             close!();
             out.push(Block::Heading { level, text: line[level..].trim().to_string(), line: i });
-        } else if let Some((_, done, rest, _)) = markdown::parse_task_line(line) {
+        } else if let Some(item) = list_line(line, in_box.get(&i).copied()) {
             if list.is_empty() {
                 close!();
             }
-            list.push(ListLine { indent: indent_of(line), item: Item::Task(done), text: rest.trim().to_string() });
-        } else if let Some((marker, rest)) = list_marker(line) {
-            if list.is_empty() {
-                close!();
-            }
-            let item = marker.trim_end_matches('.').parse::<u64>().map_or(Item::Bullet, Item::Number);
-            list.push(ListLine { indent: indent_of(line), item, text: line[rest..].trim().to_string() });
+            list.push(item);
         } else if trimmed.starts_with('>') {
             if quote.is_empty() {
                 close!();
             }
-            // `> a`, `>> b`, `> > b`: the depth is the number of marks in front of the text
-            let mut rest = trimmed;
-            let mut depth = 0;
-            while let Some(r) = rest.strip_prefix('>') {
-                depth += 1;
-                rest = r.trim_start();
-            }
-            quote.push(QuoteLine { depth, text: rest.to_string() });
+            quote.push(quote_line(trimmed));
         } else {
             if para.is_empty() {
                 close!();
             }
-            para.push(trimmed.to_string());
+            para.push(ParaLine { text: trimmed.to_string(), hard: line.ends_with("  ") });
         }
         i += 1;
     }
     close!();
     out.extend(open_callouts.iter().rev().map(|(_, kind)| Block::CalloutEnd(*kind)));
     out
+}
+
+/// The list line that `line` is, if it is one. `in_box`: what an attendee list says of the line (`box_lines`): there a tick box
+/// says who is present and is never a task, and any other line is no task either.
+fn list_line(line: &str, in_box: Option<Option<bool>>) -> Option<ListLine> {
+    let task = markdown::parse_task_line(line).filter(|_| in_box != Some(None));
+    let (item, rest) = match task {
+        Some((_, done, rest, _)) => (if in_box.is_some() { Item::Present(done) } else { Item::Task(done) }, rest),
+        None => {
+            let (marker, rest) = list_marker(line)?;
+            (marker.trim_end_matches('.').parse::<u64>().map_or(Item::Bullet, Item::Number), &line[rest..])
+        }
+    };
+    Some(ListLine { indent: indent_of(line), item, text: rest.trim().to_string() })
 }
 
 /// The caption line below a table: `: The caption {#tbl:runs}` gives the caption and the id (ADR-0039 §2).
@@ -343,12 +382,9 @@ fn figure_label(line: &str, link: &markdown::LinkSpan) -> Option<String> {
 /// The footnotes a note defines: label → the text of the definition, its first line after the label
 /// and the lines that go on with it joined by spaces (TEX-029). The first definition of a label counts.
 pub fn footnote_texts(text: &str) -> std::collections::HashMap<String, String> {
-    let lines = markdown::lines_with_offsets(text);
-    let mut out = std::collections::HashMap::new();
-    for d in markdown::find_footnotes(text).defs {
-        let first = lines[d.lines.start].1;
-        let parts = std::iter::once(first[d.marker.end..].trim()).chain(lines[d.lines.start + 1..d.lines.end].iter().map(|l| l.1.trim()));
-        out.entry(d.label).or_insert_with(|| parts.filter(|p| !p.is_empty()).collect::<Vec<_>>().join(" "));
-    }
-    out
+    markdown::footnote_nest::raw_texts(text)
 }
+
+#[cfg(test)]
+#[path = "blocks_tests.rs"]
+mod tests;

@@ -18,7 +18,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 **User guide**: every feature, setting and shortcut, online for every version: <https://rabalyn.github.io/shale/guide/> (also built into the program under Help, and a zip, a PDF and a website with every release).
 
 - **Links you can see**: `[[Note]]` is **blue** when the note exists and **red** when it doesn't.
-  Click a blue link to open the note. Click a red link to create the note and open it.
+  Click a blue link to open the note. Click a red link to choose where to make the note (or to use a person of your address book), and open it.
 - **A formatting toolbar and colours**: a row of buttons above the text for bold, headings, lists, links,
   tables and more, and coloured highlights and font colours stored as plain `<mark>` / `<span>` HTML.
 - **A thesis bar**: a second row under it, off by default, with Insert citation, Insert reference, Label, the Insert,
@@ -58,29 +58,31 @@ markdown files. Notes link to each other with `[[wiki links]]`.
 - **To-do list for the whole vault**: every `- [ ] task` from every note in one list.
   Tick tasks off there (the change is saved to the note), filter them, and sort by due date
   (`📅 2026-12-01` or `due:2026-12-01`).
-- **Unlinked notes**: a view of the notes and drawings no link connects (orphans, or without backlinks), sorted by date changed or name.
+- **Unlinked notes**: a view of the notes and drawings no link connects (orphans, or without backlinks), sorted by date changed or name; and **To approve**, the values that wait for your answer after a sync or from a source.
 - **Kanban boards**: a note with `type: board` is a board; its lanes are `##` headings that fill themselves from a query (`status:doing`, `#todo`), with `sort:`, pinned `[[links]]` and a settings form per lane. Cards are notes (or drawings) with due, status, priority and tag chips; a click opens a small editor of the note next to the card, Ctrl+Click or Enter a tab; drag a card to another lane to set the lane's property (`status: doing`) in its note, or to pin and order it by hand; drag a note, a drawing or a folder from the file list onto a lane to pin it (a folder: all its notes) or onto the empty board for a lane that follows the folder. `blocked-by: [[A]]` makes a card blocked until A is done (`status: done` or a done lane); a selected card shows arrows to its blockers and dependants (set them in the peek, by dragging the card's link handle onto another card, or from its right-click menu), and `sort: dependencies` puts a lane in order with step numbers. **Space b** opens the boards. **Export PDF…** writes the board on landscape pages and then the notes of its cards as one PDF (BOARD-030).
 - **Updates**: Shale can look for a new release on GitHub, check its download against the release's SHA-256 file and the owner's signature (a key built into Shale) and notify, download or install it, as you choose (Settings → Updates; off by `SHALE_UPDATES=off`). A package-managed install (AUR `shale-bin`) is never touched. See `docs/userguide/Updates.md`.
-- **Turn on sync**: a short wizard in Settings → Sync asks how you want to keep your notes safe (history on this device, a folder another app already syncs, or a git server), signs you in with a token kept in the system keyring or an SSH key, creates or picks the repository (Forgejo, Gitea, GitHub), says what the first sync will do and tests it in plain words. Shale warns when a vault is in a network folder or a cloud-synced folder, and can move a `.git` folder out of one.
-- **File history**: Shale keeps earlier versions of your notes and drawings, with or without a git server (on save, when you stop typing and when you close a note), and a history column beside the note (or a panel of the right sidebar) lists them by day in plain words with the size of each change; a click shows the note with its changes marked (inserted and deleted words, folded unchanged parts, a source view side by side for experts) and restores a version as a new change you can undo; Settings → Sync restores a deleted note. A vault without `.git` keeps its history in your data folder, never inside the vault.
+- **Turn on sync**: a short wizard in Settings → Add-ons → Sync asks how you want to keep your notes safe (history on this device, a folder another app already syncs, or a git server), signs you in with a token kept in the system keyring or an SSH key, creates or picks the repository (Forgejo, Gitea, GitHub), says what the first sync will do and tests it in plain words. Shale warns when a vault is in a network folder or a cloud-synced folder, and can move a `.git` folder out of one.
+- **File history**: Shale keeps earlier versions of your notes and drawings, with or without a git server (on save, when you stop typing and when you close a note), and a history column beside the note (or a panel of the right sidebar) lists them by day in plain words with the size of each change; a click shows the note with its changes marked (inserted and deleted words, folded unchanged parts, a source view side by side for experts) and restores a version as a new change you can undo; Settings → Add-ons → Sync restores a deleted note. A vault without `.git` keeps its history in your data folder, never inside the vault.
 - **Feeds**: read your Mastodon and Bluesky timelines in Shale and save a post (or a whole
   thread by one author) as a note, with its pictures and a link back to the post; like, boost, reply,
   quote and write posts with pictures and alt text (a question comes before anything is posted).
-- **Zammad tickets as notes** (the Zammad add-on): add a Zammad account in Settings → Add-ons (a token with `ticket.agent`, kept in the system keyring) and queries in the syntax of Zammad's search box; the tickets they find become notes with one section per article, their attachments and tags, synced in the background on the one computer the vault names (at start and every hour, resumable, asking before more than 2000 tickets). Shale only reads from Zammad and never deletes a note; your own text in them is kept. The folder is on the git sync's ignore list by default.
+- **Zammad tickets as notes** (the Zammad add-on): add a Zammad account on the Zammad page below Settings → Add-ons (a token with `ticket.agent`, kept in the system keyring) and queries in the syntax of Zammad's search box; the tickets they find become notes with one section per article, their attachments and tags, synced in the background on the one computer the vault names (at start and every hour, resumable, asking before more than 2000 tickets). Shale only reads from Zammad and never deletes a note; your own text in them is kept. The folder is on the git sync's ignore list by default.
 - **Paperless-ngx** (first step): the vault's Paperless server in Settings: address, aliases, token in the system keyring, the `[[d` prefix and what a pick does, with a connection test; `[[d ` and a few letters of a title find a document and link it (a debounced search in the background, a short cache, errors as one muted line); links to Paperless documents in notes open in the browser, show a preview on hover, offer Download and Copy address in a right-click menu and can be rewritten after a server move; downloading and uploading documents follow.
-- **Chat** (read-only): a Matrix client with end-to-end encryption: a Chat view with a room list of Unread and Favourites, spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). Nothing is sent to the server: sending messages is a later phase. Release builds have it; from source build with `cargo build --features matrix`. The guide walks through [Matrix at Northfield University](docs/userguide/Matrix%20at%20Northfield%20University.md).
+- **NetBox and Immich** (two read-only add-ons): `[[n ` finds the devices, addresses, networks and rooms of your NetBox and `[[i ` the pictures of your Immich library; a pick writes an ordinary web link, a picture can also be saved into the vault in a chosen size and with or without its location, and resting on a link shows a card of it (see the guide, [NetBox](docs/userguide/NetBox.md) and [Immich](docs/userguide/Immich.md)).
+- **Chat**: a Matrix client with end-to-end encryption: a Chat view with a room list of Unread and Favourites, spaces and direct messages, threads, replies, edits, reactions, pictures and files. Sign in to your Matrix account in Settings (OAuth 2.0 or single sign-on in the browser, several accounts), verify the device with another device or the recovery key to read the old encrypted history, and save messages, threads and files into the vault or archive a room month by month (after a typed consent, searchable). You can write too: messages, replies, thread replies, reactions, and edits and deletions of your own messages. It is the Matrix add-on (a helper program that Shale starts and talks to; on Linux it runs in the sandbox and reaches only your servers through Shale's connection broker, on Windows and macOS inside the program for now); install and switch it on in Settings → Add-ons. Without it Settings → Add-ons → Matrix says so, with a button to the add-on's page, and accounts from earlier versions move over by themselves. A message that could not be sent when Shale closed waits in a plain file on this computer, readable by whoever can read your files, until it is delivered or you delete it (see the guide, Chat). The guide walks through [Matrix at Northfield University](docs/userguide/Matrix%20at%20Northfield%20University.md).
+- **Forges**: read the issues, pull requests, commits and CI runs of your GitHub, Gitea, Forgejo and GitLab accounts in one view, with a tree of your favourite repositories and of every account, a list with filter chips, a fuzzy filter box and vim-style keys, with the detail and its comments beside it (the forge add-on; text from a forge is made safe before it is drawn). Writing (a comment, a new issue or pull request, close, reopen, labels, reactions) is off until you switch on "May write" for an account; every write is previewed first and unsent texts are kept on this computer; see [Features](docs/FEATURES.md).
 - **Linked notes**: backlinks, unlinked mentions, outgoing links, outline, a local graph per note
   and a graph of the whole vault. Headings can be numbered (1, 1.1, 1.2), a note's title line hides a `YYMMDD_` date prefix, links to a heading
   scroll to it, and the PDF export has a table of contents and bookmarks, and a note's `print-*` properties set its paper, margins, font, spacing and more; a folder, or the whole vault, exports as one PDF, a book, with a title page, contents, running headers and links between the chapters (`shale export pdf <folder> -o <file.pdf>` does it without a window). A note, or a folder as a thesis or report, can also be
-  exported through LaTeX templates (a catalogue of one-click sets: TU Darmstadt, Hochschule Hannover, TU Dresden, TU Dortmund, DHBW Mannheim, Universität Stuttgart, MIT and more, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
+  exported through LaTeX templates (made by the LaTeX add-on, which you install in Settings → Add-ons) (a catalogue of one-click sets: TU Darmstadt, Hochschule Hannover, TU Dresden, TU Dortmund, DHBW Mannheim, Universität Stuttgart, MIT and more, or Shale's own KOMA-Script set for a thesis anywhere): a guided setup finds or
   installs the TeX, imports the templates and asks for your logo and details. The built-in export needs
   nothing; the LaTeX export needs a TeX, which Shale installs for you only when you agree (about 100 MB to
   download, 330 MB on disk) unless your computer has one, and the university's logo is not part of the templates
-  and must be supplied by you. The export dialog marks which kinds fit the note, and "New document from a template…" in the file list makes a note with the fields and headings of a kind.
+  and must be supplied by you. The export dialog marks which kinds fit the note, and the LaTeX group of "New note from template" in the file list makes a note with the fields and headings of a kind.
 - **A vault as a website**: `shale export site <out>` (run in the vault, or with `--vault <folder>`) writes the notes your publishing rules choose (off until you turn
   them on in `.shale/settings.json`) as a Hugo site with the Shale theme, links, backlinks, tags, typeset math and a Pagefind
   search box, and `--dry-run` lists what it would write. Nothing of a note you did not choose, and no hidden file, is written; the
-  vault is never changed. `hugo` builds the tree (0.158 or newer, see the user guide). Settings → Publishing (or `shale publish site`)
+  vault is never changed. `hugo` builds the tree (0.158 or newer, see the user guide). Settings → Add-ons → Publishing (or `shale publish site`)
   pushes the site to a repository of your own as one snapshot, with a recipe for building and serving it on a server.
 - **A command line**: `shale help` lists the commands that run without a window (`export pdf`, `export site`, `publish site`,
   `vault check`, `update check`, `sync status`). The result is on stdout, progress and errors on stderr, `--json` prints one
@@ -118,7 +120,7 @@ markdown files. Notes link to each other with `[[wiki links]]`.
   - Enter the Application (client) ID in Shale (Accounts…, OAuth2, Microsoft); no secret needed.
   Details in [docs/FEATURES.md](docs/FEATURES.md). A local test mail server with an OAuth2
   provider (podman) is in [tests/mail-env](tests/mail-env/README.md).
-  A local CalDAV server (Radicale, podman) with seeded calendars is in [tests/caldav-env](tests/caldav-env/README.md).
+  A local CalDAV server (Radicale, podman) with seeded calendars is in [tests/caldav-env](tests/caldav-env/README.md); CalDAV itself is an add-on (`crates/shale-addon-caldav`, the program `shale-source-caldav` next to `shale`), on by default.
   - *Your keys from Thunderbird:* Thunderbird keeps OpenPGP keys in its own store, not in GnuPG's. In
     Thunderbird: Account settings, End-to-End Encryption, your key, "Backup secret key to file" (the
     public keys of others: the key manager, Export). Then `gpg --import file.asc`. S/MIME certificates:
@@ -152,6 +154,7 @@ and `shale-userguide-<version>.pdf`, the same guide as one book to print or read
 What differs from Linux:
 
 - **No console window**: `shale.exe` opens only its window. Started from a terminal it still prints there (`-h`, errors), and the console launcher `shale.com` next to it makes `cmd.exe` wait for it and pass its exit code on, so `shale export pdf …` in a console has the right `%ERRORLEVEL%`.
+- **A window that cannot open** is not silent: Shale says why (no display, a missing Wayland, X11 or keyboard library, no usable graphics driver, any other error), what is missing and what to try, on the terminal and on the desktop (a notification, a dialog or a message box), and ends with exit code 1 (BUILD-079, BUILD-080).
 - **Passwords** and tokens go to the macOS Keychain and the Windows Credential Manager (on Linux to
   the Secret Service through `secret-tool`). If the store cannot be used, or you cancel its unlock
   prompt, Shale says so: they are then kept in the settings file, which only you can read, or for this run only.
@@ -165,11 +168,11 @@ What differs from Linux:
   Import (`brew install pandoc` on macOS, `winget install JohnMacFarlane.Pandoc` on Windows, your package
   manager on Linux). Without it a `.docx` is saved as an attachment and the Import dialog says so. The same pandoc exports a note as a Word file again (⋯ → Export to Word…), with the original as the template when the note came from Word.
 - **CalDAV** and **git sync** need `curl` and `git` on the path (`curl` comes with macOS and Windows 10 and later).
-  For git, Settings → Sync can install one with a button (Windows: MinGit and git-lfs from the official releases into
+  For git, Settings → Add-ons → Sync can install one with a button (Windows: MinGit and git-lfs from the official releases into
   Shale's data folder; macOS: Apple's command line tools; Linux: it shows your distribution's install command), after
   you agree and with the SHA-256 checked; the system's git is used when there is one.
 - **Media files in git sync** (audio, video, PDFs and pictures, stored with Git LFS) need `git-lfs` as well
-  (<https://git-lfs.com>; `apt install git-lfs`, `brew install git-lfs`; Git for Windows brings it; Settings → Sync can
+  (<https://git-lfs.com>; `apt install git-lfs`, `brew install git-lfs`; Git for Windows brings it; Settings → Add-ons → Sync can
   also download it into Shale's data folder). Without it Shale
   says so in the settings and everything else works; a vault that already stores media with LFS is not synced on a
   computer without git-lfs, so no media file lands in the history as a plain file. On another computer a media
@@ -294,7 +297,7 @@ cargo build --release
 ./target/release/shale --vault ~/Notes    # opens a folder as vault
 ```
 
-The Matrix chat is the cargo feature `matrix`, on by default (it adds a minute or two of build time and needs a C compiler); `cargo build --release --no-default-features --features typst` builds without it.
+The Matrix chat is the add-on `crates/shale-addon-matrix` (the helper `shale-source-matrix`, built with the rest of the workspace, which needs a C compiler); it is not installed by default, and there is no cargo feature for it. The Typst compiler is not part of Shale on Linux: the PDF export with Typst is made by the **Typst** add-on (`crates/shale-addon-typst`, the helper `shale-source-typst`, built with the rest of the workspace), which is not installed by default; Windows and macOS run it inside the program for now. The draw.io add-on (`crates/shale-addon-drawio`, the helper `shale-source-drawio`) reads `.drawio`, `.dio`, `.drawio.xml`, `.drawio.svg` and `.drawio.png` files (`.drawio`, `.dio` and `.drawio.xml` can be changed: move, resize, text, style, insert, connect, delete; the other two are view only); it is built with the rest of the workspace and is not installed by default, and Windows runs it inside the program for now.
 
 You need a Rust toolchain (1.89 or newer; CI uses the version in `rust-toolchain.toml`). On Linux also
 the usual desktop libraries (Wayland or X11, plus OpenGL/Vulkan drivers, and a C compiler for the
@@ -327,31 +330,41 @@ Other options:
   as a short VP9 video (30 frames per second of app time, so the clip does not depend on the speed of the
   machine); it needs `ffmpeg` and says so when it is missing. The clips of the user guide
   (`docs/userguide/z_media/clips/`) are made by `docs/screenshots/regen-clips.sh` (all, or the names given)
-  from `docs/screenshots/clips.conf`.
+  from `docs/screenshots/clips.conf`. For a recording a viewer can follow, the script also has `type:` (a
+  character at a time), `pace:step=N`, `pace:type=N` and `pace:glide=N` (frames between steps, characters and
+  the glide of a pointer), `say:` (a caption) and `pointer:on` (a drawn pointer that glides to its targets);
+  `--record-limit <seconds>` (up to 1800) lifts the one-minute limit. `scripts/guide-video.sh` records the
+  recipes of `docs/screenshots/videos.conf` as review takes outside the repository (`~/Videos/shale-review/`,
+  with the event log and a manifest), and `scripts/promote-video.sh` takes a good one into the guide's clips. A recipe may
+  also ask for the fence of the UI tests (`fence`, `stacks`, `config`, `secrets`, `addons`: a container that reaches only
+  the test stacks, seeded settings and test credentials, and the add-ons it names), described in the header of `videos.conf`.
 
 ## Keyboard
 
-Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for six actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
-(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the one exception is Ctrl+H, which is Find and replace in the editor and "keyboard one place to the left" everywhere else, and the Keybindings tab says so under both rows).
+Ctrl is Cmd on macOS. No default key is one that the system reserves (the app menu's Cmd+H, Cmd+Tab, AltGr on Windows, the workspace keys of the Linux desktops), so macOS has other keys for some actions, named in the rows below; a key you set yourself is never refused for that reason. The keys below are the defaults of the shortcuts that can be changed in **Settings → Keybindings** (Change replaces the keys of an action, Add gives it one more, Clear leaves it without a key)
+(everywhere, file list, search results, mail view, note view, the editor (text box has the keyboard), vim normal mode, the chat's input box (text box has the keyboard); a key that another action uses asks whether to overwrite it: Yes takes it from that action, No changes nothing; the exceptions are Ctrl+6, which is the alternate view in vim normal mode and the sixth pane everywhere else, Ctrl+B and Ctrl+F, which are the page keys in vim normal mode and the sidebar and the find bar everywhere else, and Ctrl+H if you give it to "keyboard one place to the left" (it stays Find and replace in the editor); the Keybindings tab says so under both rows).
 Text editing keys and vim keys are fixed.
 The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from A to Z with its keys and the Keybindings section they are in.
 
 | Keys | Action |
 |---|---|
 | Ctrl+N | New note |
-| Ctrl+O | Quick switcher (find or create a note) |
+| Ctrl+P / Ctrl+O | Quick switcher (find or create a note) |
+| Ctrl+Shift+O | Go to a heading of the open note: a list window of its headings, found by typing a few letters; Enter jumps to the heading and closes the window, Esc closes it (nothing happens with no note open) |
+| Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Switch between editing and reading view |
-| Ctrl+Shift+N / Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: open the newest unread one / the next unread one (cycles) / dismiss all / do not disturb on or off |
+| Ctrl+Shift+N | The capture menu: one key inserts a drop-in template or captures |
+| Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: the next unread one (cycles) / dismiss all / do not disturb on or off |
 | Ctrl+Shift+F | Search notes, mail and posts |
-| Ctrl+H / Ctrl+L | Keyboard one place left / right: through the split panes in screen order, left of the first pane into the left sidebar, from there into the first pane (macOS: Cmd+Shift+H / Cmd+Shift+L, because Cmd+H hides the app) |
-| Ctrl+PageUp / Ctrl+PageDown, Ctrl+Shift+Tab / Ctrl+Tab | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→ only, Cmd+Tab is the system's) |
+| Ctrl+0, Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+4, Ctrl+5, Ctrl+6, Ctrl+7, Ctrl+8, Ctrl+9 | The keyboard into the left sidebar (Ctrl+0, the file list) or into the Nth pane in screen order (a number without a pane does nothing); F6 / Shift+F6 cycle through the panes. In vim normal mode (and in every main view) Space w h / Space w l move it one place left / right through the panes and the sidebar, Space w j / Space w k focus the next / previous pane. The two actions "Keyboard one place to the left / right" are still definable and have no default key (Ctrl+H is Find and replace in the editor, Ctrl+L is free) |
+| Ctrl+PageUp / Ctrl+PageDown | Previous / next tab of the focused pane in the order of the tab bar (from the last tab on to the first), wherever the keyboard is (macOS: Cmd+Opt+← / Cmd+Opt+→; Ctrl+Tab is the alternate view, below) |
 | Ctrl+\ | Split right: open this tab in a new pane to the right (panes sit side by side, each with its own tabs) |
 | F6 / Shift+F6 | Focus the next / previous pane |
 | Ctrl+Shift+W | Close the pane with all its tabs (macOS: Cmd+Shift+W) |
 | Ctrl+Shift+M | Mail view (its keys are listed below) |
-| Ctrl+Shift+B | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Ctrl+J / Ctrl+K next / previous folder, Space opens or closes a folder, Enter opens, l inserts a link to the file into the open note, Esc back |
-| ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Ctrl+J / Ctrl+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
-| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list the same keys go from file to file |
+| Ctrl+Shift+E | File list with the keyboard in it: j / k (or ↓ / ↑) next / previous file, Shift+J / Shift+K next / previous folder, l (or →) into the folder (opens it, or steps into it when it is open) and h (or ←) out of it (closes it, or goes to its parent), Space opens or closes a folder, Enter opens, Shift+I inserts a link to the file into the open note, Esc back |
+| ↓ or Enter in the search box | Browse the results (notes, mail and posts): j / k (or ↓ / ↑) next / previous hit, Shift+J / Shift+K first hit of the next / previous file or group, Enter opens the hit, Esc back to the box |
+| Ctrl+J / Ctrl+K in the search box | Choose the next / previous hit one by one, as in the pickers, while the box keeps the keyboard (typing goes on); Enter opens the chosen hit. Inside the list Shift+J / Shift+K go from file to file (Ctrl+J / Ctrl+K do it too) |
 | Tab / Shift+Tab | In the search over everything (the sidebar search, in its box and while you browse the results, and the picker of Space f g): list only the next / previous source (Notes, Mail, Posts), then the default sources again. Not while the query starts with a prefix (`f:`, `m:`, `s:`). Both can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+Shift+G | In the search over everything (the sidebar search box and the picker of Space f g): show or hide the filter form (the ⚙ button) and put the keyboard in it. Can be changed in Settings → Keybindings ("Search results", "List windows") |
 | Ctrl+S | Save now (notes also save automatically) |
@@ -359,10 +372,14 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Drag a tab | Reorder tabs; a marker shows where it lands |
 | Right-click a tab | Pin tab / Unpin tab (pinned tabs sit at the left with a pin and keep their place between starts); Open in split right |
 | Alt+← / Alt+→ | Back / forward (macOS: Cmd+[ / Cmd+], because Option+← / → move by word in text) |
-| Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+Shift+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Image carousel, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
+| Alt+Shift+I | Insert menu (note view): the list of the toolbar's **Insert** button with the keyboard in it, also while the toolbar is hidden. Arrows or Ctrl+J / Ctrl+K move, Enter inserts, → opens the callouts and templates, ← goes back, typing narrows, Esc closes and leaves the note as it was |
+| Alt+Shift+L | Switch link and download for this pick (`note.link_download`, definable in Settings → Keybindings): in the list of Paperless documents and in the `[!` file picker of a note, a pick does the other one of the two |
+| Alt+Shift+S | Next size of the picture that is downloaded (`note.link_size`, definable in Settings → Keybindings): for this pick in the list of a link source |
+| Alt+Shift+G | Keep or remove the location of the picture that is downloaded (`note.link_location`, definable in Settings → Keybindings): for this pick in the list of a link source |
 | (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
-| Ctrl+Shift+K / Ctrl+Shift+J | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line |
-| Ctrl+Shift+O / Ctrl+Shift+I | Fold all / unfold all blocks of the note (also in the reading view) |
+| Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
+| Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
 | Ctrl+Alt+V (macOS: Cmd+Opt+V; Windows: no key, bind one in Settings → Keybindings) | Paste as Markdown: the web page on the clipboard goes in at the cursor as Markdown (Ctrl+Shift+V stays a plain paste) |
 | Ctrl+F, F3 / Shift+F3 | Find in the open note: opens the find bar between the toolbar and the text (macOS: Cmd+F, and Cmd+G / Cmd+Shift+G because F3 is Mission Control); Enter or F3 goes to the next match, Shift+Enter or Shift+F3 to the previous one, Esc closes the bar and leaves the cursor on the match |
@@ -370,24 +387,27 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 | Ctrl+B, Ctrl+I, Ctrl+E, Ctrl+K | The formatting bar of the chat's input box, only while that box has the keyboard (the scope Chat input box): Bold `**x**`, Italic `*x*`, Code `` `x` `` and Link `[text](https://)`; they write Markdown only, and Ctrl+E is the code button there and not the reading view |
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
-| Alt+, / Alt+. | Show or hide the left / right sidebar |
+| Page Down / Page Up | The editor: the cursor goes one page (the visible height less a line) down / up in the same column and the view scrolls with it; Shift extends the selection. A folded section is passed over and stays folded. In vim normal mode also Ctrl+F / Ctrl+B (whole page) and Ctrl+D / Ctrl+U (half a page), definable keymap actions that on Ctrl+B and Ctrl+F take the place of the sidebar and find keys there |
+| Ctrl+B or Alt+, / Alt+. | Show or hide the left sidebar (macOS: Cmd+B only) / the right sidebar |
 | Hold Alt | A small badge with its key appears at the corner of each of these buttons that has an Alt key (it follows a key you changed). On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
-| Ctrl+6 | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back |
-| Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+6 does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
+| Ctrl+Tab (macOS: Cmd+Opt+6) | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back. In vim normal mode Ctrl+6 does the same (vim's Ctrl+^); it is the key of pane 6 everywhere else |
+| Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+Tab does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
 | Space … | A started key sequence (e.g. `Space f`) shows in the status bar and is dropped after 1.5 s without a key |
 | Space f f | In every main view (editor in normal mode, reading view, mail, calendar, Feeds, tasks, graph; not while a text field has the keyboard or a dialog is open; scope "Main views" in Settings → Keybindings): find a file by name (↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens it in this tab, Esc closes) |
 | Space f g | In every main view (as Space f f): search the text of notes, mail and posts (`*` and `?` are wildcards; `AND` `OR` `NOT`, parentheses, `#tag`, `status:doing`, `path:`, `due:`, `links:[[X]]`, `blocked` select notes; `f:` `m:` `s:` at the start look in notes, mail or posts only; results grouped with counts; ↓ / ↑ or Ctrl+J / Ctrl+K select, Enter opens the hit where it belongs, Esc closes) |
 | Space Space | Check or uncheck the task: in the editor (vim normal mode) the task on the cursor's line; in the reading view and the task list the task row under the pointer; a line without a task changes nothing and says so. Not in insert mode or a text field. Definable (Settings → Keybindings, Main views) |
 | Space b | In every main view (as Space f f): show the boards, the Kanban view of Boards (a main-area tab with a strip of every note that has `type: board`). Definable (Settings → Keybindings, Main views) |
-| Alt+Shift+→ / Alt+Shift+← | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Main views: `board.card_next_lane`, `board.card_prev_lane`) |
-| ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+O) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
+| Shift+L / Shift+H (also Alt+Shift+→ / Alt+Shift+←) | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Boards: `board.card_next_lane`, `board.card_prev_lane`) |
+| ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+P) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
 | Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
 | Ctrl+, | Settings |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next message of the thread of the note (the mails with the same thread-id, by date; nothing happens at the ends, without a thread or in a dialog) |
-| Ctrl+Shift+T | Thread overview: opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
-| Ctrl+Shift+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) |
+| (no key) | Thread overview (`global.thread_overview`, definable in Settings → Keybindings; the command palette lists it): opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
+| (no key) | Preview the link at the cursor (`global.preview_link`, definable in Settings → Keybindings; the command palette lists it): the preview of Shift+K, with or without the vim-style keys, for a note, a web page or the card of an add-on |
+| Ctrl+Shift+P | Command palette: a box with a list of commands, found by typing a few letters of the name or of its group (every Global action with its key, and the commands features add); ↓ ↑ or Ctrl+J / Ctrl+K a line, Ctrl+Shift+J / Ctrl+Shift+K a group, Enter runs, Esc closes; the ones you used last come first. A command that needs an answer asks it in the same box (Esc cancels it). Definable (Everywhere) |
+| Ctrl+Alt+P / Ctrl+Shift+S | Focus timer: start the chosen preset, pause or go on / skip the phase that is on (Esc skips a break while the overlay is up) Ctrl+Alt+P has no default key on Windows (Ctrl+Alt plus a character is AltGr there): start the timer from the command palette or give it a key in Settings → Keybindings. |
 | F1 | Open the user guide (built into Shale, unpacked into its data folder and opened as a vault) |
 | Click on a link | Open it (or create it if it's red) |
 | Ctrl+click on a link | Put the cursor in it so you can edit it (you can swap this in Settings) |
@@ -396,8 +416,8 @@ The user guide's [glossary](docs/userguide/Glossary.md) lists every feature from
 ### Mail view keys
 
 In the mail view (Ctrl+Shift+M) one of the three panes (folders, message list, message) has the
-keyboard; it has an accent-coloured frame. **Ctrl+H / Ctrl+L** (macOS: Cmd+Shift+H / Cmd+Shift+L) move it one pane left / right (from
-the folder pane Ctrl+H goes on into the pane on the left, or the left sidebar, from there Ctrl+L comes back). In a window
+keyboard; it has an accent-coloured frame. **h / l** move it out of / into the pane, one pane left / right (the folders, the list, the open message; the keys
+"keyboard one place to the left / right", which have no default key now, go on from the folder pane into the left sidebar, and Ctrl+0 puts it there). In a window
 too narrow for the three panes they scroll sideways, and the pane with the keyboard is brought into
 view. Letters work only while no text field has the keyboard. Every key can be changed in Settings → Keybindings
 (scope Mail view); Enter and Esc are fixed.
@@ -406,7 +426,8 @@ view. Letters work only while no text field has the keyboard. Every key can be c
 |---|---|
 | j / ↓, k / ↑ | Next / previous: folder in the folder pane, message in the list, scroll in the message pane |
 | Enter | Folder pane: go to the list; list: open the message (Drafts: open the draft; Outbox: show the mail) |
-| Ctrl+J / Ctrl+K | Next / previous folder, from any pane |
+| Shift+J / Shift+K (also Ctrl+J / Ctrl+K) | Next / previous folder, from any pane |
+| h / l | Out of / into the pane: the keyboard one pane to the left / right (folders, list, open message) |
 | x | Mark the message for a selection (list); Space is the leader of Space f f / Space f g in the mail view too |
 | / | Search mail (Esc leaves the field, ↓ or Enter go into the results) |
 | t | Search all folders or only this one |
@@ -432,7 +453,7 @@ view. Letters work only while no text field has the keyboard. Every key can be c
 | Esc | Step back: close the message, clear the search, clear the marks, dismiss a message |
 
 With **Vim-style editing** turned on in Settings, a note you go to is in normal mode:
-h j k l, w b, W B, 0 $, gg G move; `:12` goes to line 12; `/text` searches, n / N go to the next /
+h j k l, w b, W B, 0 $, gg G move; `:12` goes to line 12 (counted after the properties); `/text` searches, n / N go to the next /
 previous hit; i a I A o O start typing and Esc stops; x deletes a character; `dd` deletes the line;
 v / V select (the motions extend the selection), then d cuts and y copies to the clipboard; p pastes it;
 `u` undoes and Ctrl+R redoes (an insert session is one step, per note; the history is kept in the vault for 30 days); `gt` follows the link under the cursor like a click; **Shift+K** shows a preview of it (the note, or the title and text of a web page loaded in the background; Shift+K again moves the keyboard into it, Enter opens the link, Ctrl+Enter opens it in a new pane on the right, Esc closes it). The
@@ -470,7 +491,7 @@ demos of `tex_env`) copy its full `.log` into that folder before its work folder
 
 CI also measures line coverage (`cargo llvm-cov`; gaps and the ratchet in
 [docs/coverage.md](docs/coverage.md)) and runs the real-server CalDAV and mail suites in podman
-(`cargo test -- --ignored calendar::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
+(`cargo test -- --ignored addon_caldav::env_tests` / `mail_env` / `zammad::env_tests` / `xwiki_env` / `dms::env_tests` / `forge_env` / `forge_gitlab_env`, see [tests/caldav-env](tests/caldav-env/README.md), [tests/forge-env](tests/forge-env/README.md), [tests/zammad-env](tests/zammad-env/README.md), [tests/xwiki-env](tests/xwiki-env/README.md) and [tests/paperless-env](tests/paperless-env/README.md)).
 
 The macOS and Windows code can be checked on Linux before pushing (DEV-015):
 

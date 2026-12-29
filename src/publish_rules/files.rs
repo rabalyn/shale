@@ -12,6 +12,19 @@ pub fn file_allowed(rel: &Path) -> bool {
     !hidden && !debris && !is_conflict_copy(rel)
 }
 
+/// Why the site holds back the text of a file of the vault (SITE-106, SITE-003 to SITE-005, SITE-008, ADDON-036): it is hidden, debris, a conflict copy or a mail original, or a
+/// private note that is not published links it (`private_files`). The one test that decides for a file that is copied and for one whose text is written into a page as a
+/// code block; the extension is not part of it (`site_refusal` is about what a browser would run from the site's address, which a code block is not).
+pub fn privacy_refusal(private_files: &std::collections::BTreeSet<std::path::PathBuf>, rel: &Path) -> Option<&'static str> {
+    if !file_allowed(rel) {
+        Some("it is a hidden file, a conflict copy, debris or a mail original")
+    } else if private_files.contains(rel) {
+        Some("a private note links it")
+    } else {
+        None
+    }
+}
+
 /// Why a web page or a picture is not copied to the site or pushed to a wiki although a note links it (SITE-096,
 /// SEC-039): a web page or an SVG that carries script would run on the site's own address when it is opened there.
 /// Every SVG is checked, a formula SVG that Shale itself drew too (`svg_check::refusal`).

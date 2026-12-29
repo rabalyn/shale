@@ -2,8 +2,9 @@
 //! saves. The rules are DATA-002, DATA-003, DATA-008, DATA-009 and VAULT-016.
 
 use super::*;
+use shale_fsio::fault::{self, Fault, Step};
 
-fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
+pub(super) fn app_in(tag: &str, files: &[(&str, &[u8])]) -> (ShaleApp, test_dir::TestDir) {
     let d = test_dir::TestDir::new(&format!("data-{tag}"));
     for (name, bytes) in files {
         let p = d.join(name);
@@ -26,15 +27,15 @@ fn names(d: &Path, prefix: &str) -> Vec<String> {
 }
 
 /// Type into the buffer the way the editor does: the text changes and the note is dirty.
-fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
+pub(super) fn type_text(app: &mut ShaleApp, rel: &str, text: &str) {
     let doc = app.notes.get_mut(Path::new(rel)).unwrap();
-    doc.text = text.to_string();
+    doc.text = (text.to_string()).into();
     doc.dirty = true;
     doc.last_edit = Instant::now() - Duration::from_secs(5);
     app.vault.as_mut().unwrap().set_note_text(Path::new(rel), text);
 }
 
-fn toasted(app: &ShaleApp, part: &str) -> bool {
+pub(super) fn toasted(app: &ShaleApp, part: &str) -> bool {
     app.toasts.iter().any(|(t, _)| t.contains(part))
 }
 
@@ -87,29 +88,35 @@ fn data_001_a_note_is_saved_at_once_when_its_tab_closes_and_at_exit() {
 // spec: DATA-008
 #[test]
 fn a_note_that_cannot_be_read_opens_read_only_and_is_never_overwritten() {
-    let bad: &[u8] = b"Caf\xe9 \xff\xfe broken bytes\n";
+    let bad: &[u8] = b"Caf\xe9 \xff\xfe \x00 broken bytes\n";
     let (mut app, d) = app_in("unreadable", &[("Bad.md", bad), ("Good.md", b"fine\n")]);
     let v = app.vault.as_ref().unwrap();
     assert!(v.notes[Path::new("Bad.md")].unreadable.is_some(), "the index knows it could not be read");
     assert!(v.notes[Path::new("Good.md")].unreadable.is_none());
     app.open(Path::new("Bad.md"), false);
     let doc = &app.notes[Path::new("Bad.md")];
-    assert!(doc.unreadable.as_deref().unwrap_or("").contains("Bad.md"), "the reason names the file: {:?}", doc.unreadable);
+    // the screen names the note; the reason says what is wrong and where, without the path of the file (#1487)
+    let why = doc.unreadable.as_deref().unwrap_or("");
+    assert!(why.contains("NUL character in line 1") && !why.contains("Bad.md"), "{:?}", doc.unreadable);
     assert_eq!(doc.text, "");
 
     // a keystroke that got into the buffer anyway, then autosave, then every other way to save
     type_text(&mut app, "Bad.md", "x");
     app.autosave();
-    app.flush_all();
-    app.save_note(Path::new("Bad.md"));
+    let _ = app.flush_all();
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Bad.md"));
     app.rescan();
     assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad, "the original bytes are untouched");
     assert_eq!(names(&d, "Bad"), vec!["Bad.md"], "and nothing else was made");
 
     // rename keeps the bytes; checkbox toggling and the link lists refuse
+    // a buffer that cannot be saved refuses a move of the window (VAULT-076); without the keystroke the file moves with its bytes
+    assert!(app.rename(Path::new("Bad.md"), "Still bad").is_err());
+    assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad);
+    app.notes.get_mut(Path::new("Bad.md")).unwrap().dirty = false;
     app.rename(Path::new("Bad.md"), "Still bad").unwrap();
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
-    assert!(app.vault.as_mut().unwrap().edit_note(Path::new("Still bad.md"), |_| Some("x".into())).is_err());
+    assert!(app.vault.as_mut().unwrap().edit_note(crate::git::TreeGuard::shared_test(), Path::new("Still bad.md"), |_| Some("x".into())).is_err());
     assert_eq!(std::fs::read(d.join("Still bad.md")).unwrap(), bad);
 }
 
@@ -125,7 +132,7 @@ fn a_note_that_becomes_readable_again_is_shown() {
     assert!(doc.unreadable.is_none());
     assert_eq!(doc.text, "now text\n");
     // and the other way: the other program writes bytes that are not text
-    crate::fsutil::write_atomic(&d.join("N.md"), b"\xff\xff").unwrap();
+    crate::fsutil::write_atomic(&d.join("N.md"), b"\xff\xff\0").unwrap();
     app.rescan();
     assert!(app.notes[Path::new("N.md")].unreadable.is_some());
     assert_eq!(app.notes[Path::new("N.md")].text, "");
@@ -275,7 +282,7 @@ fn a_drawing_with_edits_over_an_outside_change_becomes_a_conflict_copy() {
 /// Make a folder read-only (`on`) or writable again. Only on Unix does that close the folder: a
 /// read-only folder on Windows still takes new files, so there this does nothing and the tests
 /// that need a closed folder skip themselves with a note (`locks_do_not_hold`).
-fn locked(dir: &Path, on: bool) {
+pub(super) fn locked(dir: &Path, on: bool) {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -286,7 +293,7 @@ fn locked(dir: &Path, on: bool) {
 }
 
 /// Can this process write into a read-only folder (running as root, for example)?
-fn locks_do_not_hold(d: &Path) -> bool {
+pub(super) fn locks_do_not_hold(d: &Path) -> bool {
     locked(d, true);
     let works = crate::fsutil::create_new(&d.join("probe.tmp"), b"x").is_ok();
     locked(d, false);
@@ -470,6 +477,7 @@ fn restore_last_deleted_puts_the_item_back_and_refuses_when_the_place_is_taken()
     // newest first
     app.actions.push(Action::RestoreTrashed);
     app.process_actions();
+    app.finish_move_job();
     assert_eq!(crate::note_props::unstamped(&read(&d, "y/N.md")), "other\n");
     assert!(toasted(&app, "Restored"), "{:?}", app.toasts);
     // something else took the place of the next one: it stays in the trash
@@ -514,9 +522,13 @@ fn a_rename_never_overwrites_edits_that_could_not_be_saved() {
     app.open(Path::new("sub/A.md"), false);
     type_text(&mut app, "sub/A.md", "precious edit\nsee [[Target]]\n");
     locked(&d.join("sub"), true);
-    let r = app.rename(Path::new("Target.md"), "Goal");
+    // the window refuses the move (VAULT-076); the rename that does not save first (`vault check --fix`, the move of the source folders) keeps the edit
+    let refused = app.rename(Path::new("Target.md"), "Goal");
+    let renamed = app.rename_path(Path::new("Target.md"), Path::new("Goal.md"));
     locked(&d.join("sub"), false);
-    r.unwrap();
+    assert!(refused.unwrap_err().contains("sub/A.md"));
+    let (changed, failed) = renamed.unwrap();
+    app.tell_renamed(Path::new("Target.md"), Path::new("Goal.md"), None, &changed, &failed);
     let a = &app.notes[Path::new("sub/A.md")];
     assert!(a.dirty && a.text.starts_with("precious edit"), "the edit stays in the buffer: {:?}", a.text);
     assert_eq!(crate::note_props::unstamped(&read(&d, "sub/A.md")), "see [[Target]]\n", "the file is not touched");
@@ -549,7 +561,7 @@ fn data_007_a_drawing_that_cannot_be_read_or_parsed_opens_with_the_error_and_is_
         doc.dirty = true;
         doc.last_edit = Instant::now() - Duration::from_secs(5);
         app.autosave();
-        app.save_drawing(rel);
+        app.save_drawing(crate::git::TreeGuard::shared_test(), rel);
         assert_eq!(std::fs::read(d.join(name)).unwrap(), bytes, "{name}: the file is as it was");
     }
     assert_eq!(listing(&d), before, "no temporary file and no conflict copy");
@@ -596,7 +608,7 @@ fn has_circle(out: &eframe::egui::FullOutput, radius: f32, fill: eframe::egui::C
 fn data_009_a_note_that_could_not_be_saved_has_a_red_dot_on_its_tab_and_not_saved_in_the_status_bar() {
     let (mut app, _d) = app_in("red-dot", &[("N.md", b"base\n")]);
     app.open(Path::new("N.md"), false);
-    let mut hl = crate::ui_test_support::Headless::new();
+    let mut hl = crate::ui_test_support::Headless::new_held();
     hl.settle(&mut app);
     let (red, grey) = (crate::theme::palette().link_missing, crate::theme::palette().muted);
     // edited, not saved yet and nothing wrong: a grey dot and "Saving…" (the edit is "in the future", so no frame saves it)
@@ -642,4 +654,254 @@ fn addon_025_a_note_dragged_out_of_the_addons_folder_says_that_it_stays_private_
     assert!(!toasted(&app, "stay private"), "a note of no private type is not told about: {:?}", app.toasts);
     app.move_into(Path::new("addons/Mail/2026/12/Invoice.md"), Path::new("Dir")).unwrap();
     assert!(toasted(&app, "the notes of the type email stay private"), "{:?}", app.toasts);
+}
+
+// spec: DATA-003, OWN-009
+#[test]
+fn a_whole_note_that_an_add_on_proposes_over_an_unsaved_buffer_loses_neither_text() {
+    use crate::extension::services::propose::{Grant, Outcome, Propose};
+    use serde_json::json;
+    let (mut app, d) = app_in("whole-buffer", &[]);
+    let propose = Propose::new("zammad", "Zammad").unwrap();
+    propose.set_grant(Grant { folders: vec!["addons".into()] });
+    let whole = |text: &str| json!({"account": "a", "id": "t1", "title": "One", "text": text});
+    propose.propose(&whole("first")).unwrap();
+    let Outcome::Written { path, .. } = propose.apply(app.vault.as_mut().unwrap(), "addons").remove(0) else { panic!("written") };
+    let rel = path.to_string_lossy().replace('\\', "/");
+    app.open(&path, false);
+    let typed = app.notes[&path].text.as_str().replace("first", "first, typed in the open note");
+    type_text(&mut app, &rel, &typed);
+    // the proposal is written over the file while the buffer is dirty, then the buffer is saved
+    propose.propose(&whole("second")).unwrap();
+    propose.apply(app.vault.as_mut().unwrap(), "addons");
+    app.autosave();
+    let all: Vec<String> = std::fs::read_dir(d.join(path.parent().unwrap())).unwrap().flatten().map(|e| std::fs::read_to_string(e.path()).unwrap_or_default()).collect();
+    assert!(all.iter().any(|t| t.contains("second")), "the add-on's version is there: {all:?}");
+    assert!(all.iter().any(|t| t.contains("first, typed in the open note")), "and so is what was typed in the open note: {all:?}");
+}
+
+// spec: DATA-034
+#[test]
+fn data_034_a_note_that_fails_to_read_opens_as_unreadable_is_told_once_and_its_file_stays() {
+    let bad = format!("{}\nsee [[Good]]\n- [ ] task\n", crate::vault::PANIC_MARKER);
+    let (mut app, d) = app_in("read-failed", &[("Bad.md", bad.as_bytes()), ("Good.md", b"fine\n")]);
+    let v = app.vault.as_ref().unwrap();
+    assert!(v.file(Path::new("Bad.md")).is_some(), "it is in the file list");
+    assert!(v.notes[Path::new("Good.md")].unreadable.is_none());
+    app.tell_unread_notes();
+    assert!(toasted(&app, "Bad.md"), "the toast names the note: {:?}", app.toasts);
+    let told = app.toasts.len();
+    app.tell_unread_notes();
+    app.rescan();
+    app.tell_unread_notes();
+    assert_eq!(app.toasts.len(), told, "once for the note and the run");
+    app.open(Path::new("Bad.md"), false);
+    let doc = &app.notes[Path::new("Bad.md")];
+    assert_eq!(doc.unreadable.as_deref(), Some(crate::vault::READ_FAILED_WHY));
+    assert_eq!(doc.text, "");
+    // a buffer that was made dirty anyway is never written over the file
+    let doc = app.notes.get_mut(Path::new("Bad.md")).unwrap();
+    doc.text = ("x".to_string()).into();
+    doc.dirty = true;
+    doc.last_edit = Instant::now() - Duration::from_secs(5);
+    app.autosave();
+    let _ = app.flush_all();
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Bad.md"));
+    app.rescan();
+    assert_eq!(std::fs::read(d.join("Bad.md")).unwrap(), bad.as_bytes(), "the file is untouched");
+    assert_eq!(names(&d, "Bad"), vec!["Bad.md"], "and nothing else was made");
+    assert!(app.notes[Path::new("Bad.md")].save_error.is_some(), "the refusal is told");
+}
+
+// spec: DATA-034
+#[test]
+fn data_034_several_notes_that_fail_to_read_are_one_toast_with_the_count_and_the_first_names() {
+    let bad = format!("{}\n", crate::vault::PANIC_MARKER);
+    let (mut app, _d) = app_in("read-failed-many", &[("A.md", bad.as_bytes()), ("B.md", bad.as_bytes()), ("C.md", b"fine\n")]);
+    app.tell_unread_notes();
+    assert_eq!(app.toasts.len(), 1, "{:?}", app.toasts);
+    assert!(toasted(&app, "2") && toasted(&app, "A.md") && toasted(&app, "B.md") && !toasted(&app, "C.md"), "{:?}", app.toasts);
+}
+
+// spec: DATA-034
+#[test]
+fn data_034_a_typed_text_that_fails_to_read_stays_in_the_buffer_and_is_saved_whole() {
+    let (mut app, d) = app_in("typed-fails", &[("N.md", b"# N\nbase\n")]);
+    app.open(Path::new("N.md"), false);
+    let typed = format!("{}\n# N\nbase and typed [[N]]\n", crate::vault::PANIC_MARKER);
+    type_text(&mut app, "N.md", &typed);
+    let n = &app.vault.as_ref().unwrap().notes[Path::new("N.md")];
+    assert!(n.unreadable.is_some() && n.text.is_empty(), "the index could not read it");
+    assert!(app.notes[Path::new("N.md")].unreadable.is_none(), "the buffer is the person's own");
+    app.autosave();
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(!doc.dirty, "saved: {:?}", doc.save_error);
+    assert_eq!(doc.text.to_string(), typed, "the buffer did not take the empty text of the index");
+    assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), typed, "the whole text is on disk");
+    // the next edit is saved as well, and the window's looks at the note do not empty the buffer
+    let more = format!("{typed}more\n");
+    type_text(&mut app, "N.md", &more);
+    app.autosave();
+    assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), more);
+    app.reload_buffer(Path::new("N.md"));
+    app.ensure_buffer(Path::new("N.md"));
+    assert_eq!(app.notes[Path::new("N.md")].text.to_string(), more);
+    // the same bytes written again from outside: the scan reads the file again, and the buffer keeps its text
+    crate::fsutil::write_atomic(&d.join("N.md"), read(&d, "N.md").as_bytes()).unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(doc.unreadable.is_none() && doc.text == more && !doc.dirty, "{:?}", doc.unreadable);
+}
+
+// spec: DATA-034, DATA-003
+#[test]
+fn data_034_an_unsaved_text_survives_a_file_that_was_replaced_by_a_text_that_fails_to_read() {
+    let (mut app, d) = app_in("replaced-fails", &[("N.md", b"base\n")]);
+    app.open(Path::new("N.md"), false);
+    let typed = "my own unsaved words\n";
+    type_text(&mut app, "N.md", typed);
+    // another program replaces the file with a text that Shale's reading fails on
+    let bad = format!("{}\nfrom outside\n", crate::vault::PANIC_MARKER);
+    crate::fsutil::write_atomic(&d.join("N.md"), bad.as_bytes()).unwrap();
+    app.rescan();
+    assert!(app.vault.as_ref().unwrap().read_failed(Path::new("N.md")));
+    assert!(app.notes[Path::new("N.md")].dirty, "the buffer keeps its edits");
+    app.autosave();
+    assert_eq!(read(&d, "N.md"), bad, "the file is unchanged");
+    let copies: Vec<String> = names(&d, "N").into_iter().filter(|n| n != "N.md").collect();
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(read(&d, &copies[0]), typed, "the typed text is in a conflict copy");
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!(doc.unreadable.as_deref(), Some(crate::vault::READ_FAILED_WHY), "the buffer shows the unreadable note");
+    assert!(!doc.dirty && doc.text.to_string().is_empty());
+    // and what is in it now can never be saved over the file, not even forced
+    let doc = app.notes.get_mut(Path::new("N.md")).unwrap();
+    doc.dirty = true;
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
+    assert_eq!(read(&d, "N.md"), bad);
+    assert!(app.notes[Path::new("N.md")].save_error.is_some());
+}
+
+// spec: DATA-034, DATA-011, DATA-037
+#[test]
+fn data_034_a_typed_text_that_fails_to_read_and_cannot_be_saved_goes_to_the_recovery_folder_whole() {
+    let (mut app, d) = app_in("typed-fails-rescue", &[("N.md", b"base\n"), ("Bad.md", format!("{}\n", crate::vault::PANIC_MARKER).as_bytes())]);
+    let (n, rec) = (Path::new("N.md"), test_dir::TestDir::new("data-typed-fails-rec"));
+    app.recovery.root = rec.join("recovery");
+    app.open(Path::new("Bad.md"), false);
+    app.open(n, true);
+    let typed = format!("{}\nprecious words\n", crate::vault::PANIC_MARKER);
+    type_text(&mut app, "N.md", &typed);
+    assert!(app.vault.as_ref().unwrap().read_failed(n), "the index has no text of it");
+    // the disk is full: the save fails
+    let full = fault::arm(Step::Write, 0, Fault::NoSpace);
+    for hit in 1..8 {
+        fault::also(Step::Write, hit, Fault::NoSpace);
+    }
+    app.save_note(crate::git::TreeGuard::shared_test(), n);
+    drop(full);
+    assert!(app.notes[n].dirty && app.notes[n].save_error.is_some());
+    assert_eq!(read(&d, "N.md"), "base\n");
+    // the break: in `buffers_to_rescue` leave out the notes of which the index says `read_failed` too: the only copy of the text is then lost at the end
+    let (saved, unkept) = app.rescue_unsaved();
+    assert!(unkept.is_empty(), "{unkept:?}");
+    assert_eq!(saved.len(), 1, "the note that could not be read has nothing to rescue: {saved:?}");
+    assert_eq!(crate::fsutil::read_to_string(&saved[0]).unwrap(), typed);
+    assert!(app.buffers_all_placed());
+}
+
+// spec: DATA-034, DATA-008
+#[test]
+fn data_034_links_of_an_import_are_not_put_into_an_open_note_that_could_not_be_read_and_the_person_is_told() {
+    let bad = format!("{}\n", crate::vault::PANIC_MARKER);
+    let (mut app, d) = app_in("links-unread", &[("Bad.md", bad.as_bytes()), ("N.md", b"base\n"), ("New.md", b"new\n")]);
+    let (unread, own) = (Path::new("Bad.md"), Path::new("N.md"));
+    app.open(unread, false);
+    app.open(own, true);
+    // the break: in `add_to_open_note` take out the question for `unreadable`: the buffer is dirty with links that are never saved and that no rescue takes
+    app.add_links(unread, &[PathBuf::from("New.md")], &[], &[], &[], None);
+    assert!(toasted(&app, "NOT added to “Bad.md”"), "{:?}", app.toasts);
+    assert!(!app.notes[unread].dirty && app.notes[unread].text.to_string().is_empty());
+    assert_eq!(read(&d, "Bad.md"), bad);
+    // the person's own text that Shale's reading fails on is a buffer like any other: it gets them
+    let typed = format!("{}\nown words\n", crate::vault::PANIC_MARKER);
+    type_text(&mut app, "N.md", &typed);
+    app.add_links(own, &[PathBuf::from("New.md")], &[], &[], &[], None);
+    app.save_note(crate::git::TreeGuard::shared_test(), own);
+    assert_eq!(crate::note_props::unstamped(&read(&d, "N.md")), format!("{typed}- [[New]]\n"));
+}
+
+// spec: DATA-008, #1487
+#[test]
+fn data_008_pasted_text_with_a_nul_is_replaced_in_the_hook_and_said_once() {
+    let (mut app, _d) = app_in("nul-paste", &[("N.md", b"base\n")]);
+    let ctx = egui::Context::default();
+    let mut raw = egui::RawInput {
+        events: vec![egui::Event::Paste("a\0b".into()), egui::Event::Paste("c\0\0d".into()), egui::Event::Text("e\0".into()), egui::Event::Ime(egui::ImeEvent::Commit("\0f".into())), egui::Event::Text("plain".into())],
+        ..Default::default()
+    };
+    // the break: in `raw_input_hook` take out the `replace_nul_in_input` call: the events keep their NUL characters, and nothing is said
+    eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+    let texts: Vec<String> = raw
+        .events
+        .iter()
+        .map(|e| match e {
+            egui::Event::Paste(t) | egui::Event::Text(t) | egui::Event::Ime(egui::ImeEvent::Commit(t)) => t.clone(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(texts, ["a\u{fffd}b", "c\u{fffd}\u{fffd}d", "e\u{fffd}", "\u{fffd}f", "plain"]);
+    assert_eq!(app.toasts.iter().filter(|(t, _)| t.contains("NUL character in the pasted text")).count(), 1, "two pastes say it once");
+    // typed and IME text is replaced without a message, and a paste without a NUL says nothing
+    let before = app.toasts.len();
+    raw.events = vec![egui::Event::Paste("fine".into()), egui::Event::Text("x\0".into())];
+    eframe::App::raw_input_hook(&mut app, &ctx, &mut raw);
+    assert_eq!(app.toasts.len(), before);
+}
+
+// spec: DATA-008, #1487
+#[test]
+fn data_008_an_open_note_that_becomes_unreadable_keeps_its_text_read_only_and_takes_the_file_when_it_is_readable_again() {
+    let utf16 = crate::encoding::Charset::encode_utf16("# Title\n\nhello there\n", true, false);
+    let (mut app, d) = app_in("nul-keeps", &[("N.md", b"words to keep\n"), ("E.md", b"edited\n"), ("Never.md", &utf16)]);
+    app.open(Path::new("N.md"), false);
+    app.open(Path::new("Never.md"), true);
+    // a note that was never loaded shows only the message
+    assert_eq!(app.notes[Path::new("Never.md")].kept, None);
+    // a clean buffer: the file becomes UTF-16 text without a mark
+    crate::fsutil::write_atomic(&d.join("N.md"), &utf16).unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert!(doc.unreadable.is_some() && !doc.dirty);
+    // the break: in `NoteDoc::reload_dropping_edits` take out the `(Some(_), false) => self.kept = …` arm: the person's text is gone
+    assert_eq!(doc.kept.as_deref(), Some("words to keep\n"));
+    assert_eq!(doc.text, "", "the buffer's own text is empty, so nothing saves or indexes the kept text");
+    app.autosave();
+    let _ = app.flush_all();
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("N.md"));
+    assert_eq!(std::fs::read(d.join("N.md")).unwrap(), utf16, "the file is never touched");
+    // a reload that leaves it unreadable, for another reason, keeps the text too
+    crate::fsutil::write_atomic(&d.join("N.md"), b"x\ny\0\n").unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!(doc.kept.as_deref(), Some("words to keep\n"));
+    assert!(doc.unreadable.as_deref().is_some_and(|why| why.contains("line 2")), "{:?}", doc.unreadable);
+    // readable again: the buffer takes the file
+    crate::fsutil::write_atomic(&d.join("N.md"), b"now text\n").unwrap();
+    app.rescan();
+    let doc = &app.notes[Path::new("N.md")];
+    assert_eq!((doc.unreadable.clone(), doc.kept.clone(), doc.text.to_string()), (None, None, "now text\n".to_string()));
+
+    // a buffer with unsaved edits: the save is a conflict, the edits are in the copy and stay in the buffer, read-only
+    app.open(Path::new("E.md"), true);
+    type_text(&mut app, "E.md", "my unsaved edits\n");
+    crate::fsutil::write_atomic(&d.join("E.md"), &utf16).unwrap();
+    app.save_note(crate::git::TreeGuard::shared_test(), Path::new("E.md"));
+    let doc = &app.notes[Path::new("E.md")];
+    assert!(doc.unreadable.is_some() && !doc.dirty);
+    assert_eq!(doc.kept.as_deref(), Some("my unsaved edits\n"));
+    assert_eq!(std::fs::read(d.join("E.md")).unwrap(), utf16, "the file is untouched");
+    let copies = names(&d, "E (");
+    assert_eq!(copies.len(), 1, "{copies:?}");
+    assert_eq!(std::fs::read(d.join(&copies[0])).unwrap(), b"my unsaved edits\n", "the copy holds the edits");
 }

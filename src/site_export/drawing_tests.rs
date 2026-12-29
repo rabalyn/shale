@@ -1,7 +1,7 @@
 //! Drawings in a site (SITE-037, SITE-038, SITE-006, SITE-007): what an export writes for a drawing
 //! that a published note embeds, in each of the three formats.
 
-use super::test_support::{everything, has, page, paths, text, Fixture};
+use super::test_support::{everything, has, page, paths, svg_words, text, Fixture};
 use crate::drawing::{excalidraw_md, Scene};
 
 const MAP: &str = r##"{"type":"excalidraw","version":2,"elements":[
@@ -71,7 +71,7 @@ fn site_037_a_drawing_that_a_published_note_embeds_is_written_as_an_svg_picture(
     assert!(linked.media.is_empty() && !has(&linked, "static/media/drawings/Map.excalidraw.svg"));
 }
 
-// spec: SITE-037, SITE-007, SITE-082
+// spec: SITE-037, SITE-007, SITE-082, SITE-108
 #[test]
 fn site_037_links_in_a_drawing_follow_the_rule_of_links_in_notes() {
     let f = vault("s037l");
@@ -84,7 +84,9 @@ fn site_037_links_in_a_drawing_follow_the_rule_of_links_in_notes() {
     assert!(map.contains("my friend") && !map.contains("hidden") && !map.contains("Hidden") && !map.contains("[["), "{map}");
     let board = text(&e, "static/media/drawings/Board.canvas.svg");
     assert!(board.contains("<a href=\"../../public/\"") && board.contains("a card"), "{board}");
-    assert!(board.contains(">Hidden</text>") && !board.contains("/hidden"), "a card of a note that is not published is its text: {board}");
+    // a card of a note that is not published is one phrase, not its path (SITE-108); a published one is its title
+    assert!(svg_words(&board).contains(crate::markdown::export_scope::NOT_AVAILABLE) && !board.contains("Hidden") && !board.contains("/hidden"), "{board}");
+    assert!(board.contains(">Public</text>") && !board.contains("Public.md"), "{board}");
     // the drawing is no note and links nothing in the data files (SITE-038)
     assert_eq!(e.notes.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["N.md", "Public.md"]);
     let data = format!("{}{}", text(&e, "data/graph.json"), text(&e, "data/backlinks.json"));

@@ -16,7 +16,7 @@ impl ShaleApp {
                     self.toast(e);
                 }
             }
-            Ok(Some(question)) => self.modal = Some(Modal::OpenUnlisted { path: abs.to_path_buf(), question }),
+            Ok(Some(question)) => self.open_modal(Modal::OpenUnlisted { path: abs.to_path_buf(), question }),
             Err(e) => self.toast(e),
         }
     }

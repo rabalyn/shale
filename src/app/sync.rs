@@ -6,7 +6,7 @@ use super::{muted, ShaleApp};
 use crate::busy::{self, Key};
 use crate::git::host::test_sync;
 use crate::git::{self, lfs, Git, TreeGuard, TreeLock};
-use crate::gitsync::{self, Report};
+use crate::gitsync::{self, Report, SyncFailure};
 use crate::theme;
 use crate::vault_state::LfsDownload;
 use eframe::egui::{self, Ui};
@@ -21,10 +21,10 @@ pub(crate) use crate::gitsync::schedule::GIT_SYNC;
 pub(crate) const LFS_SETUP: Key = Key::new("git-lfs-setup");
 
 /// The LFS download queue as a task (JOB-026): one download runs at a time, the others wait in
-/// `pulls`. It cannot be stopped, because `git lfs pull` writes the files itself.
+/// `pulls`. It cannot be stopped: the download takes no stop request.
 pub(crate) const LFS_DOWNLOAD: Key = Key::new("git-lfs-download");
 
-/// A running `git lfs pull`: for one file a player asked for, or for the whole vault (`always`).
+/// A running LFS download: for one file a player asked for, or for the whole vault (`always`).
 struct PullJob {
     vault: PathBuf,
     /// The file (absolute); None: the whole repository.
@@ -32,19 +32,53 @@ struct PullJob {
     job: busy::Job<Result<(), String>>,
 }
 
+/// How long the window waits for a running sync's merge step before it saves (SYNC-013).
+pub(crate) const TREE_WAIT: Duration = Duration::from_secs(30);
+
+/// The lock of the open vault's files in the window: [`TreeLock::unbound`] until a vault is open, and again when it is left (SYNC-145). What
+/// a job of the vault that was left holds stays that vault's lock; the vault opened again gets the same lock as that job.
+pub struct VaultTree(TreeLock);
+
+impl Default for VaultTree {
+    fn default() -> Self {
+        VaultTree(TreeLock::unbound())
+    }
+}
+
+impl std::ops::Deref for VaultTree {
+    type Target = TreeLock;
+    fn deref(&self) -> &TreeLock {
+        &self.0
+    }
+}
+
+impl VaultTree {
+    /// The lock of the vault that was just opened, or the one of none when it is left.
+    pub(crate) fn set(&mut self, lock: TreeLock) {
+        self.0 = lock;
+    }
+}
+
 /// The sync's state in the app.
 #[derive(Default)]
 pub struct SyncState {
     pub git: Git,
+    /// What is needed to tell what of the session state is private (SYNC-231).
+    pub(crate) privacy: super::state_privacy::StatePrivacy,
     /// The managed git and the choice of git (SYNC-023…SYNC-029).
     pub managed: crate::git::install_ui::ManagedState,
     /// A running sync: its vault and where its result arrives.
-    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, String>>)>,
+    pub(crate) job: Option<(PathBuf, busy::Job<Result<Report, SyncFailure>>)>,
     /// Held by the job while it changes files in the vault, and by the window while it writes
     /// notes (SYNC-013).
-    pub tree: TreeLock,
+    pub tree: VaultTree,
+    /// Held from the end of `on_exit` until the process ends: a sync job that is about to merge waits on it and never starts a
+    /// merge that the exit would cut off (SYNC-124).
+    pub(crate) exit_hold: Option<crate::git::TreeGuard>,
     /// The "could not wait for the sync" message was shown and nothing was saved since.
     pub(crate) tree_told: bool,
+    /// How long the window waits for the tree lock; none: [`TREE_WAIT`] (the window's `tree_wait`). A test sets it short, so that the wait is not a test's time (DEV-130).
+    pub(crate) tree_wait: Option<Duration>,
     /// When the last sync started (None = sync as soon as possible).
     pub(crate) last_start: Option<Instant>,
     /// The last result: (local time, summary or error).
@@ -57,6 +91,8 @@ pub struct SyncState {
     pull: Option<PullJob>,
     /// Files asked for while a download runs (absolute paths); None: the whole vault.
     pub(crate) pulls: VecDeque<Option<PathBuf>>,
+    /// The failure of the last download of the whole vault that was told: the same one is not told again (SYNC-250).
+    pull_told: Option<String>,
     /// `git --version`, looked up once (None inside = git is missing).
     pub(crate) git_version: Option<Option<String>>,
     /// What the cheap checks found when the last sync failed for an SSH key (SYNC-077): written by the
@@ -64,6 +100,11 @@ pub struct SyncState {
     pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
     /// The report of the last sync that worked (the wizard's test sync tells it in words, SYNC-058).
     pub last_report: Option<Report>,
+    /// The vault that report belongs to, and (held file, note that links to it) of it (NOTIF-184).
+    pub(crate) report_root: Option<PathBuf>,
+    pub(crate) held_links: Vec<(PathBuf, PathBuf)>,
+    /// The vault and the commit its files were last scanned for after a sync that left them alone; None: the next sync scans (PERF-086).
+    pub(crate) scanned: Option<(PathBuf, Option<String>)>,
     /// The "Turn on sync" wizard, the detection of shared folders and the move out (SYNC-047…SYNC-063).
     pub setup: crate::gitsync::wizard::Setup,
     /// The URL field in the settings.
@@ -82,8 +123,19 @@ pub struct SyncState {
     pub(crate) convert: super::lfs_convert::ConvertState,
     /// The editor of `.gitignore` and the push check (SYNC-088…SYNC-096).
     pub(crate) ignore: super::ignore_ui::IgnoreState,
+    /// The list of changes to private notes (SYNC-215).
+    pub(crate) trail: super::trail_ui::TrailState,
     /// Where the settings controls were drawn (for UI tests).
     pub(crate) rects: Vec<(&'static str, egui::Rect)>,
+}
+
+/// What taking the lock of the vault's files found.
+pub(super) enum TreeHold {
+    Held(TreeGuard),
+    /// A sync or a move still has it after the wait.
+    Busy,
+    /// A move had ended and was followed: the lock is not held.
+    Followed,
 }
 
 impl SyncState {
@@ -109,9 +161,12 @@ impl SyncState {
         self.lfs_job = None;
         self.pull = None;
         self.pulls.clear();
+        self.pull_told = None;
         self.last_start = None;
         self.last = None;
         self.last_report = None;
+        self.report_root = None;
+        self.held_links.clear();
         self.facts = Default::default();
         self.lfs = lfs::Status::default();
         self.setup.forget_vault();
@@ -123,12 +178,20 @@ impl SyncState {
         self.convert = Default::default();
         self.ignore.forget();
         self.tree_told = false;
+        self.tree.set(TreeLock::unbound());
     }
 
     /// The git changed (SYNC-024): `git --version` is looked up again.
     pub(crate) fn forget_git_version(&mut self) {
         self.git_version = None;
     }
+}
+
+/// The lock of the vault's files that the program keeps from the end of `on_exit` until the process is gone (SYNC-124): a merge that runs
+/// ends first, for at most `wait`; a sync job that is about to merge finds the lock taken and waits for ever, so no merge is started that the
+/// exit would cut off. None: a merge was still running after `wait` (the exit goes on, and the next start undoes what is left).
+pub(crate) fn hold_tree_at_exit(tree: &crate::git::TreeLock, wait: Duration) -> Option<crate::git::TreeGuard> {
+    tree.hold_for(wait)
 }
 
 impl ShaleApp {
@@ -155,7 +218,15 @@ impl ShaleApp {
         let s = &self.vdata.settings.sync;
         // the young chat notes wait before they are committed (CHAT-443); a folder that is no folder of the vault holds nothing
         let holding = git::holding::Holding::of_config(&self.vdata, &self.cfg);
-        git::Options { commit_prefix: s.commit_prefix.clone(), commit_suffix: s.commit_suffix.clone(), host: git::host_name(), stamp: git::stamp_now(), holding, private_folders: self.ignore_sources().folders() }
+        git::Options {
+            commit_prefix: s.commit_prefix.clone(),
+            commit_suffix: s.commit_suffix.clone(),
+            host: git::host_name(),
+            stamp: git::stamp_now(),
+            holding,
+            private_folders: self.ignore_sources().folders(),
+            failed: self.vault.as_ref().map(|v| v.failed_texts()).unwrap_or_default(),
+        }
     }
 
     /// "Store pictures, PDFs and media with Git LFS": set the repository up in the background, then sync (SYNC-017).
@@ -164,7 +235,9 @@ impl ShaleApp {
             return;
         }
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
-        self.flush_all();
+        if let Err(unsaved) = self.flush_all() {
+            return self.toast(unsaved.message());
+        }
         let (git, tree, opts, ctx, job_root) = (self.sync.git.clone(), self.sync.tree.clone(), self.sync_options(), self.ctx.clone(), root.clone());
         let job = self.busy.spawn(
             LFS_SETUP,
@@ -227,7 +300,7 @@ impl ShaleApp {
             self.sync.pull = None;
             match (file, same_vault, r) {
                 (Some(abs), _, r) => self.media.download_done(ctx, &abs, r),
-                (None, true, Err(e)) => self.toast(format!("Downloading the LFS files failed: {e}")),
+                (None, true, r) => self.whole_pull_ended(r),
                 _ => {}
             }
             ctx.request_repaint();
@@ -241,7 +314,19 @@ impl ShaleApp {
         }
     }
 
-    /// `git lfs pull` in the background, holding the tree lock: for one file (SYNC-020, VAULT-018
+    /// A download of the whole vault ended. It follows every sync, so a failure that did not change is not told again.
+    fn whole_pull_ended(&mut self, r: Result<(), String>) {
+        match r {
+            Ok(()) => self.sync.pull_told = None,
+            Err(e) if self.sync.pull_told.as_ref() != Some(&e) => {
+                self.toast(format!("Downloading the LFS files failed: {e}"));
+                self.sync.pull_told = Some(e);
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// An LFS download in the background, the tree lock held while files are written: for one file (SYNC-020, VAULT-018
     /// checks its path) or for the whole vault.
     /// False: a download task is still listed, nothing was started.
     fn start_pull(&mut self, ctx: &egui::Context, root: PathBuf, file: Option<PathBuf>) -> bool {
@@ -273,30 +358,108 @@ impl ShaleApp {
         self.sync.git_version.clone().flatten()
     }
 
-    /// Take the lock on the vault's files before the window writes to them, waiting (a local
-    /// merge is quick) up to 30 seconds for a running sync. None: the sync is still changing
-    /// files; the caller writes nothing and the buffers stay dirty (SYNC-013).
-    pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
-        let g = self.sync.tree.hold_for(Duration::from_secs(30));
-        if g.is_some() {
-            self.sync.tree_told = false;
-        } else if !self.sync.tree_told {
-            self.sync.tree_told = true;
-            self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());
+    /// The lock of [`Self::hold_sync_tree`] and what to do about a move of the source folders that ended while it waited (#1372).
+    pub(super) fn hold_or_follow(&mut self) -> TreeHold {
+        // the move of the window has the lock: waiting for it on the window's thread would be waiting for the window's own next frame (VAULT-072)
+        if self.move_job.holds_tree() {
+            return TreeHold::Busy;
         }
-        g
+        // a wait for the lock ends when the system asks the program to end (DATA-038), unless it is the work of the end itself that waits
+        let give_up = self.program_end.give_up_waiting();
+        let Some(g) = self.sync.tree.hold_for_until(self.sync.tree_wait.unwrap_or(self.tree_wait), give_up) else {
+            if !std::mem::replace(&mut self.sync.tree_told, true) {
+                self.toast("The sync is still changing files in the vault, so nothing was saved yet. Your edits are kept and are saved when it is done".to_string());
+            }
+            return TreeHold::Busy;
+        };
+        if !self.addons_move.ended_unfollowed() {
+            self.sync.tree_told = false;
+            return TreeHold::Held(g);
+        }
+        // the files are at their new paths and the buffers at the old ones: the lock is let go (following takes it) and the move is followed
+        drop(g);
+        self.addons_move_follow();
+        TreeHold::Followed
     }
 
-    /// A sync that only waits `run` and then reports `ok` (a panic when not), for the tests of the
-    /// waits for a sync.
+    /// Take the lock on the vault's files before the window writes to them, waiting (a local
+    /// merge is quick) up to 30 seconds for a running sync or move. None: the sync is still changing
+    /// files; the caller writes nothing and the buffers stay dirty (SYNC-013). None also when a move of the
+    /// source folders had ended and was followed just now: the caller has a path from before the move, so it writes
+    /// nothing and the person is told to try again (#1372, ADDON-023). It never gives the lock after following a move.
+    pub(crate) fn hold_sync_tree(&mut self) -> Option<TreeGuard> {
+        // VAULT-071: the job of the move took the lock and somebody holds it. This call could only wait and then be refused (a job that has
+        // taken the lock is never followed by a `Held`), so it is refused at once, also at the end of the program.
+        if self.move_job.holds_tree() {
+            self.toast(self.move_busy_message());
+            return None;
+        }
+        if self.addons_move.ended_unfollowed() && self.sync.tree.is_held() && !self.program_end.ending() {
+            self.toast(crate::i18n::tr("files-being-moved"));
+            return None;
+        }
+        match self.hold_or_follow() {
+            TreeHold::Held(g) => Some(g),
+            TreeHold::Busy => None,
+            TreeHold::Followed => {
+                self.toast("The source folders were just moved into the addons folder, so this was not done. Please try again.".to_string());
+                None
+            }
+        }
+    }
+
+    /// [`Self::hold_sync_tree`] for `flush_all`, which reads its paths from the buffers after it has the lock: a move that ended is followed, and the
+    /// lock is taken again, so the buffers (now at the new paths) are saved there (#1372).
+    pub(crate) fn hold_sync_tree_following(&mut self) -> Option<TreeGuard> {
+        match self.hold_or_follow() {
+            TreeHold::Held(g) => Some(g),
+            TreeHold::Busy => None,
+            TreeHold::Followed => match self.hold_or_follow() {
+                TreeHold::Held(g) => Some(g),
+                TreeHold::Busy | TreeHold::Followed => None,
+            },
+        }
+    }
+
+    /// The lock if it is free right now, for what never blocks (the autosave, Save as UTF-8): None while a sync or a move has it and while a move
+    /// has ended and is not followed, which is then taken in without waiting, so the next frame saves at the new paths (#1372).
+    pub(crate) fn try_hold_sync_tree(&mut self) -> Option<TreeGuard> {
+        self.try_hold_sync_tree_or_wake(None)
+    }
+
+    /// [`Self::try_hold_sync_tree`] that, when the lock is taken and `wake` is given, wakes the window once the lock is let go (PERF-027), so a held-back save is made at once.
+    /// After a move that ended the next frame, soon, finds it followed and the lock free.
+    pub(crate) fn try_hold_sync_tree_or_wake(&mut self, wake: Option<egui::Context>) -> Option<TreeGuard> {
+        // the job that the end of the program left running: its lock is let go before the process ends, and the buffers name the old paths
+        if self.move_job.holds_tree() {
+            return None;
+        }
+        let window = wake.clone();
+        let g = match wake {
+            Some(ctx) => self.sync.tree.try_hold_or_wake(move || ctx.request_repaint())?,
+            None => self.sync.tree.try_hold()?,
+        };
+        if !self.addons_move.ended_unfollowed() {
+            return Some(g);
+        }
+        drop(g);
+        self.addons_move_poll();
+        if let Some(ctx) = window {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        None
+    }
+
+    /// A sync that runs until `gate` gets a message (or its sender is dropped) and then reports `ok` (a panic
+    /// when not), for the tests of the waits for a sync: it ends when the test says so, not after a time (DEV-130).
     #[cfg(test)]
-    pub(crate) fn sync_test_job(&mut self, run: Duration, ok: bool) {
+    pub(crate) fn sync_test_job(&mut self, gate: std::sync::mpsc::Receiver<()>, ok: bool) {
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return };
         let job = self.busy.spawn(
             GIT_SYNC,
             "Syncing with git…",
             move || {
-                std::thread::sleep(run);
+                let _ = gate.recv();
                 assert!(ok, "the sync of the test dies");
                 Ok(Report::default())
             },
@@ -309,8 +472,10 @@ impl ShaleApp {
     pub(crate) fn sync_tick(&mut self, ctx: &egui::Context) {
         self.wizard_tick(ctx);
         self.repo_ask_tick(ctx);
+        self.redirect_ask_tick(ctx);
         self.purge_tick(ctx);
         self.ignore_tick(ctx);
+        self.trail_tick(ctx);
         self.lfs_pull_tick(ctx);
         if self.lfs_job_done(ctx) || self.lfs_convert_tick(ctx) {
             return;
@@ -334,7 +499,7 @@ impl ShaleApp {
         }
     }
 
-    /// The note in Settings → Sync for a vault with links to media outside it (MEDIA-023).
+    /// The note in Settings → Add-ons → Sync for a vault with links to media outside it (MEDIA-023).
     pub(crate) fn outside_media_note(&mut self, ui: &mut Ui) {
         let n = self.outside_media_count();
         if n == 0 {
@@ -349,6 +514,30 @@ impl ShaleApp {
                 if n == 1 { "is" } else { "are" }
             ),
         );
+    }
+
+    /// "Connect" or "Change remote" of the Advanced part.
+    fn set_remote(&mut self, root: &Path, url: String) {
+        if crate::gitsync::movein::local_history_of(root, &self.usage.places.history).is_some() {
+            // the versions kept on this computer move into the vault first: a job (SYNC-072)
+            self.start_join(root.to_path_buf(), url);
+            return;
+        }
+        // tried once: busy, nothing is connected and the typed address stays in its field (SYNC-160)
+        let connected = match self.try_hold_sync_tree() {
+            Some(tree) => gitsync::connect(&tree, &self.sync.git, root, &url),
+            None => Err(crate::i18n::tr("templates-tree-busy")),
+        };
+        match connected {
+            Ok(()) => {
+                self.sync.remote = Some(url);
+                self.sync.last_start = None;
+                self.apply_default_ignore_rules();
+                self.toast("Remote set; syncing now");
+                self.start_sync();
+            }
+            Err(e) => self.toast(format!("Could not set the remote: {e}")),
+        }
     }
 
     /// The "Git sync" part of the settings. Returns whether a setting changed.
@@ -414,21 +603,7 @@ impl ShaleApp {
                 self.sync.rects.push(("connect", b.rect));
                 if b.clicked() {
                     let url = self.sync.url.trim().to_string();
-                    if crate::gitsync::movein::local_history_of(&root, &self.usage.places.history).is_some() {
-                        // the versions kept on this computer move into the vault first: a job (SYNC-072)
-                        self.start_join(root.clone(), url);
-                    } else {
-                        match gitsync::connect(&self.sync.git, &root, &url) {
-                            Ok(()) => {
-                                self.sync.remote = Some(url);
-                                self.sync.last_start = None;
-                                self.apply_default_ignore_rules();
-                                self.toast("Remote set; syncing now");
-                                self.start_sync();
-                            }
-                            Err(e) => self.toast(format!("Could not set the remote: {e}")),
-                        }
-                    }
+                    self.set_remote(&root, url);
                 }
                 busy::ui::status(ui, &self.busy, &crate::gitsync::wizard::CONNECT);
             });
@@ -438,7 +613,7 @@ impl ShaleApp {
             return changed;
         }
         crate::settings::anchor::anchor(ui, "sync.lfs", |ui| self.lfs_settings_ui(ui));
-        crate::settings::anchor::anchor(ui, "sync.ignore", |ui| self.ignore_settings_ui(ui));
+        self.private_settings_ui(ui);
         let writable = self.vdata.settings_writable();
         let lfs_installed = self.sync.lfs.version.is_some();
         let rects = ui.add_enabled_ui(writable, |ui| {
@@ -496,7 +671,7 @@ impl ShaleApp {
                 let status = match &self.sync.last {
                     Some((t, Ok(s))) => muted(format!("Last sync {t}: {s}")),
                     Some((t, Err(e))) => {
-                        let what = problem.as_ref().map_or(e.clone(), |p| p.words());
+                        let what = problem.as_ref().map_or_else(|| gitsync::names::said(e), |p| p.words());
                         egui::RichText::new(format!("Last sync {t} failed: {what}")).color(theme::palette().link_missing)
                     }
                     None => muted("Not synced yet in this session"),
@@ -585,12 +760,28 @@ mod tests {
 
     fn wait(app: &mut ShaleApp) {
         let ctx = egui::Context::default();
-        let t = Instant::now();
-        while app.sync.running() || app.sync.lfs_job_running() {
-            assert!(t.elapsed() < Duration::from_secs(30), "sync did not finish");
-            std::thread::sleep(Duration::from_millis(10));
+        crate::ui_test_support::poll_until("the sync finished", || {
+            if !(app.sync.running() || app.sync.lfs_job_running()) {
+                return true;
+            }
             app.sync_tick(&ctx);
-        }
+            false
+        });
+    }
+
+    // spec: SYNC-161, SYNC-004
+    #[test]
+    fn sync_161_a_remote_is_not_set_while_the_files_are_busy() {
+        let root = test_dir::TestDir::new("app-connect-busy");
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        let mut app = app_on(&v);
+        let v = app.vault.as_ref().unwrap().root.clone();
+        let lock = app.sync.tree.try_hold().expect("the files are free");
+        app.set_remote(&v, "git@example.test:notes.git".to_string());
+        assert!(!v.join(".git").exists() && !v.join(".gitattributes").exists(), "nothing was written");
+        assert!(app.toasts.iter().any(|(m, _)| m.contains(&crate::i18n::tr("templates-tree-busy"))), "{:?}", app.toasts);
+        drop(lock);
     }
 
     // spec: SYNC-002
@@ -605,7 +796,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.persist_config = true;
         let ctx = egui::Context::default();
@@ -654,7 +845,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let ctx = egui::Context::default();
         // a test window, a script run without a kept file and a screenshot run: nothing syncs
         let mut app = app_on(&v);
@@ -682,7 +873,7 @@ mod tests {
         let b = root.join("b");
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
         crate::fsutil::write_atomic(&a.join("Busy.md"), b"base\n").unwrap();
@@ -727,6 +918,55 @@ mod tests {
         assert_eq!(crate::fsutil::read_to_string(a.join(&copies[0])).unwrap(), "typed during the sync\n");
     }
 
+    // spec: SYNC-124, SYNC-128
+    #[test]
+    fn the_exit_takes_the_lock_of_the_files_so_that_no_merge_starts_and_gives_up_on_one_that_still_runs() {
+        let tree = TreeLock::default();
+        // nothing runs: the lock is taken at once and kept (the guard of `exit_hold`)
+        let held = hold_tree_at_exit(&tree, Duration::ZERO).expect("a free lock is taken");
+        assert!(tree.try_hold().is_none(), "the lock is held");
+        // a sync job that is about to merge finds it taken (it waits, `TreeLock::hold`, for as long as the process lives)
+        assert!(tree.hold_for(Duration::ZERO).is_none(), "no merge can start");
+        drop(held);
+        // a merge that still runs when the wait is over: the exit goes on without the lock (the next start undoes what is left)
+        let running = tree.hold();
+        assert!(hold_tree_at_exit(&tree, Duration::ZERO).is_none());
+        drop(running);
+        assert!(hold_tree_at_exit(&tree, Duration::ZERO).is_some(), "and once the merge is done the lock is free again");
+    }
+
+    // spec: SYNC-123, SYNC-014
+    #[test]
+    fn a_sync_that_fails_after_the_merge_still_brings_the_buffers_in_line_and_says_what_came_in() {
+        let root = test_dir::TestDir::new("app-sync-failed");
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let (a, b) = (root.join("a"), root.join("b"));
+        for v in [&a, &b] {
+            std::fs::create_dir_all(v).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
+        }
+        crate::fsutil::write_atomic(&a.join("Clean.md"), b"base\n").unwrap();
+        let busy = TreeLock::default();
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let mut app = app_on(&b);
+        app.start_sync();
+        wait(&mut app);
+        app.open(Path::new("Clean.md"), false);
+        crate::fsutil::write_atomic(&a.join("Clean.md"), b"remote clean\n").unwrap();
+        gitsync::sync(&git, &a, &opts, &busy).unwrap();
+        let rep = gitsync::sync(&git, &b, &opts, &busy).unwrap();
+        // the push after the merge failed: the report comes back with the error
+        // (the line to undo: the `take_in` call in the error branch of `after_sync`)
+        app.after_sync(&b, Err(gitsync::SyncFailure { error: "git push: the remote said no".into(), report: Box::new(rep) }));
+        assert_eq!(app.notes[Path::new("Clean.md")].text, "remote clean\n", "the buffer follows the file the merge changed");
+        assert!(matches!(&app.sync.last, Some((_, Err(e))) if e.contains("the remote said no")), "{:?}", app.sync.last);
+        assert!(app.toasts.iter().any(|(t, _)| t.contains("1 file(s) updated from the remote")), "{:?}", app.toasts);
+    }
+
     // spec: DATA-003, SYNC-013
     #[test]
     fn a_pull_under_unsaved_edits_gives_a_conflict_copy_even_if_autosave_comes_first() {
@@ -738,7 +978,7 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         crate::fsutil::write_atomic(&a.join("N.md"), b"base\n").unwrap();
         let busy = TreeLock::default();
@@ -768,6 +1008,77 @@ mod tests {
         assert_eq!(app.notes[Path::new("N.md")].text, "remote edit\n");
         let copies: Vec<_> = std::fs::read_dir(&b).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).filter(|n| n.starts_with("N (conflict ")).collect();
         assert_eq!(copies.len(), 1, "{copies:?}");
+    }
+
+    /// The vault `a` with a note that was synced, and the window on the vault `b` of the same remote.
+    fn two_devices(root: &Path) -> (Git, PathBuf, PathBuf, ShaleApp) {
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let (a, b) = (root.join("a"), root.join("b"));
+        for v in [&a, &b] {
+            std::fs::create_dir_all(v).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
+        }
+        crate::fsutil::write_atomic(&a.join("N.md"), b"base\n").unwrap();
+        sync_other(&git, &a);
+        let app = app_on(&b);
+        (git, a, b, app)
+    }
+
+    fn sync_other(git: &Git, vault: &Path) {
+        let opts = git::Options { host: "a".into(), stamp: "2026-11-14 1200".into(), ..Default::default() };
+        gitsync::sync(git, vault, &opts, &TreeLock::default()).unwrap();
+    }
+
+    /// How often the window's sync scans the vault.
+    fn scans_of_a_sync(app: &mut ShaleApp) -> usize {
+        let before = crate::vault::RESCANS.with(std::cell::Cell::get);
+        app.start_sync();
+        wait(app);
+        crate::vault::RESCANS.with(std::cell::Cell::get) - before
+    }
+
+    // spec: PERF-086
+    #[test]
+    fn perf_086_a_sync_that_brings_nothing_scans_nothing_and_one_that_changes_a_file_scans() {
+        let root = test_dir::TestDir::new("sync-scan");
+        let (git, a, b, mut app) = two_devices(&root);
+        assert!(scans_of_a_sync(&mut app) > 0, "a note came in");
+        assert_eq!(scans_of_a_sync(&mut app), 0, "nothing came in");
+        crate::fsutil::write_atomic(&b.join("Own.md"), b"b\n").unwrap();
+        assert_eq!(scans_of_a_sync(&mut app), 0, "its own note only goes out");
+        sync_other(&git, &a);
+        crate::fsutil::write_atomic(&a.join("N.md"), b"remote edit\n").unwrap();
+        sync_other(&git, &a);
+        assert!(scans_of_a_sync(&mut app) > 0, "a changed note");
+        std::fs::remove_file(a.join("N.md")).unwrap();
+        sync_other(&git, &a);
+        assert!(scans_of_a_sync(&mut app) > 0, "a deleted note");
+        assert!(!b.join("N.md").exists());
+        crate::fsutil::write_atomic(&a.join("A.md"), b"a\n").unwrap();
+        sync_other(&git, &a);
+        crate::fsutil::write_atomic(&b.join("B.md"), b"b\n").unwrap();
+        assert!(scans_of_a_sync(&mut app) > 0, "a merge");
+        assert!(b.join("A.md").exists());
+        assert_eq!(scans_of_a_sync(&mut app), 0);
+    }
+
+    // spec: PERF-086
+    #[test]
+    fn perf_086_after_a_failed_sync_or_a_commit_from_elsewhere_the_next_one_scans() {
+        let root = test_dir::TestDir::new("sync-scan-doubt");
+        let (git, _, b, mut app) = two_devices(&root);
+        scans_of_a_sync(&mut app);
+        assert_eq!(scans_of_a_sync(&mut app), 0);
+        app.after_sync(&b, Err(SyncFailure::from("broken")));
+        assert!(scans_of_a_sync(&mut app) > 0, "after a failure");
+        assert_eq!(scans_of_a_sync(&mut app), 0);
+        // another computer on a shared folder, or a command, synced or committed in between
+        let commit = ["-c", "user.name=t", "-c", "user.email=t@example.org", "commit", "--allow-empty", "--quiet", "-m", "elsewhere"];
+        assert!(std::process::Command::new("git").args(commit).current_dir(&b).envs(git.env.iter().cloned()).status().unwrap().success());
+        assert!(scans_of_a_sync(&mut app) > 0, "HEAD moved");
     }
 
     /// Headless frames of the settings section (like the calendar dialog tests).
@@ -902,7 +1213,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         crate::fsutil::write_atomic(&v.join("Note.md"), b"hi\n").unwrap();
         let mut app = app_on(&v);
         let mut h = H { ctx: egui::Context::default(), t: 0.0 };
@@ -926,6 +1237,27 @@ mod tests {
         assert!(has(&texts, "Last sync ") && has(&texts, "up to date with the remote") && !has(&texts, "failed"), "{texts:?}");
     }
 
+    // spec: SYNC-250, SEC-105
+    #[test]
+    fn sync_250_the_same_lfs_refusal_is_told_once_by_the_sync_and_the_download() {
+        let root = test_dir::TestDir::new("app-sync-lfs-told");
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        let mut app = app_on(&v);
+        let told = |app: &ShaleApp, part: &str| app.toasts.iter().filter(|(t, _)| t.contains(part)).count();
+        let refusal = "“a.mp3” was not uploaded, so nothing was pushed: 192.168.1.5 is not the server itself";
+        for _ in 0..2 {
+            app.after_sync(&v, Err(refusal.into()));
+            app.whole_pull_ended(Err(refusal.into()));
+        }
+        assert_eq!((told(&app, "Git sync failed"), told(&app, "Downloading the LFS files failed")), (1, 1), "{:?}", app.toasts);
+        // another problem is told, and the old one again after a success
+        app.whole_pull_ended(Err("another".into()));
+        app.whole_pull_ended(Ok(()));
+        app.whole_pull_ended(Err("another".into()));
+        assert_eq!(told(&app, "Downloading the LFS files failed"), 3, "{:?}", app.toasts);
+    }
+
     // spec: JOB-011
     #[test]
     fn job_011_a_running_sync_is_a_task_the_button_waits_for_that_cannot_stop_and_that_ends_with_the_sync() {
@@ -936,7 +1268,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         // the commit of the sync waits in a hook until the test opens the gate, so the sync runs as long as the test wants
         let hooks = root.join("hooks");
         std::fs::create_dir_all(&hooks).unwrap();
@@ -1022,7 +1354,7 @@ mod tests {
     // spec: CLI-013
     #[test]
     fn cli_013_the_windows_sync_converts_its_vault_lock_and_gives_it_back() {
-        use crate::actions::lock::VaultLock;
+        use crate::vault_lock::VaultLock;
         let root = test_dir::TestDir::new("app-sync-vault-lock");
         let git = hermetic();
         let remote = root.join("remote.git");
@@ -1030,7 +1362,7 @@ mod tests {
         assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
         let v = root.join("vault");
         std::fs::create_dir_all(&v).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let data = root.join("data");
         let mut app = app_on(&v);
         app.vault_lock = Some(VaultLock::acquire(&data, &v, true, None).unwrap().unwrap());
@@ -1084,7 +1416,7 @@ mod tests {
         assert_eq!(app.current_path().as_deref(), Some(Path::new("One.md")));
         assert_eq!(app.vdata.state.last_import_folder, "Inbox");
         app.vdata.state.recent_tags = vec!["t".into()];
-        app.vdata.save().unwrap();
+        app.save_vault_state().unwrap();
         let text = crate::fsutil::read_to_string(root.join(".shale/state.json")).unwrap();
         assert!(text.contains("\"t\""), "{text}");
     }
@@ -1119,7 +1451,7 @@ mod tests {
         assert!(std::process::Command::new("git").arg("-C").arg(&v).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         git::known::trust(&v).unwrap();
         crate::fsutil::write_atomic(&v.join("Song.mp3"), &[200u8; 50]).unwrap();
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1158,7 +1490,7 @@ mod tests {
         for old in ["Photo.png", "Plan.pdf"] {
             std::fs::File::options().write(true).open(v.join(old)).unwrap().set_modified(std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000)).unwrap();
         }
-        gitsync::connect(&git, &v, remote.to_str().unwrap()).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
         let mut app = app_on(&v);
         app.sync.git = git.clone();
         app.start_sync();
@@ -1203,15 +1535,10 @@ mod tests {
     /// Frames until no download runs and none waits.
     fn wait_pulls(app: &mut ShaleApp) {
         let ctx = egui::Context::default();
-        let t = Instant::now();
-        loop {
+        crate::ui_test_support::poll_until("the download finished", || {
             app.lfs_pull_tick(&ctx);
-            if app.sync.pull.is_none() && app.sync.pulls.is_empty() {
-                return;
-            }
-            assert!(t.elapsed() < Duration::from_secs(30), "the download did not finish");
-            std::thread::sleep(Duration::from_millis(10));
-        }
+            app.sync.pull.is_none() && app.sync.pulls.is_empty()
+        });
     }
 
     // spec: SYNC-020
@@ -1253,7 +1580,7 @@ mod tests {
         let (a, b) = (root.join("a"), root.join("b"));
         for v in [&a, &b] {
             std::fs::create_dir_all(v).unwrap();
-            gitsync::connect(&git, v, remote.to_str().unwrap()).unwrap();
+            gitsync::connect(crate::git::TreeGuard::shared_test(), &git, v, remote.to_str().unwrap()).unwrap();
         }
         let song = vec![77u8; 3000];
         crate::fsutil::write_atomic(&a.join("Song.mp3"), &song).unwrap();
@@ -1281,11 +1608,17 @@ mod tests {
     // spec: JOB-026
     #[test]
     fn job_026_the_lfs_download_queue_is_a_task_that_names_the_file_cannot_stop_and_shows_in_the_settings() {
+        // the real git-lfs: without it a download ends at once with "not installed", before it ever waits for the tree lock, and the task is gone before
+        // the settings are drawn (a race the test lost on a loaded machine)
+        let Some(git) = hermetic_lfs() else { return };
         let root = test_dir::TestDir::new("app-lfs-task");
-        let git = hermetic();
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
         git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
+        app.sync.git = git;
+        // the jobs of the opening (rescan, tag learner) take a while on a loaded machine, and one that has run for
+        // JOB-022's time is listed and may hold the tree lock: they are waited for, so that the lists and the lock below are the download's alone (#1167)
+        crate::ui_test_support::Headless::new_held().settle(&mut app);
         let ctx = egui::Context::default();
         // the download waits for the tree lock, so it runs as long as the test wants
         let guard = app.sync.tree.try_hold().expect("the lock is free");
@@ -1301,7 +1634,7 @@ mod tests {
         assert!(shown.iter().any(|t| t == "Downloading Song.mp3 from Git LFS…"), "{shown:?}");
         drop(guard);
         wait_pulls(&mut app);
-        assert!(app.busy.list().is_empty(), "no task is left");
+        assert!(!app.busy.is_running(&LFS_DOWNLOAD), "no download task is left");
         // the whole vault has its own text
         let guard = app.sync.tree.try_hold().expect("the lock is free");
         app.sync.pulls.push_back(None);
@@ -1316,6 +1649,6 @@ mod tests {
         assert!(app.sync.pull.is_none() && app.sync.pulls.len() == 1);
         drop(held);
         wait_pulls(&mut app);
-        assert!(app.busy.list().is_empty());
+        assert!(!app.busy.is_running(&LFS_DOWNLOAD));
     }
 }

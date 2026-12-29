@@ -1,4 +1,4 @@
-//! Settings → Publishing (SITE-051, SITE-058, SITE-064, SITE-065, SITE-067, SITE-072, SITE-074)
+//! Settings → Add-ons → Publishing (SITE-051, SITE-058, SITE-064, SITE-065, SITE-067, SITE-072, SITE-074)
 //! driven through the whole window, headless: the switch and the page it opens, the count and the
 //! list of the chosen notes, the address, the Publish button as a job with its progress, Cancel
 //! and its result, who published last, and the question when another vault published to the
@@ -33,7 +33,7 @@ fn git_ok(git: &Git, dir: &Path, args: &[&str]) -> String {
 }
 
 impl T {
-    /// The window on Settings → Publishing of a vault with these notes. `settings`: the `publish`
+    /// The window on Settings → Add-ons → Publishing of a vault with these notes. `settings`: the `publish`
     /// members of `.shale/settings.json` (the address of the bare repository is `REMOTE` in it).
     fn new(tag: &str, settings: &str, files: &[(&str, &str)]) -> T {
         T::build(tag, settings, files, true)
@@ -55,10 +55,10 @@ impl T {
         }
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(f.dir.clone()), view: None, keys: None }, false);
         app.sync.git = hermetic(false);
-        if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base())) {
+        if let (true, Some((url, branch))) = (confirmed, publish::unconfirmed_target(&f.dir, &app.publish_base()).unwrap()) {
             publish::confirm_target(&f.dir, &app.publish_base(), &url, &branch).unwrap();
         }
-        app.open_settings(SettingsTab::Publishing);
+        app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING));
         let mut t = T { app, hl: Headless::new(), f, remote, _clock: clock };
         t.hl.set_size(eframe::egui::Vec2::new(1500.0, 1700.0));
         t.hl.settle(&mut t.app);
@@ -98,12 +98,49 @@ impl T {
 
 const ON: &str = "\"enabled\": true, \"all_notes\": true, \"url\": \"REMOTE\", \"branch\": \"site\"";
 
+// spec: SYNC-165, SEC-030
+#[test]
+fn sync_165_publishing_says_that_the_files_are_busy_and_starts_nothing_without_the_vaults_id() {
+    let mut t = T::build("id-busy", ON, &[("A.md", "a note\n")], false);
+    let id = t.f.dir.join(crate::git::history::ID_FILE);
+    let _ = std::fs::remove_file(&id);
+    // the save before a publish gives up at once: a test never waits out the time limit (DEV-130)
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.toasts.clear();
+    t.app.start_publish(false);
+    assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && !id.exists());
+    assert!(t.app.toasts.iter().any(|(m, _)| m == crate::git::history::ID_BUSY), "{:?}", t.app.toasts);
+    drop(lock);
+}
+
+// spec: DATA-039, SITE-065
+#[test]
+fn data_039_publishing_starts_nothing_while_the_open_notes_cannot_be_saved() {
+    let mut t = T::new("unsaved", ON, &[("A.md", "a note\n")]);
+    // the save before a publish gives up at once: a test never waits out the time limit (DEV-130)
+    t.app.sync.tree_wait = Some(Duration::from_millis(50));
+    let note = Path::new("A.md");
+    t.app.ensure_buffer(note);
+    let doc = t.app.notes.get_mut(note).unwrap();
+    doc.text = "a newer note\n".to_string().into();
+    doc.dirty = true;
+    let lock = t.app.sync.tree.try_hold().expect("the files are free");
+    t.app.toasts.clear();
+    t.app.start_publish(false);
+    assert!(!t.app.publishing.running() && t.app.publishing.confirm.is_none() && t.tip().is_empty());
+    assert!(t.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("flush-busy")), "{:?}", t.app.toasts);
+    assert!(t.app.notes[note].dirty, "the text is still to be saved");
+    drop(lock);
+    t.app.start_publish(false);
+    t.wait();
+    assert!(!t.tip().is_empty(), "the site is published once the files are free: {:?}", t.app.toasts);
+    assert!(!t.app.notes[note].dirty);
+}
+
 // spec: SITE-051, SITE-071, CFG-020
 #[test]
-fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_switch_is_on() {
-    let all = SettingsTab::ALL;
-    let at = all.iter().position(|t| *t == SettingsTab::Sync).unwrap();
-    assert_eq!(all[at + 1], SettingsTab::Publishing);
+fn site_051_the_publishing_page_shows_the_rest_only_when_the_switch_is_on() {
     let mut t = T::new("switch", "", &[("A.md", "a note\n")]);
     assert!(t.shows("Publish this vault as a website"));
     assert!(t.shows("Publishing is off for this vault"));
@@ -121,7 +158,7 @@ fn site_051_the_publishing_tab_follows_sync_and_shows_the_rest_only_when_the_swi
     t.app.vdata.save().unwrap();
     assert!(std::fs::read_to_string(t.f.dir.join(".shale/settings.json")).unwrap().contains("\"enabled\": true"));
     // the tab and its rows are found by the search of the settings
-    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]).iter().any(|h| h.tab == SettingsTab::Publishing));
+    assert!(crate::settings::registry::search("publish", &crate::keys::Keymap::from_overrides_for(&Default::default(), false), &[]).iter().any(|h| h.tab == SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING)));
 }
 
 // spec: SITE-058, SITE-009
@@ -137,7 +174,7 @@ fn site_058_the_page_counts_the_notes_the_rules_choose_and_a_button_lists_the_sa
     assert!(!t.shows("Hidden.md"));
     // the same notes, in the same order, as the dry run of the command
     let (mut out, mut err) = (Vec::new(), Vec::new());
-    crate::site_export::cli::export(&crate::site_export::cli::Args { vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &mut out, &mut err).unwrap();
+    crate::site_export::cli::export(&crate::site_export::cli::Args { data_dir: None, vault: t.f.dir.clone(), out: t.f.root.join("site"), dry_run: true }, &[], false, &Default::default(), &mut out, &mut err).unwrap();
     let dry: Vec<String> = String::from_utf8(out).unwrap().lines().filter_map(|l| l.strip_prefix("note ")).map(|l| l.split(" -> ").next().unwrap().to_string()).collect();
     let listed: Vec<String> = t.app.publish_chosen().iter().map(|p| crate::vault::rel_to_string(p)).collect();
     assert_eq!(listed, dry);
@@ -248,7 +285,7 @@ fn sec_030_an_address_from_the_vault_s_settings_is_asked_about_once_before_anyth
     assert!(!t.shows("Publish to this address?"));
 }
 
-// spec: SITE-092, SITE-093
+// spec: SITE-092, SITE-093, SITE-102
 #[test]
 fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_not_asked_again() {
     let mut t = T::new("personal", ON, &[("Plan.md", "Mail Ada at ada@example.org\n"), ("Clean.md", "fine\n")]);
@@ -257,6 +294,7 @@ fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_no
     assert!(t.shows("Check for personal data before publishing") && t.shows("Plan.md") && t.shows("e-mail address (line 1)") && t.shows("Mail Ada at ada@example.org"), "{:?}", t.hl.text);
     assert!(t.shows("Open the note") && t.shows("Exclude this note") && !t.shows("Exclude the folder"), "a note in the top folder has no folder to exclude");
     assert!(!t.shows("Clean.md"));
+    assert!(t.shows(crate::site_export::personal_ui::NOT_LOOKED_INTO), "the dialog says what the check does not do");
     assert_eq!(git_ok(&hermetic(false), &t.remote, &["for-each-ref", "refs/heads"]), "", "nothing was pushed");
     t.click("Publish anyway (I checked)");
     t.wait();
@@ -271,6 +309,15 @@ fn site_092_the_dialog_lists_the_findings_and_publish_anyway_publishes_and_is_no
     t.click("Publish");
     t.wait();
     assert!(t.shows("Check for personal data before publishing") && t.shows("or Bob at bob@example.org"));
+}
+
+// spec: EDIT-334, SITE-092
+#[test]
+fn edit_334_the_personal_data_dialog_names_the_line_the_editor_shows() {
+    let mut t = T::new("personal-line", ON, &[("Plan.md", "---\nmail: ada@example.org\n---\nMail Bob at bob@example.org\n")]);
+    t.click("Publish");
+    t.wait();
+    assert!(t.shows("e-mail address (properties)") && t.shows("e-mail address (line 1)"), "{:?}", t.hl.text);
 }
 
 // spec: SITE-092, SITE-091
@@ -335,7 +382,13 @@ fn site_074_a_target_of_another_vault_asks_first_and_is_replaced_only_when_the_p
     let other = Fixture::with("takeover-other", "\"all_notes\": true, \"url\": \"x\"", &[("Z.md", "from the other vault\n")]);
     other.file(".shale/settings.json", &format!("{{\"version\": 1, \"publish\": {{\"enabled\": true, \"all_notes\": true, \"url\": {}, \"branch\": \"site\"}}}}", serde_json::to_string(&t.remote.to_string_lossy()).unwrap()));
     other.file(".shale/history-id", &format!("{}\n", "9a".repeat(16)));
-    let theirs = publish::publish(&hermetic(false), &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false }, &Cancel::default(), &|_| {}).unwrap();
+    let theirs = publish::publish(
+        &hermetic(false),
+        &Request { vault: &other.dir, libraries: &[], base: &other.root.join("data"), device: "their pc", take_over: false, checked: false, side: crate::one_state::Side::Window },
+        &Cancel::default(),
+        &|_| {},
+    )
+    .unwrap();
     // who is there is read from the server
     t.click("Check the target");
     t.wait();
@@ -403,4 +456,57 @@ fn site_081_the_address_of_the_site_is_saved_when_it_is_allowed_and_refused_othe
     type_text(&mut t, "?x=1");
     assert!(t.shows("can't have a query or a fragment"), "{:?}", t.hl.text);
     assert_eq!(t.app.vdata.settings.publish.site_address, "https://wiki.example.org/wiki/");
+}
+
+// spec: PICK-015, SITE-053
+#[test]
+fn pick_015_choose_under_the_folder_lists_adds_a_vault_folder_as_a_line_and_not_twice() {
+    let mut t = T::new("pick-folders", ON, &[("A.md", "a note\n"), ("Garden/p.md", "x\n")]);
+    assert!(t.shows("Choose…"), "{:?}", t.hl.text);
+    for _ in 0..2 {
+        // the first of the two buttons is the one of the list of folders to publish
+        let first = t.hl.labels(&mut t.app, "Choose…").into_iter().next().expect("the button is there");
+        t.hl.click(&mut t.app, first.center(), PointerButton::Primary);
+        t.hl.frames(&mut t.app, 4);
+        t.app.pick.vault_picker().expect("the dialog is open").selected = Some("Garden".into());
+        t.click("Choose");
+        t.hl.frames(&mut t.app, 4);
+    }
+    assert_eq!(t.app.publishing.lists.include_folders, "Garden", "the first list; a folder that is there already is not added again");
+    assert_eq!(t.app.vdata.settings.publish.include_folders, ["Garden"], "and the rules hold it");
+}
+
+// spec: EXT-393, DATA-040
+#[test]
+fn ext_393_a_stopped_publish_does_not_wait_for_a_diagram_and_leaves_the_target() {
+    use crate::diagram_embed::{test_source::FakeSource, use_service, Bounds, Limits, Service};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let t = T::new("stop-diagram", ON, &[("Plan.fake", "page"), ("Note.md", "![[Plan.fake]]\n")]);
+    let source = FakeSource::new();
+    source.hold.store(true, Ordering::SeqCst);
+    let service = Service::new(Bounds::STANDARD, Limits::STANDARD);
+    service.set_source(Some(source.clone()));
+    let _own = use_service(service);
+    let cancel = Cancel::default();
+    let (stop, hold, done) = (cancel.clone(), source.clone(), std::sync::Arc::new(AtomicBool::new(false)));
+    let finished = done.clone();
+    let watcher = std::thread::spawn(move || {
+        crate::ui_test_support::poll_until("the diagram is asked for", || hold.fetched() > 0);
+        stop.cancel();
+        // (lets a fetch go that nothing ends, so that the test fails instead of hanging: counted turns, no time)
+        let mut turns = 0;
+        while !finished.load(Ordering::SeqCst) && turns < 2_000_000 {
+            turns += 1;
+            std::thread::yield_now();
+        }
+        hold.hold.store(false, Ordering::SeqCst);
+    });
+    let request = Request { vault: &t.f.dir, libraries: &[], base: &t.f.root.join("data"), device: "this pc", take_over: false, checked: true, side: crate::one_state::Side::Window };
+    // break: `publish` building with a stop of its own (`plan::build`)
+    let got = publish::publish(&hermetic(false), &request, &cancel, &|_| {});
+    done.store(true, Ordering::SeqCst);
+    watcher.join().unwrap();
+    assert!(matches!(got, Err(publish::Failure::Cancelled)), "stopped");
+    assert_eq!(source.saw_cancel.load(Ordering::SeqCst), 1, "the fetch was told to stop");
+    assert!(t.tip().is_empty(), "nothing was pushed");
 }

@@ -1,0 +1,47 @@
+(% class="row" %)
+(((
+(% class="col-xs-12 col-sm-4 col-sm-push-8" %)
+(((
+(% class="box" %)
+(((
+= Layout encyclopedia =
+
+Facts.
+)))
+
+(% class="box" %)
+(((
+**Contents**
+
+{{toc/}}
+)))
+)))
+
+(% class="col-xs-12 col-sm-8 col-sm-pull-4" %)
+(((
+(% class="jumbotron" %)
+(((
+(% class="container" %)
+(((
+The lead.
+)))
+)))
+
+{{info}}
+**Short**
+
+A summary.
+{{/info}}
+
+== Part ==
+
+Body.
+
+(% class="figure" %)
+(((
+[[image:pic.png]]
+
+//Figure 1: Sea//
+)))
+)))
+)))

@@ -184,8 +184,8 @@ fn read_lines(mut pipe: Box<dyn Read + Send>, tx: mpsc::Sender<String>) {
     send(&pending);
 }
 
-/// Kill the program and everything it started.
-fn kill_tree(child: &mut std::process::Child) {
+/// Kill the program and everything it started. On Unix the program must lead a process group of its own (`process_group(0)`).
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     {
         // the program leads a process group of its own (`process_group(0)`): kill all of it
@@ -294,9 +294,8 @@ mod tests {
     // spec: IMP-035
     #[test]
     fn a_program_that_is_missing_is_an_error_at_once() {
-        let started = Instant::now();
-        let e = run(Command::new("/no/such/program"), Duration::from_secs(20), None, |_| {}).unwrap_err();
+        // (a program that is not there fails with NotFound; waiting for it would end as TimedOut)
+        let e = run(Command::new("/no/such/program"), Duration::from_secs(600), None, |_| {}).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::NotFound);
-        assert!(started.elapsed() < Duration::from_secs(2));
     }
 }

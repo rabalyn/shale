@@ -358,7 +358,7 @@ fn use_value(req: &Request, cat: &Catalogue, role: Role, raw: &str) -> Result<Op
             return Ok(Some(Chosen::Bundled(kind)));
         }
     }
-    let link = raw.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")).map(|r| r.split('|').next().unwrap_or(r).trim());
+    let link = raw.strip_prefix("[[").and_then(|r| r.strip_suffix("]]")).map(|r| crate::markdown::wiki_split(r).0.trim());
     let target = link.unwrap_or(raw);
     if link.is_some() || target.contains('/') || target.contains('\\') || is_font_file(Path::new(target)) {
         return font_file(req, cat, raw, target).map(|f| Some(Chosen::Family(f)));

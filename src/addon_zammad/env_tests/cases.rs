@@ -76,6 +76,14 @@ fn zam_088_the_stack_answers_with_its_seeded_people_and_tickets() {
 
 both!(zam_089_the_seed_run_writes_one_note_per_ticket_with_front_matter_headings_attachments_and_tags, seed_run);
 
+/// The person's heading is the last thing before exactly one check line, and that line is the last line of the note (OWN-003).
+fn heading_then_one_line(n: &str) -> bool {
+    let lines: Vec<&str> = n.strip_suffix('\n').unwrap_or(n).split('\n').collect();
+    let checks = lines.iter().filter(|l| l.starts_with("<!-- shale: check ")).count();
+    let [.., heading, blank, last] = &lines[..] else { return false };
+    checks == 1 && n.ends_with('\n') && *heading == "## My notes" && blank.is_empty() && last.starts_with("<!-- shale: check 1 ") && last.ends_with(" -->")
+}
+
 // spec: ZAM-089, ZAM-031, ZAM-050, ZAM-051, ZAM-053, ZAM-055
 fn seed_run(mode: Mode) {
     let z = Zammad::start();
@@ -89,7 +97,7 @@ fn seed_run(mode: Mode) {
     let n = rig.note(vpn.id);
     assert!(n.starts_with(&format!("---\ntype: zammad-ticket\nzammad-account: {ACCOUNT}\nzammad-id: {}\nzammad-url: {}/#ticket/zoom/{}\nnumber: \"{}\"\ntitle: {TITLE_VPN}\n", vpn.id, server(), vpn.id, vpn.number)), "{n}");
     assert!(n.contains("\ntags: [zammad/vpn, zammad/zertifikat]\n") && n.contains(&format!("\ncustomer: \"{}\"\n", rig.link_to("Max Mustermann"))) && n.contains("\ngroup: ") && n.contains("\nzammad-queries: [env]\n"), "{n}");
-    assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && n.ends_with("\n## My notes\n"), "{n}");
+    assert!(n.contains(&format!("\n# {TITLE_VPN}\n\n## 1. ")) && n.contains("```zammad-article\nid: ") && heading_then_one_line(&n), "{n}");
     let articles = z.articles(vpn.id);
     assert!(n.contains(&format!("articles: {articles}\n")) && n.matches("\n```zammad-article\n").count() == articles, "one section per article");
     let files = rig.files();
@@ -148,7 +156,7 @@ fn incremental(mode: Mode) {
     let after = rig.note(b.id);
     let first = note_b.split("\n\n## My notes").next().unwrap();
     assert!(after.contains(first.split("\n\n## 1. ").nth(1).unwrap()), "the first article is untouched");
-    assert!(after.contains("\n\n## 2. ") && after.contains("Ein Nachtrag zum Ticket.\n\n## My notes\n"), "{after}");
+    assert!(after.contains("\n\n## 2. ") && after.contains("Ein Nachtrag zum Ticket.\n\n## My notes\n") && heading_then_one_line(&after), "{after}");
 }
 
 both!(zam_089_a_state_title_tag_and_owner_change_in_zammad_reaches_the_note, fields_change);
@@ -254,7 +262,7 @@ fn old_ticket_new_article(mode: Mode) {
     assert_eq!((counts.new, counts.changed), (0, 1), "{counts:?}");
     let after = rig.note(old.id);
     assert_eq!(after.matches("\n```zammad-article\n").count(), articles_before + 1);
-    assert!(after.contains(&format!("{marker}\n\n## My notes\n")), "{after}");
+    assert!(after.contains(&format!("{marker}\n\n## My notes\n")) && heading_then_one_line(&after), "{after}");
 }
 
 both!(zam_089_the_six_month_window_syncs_exactly_the_tickets_updated_inside_it_and_keeps_the_old_one_that_was_reopened, six_month_window);
@@ -357,4 +365,94 @@ fn tokens_refused(mode: Mode) {
     let counts = rig.counts();
     assert_eq!((counts.new, counts.changed, counts.failed), (0, 0, 0), "{counts:?}");
     assert!(rig.all_notes().is_empty(), "nothing is written for a token that sees no ticket");
+}
+
+both!(zam_089_every_note_has_the_type_of_its_ticket_state_from_the_ticket_states_the_agent_may_read, state_types);
+
+// spec: ZAM-089, ZAM-059
+fn state_types(mode: Mode) {
+    let z = Zammad::start();
+    // the agent's token may read the list of the states, and every state has a type of the six that ZAM-059 maps
+    let (status, states) = admin_call(z.agent_token(), "GET", "/api/v1/ticket_states", None).expect("the list of the states is asked for");
+    assert_eq!(status, 200, "an agent token reads ticket_states: {states}");
+    let list = states.as_array().expect("a list of states");
+    assert!(list.len() >= 6, "{states}");
+    assert!(list.iter().all(|s| s["id"].is_u64() && s["name"].is_string() && (1..=6).contains(&s["state_type_id"].as_u64().unwrap_or(0))), "{states}");
+    // the types as Zammad documents them, by the name of its own states
+    let expected = |name: &str| match name {
+        "new" | "open" => Some("open"),
+        "pending reminder" | "pending close" => Some("pending"),
+        "closed" | "merged" => Some("closed"),
+        _ => None,
+    };
+    let mut rig = EnvRig::new(mode, "statetype", z.agent_token(), ALL);
+    let counts = rig.counts();
+    assert_eq!((counts.new, counts.failed), (READABLE, 0), "{counts:?}");
+    let mut seen = std::collections::BTreeSet::new();
+    for (path, text) in rig.all_notes() {
+        let line = |key: &str| text.lines().find_map(|l| l.strip_prefix(&format!("{key}: "))).map(str::to_string);
+        let (state, kind) = (line("state").unwrap_or_else(|| panic!("{path} has no state")), line("zammad-state-type"));
+        // compared with the ticket as the API has it: its state id leads to the type in the list
+        let id: u64 = line("zammad-id").and_then(|i| i.parse().ok()).expect("a ticket id");
+        let ticket = z.admin("GET", &format!("/api/v1/tickets/{id}?expand=true"), None);
+        let by_list = list.iter().find(|s| s["id"] == ticket["state_id"]).and_then(|s| s["state_type_id"].as_u64()).and_then(shale_addon_zammad::state_type::type_name);
+        assert_eq!(kind.as_deref(), by_list, "{path}: state {state}");
+        if let Some(want) = expected(&state) {
+            assert_eq!(kind.as_deref(), Some(want), "{path}: state {state}");
+        }
+        seen.extend(kind);
+    }
+    assert!(seen.contains("open") && seen.contains("closed"), "the seed has open and closed tickets: {seen:?}");
+    // the full run is done: nothing is proposed again
+    let again = rig.counts();
+    assert_eq!((again.new, again.changed), (0, 0), "{again:?}");
+}
+
+both!(zam_123_the_data_the_tree_view_needs_is_in_the_notes_of_a_real_zammad, view_data);
+
+// spec: ZAM-089, ZAM-123
+fn view_data(mode: Mode) {
+    use crate::addon_ui::filters::model::{declared_of, via_values, Spec};
+    use crate::addon_ui::tree::item::{fields_of, StateType};
+    use crate::markdown::front_matter_values;
+    let z = Zammad::start();
+    let manifest: shale_source_protocol::Manifest = toml::from_str(shale_addon_zammad::MANIFEST).expect("the manifest of the Zammad add-on");
+    let spec = Spec::of(manifest.note_layout.as_ref().expect("the ticket layout")).expect("the view of the tickets");
+    let department = &spec.view.filters[3];
+    assert!(department.via.is_some(), "the fourth filter is the department through the customer");
+    let mut rig = EnvRig::new(mode, "viewdata", z.agent_token(), ALL);
+    let counts = rig.counts();
+    assert_eq!((counts.new, counts.failed), (READABLE, 0), "{counts:?}");
+    let contacts = rig.contacts();
+    assert!(!contacts.is_empty(), "the people the tickets name have notes");
+    // every note, read the way the host's tree reads it: group, creation, state and its type, and a customer link that leads to a contact note
+    for (path, text) in rig.all_notes() {
+        let values = front_matter_values(&text);
+        let f = fields_of(&spec.view, &values);
+        assert!(!f.group.is_empty(), "{path}: no group\n{text}");
+        assert!(f.date.is_some(), "{path}: no readable creation date\n{text}");
+        assert!(!f.state.is_empty() && f.state_type != StateType::Unknown, "{path}: state {:?} of type {:?}", f.state, f.state_type);
+        let (declared, links) = declared_of(&spec, &values);
+        assert!(!declared[0].is_empty(), "{path}: no person");
+        let target = links[3].clone().unwrap_or_else(|| panic!("{path}: the customer is no link\n{text}"));
+        let (_, contact) = contacts.iter().find(|(p, _)| p.strip_suffix(".md") == Some(target.as_str())).unwrap_or_else(|| panic!("{path}: the customer link {target} leads to no contact note: {:?}", contacts.keys()));
+        assert!(contact.contains("\nzammad-user-id: "), "{path}: {target} is a contact note of the add-on");
+        assert_eq!(via_values(department, &front_matter_values(contact)).len(), 1, "{path}: the customer's contact note has a department\n{contact}");
+    }
+    // the VPN ticket: Max Mustermann of the department Einkauf, in the group 2nd Level
+    let n = rig.note(z.by_title(TITLE_VPN).id);
+    let values = front_matter_values(&n);
+    assert_eq!(fields_of(&spec.view, &values).group, ["2nd Level"]);
+    let (declared, links) = declared_of(&spec, &values);
+    assert!(declared[0].contains(&"Max Mustermann".to_string()) && declared[2] == ["vpn", "zertifikat"], "{declared:?}");
+    let (_, contact) = contacts.iter().find(|(p, _)| p.strip_suffix(".md") == links[3].as_deref()).expect("the customer's contact note");
+    assert_eq!(via_values(department, &front_matter_values(contact)), ["Einkauf"]);
+    // a pending ticket has the type pending (the seed has none: a scratch ticket is put in a pending state)
+    let (a, _b) = z.scratch_pair("viewdata");
+    let mut scratch = EnvRig::new(mode, "viewdata-pending", z.agent_token(), SCRATCH_QUERY);
+    scratch.counts();
+    z.admin("PUT", &format!("/api/v1/tickets/{}", a.id), Some(json!({"state": "pending reminder", "pending_time": "2099-01-01T08:00:00Z"})));
+    sync_until(&mut scratch, "the pending state in the note", |r| r.note(a.id).contains("\nzammad-state-type: pending\n"));
+    let f = fields_of(&spec.view, &front_matter_values(&scratch.note(a.id)));
+    assert_eq!((f.state.as_str(), f.state_type), ("pending reminder", StateType::Pending));
 }

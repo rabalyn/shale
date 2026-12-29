@@ -138,8 +138,9 @@ fn edit_179_line_ends_are_the_notes_and_the_body_is_never_read() {
     // a key in the body is no property
     let body = "---\na: 1\n---\ndone: false\n";
     assert_eq!(write(body, "done", &raw("true")), "---\na: 1\ndone: true\n---\ndone: false\n");
-    // an unclosed front matter is none
-    assert_eq!(write("---\na: 1\n", "a", &raw("2")), "---\na: 2\n---\n---\na: 1\n");
+    // an unclosed front matter is none: a block that is being typed is left alone (VAULT-045), a rule before text gets a block in front
+    assert_eq!(write("---\na: 1\n", "a", &raw("2")), "---\na: 1\n");
+    assert_eq!(write("---\nwords\n", "a", &raw("2")), "---\na: 2\n---\n---\nwords\n");
 }
 
 // spec: EDIT-179
@@ -201,10 +202,8 @@ fn edit_183_shales_own_declarations_fill_in_what_types_json_lacks_and_never_over
 
 // spec: EDIT-182
 #[test]
-fn edit_182_names_for_completion_come_from_the_notes_most_used_first_and_a_new_name_must_be_a_name() {
-    use super::{names_in, valid_name};
-    let notes = ["---\nstatus: a\nDue: 2026-01-01\nmessage-id: x\n---\n", "---\nstatus: b\n---\nbody: not a property\n", "no front matter\nstatus: x\n", "---\nalpha: 1\n---\n"];
-    assert_eq!(names_in(notes.iter().copied()), ["status", "alpha", "due"], "lower case, technical keys left out, the most used first, then by name");
+fn edit_182_a_new_name_must_be_a_name() {
+    use super::valid_name;
     assert!(valid_name("due date", &["status"]) && valid_name("Ünï", &[]));
     for bad in ["", "  ", "a: b", "#a", "- a", "[a]", "a\nb", "status", "STATUS "] {
         assert!(!valid_name(bad, &["status"]), "{bad:?}");

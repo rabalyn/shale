@@ -89,3 +89,8 @@ login and the conflicts with edits made in the XWiki.
 
 **Not decided here.** Whether the Basic check should also use the `XWiki-User` header to prove a password before the first write (it would: a wrong password is a guest too); it is a possible follow-up, not part of this amendment.
 
+## Amendment 2026-12-16: one fixed `{{html}}`, the player of an embedded video (#1195, XWIKI-146)
+
+Decision 3 says a raw `{{html}}` is never written. That stays true of **anything a note's text could shape**: HTML a person types, an `xwiki` block and a protected block are still text or code (XWIKI-037, XWIKI-093, XWIKI-126). One exception is added, because a stock XWiki has no video macro and `[[image:clip.mp4]]` renders an `<img>` that cannot play: **the embed of a video file** (`mp4`, `m4v`, `webm`, `ogv`, `mov`) is written as a fixed `{{html}}<video controls …><source …><a …>name</a></video>{{/html}}` on one line. It was tried by hand on XWiki 18.4.8 and 18.10.0 as a user **without** the script right: the html macro's cleaner keeps `video`, `source`, `controls`, `preload` and `style="max-width:100%"` and strips scripts and event attributes, so no right and no extension is needed.
+
+Why it is safe: the template is fixed; of the note only the attachment's file name goes in, escaped as HTML text (`& < > " '`, also `{ } |` and control characters as character references) and the download path is percent-encoded, so a name cannot end the macro, end a table cell or add an element; nothing a person writes in a note reaches the macro raw. The path is root-relative (the server's own path and `/bin/download/…`), so no host name is written. Limits and what is unproven are in XWIKI-146.

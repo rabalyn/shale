@@ -1,4 +1,4 @@
-//! The template sets in Settings → LaTeX (TEX-024) driven through the whole window, headless: the
+//! The template sets in Settings → Add-ons → LaTeX (TEX-024) driven through the whole window, headless: the
 //! sets of the vault are listed, import, update, logo, test page and removal are buttons whose
 //! jobs and files are the real ones (the TeX of the test page is a fake).
 
@@ -171,7 +171,7 @@ fn job_029_an_import_is_a_task_that_can_stop_and_cancel_of_the_registry_ends_it(
     let mut t = T::new("job035-import", nothing_found());
     t.click("Template catalogue");
     t.click("Import TU Darmstadt (tuda-ci)");
-    let task = t.app.busy.info(&super::settings_ui::TEX_JOB).expect("the import is a task");
+    let task = t.app.busy.info(&super::settings_ui::TEX_JOB).unwrap_or_else(|| panic!("the import is a task; what it said: {:?}; painted: {:?}", t.app.tex.notice, t.painted()));
     assert_eq!((task.label.as_str(), task.cancellable), ("Importing the template set…", true));
     assert!(t.shows("Importing the template set…") && t.shows("Cancel"), "{:?}", t.painted());
     assert_eq!(t.app.busy.list().len(), 1, "the indicator lists it");
@@ -373,6 +373,7 @@ fn remove_asks_first_and_moves_the_set_to_the_vault_trash() {
     assert!(dir.is_dir() && t.app.tex.sets.form == Form::None);
     t.click("Remove set…");
     t.click("Move set to trash");
+    t.app.finish_move_job();
     t.hl.frames(&mut t.app, 3);
     assert!(!dir.exists(), "the set is gone from the vault");
     let day = std::fs::read_dir(t.dir.join(".trash")).unwrap().next().unwrap().unwrap().path();
@@ -444,7 +445,7 @@ mod fake {
         assert!(n.ok && n.text.contains("The test page of “Test set” (kind pub) compiled to a PDF of 1 KB.") && n.text.ends_with("placeholder logo, so it is not CI-conformant. It was opened in your PDF viewer."), "{n:?}");
         let calls = opener.calls(1);
         assert!(calls[0].iter().any(|a| a.ends_with("mine-test-page.pdf")), "{calls:?}");
-        assert!(f.get("args").contains("test-page.tex"));
+        assert!(f.get("args").contains("main.tex"), "the add-on compiles main.tex");
         assert!(!dir.join("logo").exists(), "the placeholder is not in the vault");
         // with a logo there is no word about a placeholder
         std::fs::create_dir_all(dir.join("logo")).unwrap();
@@ -470,7 +471,7 @@ mod fake {
         let _opener = crate::opener::FakeXdgOpen::install();
         let f = Fake::new("sets-test-page-dept");
         let keep = f.state();
-        script(&f.dir.join("bin"), "lualatex", &format!("cp test-page.tex '{0}/page.tex'; echo ok > test-page.log; echo '%PDF-1.5 fake' > test-page.pdf", keep.display()));
+        script(&f.dir.join("bin"), "lualatex", &format!("cp main.tex '{0}/page.tex'; echo ok > main.log; echo '%PDF-1.5 fake' > main.pdf", keep.display()));
         let mut t = T::new("sets-page-dept", found(Ok(f.engine()), Err("not installed"), None));
         let dir = make_set(&t.dir, "mine", META, &[("pub", &format!("{KIND}department_logo = [\"\\\\x{{department_logo}}\"]\n"))]);
         t.app.tex.sets.dirty = true;
@@ -516,4 +517,16 @@ fn tex_111_update_set_of_a_set_whose_source_is_gone_says_why() {
     let n = t.app.tex.notice.clone().unwrap();
     assert!(!n.ok && n.text.contains("are not there any more") && n.text.contains("/somewhere/set.zip"), "{n:?}");
     assert!(t.app.tex.task.is_none(), "nothing is started");
+}
+
+// spec: EXT-275
+#[test]
+fn ext_275_template_sets_show_the_note_of_the_missing_add_on_and_an_import_that_needs_it_says_so() {
+    let mut t = T::new("sets-no-addon", nothing_found());
+    t.app.tex.latex = super::export_ui_tests::no_add_on(false);
+    assert!(t.shows("need the LaTeX add-on, which is not installed"), "{:?}", t.painted());
+    t.click("Newest TU Darmstadt templates from CTAN");
+    t.wait_for_job();
+    let n = t.app.tex.notice.clone().expect("a notice");
+    assert!(!n.ok && n.text.contains("built by the LaTeX add-on"), "{n:?}");
 }

@@ -20,6 +20,8 @@ impl W {
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
         app.cfg.cursor_blink = false;
         app.open(Path::new("Welcome.md"), false);
+        // the add-on has a page whether or not its program lies next to this test binary (a release build of the tests looks only there)
+        app.addons_app.offer("zammad", "Zammad");
         app.vdata.settings.address_books = vec![
             AddressBook { name: "Mine".into(), folder: "Kontakte".into(), kind: BookKind::Own, ..Default::default() },
             AddressBook { name: "Zammad contacts".into(), folder: "Zammad-Kontakte".into(), kind: BookKind::Zammad, ..Default::default() },
@@ -62,7 +64,7 @@ fn ext_115_the_address_books_table_has_the_id_property_of_an_own_book() {
     // one box per book of your own (the first has none yet, the third has one); the book of an add-on has none and says what it is
     assert_eq!(w.count("ID property"), 1, "the empty box of the first own book shows its hint: {:?}", w.hl.text);
     assert_eq!(w.count("badge"), 1, "the box of the third book holds its property");
-    assert_eq!(w.count("Zammad"), 1);
+    assert_eq!(w.count("Zammad"), 2, "the book names its add-on, and the tab of the add-on's page is in the list of tabs: {:?}", w.hl.text);
     // the property is typed into the first book: the settings of the vault hold it with that book, and the other books keep theirs
     w.type_into("ID property", "personalnummer");
     let books = &w.app.vdata.settings.address_books;

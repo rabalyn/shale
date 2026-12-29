@@ -6,13 +6,9 @@
 //! passed to it.
 
 use super::registry;
-use crate::theme;
-use eframe::egui::{self, Align, Context, Id, Rect, Stroke, Ui};
+use crate::pulse::{intensity, steady, DURATION};
+use eframe::egui::{Align, Context, Id, Rect, Ui};
 
-/// How long the box stays, in seconds.
-pub const DURATION: f64 = 1.8;
-/// The time of one beat of the pulse.
-const BEAT: f64 = 0.6;
 /// How many frames the page is scrolled to the anchor: the first frame of a page may not have
 /// laid out everything above the anchor yet.
 const SCROLL_FRAMES: u8 = 2;
@@ -42,26 +38,6 @@ fn seen_id() -> Id {
 
 fn now(ctx: &Context) -> f64 {
     ctx.input(|i| i.time)
-}
-
-/// Whether the person asked for no animation (`animation_time` 0, which the screenshots set too):
-/// the box then stays as it is and ends, with no pulse and no fade.
-fn steady(ctx: &Context) -> bool {
-    ctx.global_style().animation_time == 0.0
-}
-
-/// How strong the box is, 0 to 1, `elapsed` seconds after the jump: it beats and fades; steady
-/// without animation until it ends.
-pub fn intensity(elapsed: f64, steady: bool) -> f32 {
-    if !(0.0..DURATION).contains(&elapsed) {
-        return 0.0;
-    }
-    if steady {
-        return 1.0;
-    }
-    let fade = (1.0 - elapsed / DURATION).sqrt();
-    let beat = 0.5 + 0.5 * (std::f64::consts::TAU * elapsed / BEAT).cos();
-    (fade * (0.35 + 0.65 * beat)) as f32
 }
 
 /// Start the jump to the anchor `id`: scroll to it and pulse a box around it.
@@ -144,36 +120,8 @@ pub fn mark(ui: &Ui, id: &str, rect: Rect) {
     }
     let k = intensity(now(ctx) - jump.started, steady(ctx));
     if k > 0.0 {
-        let accent = theme::palette().accent;
-        let around = rect.expand(3.0);
         // the box may reach a little beyond the page's own clip rectangle
-        let painter = ui.painter().with_clip_rect(ui.clip_rect().expand(6.0));
-        painter.rect_filled(around, 4.0, accent.gamma_multiply(0.16 * k));
-        painter.rect_stroke(around, 4.0, Stroke::new(2.0, accent.gamma_multiply(k)), egui::StrokeKind::Outside);
+        ui.painter().with_clip_rect(ui.clip_rect().expand(6.0)).add(crate::pulse::shapes(rect.expand(3.0), k));
         ctx.request_repaint();
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    // spec: CFG-073
-    #[test]
-    fn cfg_073_the_box_starts_strong_beats_and_has_faded_when_the_time_is_up() {
-        assert_eq!(intensity(0.0, false), 1.0);
-        let peak = |from: f64, to: f64| (0..100).map(|i| intensity(from + (to - from) * i as f64 / 100.0, false)).fold(0.0, f32::max);
-        assert!(peak(0.0, 0.6) > peak(1.2, 1.8), "it fades");
-        assert!(intensity(0.3, false) < intensity(0.0, false) * 0.6, "it beats: the middle of a beat is dim");
-        assert_eq!(intensity(DURATION, false), 0.0);
-        assert_eq!(intensity(DURATION + 5.0, false), 0.0);
-        assert_eq!(intensity(-1.0, false), 0.0, "not before the start");
-    }
-
-    // spec: CFG-073
-    #[test]
-    fn cfg_073_without_animation_the_box_stands_still_until_the_time_is_up() {
-        assert!([0.0, 0.3, 1.0, 1.7].iter().all(|t| intensity(*t, true) == 1.0));
-        assert_eq!(intensity(DURATION, true), 0.0);
     }
 }

@@ -9,6 +9,9 @@ use std::fmt;
 pub const MAX_ID: usize = 256;
 /// The longest label, title, name or hint, in bytes.
 pub const MAX_TEXT: usize = 4 * 1024;
+/// The longest sync token, in bytes (EXT-311): an add-on that keeps its cursors in the token of the host's index (the forge add-on: one per followed repository, at most 200
+/// repositories of at most 200 bytes) needs more than a title does. The token is the add-on's own text, never a credential.
+pub const MAX_TOKEN: usize = 64 * 1024;
 /// The longest snippet, in bytes.
 pub const MAX_SNIPPET: usize = 16 * 1024;
 /// The most entries of any list (upserts, deletes, tags, features, ...).
@@ -34,6 +37,24 @@ impl std::error::Error for ValidationError {}
 
 pub(crate) fn fail(field: &str, reason: impl Into<String>) -> ValidationError {
     ValidationError { field: field.to_string(), reason: reason.into() }
+}
+
+/// The most bytes of a media key (EXT-167): the address of a plain file, or the whole description of an encrypted one (its address, key, vector and hashes), which is
+/// several times the size of an id.
+pub const MAX_MEDIA_KEY: usize = 4096;
+
+/// A non-empty media key of at most [`MAX_MEDIA_KEY`] bytes without control characters.
+pub fn check_media_key(field: &str, key: &str) -> Result<(), ValidationError> {
+    if key.is_empty() {
+        return Err(fail(field, "is empty"));
+    }
+    if key.len() > MAX_MEDIA_KEY {
+        return Err(fail(field, format!("is longer than {MAX_MEDIA_KEY} bytes")));
+    }
+    if key.chars().any(char::is_control) {
+        return Err(fail(field, "has a control character"));
+    }
+    Ok(())
 }
 
 /// A non-empty id of at most [`MAX_ID`] bytes without control characters.
@@ -122,6 +143,9 @@ impl Validate for Hello {
         }
         check_len("hello.protocol", self.protocol.len(), MAX_SMALL_LIST)?;
         check_texts("hello.features", &self.features, MAX_SMALL_LIST)?;
+        if let Some(b) = &self.build_id {
+            check_text("hello.build_id", b, MAX_ID)?;
+        }
         if let Some(e) = &self.extension {
             check_id("hello.extension.id", &e.id)?;
             check_text("hello.extension.version", &e.version, MAX_ID)?;
@@ -173,8 +197,26 @@ impl Validate for Manifest {
             }
         }
         let layouts = self.layouts();
+        for l in &layouts {
+            if let Some(v) = &l.view {
+                v.check_via(l.family_name(), &layouts)?;
+            }
+        }
         if let Some(l) = layouts.iter().enumerate().find(|(i, l)| layouts[..*i].iter().any(|o| o.family_name() == l.family_name())).map(|(_, l)| l) {
             return Err(fail("manifest.note_layouts.family", format!("{:?} is declared twice", l.family_name())));
+        }
+        crate::v1::check_sinks(&self.sinks)?;
+        crate::v1::check_link_manifest(self)?;
+        crate::v1::check_importers(&self.importers)?;
+        crate::v1::check_state_decls(&self.state)?;
+        if let Some(storage) = &self.storage {
+            crate::v1::check_storage_decl(storage)?;
+        }
+        crate::v1::check_engines(&self.engines)?;
+        crate::v1::check_engine_programs(&self.capabilities, &self.engines)?;
+        crate::v1::check_file_formats(&self.file_formats)?;
+        if let Some(c) = &self.catalogue {
+            c.validate()?;
         }
         if let Some(a) = &self.account_schema {
             a.validate()?;
@@ -209,6 +251,18 @@ impl Validate for Collection {
         if let Some(t) = &self.sync_token {
             check_text("collection.sync_token", t, MAX_TEXT)?;
         }
+        if let Some(c) = &self.color {
+            let hex = c.len() == 7 && c.starts_with('#') && c[1..].chars().all(|h| h.is_ascii_hexdigit());
+            if !hex {
+                return Err(fail("collection.color", "is not #RRGGBB"));
+            }
+        }
+        if let Some(u) = &self.url {
+            check_text("collection.url", u, MAX_TEXT)?;
+            if u.chars().any(char::is_control) {
+                return Err(fail("collection.url", "has a control character"));
+            }
+        }
         Ok(())
     }
 }
@@ -227,6 +281,9 @@ impl Validate for Item {
         for key in [&e.thread_key, &e.reply_to].into_iter().flatten() {
             check_id("item.envelope.thread_key", key)?;
         }
+        if let Some(v) = &e.version {
+            check_id("item.envelope.version", v)?;
+        }
         if let Some(b) = &self.body {
             check_id("item.body.id", &b.id)?;
         }
@@ -244,7 +301,7 @@ impl Validate for Changes {
         check_len("changes.list_diffs", self.list_diffs.len(), MAX_ENTRIES)?;
         self.deletes.iter().try_for_each(|d| check_id("changes.deletes", d))?;
         if let Some(t) = &self.new_token {
-            check_text("changes.new_token", t, MAX_TEXT)?;
+            check_text("changes.new_token", t, MAX_TOKEN)?;
         }
         self.upserts.iter().try_for_each(Validate::validate)
     }
@@ -316,6 +373,7 @@ mod tests {
         assert!(blob(&"a".repeat(MAX_PATH + 1), &good).validate().is_err());
     }
 
+    // spec: EXT-311
     #[test]
     fn ext_005_arrays_and_strings_are_bounded() {
         let mut c = Changes { account: "a".into(), collection: "c".into(), ..Changes::default() };
@@ -333,7 +391,9 @@ mod tests {
         c.upserts[0].attachments = vec![blob("../x", &"0".repeat(64))];
         assert_eq!(c.validate().unwrap_err().field, "blob.path");
         c.upserts.clear();
-        c.new_token = Some("t".repeat(MAX_TEXT + 1));
+        c.new_token = Some("t".repeat(MAX_TOKEN));
+        assert!(c.validate().is_ok(), "a token of the longest size is taken (EXT-311)");
+        c.new_token = Some("t".repeat(MAX_TOKEN + 1));
         assert!(c.validate().is_err());
     }
 
@@ -358,14 +418,30 @@ mod tests {
             families: vec![],
             capabilities: Capabilities::default(),
             settings_schema: None,
-            actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false }],
+            actions: vec![Action { id: "a".into(), label: "A".into(), applies_to: Default::default(), params_schema: None, destructive: false, undoable: false, account: false }],
             targets: vec![],
             link_assist: Some("mail".into()),
+            link_source: None,
+            read_only: false,
+            read_posts: vec![],
             search_prefix: None,
             credential: None,
             note_layout: None,
             note_layouts: vec![],
             account_schema: None,
+            sinks: vec![],
+            importers: vec![],
+            state: vec![],
+            storage: None,
+            engines: vec![],
+            file_formats: vec![],
+            templates: vec![],
+            catalogue: None,
+            links: vec![],
+            default_enabled: false,
+            icon: None,
+            name: None,
+            note_types: vec![],
         };
         assert!(m.validate().is_ok());
         m.id = "Mail/../".into();
@@ -398,10 +474,12 @@ mod tests {
         assert!(m.validate().is_ok());
         let v = serde_json::to_value(&m).unwrap();
         assert!(v.get("credential").is_none() && v.get("note_layout").is_none() && v.get("account_schema").is_none(), "a 1.0 manifest is unchanged on the wire");
-        m.credential = Some(CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec![] });
+        m.credential = Some(CredentialDecl { field: "token".into(), scheme: CredentialScheme::Token, user_field: None, hosts: vec![], own_hosts: Default::default(), bearer_prefix: None });
         m.note_layout = Some(serde_json::from_value::<NoteLayout>(serde_json::json!({"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article"})).unwrap());
-        m.account_schema =
-            Some(AccountSchema { fields: vec![SchemaField { id: "token".into(), label: "Token".into(), kind: FieldKind::Secret, required: true, default: None, help: None, fields: vec![], max_records: None, row_action: None }] });
+        m.account_schema = Some(AccountSchema {
+            sync: true,
+            fields: vec![SchemaField { id: "token".into(), label: "Token".into(), kind: FieldKind::Secret, required: true, default: None, help: None, fields: vec![], max_records: None, row_action: None }],
+        });
         m.validate().unwrap();
         assert_eq!(serde_json::from_value::<crate::v1::Manifest>(serde_json::to_value(&m).unwrap()).unwrap(), m);
         let mut bad = m.clone();
@@ -516,6 +594,34 @@ mod tests {
         assert_eq!(with(serde_json::json!(["a b"]), &|_| {}).unwrap_err().field, "note_layout.leading_union_keys");
     }
 
+    // spec: EXT-121
+    #[test]
+    fn ext_121_a_via_filter_names_another_family_of_the_manifest_that_owns_the_keys_it_reads() {
+        let with = |f: &dyn Fn(&mut serde_json::Value)| {
+            let mut v = serde_json::json!({
+                "id": "zammad", "version": "1", "protocol": {"min": "1.0", "max": "1.1"},
+                "note_layout": {"identity_keys": ["zammad-id"], "hash_key": "zammad-hash", "block_info": "zammad-article", "owned_keys": ["customer", "group"],
+                    "view": {"group_key": "group", "filters": [{"keys": ["department"], "label": "Department", "kind": "choice", "via": {"key": "customer", "family": "contact"}}]}},
+                "note_layouts": [{"family": "contact", "identity_keys": ["zammad-user-id"], "owned_keys": ["department"]}]
+            });
+            f(&mut v);
+            serde_json::from_value::<crate::v1::Manifest>(v).unwrap().validate()
+        };
+        with(&|_| {}).unwrap();
+        let field = |f: &dyn Fn(&mut serde_json::Value)| with(f).unwrap_err().field;
+        assert_eq!(field(&|v| v["note_layouts"][0]["family"] = "people".into()), "note_layout.view.filters.via.family", "a family the manifest does not declare");
+        assert_eq!(field(&|v| v["note_layouts"][0]["owned_keys"] = serde_json::json!(["phone"])), "note_layout.view.filters.keys", "a key the other family does not own");
+        assert_eq!(field(&|v| v["note_layout"]["view"]["filters"][0]["via"]["family"] = "default".into()), "note_layout.view.filters.via.family", "the family itself");
+        // a view in a second family is checked against the declared families too
+        assert_eq!(
+            field(&|v| {
+                v["note_layouts"][0]["owned_keys"] = serde_json::json!(["department", "g"]);
+                v["note_layouts"][0]["view"] = serde_json::json!({"group_key": "g", "filters": [{"keys": ["x"], "label": "X", "kind": "tag", "via": {"key": "g", "family": "ghost"}}]});
+            }),
+            "note_layout.view.filters.via.family"
+        );
+    }
+
     // spec: EXT-096
     #[test]
     fn ext_096_key_names_and_registry_names_are_plain() {
@@ -537,7 +643,30 @@ mod tests {
         assert!(Usage { id: "u".into(), label: "l".repeat(MAX_TEXT + 1), bytes: 1, retention: false }.validate().is_err());
         assert!(Usage { id: "u".into(), label: "l".into(), bytes: 1, retention: false }.validate().is_ok());
         assert!(Account { id: String::new(), display: "x".into(), status: crate::v1::AccountStatus::Ok, login: None }.validate().is_err());
-        let col = Collection { id: "c".into(), account: "a".into(), kind: crate::v1::CollectionKind::Feed, name: "n".into(), parent: Some(String::new()), counts: Default::default(), caps: Default::default(), sync_token: None };
+        let col = Collection {
+            id: "c".into(),
+            account: "a".into(),
+            kind: crate::v1::CollectionKind::Feed,
+            name: "n".into(),
+            parent: Some(String::new()),
+            counts: Default::default(),
+            caps: Default::default(),
+            sync_token: None,
+            color: None,
+            url: None,
+        };
         assert_eq!(col.validate().unwrap_err().field, "collection.parent");
+        // spec: EXT-192: the colour is #RRGGBB, the address has no control character, a version is an id
+        let ok = Collection { parent: None, ..col };
+        assert!(Collection { color: Some("#336699".into()), url: Some("https://dav.example/c/".into()), ..ok.clone() }.validate().is_ok());
+        for c in ["336699", "#33669", "#33669g", "red"] {
+            assert_eq!(Collection { color: Some(c.into()), ..ok.clone() }.validate().unwrap_err().field, "collection.color", "{c}");
+        }
+        assert_eq!(Collection { url: Some("https://x/\n".into()), ..ok }.validate().unwrap_err().field, "collection.url");
+        let mut it = item("i");
+        it.envelope.version = Some(String::new());
+        assert_eq!(it.validate().unwrap_err().field, "item.envelope.version");
+        it.envelope.version = Some("\"e1\"".into());
+        assert!(it.validate().is_ok());
     }
 }

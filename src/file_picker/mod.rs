@@ -13,6 +13,8 @@ pub mod confirm;
 pub mod names;
 pub mod own;
 pub mod places;
+pub mod vault;
+mod vault_ui;
 
 use eframe::egui::{self, Context};
 use std::collections::{HashMap, VecDeque};
@@ -268,6 +270,10 @@ impl Hub {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).answered.remove(key)
     }
 
+    fn is_asked(&self, key: &str) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).asked.iter().any(|(k, _)| k == key)
+    }
+
     fn drain_asks(&self) -> Vec<(String, Request)> {
         std::mem::take(&mut self.0.lock().unwrap_or_else(|e| e.into_inner()).asked)
     }
@@ -365,6 +371,8 @@ pub struct Host {
     native: Arc<dyn Native>,
     queue: VecDeque<(String, Request)>,
     active: Option<Active>,
+    /// the picker for a folder of the vault (PICK-012)
+    vault: vault::VaultHost,
 }
 
 impl Default for Host {
@@ -386,7 +394,19 @@ fn native_for(own_only: Option<std::ffi::OsString>) -> Arc<dyn Native> {
 
 impl Host {
     pub fn with_native(native: Arc<dyn Native>) -> Host {
-        Host { hub: Hub::default(), native, queue: VecDeque::new(), active: None }
+        Host { hub: Hub::default(), native, queue: VecDeque::new(), active: None, vault: vault::VaultHost::default() }
+    }
+
+    /// One frame of the picker for a folder of the vault `root` (the open vault; none: nothing opens). `system` is the setting "Use the system's
+    /// file dialog": with it off the dialog has no button for the system's dialog (PICK-014).
+    pub fn vault_frame(&mut self, ctx: &Context, root: Option<&Path>, system: bool) {
+        self.vault.frame(ctx, root, system, &self.hub);
+    }
+
+    /// The picker for a folder of the vault, when it is open (the tests drive it).
+    #[cfg(test)]
+    pub(crate) fn vault_picker(&mut self) -> Option<&mut vault::VaultPicker> {
+        self.vault.picker()
     }
 
     /// Ask for a path.
@@ -397,6 +417,12 @@ impl Host {
     /// The answer to the ask `key`, once.
     pub fn take(&self, key: &str) -> Option<Picked> {
         self.hub.take(key)
+    }
+
+    /// Is the ask `key` still waiting for its answer (not taken in yet, queued, or open now)? False after the person cancelled, which `take` does not tell apart from
+    /// "not answered yet". An answer that came is not pending: take it first.
+    pub fn pending(&self, key: &str) -> bool {
+        self.hub.is_asked(key) || self.queue.iter().any(|(k, _)| k == key) || self.active.as_ref().is_some_and(|a| a.key == key)
     }
 
     /// Whether the system's dialog is open or Shale's own picker is looking at the disk: what the
@@ -493,3 +519,5 @@ impl Host {
 mod host_tests;
 #[cfg(test)]
 mod own_ui_tests;
+#[cfg(test)]
+mod vault_ui_tests;

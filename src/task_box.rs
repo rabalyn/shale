@@ -25,8 +25,16 @@ pub fn room(em: f32) -> f32 {
 /// on the top level and hollow on the next, and so on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
-    Box { done: bool },
-    Bullet { level: usize },
+    Box {
+        done: bool,
+    },
+    /// the box of a line of an attendee list, ticked for a person who is there (EDIT-469)
+    Present {
+        here: bool,
+    },
+    Bullet {
+        level: usize,
+    },
 }
 
 /// A box or a dot in a laid-out text: the hidden marker it stands for (bytes of the job's text), the
@@ -38,9 +46,35 @@ pub struct Gap {
     pub kind: Kind,
 }
 
-/// Whether a section is the hidden marker of a task: invisible text of one point with room before it.
-fn is_marker(s: &egui::text::LayoutSection) -> bool {
-    s.leading_space > 0.0 && s.format.color == Color32::TRANSPARENT && s.format.font_id.size == 1.0
+/// Whether a section is the hidden marker of a task or bullet: invisible text of one point with room
+/// before it (a cheap pre-filter), and its bytes are what [`marker_range`], the parser of list lines the
+/// format hides them by, finds on its line of the text, less the first character, which is a section of
+/// its own (the room is before the rest). So hidden text with room that is no list marker (the room of
+/// a callout head or of a link, `a [ ] b`, a numbered item's number) is never taken for one (#1127).
+fn is_marker(job: &LayoutJob, s: &egui::text::LayoutSection) -> bool {
+    if !(s.leading_space > 0.0 && s.format.color == Color32::TRANSPARENT && s.format.font_id.size <= 1.0) {
+        return false;
+    }
+    let (start, end) = (s.byte_range.start.0, s.byte_range.end.0);
+    let Some(before) = job.text.get(..start) else { return false };
+    let line_start = before.rfind('\n').map_or(0, |n| n + 1);
+    let line = job.text[line_start..].split('\n').next().unwrap_or("");
+    let cut = quote_marks(line);
+    let line_start = line_start + cut;
+    let line = &line[cut..];
+    marker_range(line).is_some_and(|m| {
+        let first = line[m.start..].chars().next().map_or(0, char::len_utf8);
+        line_start + m.start + first == start && line_start + m.end == end
+    })
+}
+
+/// The bytes of the quote marks a line begins with, none for any other line. Only the lines of an attendee list get a box behind them.
+fn quote_marks(line: &str) -> usize {
+    if line.trim_start().starts_with('>') {
+        crate::quote_levels::split_marks(line).1
+    } else {
+        0
+    }
 }
 
 /// The boxes and dots of `job`, in the order of its text. A bullet's marker is the space after its
@@ -48,7 +82,7 @@ fn is_marker(s: &egui::text::LayoutSection) -> bool {
 pub fn gaps(job: &LayoutJob) -> Vec<Gap> {
     job.sections
         .iter()
-        .filter(|s| is_marker(s))
+        .filter(|s| is_marker(job, s))
         .map(|s| {
             let marker = s.byte_range.start.0..s.byte_range.end.0;
             let kind = if job.text[marker.clone()].trim().is_empty() {
@@ -56,7 +90,13 @@ pub fn gaps(job: &LayoutJob) -> Vec<Gap> {
                 let width: usize = job.text[line..marker.start.saturating_sub(1)].chars().map(|c| if c == '\t' { crate::lists::INDENT.len() } else { 1 }).sum();
                 Kind::Bullet { level: width / crate::lists::INDENT.len() }
             } else {
-                Kind::Box { done: job.text[marker.clone()].contains(['x', 'X']) }
+                let done = job.text[marker.clone()].contains(['x', 'X']);
+                let line = job.text[..marker.start].rfind('\n').map_or(0, |n| n + 1);
+                if quote_marks(&job.text[line..marker.start]) > 0 {
+                    Kind::Present { here: done }
+                } else {
+                    Kind::Box { done }
+                }
             };
             Gap { marker, room: s.leading_space, kind }
         })
@@ -81,14 +121,9 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind) {
     PAINTED.with(|p| p.borrow_mut().push((rect, kind)));
     let p = theme::palette();
     match kind {
-        Kind::Box { done } => {
-            painter.rect(rect, CornerRadius::same(2), p.widget_bg, Stroke::new(1.0, p.faint), StrokeKind::Inside);
-            if done {
-                let r = rect.shrink(rect.width() * 0.22);
-                let tick = [Pos2::new(r.left(), r.center().y), Pos2::new(r.center().x - r.width() * 0.1, r.bottom()), Pos2::new(r.right(), r.top())];
-                painter.add(egui::Shape::line(tick.to_vec(), Stroke::new(1.6, p.accent)));
-            }
-        }
+        Kind::Box { done } => check_box(painter, rect, done.then_some(p.accent), p.faint),
+        // (on the tint of a callout the box needs an outline that stands out, EDIT-469)
+        Kind::Present { here } => check_box(painter, rect, here.then_some(p.good), p.muted),
         Kind::Bullet { level } => {
             let radius = rect.width() * DOT_RADIUS;
             if level % 2 == 0 {
@@ -97,6 +132,17 @@ pub fn paint(painter: &Painter, rect: Rect, kind: Kind) {
                 painter.circle_stroke(rect.center(), radius - 0.5, Stroke::new(1.0, p.text));
             }
         }
+    }
+}
+
+/// A rounded square outlined in `outline`, with a tick of the colour `tick` when it has one.
+fn check_box(painter: &Painter, rect: Rect, tick: Option<Color32>, outline: Color32) {
+    let p = theme::palette();
+    painter.rect(rect, CornerRadius::same(2), p.widget_bg, Stroke::new(1.0, outline), StrokeKind::Inside);
+    if let Some(colour) = tick {
+        let r = rect.shrink(rect.width() * 0.22);
+        let points = [Pos2::new(r.left(), r.center().y), Pos2::new(r.center().x - r.width() * 0.1, r.bottom()), Pos2::new(r.right(), r.top())];
+        painter.add(egui::Shape::line(points.to_vec(), Stroke::new(1.6, colour)));
     }
 }
 
@@ -129,7 +175,7 @@ pub fn paint_in_galley(painter: &Painter, (galley, index): (&Galley, &GalleyInde
             continue;
         }
         let Some(rect) = rect_in_galley(galley, index, pos, chars, gap.room) else { continue };
-        if matches!(gap.kind, Kind::Box { .. }) {
+        if matches!(gap.kind, Kind::Box { .. } | Kind::Present { .. }) {
             // the marker ends in `x]` / ` ]`
             out.push((rect, gap.marker.end - 2));
         }
@@ -170,5 +216,46 @@ mod tests {
         for not in ["---", "- - -", "***", "**bold** x", "*italic* x", "1. first", "text - not", "-no space", "-"] {
             assert_eq!(marker_range(not), None, "{not}");
         }
+    }
+
+    /// A hidden 1-pt transparent section with room over `range` of `text`, as the format makes one.
+    fn hidden_with_room(text: &str, range: Range<usize>) -> LayoutJob {
+        use eframe::egui::text::{ByteIndex, LayoutSection};
+        use eframe::egui::{FontId, TextFormat};
+        let hidden = TextFormat { font_id: FontId::proportional(1.0), color: Color32::TRANSPARENT, ..Default::default() };
+        let mut job = LayoutJob { text: text.to_string(), ..Default::default() };
+        for (leading_space, byte_range) in [(0.0, 0..range.start), (room(12.0), range.clone()), (0.0, range.end..text.len())] {
+            if !byte_range.is_empty() || leading_space > 0.0 {
+                let format = if leading_space > 0.0 { hidden.clone() } else { TextFormat::default() };
+                job.sections.push(LayoutSection { leading_space, byte_range: ByteIndex(byte_range.start)..ByteIndex(byte_range.end), format });
+            }
+        }
+        job
+    }
+
+    // spec: EDIT-016
+    #[test]
+    fn edit_016_only_the_list_parsers_marker_is_a_gap_not_any_hidden_glyph_with_room() {
+        // positive: the room section of a bullet (after its dash) and of a task (after its first character)
+        assert_eq!(gaps(&hidden_with_room("- plain", 1..2)).len(), 1);
+        assert_eq!(gaps(&hidden_with_room("- [x] done", 1..5)).len(), 1);
+        assert_eq!(gaps(&hidden_with_room("a\n  * [ ] t", 5..9)).len(), 1, "on a later line, indented");
+        // negative: the same hidden glyph where no list marker is
+        let not = [
+            ("> [!note]", 8..9),
+            ("> [!note] ", 9..10),
+            ("Intro\n\n> [!info]", 15..16),
+            ("a [ ] b", 3..6),
+            ("1. numbered", 2..3),
+            ("see [[Target]] here", 5..6),
+            ("- item with [[Target]]", 14..15),
+            ("- [ ] task [link](x)", 12..13),
+            ("text - not", 5..6),
+        ];
+        for (text, range) in not {
+            assert!(gaps(&hidden_with_room(text, range.clone())).is_empty(), "{text:?} {range:?}: no list marker there");
+        }
+        // a marker section that is not exactly the parser's marker is none either
+        assert!(gaps(&hidden_with_room("- [x] done", 1..3)).is_empty());
     }
 }

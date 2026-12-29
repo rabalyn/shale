@@ -49,6 +49,36 @@ impl Marker {
     }
 }
 
+/// What the Insert menu of the thesis puts into a note.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Insertion {
+    Marker(Marker),
+    Block(Block),
+}
+
+impl Insertion {
+    /// The Insert menu of the thesis bar and the thesis entries of the right-click menu (EDIT-130, EDIT-328): the markers,
+    /// then the blocks; `None` is the line between them.
+    pub fn menu() -> Vec<Option<Insertion>> {
+        Marker::ALL.into_iter().map(|m| Some(Insertion::Marker(m))).chain([None]).chain(Block::ALL.into_iter().map(|b| Some(Insertion::Block(b)))).collect()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Insertion::Marker(m) => m.label(),
+            Insertion::Block(b) => b.label(),
+        }
+    }
+
+    /// What a person types for the same thing: the first line of what it writes.
+    pub fn typed(self) -> String {
+        match self {
+            Insertion::Marker(m) => m.line(),
+            Insertion::Block(b) => format!("```{}", b.fence()),
+        }
+    }
+}
+
 /// Whether the note has the marker on a line of its own already.
 pub fn has_marker(text: &str, m: Marker) -> bool {
     let line = m.line();
@@ -359,7 +389,8 @@ pub fn site(text: &str, sel: Range<usize>) -> Option<Site> {
         if let Some(j) = inner.find("]]") {
             let rest = &inner[j + 2..];
             if rest.is_empty() || rest.starts_with("{#") {
-                let (target, alias) = inner[..j].split_once('|').map_or((&inner[..j], ""), |(a, b)| (a, b));
+                let (target, alias) = markdown::wiki_split(&inner[..j]);
+                let alias = alias.unwrap_or("");
                 let stem = target.rsplit('/').next().unwrap_or(target);
                 let stem = stem.rsplit_once('.').map_or(stem, |(s, _)| s);
                 let at = off + (line.len() - t.len()) + 3 + j + 2;

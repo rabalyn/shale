@@ -9,18 +9,43 @@
 //! Nothing here interprets dates or numbers beyond cutting a date out of a stamp; the values are the
 //! text of the file (`markdown::front_matter_values`).
 
+use crate::i18n::tr;
 use crate::import::people;
 use crate::markdown;
+use crate::property_doc::{Holds, Property};
 
 mod convert;
+mod links;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("start", || tr("property-start")).holds(Holds::Date).fits(&["event"]),
+    Property::new("end", || tr("property-end")).holds(Holds::Date).fits(&["event"]),
+    Property::new("all-day", || tr("property-all-day")).holds(Holds::Flag).fits(&["event"]),
+    Property::new("location", || tr("property-location")).fits(&["event", "meeting"]),
+    Property::new("repeats", || tr("property-repeats")).fits(&["event"]),
+    Property::new("calendar", || tr("property-calendar")).fits(&["event"]),
+    Property::new("event", || tr("property-event")).fits(&["meeting"]),
+    Property::new("attendees", || tr("property-attendees")).holds(Holds::People).fits(&["meeting", "event"]),
+    Property::new("organizer", || tr("property-organizer")).holds(Holds::Person).fits(&["event"]),
+    Property::new("from", || tr("property-from")).holds(Holds::Person),
+    Property::new("to", || tr("property-to")).holds(Holds::Person),
+    Property::new("cc", || tr("property-cc")).holds(Holds::Person),
+    Property::new("subject", || tr("property-subject")),
+    Property::new("customer", || tr("property-customer")).holds(Holds::Person),
+    Property::new("owner", || tr("property-owner")).holds(Holds::Person),
+    Property::new("people", || tr("property-people")).holds(Holds::People),
+    Property::new("source", || tr("property-source")),
+];
+
 #[cfg(test)]
 mod type_tests;
 mod types;
 mod write;
 
 pub use convert::{convert, Conversion};
+pub use links::{segments, Segment};
 pub use types::{infer, is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
-pub use write::{editable, write, Value};
+pub use write::{editable, scalar, write, Value};
 
 /// What a note's front matter describes (EDIT-062).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,11 +60,14 @@ pub enum Kind {
     Generic,
 }
 
+/// The keys Shale writes into a note for itself: technical (EDIT-061), and Shale's in a template merge (TPL-076).
+pub const HOST_KEYS: [&str; 8] = ["message-id", "in-reply-to", "references", "thread-id", "event-uid", "event-stamp", "event-data", "event-reply-stamp"];
+
 /// Keys that are ids or settings for other programs, never shown in a summary or the body of a card
 /// (EDIT-061). `print-*` keys are technical as a whole.
 pub fn is_technical(key: &str) -> bool {
     let k = key.trim().to_lowercase().replace('_', "-");
-    k.starts_with("print-") || matches!(k.as_str(), "message-id" | "in-reply-to" | "references" | "thread-id" | "event-uid" | "uid" | "id" | "source" | "numbered-headings")
+    k.starts_with("print-") || HOST_KEYS.contains(&k.as_str()) || matches!(k.as_str(), "uid" | "id" | "source" | "numbered-headings")
 }
 
 /// A person of an address list: `"Müller, Hans" <h@x.de>` is name `Hans Müller`, email `h@x.de`.
@@ -178,22 +206,6 @@ impl Card {
     }
 }
 
-/// The property names the notes `texts` use (EDIT-182), in lower case, the most used first and then by name, each once;
-/// technical keys (EDIT-061) are left out. They complete the name of a new property.
-pub fn names_in<'a>(texts: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for t in texts.filter(|t| t.starts_with("---")) {
-        for (k, _, _) in markdown::front_matter_entries(t) {
-            if !is_technical(&k) {
-                *count.entry(k).or_default() += 1;
-            }
-        }
-    }
-    let mut names: Vec<(String, usize)> = count.into_iter().collect();
-    names.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    names.into_iter().map(|(n, _)| n).collect()
-}
-
 /// Whether `name` can be the name of a new property: not empty, one line, no `:` or `#` in it, not starting with a
 /// character YAML gives a meaning (`- [ { & * ! | > ' " % @` or a backtick), and the same as none of `present` (case ignored).
 pub fn valid_name(name: &str, present: &[&str]) -> bool {
@@ -306,6 +318,20 @@ mod tests {
         assert_eq!(c.values("event-uid"), ["u1"], "the model still has it for the all-properties view");
     }
 
+    // spec: EDIT-061
+    #[test]
+    fn edit_061_the_keys_shale_writes_for_itself_are_in_no_row_and_no_summary() {
+        for k in HOST_KEYS {
+            assert!(is_technical(k), "{k}");
+        }
+        let note = "---\ntype: meeting\ntitle: Kickoff\nevent-stamp: 20261112T143000Z\nevent-data: '{\"attendees\":[\"x@y.de\"]}'\nevent-reply-stamp: 1\n---\ntext\n";
+        let c = Card::parse(note).unwrap();
+        assert_eq!(c.rows(), [("title".to_string(), "Kickoff".to_string())]);
+        assert!(c.edit_rows().all(|(k, _, _)| !k.starts_with("event-")));
+        assert!(!summary(note).unwrap().contains("x@y.de"));
+        assert_eq!(c.values("event-stamp").len(), 1, "the model still has it for the all-properties view");
+    }
+
     // spec: EDIT-062
     #[test]
     fn the_kind_follows_the_type_and_the_print_keys() {
@@ -369,5 +395,18 @@ mod tests {
         assert_eq!(c.type_of("due", &declared), PropType::Text, "soon is no date");
         assert_eq!(c.type_of("title", &declared), PropType::List, "one item is a list when declared");
         assert_eq!(c.type_of("n", &declared), PropType::Text, "5 is no checkbox");
+    }
+
+    // spec: EDIT-477, EDIT-478
+    #[test]
+    fn edit_478_the_card_reads_a_row_of_links_whole_and_taking_one_out_writes_the_others_whole() {
+        let text = "---\nattendees: [[Anna]], [[Ben]], [[Carl]]\ntags: [a]\n---\nBody\n";
+        let card = Card::parse(text).unwrap();
+        assert_eq!(card.values("attendees"), ["[[Anna]]", "[[Ben]]", "[[Carl]]"]);
+        let mut rest = card.values("attendees").to_vec();
+        rest.remove(1);
+        let written = write(text, "attendees", &Value::List(rest));
+        assert_eq!(written, "---\nattendees: [\"[[Anna]]\", \"[[Carl]]\"]\ntags: [a]\n---\nBody\n");
+        assert_eq!(Card::parse(&written).unwrap().values("attendees"), ["[[Anna]]", "[[Carl]]"]);
     }
 }

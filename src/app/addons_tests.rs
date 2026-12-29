@@ -51,7 +51,7 @@ impl W {
         app.vdata.settings.addon_grants.insert(ID.to_string(), WriteGrant { folders: vec!["addons".into()] });
         // this computer syncs the add-on in the vault (EXT-105)
         app.addons_app.claim(dir.path(), ID, &crate::git::host_name()).unwrap();
-        let mut hl = Headless::new();
+        let mut hl = Headless::new_held();
         hl.frames(&mut app, 4);
         W { app, hl, dir, _fixture_dir: fixture_dir, _cfg: cfg }
     }

@@ -226,7 +226,7 @@ pub fn base_embed(line: &str) -> Option<(String, Option<String>)> {
     if inner.contains("[[") || inner.contains("]]") {
         return None;
     }
-    let inner = inner.split('|').next().unwrap_or(inner);
+    let inner = crate::markdown::wiki_split(inner).0;
     let (target, view) = match inner.split_once('#') {
         Some((t, v)) => (t.trim(), Some(v.trim().to_string()).filter(|v| !v.is_empty())),
         None => (inner.trim(), None),

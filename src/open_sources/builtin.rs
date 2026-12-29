@@ -39,6 +39,13 @@ pub struct MailFolder {
     pub folder: String,
 }
 
+/// The payload of `shale/forge_item`: the list of a repository with one of its items selected (none: the list alone).
+#[derive(Clone)]
+pub struct ForgeItem {
+    pub r: crate::forge::ForgeRef,
+    pub id: String,
+}
+
 fn entry(name: &str, run: fn(&mut ShaleApp, &Payload)) -> OpenDesc {
     OpenDesc { key: Key::core(name).expect("a built-in key is valid"), run }
 }
@@ -102,6 +109,12 @@ pub fn registry() -> Registry<OpenDesc> {
                 app.open_mail_folder(account, folder);
             }
         }),
+        // open an item that `g:` found or a chip names in the forge window: its list with the item selected (FRG-202, FRG-206)
+        entry("forge_item", |app, p| {
+            if let Some(ForgeItem { r, id }) = p.get::<ForgeItem>() {
+                app.show_forge_item(r.clone(), id.clone());
+            }
+        }),
     ];
     for desc in all {
         register(&mut reg, desc).expect("the built-in open actions do not clash");
@@ -144,6 +157,10 @@ impl Action {
 
     pub fn open_mail_folder(account: String, folder: String) -> Action {
         Action::open_source(OpenOp::MAIL_FOLDER, Payload::opaque(MailFolder { account, folder }))
+    }
+
+    pub fn open_forge_item(r: crate::forge::ForgeRef, id: String) -> Action {
+        Action::open_source(OpenOp::FORGE_ITEM, Payload::opaque(ForgeItem { r, id }))
     }
 
     #[cfg(test)]
@@ -189,5 +206,10 @@ impl Action {
     #[cfg(test)]
     pub fn as_open_mail_folder(&self) -> Option<&MailFolder> {
         self.open_arg(OpenOp::MAIL_FOLDER)
+    }
+
+    #[cfg(test)]
+    pub fn as_open_forge_item(&self) -> Option<&ForgeItem> {
+        self.open_arg(OpenOp::FORGE_ITEM)
     }
 }

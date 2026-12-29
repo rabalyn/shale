@@ -8,7 +8,7 @@ use crate::time;
 use crate::trash::{self, Confirm, Emptied, Item, Totals, View};
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Ui};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 /// What the automatic emptying did last: for which vault, day and setting, and the job that runs now.
@@ -18,6 +18,16 @@ pub(super) struct Auto {
     pub(super) job: Option<Receiver<Result<Emptied, String>>>,
     /// "Empty trash now" (VAULT-060): the job and what it was told to remove
     pub(super) manual: Option<(Receiver<Result<Emptied, String>>, Totals)>,
+    /// Said when the vault is left: the jobs above stop at the next date folder (SYNC-146).
+    pub(super) left: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Auto {
+    /// The vault was left: the running jobs stop, and the next vault has a flag of its own.
+    pub(super) fn leave(&mut self) {
+        self.left.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.left = Default::default();
+    }
 }
 
 impl ShaleApp {
@@ -57,37 +67,15 @@ impl ShaleApp {
             Some(Empty::Cancel) => view.confirm = Confirm::Idle,
             Some(Empty::Go(totals)) => {
                 view.confirm = Confirm::Idle;
-                let c = ctx.clone();
-                self.trash_auto.manual = Some((crate::jobs::spawn(move || trash::empty_all(&root), move || c.request_repaint()), totals));
+                let (c, tree, left) = (ctx.clone(), self.sync.tree.clone(), self.trash_auto.left.clone());
+                self.trash_auto.manual = Some((crate::jobs::spawn(move || trash::empty_all(&root, &tree, &left), move || c.request_repaint()), totals));
             }
             None => {}
         }
         self.trash_view = view;
         if let Some((rel, orig)) = acts.restore {
-            self.restore_from_trash(&rel, &orig);
+            self.start_restore(&rel, &orig, true);
         }
-    }
-
-    /// Put `trash_rel` (an entry of `.trash/<date>/`, a folder moved whole included) back at `orig`, its original path
-    /// (VAULT-057, VAULT-059): never over something that is there; the message says so in the view and the item stays.
-    pub(crate) fn restore_from_trash(&mut self, trash_rel: &Path, orig: &Path) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
-        let Some(v) = self.vault.as_mut() else { return };
-        match v.restore_to(trash_rel, orig) {
-            Ok(back) => {
-                self.trashed.retain(|t| t != trash_rel);
-                let linking = v.backlinks(&back).len();
-                let again = match linking {
-                    0 => String::new(),
-                    1 => ". 1 note links to it again".to_string(),
-                    n => format!(". {n} notes link to it again"),
-                };
-                self.trash_view.error = None;
-                self.toast(format!("Restored “{}”{again}", rel_to_string(&back)));
-            }
-            Err(e) => self.trash_view.error = Some(format!("Could not restore: {e}")),
-        }
-        self.trash_view.loaded = false;
     }
 
     /// Every frame: once a day, and when the vault or its setting changed, empty the date folders of the trash that are
@@ -114,7 +102,7 @@ impl ShaleApp {
                 Err(TryRecvError::Empty) => {}
             }
         }
-        let Some(v) = &self.vault else { return };
+        let Some(v) = self.vault.as_ref() else { return };
         let (keep, today) = (self.vdata.settings.trash_empty_days, time::today());
         let key = (v.root.clone(), today, keep);
         if self.trash_auto.checked.as_ref() == Some(&key) || self.trash_auto.job.is_some() {
@@ -125,8 +113,8 @@ impl ShaleApp {
             return;
         }
         let root = v.root.clone();
-        let ctx = ctx.clone();
-        self.trash_auto.job = Some(crate::jobs::spawn(move || trash::empty_old(&root, keep, today), move || ctx.request_repaint()));
+        let (ctx, tree, left) = (ctx.clone(), self.sync.tree.clone(), self.trash_auto.left.clone());
+        self.trash_auto.job = Some(crate::jobs::spawn(move || trash::empty_old(&root, keep, today, &tree, &left), move || ctx.request_repaint()));
     }
 
     /// The emptying ended: say what it removed, or why it could not remove something.
@@ -248,14 +236,14 @@ fn empty_row(ui: &mut Ui, view: &mut View, acts: &mut Acts, emptying: bool) {
                     acts.empty = Some(Empty::Ask);
                 }
                 if emptying {
-                    ui.spinner();
+                    ui.add(crate::spinner::Spinner::new());
                     theme::hint(ui, "Emptying the trash…");
                 }
             });
         }
         Confirm::Counting(_) => {
             ui.horizontal(|ui| {
-                ui.spinner();
+                ui.add(crate::spinner::Spinner::new());
                 theme::hint(ui, "Counting what is in the trash…");
             });
         }

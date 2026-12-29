@@ -288,7 +288,7 @@ impl Reader {
 
 /// The folders of a git directory's configuration: the folder of the shared files (`commondir`, in a linked worktree or
 /// a submodule's worktree) first, then the git directory itself.
-fn config_dirs(git_dir: &Path) -> Vec<PathBuf> {
+pub(super) fn config_dirs(git_dir: &Path) -> Vec<PathBuf> {
     let mut dirs = vec![];
     if let Ok(text) = crate::fsutil::read_to_string(git_dir.join("commondir")) {
         let text = text.trim();

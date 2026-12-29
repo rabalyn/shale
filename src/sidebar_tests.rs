@@ -123,8 +123,34 @@ impl W {
         self.hl.text.iter().filter(|(_, p)| p.x >= x).map(|(t, _)| t.clone()).collect()
     }
 
+    /// Whether any part of the window says `text`.
+    pub fn window_has(&self, text: &str) -> bool {
+        self.hl.text.iter().any(|(t, _)| t.contains(text))
+    }
+
     pub fn right_has(&self, text: &str) -> bool {
         self.right_text().iter().any(|t| t.contains(text))
+    }
+
+    /// Frames until no background job of the window is left, and a few more.
+    pub fn settle(&mut self) {
+        self.hl.settle(&mut self.app);
+        self.frames(4);
+    }
+
+    /// The words and places of what the right sidebar laid out, in view or not: the accessibility tree has every widget.
+    pub fn right_nodes(&mut self) -> Vec<(String, Rect)> {
+        let x = f64::from(self.app.side.right_rect.expect("the right sidebar is drawn").min.x);
+        self.hl.ctx().enable_accesskit();
+        let mut out = self.hl.frame(&mut self.app, vec![]);
+        let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+        let nodes: std::collections::HashMap<_, _> = tree.nodes.iter().map(|(id, n)| (*id, n)).collect();
+        nodes
+            .values()
+            .filter(|n| n.role() != egui::accesskit::Role::TextRun)
+            .filter_map(|n| Some((n.label().or(n.value())?.to_string(), n.bounds().filter(|b| b.x0 >= x)?)))
+            .map(|(t, b)| (t, Rect::from_min_max(Pos2::new(b.x0 as f32, b.y0 as f32), Pos2::new(b.x1 as f32, b.y1 as f32))))
+            .collect()
     }
 
     /// The panels of each view, top to bottom.
@@ -144,11 +170,16 @@ impl Drop for W {
     }
 }
 
+/// The default ribbon as it is drawn: the icon for a new diagram waits for an add-on that makes one (EXT-513).
+fn drawn_default() -> Vec<Item> {
+    Layout::default().ribbon.into_iter().filter(|i| *i != Item::Diagram).collect()
+}
+
 // spec: LAY-001, LAY-002
 #[test]
 fn lay_001_a_ribbon_icon_is_dragged_to_a_new_place_and_the_order_survives_a_restart() {
     let mut w = W::new("ribbon-order");
-    assert_eq!(w.ribbon(), Layout::default().ribbon, "the default order is drawn");
+    assert_eq!(w.ribbon(), drawn_default(), "the default order is drawn");
     // Mail is dragged up between Files and Search; the marker shows the place while the button is down
     let mail = w.ribbon_icon(Item::MAIL).center();
     let between = (w.ribbon_icon(Item::Files).max.y + w.ribbon_icon(Item::Search).min.y) / 2.0;
@@ -160,7 +191,7 @@ fn lay_001_a_ribbon_icon_is_dragged_to_a_new_place_and_the_order_survives_a_rest
     }
     assert_eq!(w.app.side.layout.ribbon, Layout::default().ribbon, "nothing moves before the button is let go");
     w.release(Pos2::new(mail.x, between));
-    let mut want = Layout::default().ribbon;
+    let mut want = drawn_default();
     want.remove(6);
     want.insert(1, Item::MAIL);
     assert_eq!(w.ribbon(), want, "the drawn ribbon has the new order");
@@ -187,13 +218,13 @@ fn lay_001_dropping_a_ribbon_icon_outside_the_ribbon_or_pressing_esc_changes_not
     let mut w = W::new("ribbon-cancel");
     let mail = w.ribbon_icon(Item::MAIL).center();
     w.drag_and_drop(mail, Pos2::new(700.0, 400.0));
-    assert_eq!(w.ribbon(), Layout::default().ribbon, "dropped on the note: nothing happens");
+    assert_eq!(w.ribbon(), drawn_default(), "dropped on the note: nothing happens");
     let between = (w.ribbon_icon(Item::Files).max.y + w.ribbon_icon(Item::Search).min.y) / 2.0;
     w.drag_to(mail, Pos2::new(mail.x, between));
     w.press_esc();
     assert_eq!(w.app.side.drag, None, "Esc ends the drag");
     w.release(Pos2::new(mail.x, between));
-    assert_eq!(w.ribbon(), Layout::default().ribbon, "and the button let go afterwards drops nothing");
+    assert_eq!(w.ribbon(), drawn_default(), "and the button let go afterwards drops nothing");
 }
 
 fn panel(p: RightPanel) -> Item {
@@ -470,15 +501,16 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     let remove = w.app.side.menu.remove.expect("the right click opens the menu");
     w.click_at(remove.center());
     assert!(!w.ribbon().contains(&Item::MAIL));
-    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::MAIL], "the Chat icon waits for an account");
-    assert_eq!(w.app.cfg.sidebars.hidden, ["chat", "mail"], "stored");
-    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::CHAT, Item::MAIL], "it stays hidden after a restart");
+    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::FORGE, Item::MAIL], "the Chat and Forges icons wait for an account");
+    assert_eq!(w.app.cfg.sidebars.hidden, ["chat", "forge", "mail"], "stored");
+    assert_eq!(w.restarted("menu-2").app.side.layout.hidden, [Item::CHAT, Item::FORGE, Item::MAIL], "they stay hidden after a restart");
     // remove Outline from its view
     w.right_click_at(w.bar_icon(0, panel(RightPanel::Outline)).center());
     w.click_at(w.app.side.menu.remove.unwrap().center());
     assert_eq!(w.views()[0], [panel(RightPanel::Backlinks)]);
     // the menu of another icon lists both hidden ones; restoring Mail puts it at the end of the ribbon
     w.right_click_at(w.ribbon_icon(Item::Files).center());
+    // (the Forges icon is offered only while the forge add-on is in use in the vault, FRG-301)
     assert_eq!(w.app.side.menu.restore.iter().map(|(i, _)| *i).collect::<Vec<_>>(), [Item::CHAT, Item::MAIL, panel(RightPanel::Outline)], "the Chat icon can be brought back by hand too");
     w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.ribbon().last(), Some(&Item::MAIL));
@@ -486,7 +518,7 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.restore[1].1.center());
     assert_eq!(w.views()[1].last(), Some(&panel(RightPanel::Outline)));
-    assert_eq!(w.app.side.layout.hidden, [Item::CHAT]);
+    assert_eq!(w.app.side.layout.hidden, [Item::CHAT, Item::FORGE]);
     // the last icon of the ribbon cannot be removed
     w.app.side.layout.ribbon = vec![Item::Files];
     w.frames(3);
@@ -499,7 +531,11 @@ fn lay_013_the_icon_menu_removes_restores_and_resets() {
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.reset.unwrap().center());
     assert_eq!(w.app.side.layout, Layout::default());
-    assert_eq!(w.app.cfg.sidebars, crate::config::SidebarCfg { ribbon: w.app.cfg.sidebars.ribbon.clone(), right: w.app.cfg.sidebars.right.clone(), hidden: vec!["chat".into()] });
+    assert_eq!(
+        w.app.cfg.sidebars,
+        crate::config::SidebarCfg { ribbon: w.app.cfg.sidebars.ribbon.clone(), right: w.app.cfg.sidebars.right.clone(), hidden: vec!["chat".into(), "forge".into()] },
+        "the default hides the Chat and Forges icons until an account is added (CHAT-109, FRG-132)"
+    );
     assert_eq!(Layout::from_config(&w.app.cfg), Layout::default(), "kept");
 }
 
@@ -559,6 +595,7 @@ fn the_title_line_and_the_tab_hide_the_date_prefix_and_renaming_from_the_title_l
     w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
     w.frame(vec![Event::Text("Roadmap".into())]);
     w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.app.finish_move_job();
     w.frames(4);
     assert!(w.dir.join("261117_Roadmap.md").exists() && !w.dir.join("261117_Plan.md").exists(), "renamed with the prefix");
     assert_eq!(w.app.current_path(), Some(PathBuf::from("261117_Roadmap.md")));
@@ -572,6 +609,7 @@ fn the_title_line_and_the_tab_hide_the_date_prefix_and_renaming_from_the_title_l
     w.frame(vec![key(egui::Key::A, Modifiers::COMMAND)]);
     w.frame(vec![Event::Text("Elsewhere".into())]);
     w.frame(vec![key(egui::Key::Enter, Modifiers::NONE)]);
+    w.app.finish_move_job();
     w.frames(4);
     assert!(w.dir.join("Elsewhere.md").exists());
 }
@@ -629,7 +667,7 @@ fn vault_052_the_title_line_follows_an_undo_and_a_redo_of_a_title_edit_unless_it
         let mut text = w.app.notes.get(rel).unwrap().text.clone();
         let done = if undo { w.app.undo.of(rel).undo(&mut text) } else { w.app.undo.of(rel).redo(&mut text) };
         assert!(done.is_some(), "a step to {}", if undo { "undo" } else { "redo" });
-        w.app.notes.get_mut(rel).unwrap().text = text.clone();
+        w.app.notes.get_mut(rel).unwrap().text = (text.clone()).into();
         w.app.vault.as_mut().unwrap().set_note_text(rel, &text);
         w.frames(4);
     };
@@ -668,7 +706,10 @@ fn the_outline_shows_the_numbers_and_a_click_scrolls_the_reading_view_to_the_hea
     w.frames(3);
     assert!(!w.right_text().iter().any(|t| t == "1.1"), "numbering off: {:?}", w.right_text());
     let doc = w.app.notes.get_mut(std::path::Path::new("Long.md")).unwrap();
-    doc.text = format!("---\nnumbered-headings: true\n---\n{}", doc.text);
+    doc.text = (format!("---\nnumbered-headings: true\n---\n{}", doc.text)).into();
+    // the outline reads the changed note 0.3 s after the change (PERF-060)
+    w.frames(1);
+    crate::scheduler::advance(std::time::Duration::from_secs(1));
     w.frames(3);
     assert!(w.right_text().iter().any(|t| t == "1.1"), "the note's front matter turns it on: {:?}", w.right_text());
     w.app.cfg.numbered_headings = true;
@@ -703,28 +744,28 @@ fn lay_018_the_sidebar_widths_are_kept_after_a_restart_and_reset_with_the_layout
     // x of the first tab: it moves with the width of the left sidebar
     let tab_x = |w: &W| w.hl.text.iter().filter(|(t, p)| t == "Welcome" && p.y < 40.0).map(|(_, p)| p.x).fold(f32::MAX, f32::min);
     let mut w = W::new("widths");
-    assert_eq!((w.app.cfg.left_sidebar_width, w.app.cfg.right_sidebar_width), (None, None), "nothing is stored before a border is dragged");
+    assert_eq!((w.app.cfg.widths.left_sidebar_width, w.app.cfg.widths.right_sidebar_width), (None, None), "nothing is stored before a border is dragged");
     let (tab0, right0) = (tab_x(&w), w.app.side.right_rect.unwrap());
     // the left border: the ribbon is 44 wide, the sidebar 260
     let left_edge = Pos2::new(w.app.side.ribbon_rect.unwrap().max.x + 260.0 - 2.0, right0.center().y);
     w.drag_to(left_edge, left_edge + Vec2::new(60.0, 0.0));
-    assert_eq!(w.app.cfg.left_sidebar_width, None, "not written while the border is dragged");
+    assert_eq!(w.app.cfg.widths.left_sidebar_width, None, "not written while the border is dragged");
     w.release(left_edge + Vec2::new(60.0, 0.0));
     w.frames(3);
-    let stored = w.app.cfg.left_sidebar_width.expect("written when the drag ends");
+    let stored = w.app.cfg.widths.left_sidebar_width.expect("written when the drag ends");
     assert!((stored as f32 - 320.0).abs() < 12.0, "{stored}");
     assert!((tab_x(&w) - (tab0 + 60.0)).abs() < 12.0, "{} -> {}", tab0, tab_x(&w));
     let edge = Pos2::new(right0.min.x - 6.0, right0.center().y);
     w.drag_and_drop(edge, edge - Vec2::new(80.0, 0.0));
     w.frames(3);
-    let right = w.app.cfg.right_sidebar_width.expect("written when the drag ends");
+    let right = w.app.cfg.widths.right_sidebar_width.expect("written when the drag ends");
     assert!((right as f32 - (right0.width() + 80.0 + 20.0)).abs() < 14.0, "{right} for {}", right0.width());
-    assert_eq!(w.app.cfg.left_sidebar_width, Some(stored), "the left width did not change");
+    assert_eq!(w.app.cfg.widths.left_sidebar_width, Some(stored), "the left width did not change");
     // a new window on this config draws the sidebars at these widths
     let mut n = w.restarted("widths-2");
     assert!((tab_x(&n) - tab_x(&w)).abs() < 1.5, "{} and {}", tab_x(&n), tab_x(&w));
     assert!((n.app.side.right_rect.unwrap().width() - w.app.side.right_rect.unwrap().width()).abs() < 1.5);
-    assert_eq!((n.app.cfg.left_sidebar_width, n.app.cfg.right_sidebar_width), (Some(stored), Some(right)));
+    assert_eq!((n.app.cfg.widths.left_sidebar_width, n.app.cfg.widths.right_sidebar_width), (Some(stored), Some(right)));
     // a hidden sidebar keeps its width
     n.app.cfg.show_left = false;
     n.frames(3);
@@ -733,8 +774,8 @@ fn lay_018_the_sidebar_widths_are_kept_after_a_restart_and_reset_with_the_layout
     assert!((tab_x(&n) - tab_x(&w)).abs() < 1.5, "the left sidebar came back as wide as before");
     // a stored width out of range is clamped
     let mut f = W::new("widths-3");
-    f.app.cfg.left_sidebar_width = Some(5000);
-    f.app.cfg.right_sidebar_width = Some(1);
+    f.app.cfg.widths.left_sidebar_width = Some(5000);
+    f.app.cfg.widths.right_sidebar_width = Some(1);
     let f = f.restarted("widths-4");
     let narrow = f.app.side.right_rect.unwrap().width();
     assert!(narrow > 150.0 && narrow < right0.width() - 60.0, "clamped up to 200 points outside, not 1: {narrow}");
@@ -742,7 +783,7 @@ fn lay_018_the_sidebar_widths_are_kept_after_a_restart_and_reset_with_the_layout
     w.right_click_at(w.ribbon_icon(Item::Files).center());
     w.click_at(w.app.side.menu.reset.unwrap().center());
     w.frames(3);
-    assert_eq!((w.app.cfg.left_sidebar_width, w.app.cfg.right_sidebar_width), (None, None));
+    assert_eq!((w.app.cfg.widths.left_sidebar_width, w.app.cfg.widths.right_sidebar_width), (None, None));
     assert!((tab_x(&w) - tab0).abs() < 1.5, "{} and {}", tab_x(&w), tab0);
     assert!((w.app.side.right_rect.unwrap().width() - right0.width()).abs() < 1.5);
 }
@@ -1547,25 +1588,19 @@ fn lay_036_the_pane_says_why_it_is_empty() {
 // spec: LAY-036
 #[test]
 fn lay_036_the_pane_says_so_while_the_calendars_load() {
-    if std::process::Command::new("curl").arg("--version").output().is_err() {
-        return;
-    }
-    // a server that answers when the test lets it
-    let (open, gate) = std::sync::mpsc::channel::<()>();
-    let gate = std::sync::Mutex::new(gate);
-    let (base, _h) = crate::http_curl::tests::mock_http(10, move |_, _, _, _| {
-        let _ = gate.lock().unwrap().recv();
-        (207, r#"<d:multistatus xmlns:d="DAV:"/>"#.to_string())
-    });
+    // an add-on that answers when the test lets it
+    let link = crate::calendar::store::fake::link();
+    link.hold();
     let mut w = W::new("cal-loading");
     w.copy_right(Item::CALENDAR);
+    w.app.calendar.set_link(link.clone());
     let src = crate::calendar::store::CalendarSource {
         id: "dav".into(),
         name: "Server".into(),
         color: "#1971c2".into(),
         enabled: true,
         sync_minutes: 0,
-        kind: crate::calendar::store::SourceKind::Caldav { url: format!("{base}/a/"), username: "ada".into(), password: "x".into() },
+        kind: crate::calendar::store::SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() },
     };
     w.app.cfg.calendars = vec![src];
     w.app.calendar.set_sources(w.app.cfg.calendars.clone());
@@ -1573,11 +1608,46 @@ fn lay_036_the_pane_says_so_while_the_calendars_load() {
     assert!(w.app.calendar.is_loading());
     assert!(w.right_has("Loading the calendars"), "{:?}", w.right_text());
     assert!(w.cal_pane_has("calpane:next"), "the month is there meanwhile");
-    // the server answers: nothing in the range
-    drop(open);
+    // the add-on answers: nothing in the range
+    link.release();
     w.hl.settle(&mut w.app);
     w.frames(3);
     assert!(w.right_has("Nothing in the next"), "{:?}", w.right_text());
+}
+
+// spec: LAY-033, EXT-187, EXT-195, EXT-199
+#[test]
+fn lay_033_a_calendar_whose_add_on_is_off_stays_in_the_pane_dimmed_with_its_note_and_the_button_that_opens_the_add_on() {
+    let link = crate::calendar::store::fake::link();
+    let note = "This calendar needs the add-on CalDAV, which is switched off.";
+    *link.down.lock().unwrap() = Some(crate::calendar::store::Unavailable { note: note.into(), addon: "caldav".into(), button: "Click here to enable CalDAV".into() });
+    let mut w = W::new("cal-off");
+    w.copy_right(Item::CALENDAR);
+    w.app.calendar.set_link(link.clone());
+    let local = w.app.calendar.new_local_source("Home", &[]);
+    let remote = crate::calendar::store::CalendarSource {
+        id: "dav".into(),
+        name: "Server".into(),
+        color: "#1971c2".into(),
+        enabled: true,
+        sync_minutes: 0,
+        kind: crate::calendar::store::SourceKind::Addon { addon: "caldav".into(), account: "acct".into(), collection: "work".into() },
+    };
+    w.app.cfg.calendars = vec![local.clone(), remote];
+    w.app.calendar.set_sources(w.app.cfg.calendars.clone());
+    w.frames(3);
+    assert!(w.cal_pane_has("calpane:unavailable:dav"), "the row of the calendar is in the list");
+    assert!(!w.cal_pane_has(&format!("calpane:unavailable:{}", local.id)), "a local calendar is never unavailable");
+    assert!(w.right_has(note), "{:?}", w.right_text());
+    // the button opens the page of the add-on in the settings
+    w.click_at(w.cal_pane("calpane:unavailable-button:dav").center());
+    w.frames(3);
+    assert!(matches!(w.app.modal, Some(crate::app::Modal::Settings { .. })), "the settings of the add-ons are open");
+    // the add-on is on again: the row is gone
+    w.app.modal = None;
+    *link.down.lock().unwrap() = None;
+    w.frames(3);
+    assert!(!w.cal_pane_has("calpane:unavailable:dav") && !w.right_has(note));
 }
 
 impl W {
@@ -1996,19 +2066,25 @@ impl W {
             let right = self.app.side.right_rect.unwrap().min.x;
             self.hl.text.iter().find(|(t, p)| p.x < right && t.starts_with(text)).unwrap_or_else(|| panic!("{text} is not drawn")).1.y
         } else {
-            let (galley, pos) = self.tab().editor.last_layout.clone().unwrap();
-            let at = crate::markdown::byte_to_char(&galley.job.text, crate::markdown::line_start_byte(&galley.job.text, line));
-            pos.y + galley.pos_from_cursor(egui::text::CCursor::new(at)).min.y
+            // (the text box holds a window of the note: a line outside it is where the block table says it is)
+            self.tab().editor.screen_y_of_line(line).unwrap()
         }
     }
 
     /// Scroll the note so that `line` (starting with `text`) is drawn at the height `y` of the screen.
     fn put(&mut self, line: usize, text: &str, y: f32) {
-        let now = self.tab().place.scroll.unwrap_or(0.0);
-        let at = (self.note_y(line, text) + now - y).max(0.0);
-        let active = self.app.tabbar.active;
-        self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
-        self.frames(5);
+        // (a line that was not laid out is put where the table of blocks expects it: the next round finds it and is exact)
+        for _ in 0..4 {
+            let held = self.tab().reading || self.tab().editor.holds_line(line);
+            let now = self.tab().place.scroll.unwrap_or(0.0);
+            let at = (self.note_y(line, text) + now - y).max(0.0);
+            let active = self.app.tabbar.active;
+            self.app.tabbar.tabs[active].place.restore_scroll = Some(at);
+            self.frames(5);
+            if held {
+                break;
+            }
+        }
     }
 
     fn outline_offset(&self) -> f32 {
@@ -2081,7 +2157,10 @@ fn link_028_a_long_wrapped_paragraph_belongs_to_the_section_above_it_whatever_it
         // with only text above the first heading, the paragraph is no section
         let plain = format!("Wrapped {}\n\n# Beta\n\nend\n", "word and more words ".repeat(300));
         let name = std::path::Path::new("Sectioned.md");
-        w.app.notes.get_mut(name).unwrap().text = plain;
+        w.app.notes.get_mut(name).unwrap().text = (plain).into();
+        // the outline looks at the changed note 0.3 s after the change (PERF-060)
+        w.hl.frames(&mut w.app, 1);
+        crate::scheduler::advance(std::time::Duration::from_secs(1));
         w.put(0, "Wrapped", -700.0);
         assert_eq!(w.marked(), None, "reading {reading}: text above the first heading holds no entry");
     }

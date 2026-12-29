@@ -14,21 +14,37 @@ impl ShaleApp {
     /// Open the wizard for a new document in `folder` (the vault's top when empty).
     pub fn open_new_tex_document(&mut self, folder: &Path) {
         let Some(v) = self.vault.as_ref() else { return };
-        self.modal = Some(Modal::NewTexDocument(Box::new(Wizard::new(&v.root, folder.to_path_buf()))));
+        self.open_modal(Modal::NewTexDocument(Box::new(Wizard::new(&v.root, folder.to_path_buf()))));
     }
 
     /// The dialog of the wizard, one frame. Returns whether it stays open.
     pub(crate) fn new_tex_document_dialog(&mut self, ctx: &egui::Context, w: &mut Wizard) -> bool {
+        w.addon = self.tex.latex.as_ref().err().cloned();
         match newdoc_ui::show(ctx, w) {
             Some(Act::Create) => {
                 if let Some(starter) = w.starter() {
                     let name = w.current_kind().map(|k| k.name.clone()).unwrap_or_default();
-                    self.create_tex_document(&w.folder, &name, &starter);
+                    // the window only tries the lock (SYNC-149): busy, or the folder is gone, the dialog stays open with its choices and says why
+                    let Some(tree) = self.try_hold_sync_tree() else {
+                        self.toast(crate::i18n::tr("tex-tree-busy"));
+                        return true;
+                    };
+                    if !self.vault.as_ref().is_some_and(|v| w.folder.as_os_str().is_empty() || v.root.join(&w.folder).is_dir()) {
+                        self.toast(crate::i18n::tr("tex-folder-gone"));
+                        return true;
+                    }
+                    self.create_tex_document(tree, &w.folder, &name, &starter);
                 }
                 false
             }
             Some(Act::SetUp) => {
                 self.open_tex_setup(Some(Step::Templates), Return::Nothing);
+                false
+            }
+            Some(Act::OpenAddon) => {
+                if let Some(note) = w.addon.take() {
+                    self.open_addon_page(&note.addon, None);
+                }
                 false
             }
             Some(Act::Cancel) => false,
@@ -39,7 +55,10 @@ impl ShaleApp {
     /// Make the note called `name` from the starter in `folder`, and the files it names next to it
     /// (a file that is there already stays as it is: the note's `bibliography:` may be that one).
     /// Returns the note's path.
-    pub fn create_tex_document(&mut self, folder: &Path, name: &str, starter: &Starter) -> Option<PathBuf> {
+    ///
+    /// `tree` is the lock on the vault's files: the files of the starter are written under it, and it is let go before the note is made,
+    /// which takes the lock for itself.
+    pub fn create_tex_document(&mut self, tree: crate::git::TreeGuard, folder: &Path, name: &str, starter: &Starter) -> Option<PathBuf> {
         let v = self.vault.as_mut()?;
         let mut kept = vec![];
         for (file, bytes) in &starter.files {
@@ -61,9 +80,10 @@ impl ShaleApp {
                 }
             }
         }
+        drop(tree);
         let rel = self.create_note_with(folder, name, false, Some(&starter.text));
         if rel.is_some() && !kept.is_empty() {
-            self.toast(format!("Kept the {} that is in the folder already", kept.join(", ")));
+            self.toast_note(format!("Kept the {} that is in the folder already", kept.join(", ")), folder.to_path_buf());
         }
         rel
     }

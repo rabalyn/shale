@@ -33,6 +33,13 @@ pub fn same_folder(a: &Path, b: &Path) -> bool {
     a == b || std::fs::canonicalize(a).ok().is_some_and(|a| std::fs::canonicalize(b).ok() == Some(a))
 }
 
+/// `path`, a file or folder inside the vault whose stored path is `root`, named below `root`: the folder of `path` that is the vault
+/// (links followed) gives way to `root`, and what is below it stays as written (a link inside the vault is not followed here).
+/// A path that does not lie in the vault comes back as it is.
+pub fn rebased(root: &Path, path: &Path) -> PathBuf {
+    path.ancestors().find(|a| same_folder(a, root)).and_then(|a| path.strip_prefix(a).ok()).map_or_else(|| path.to_path_buf(), |rest| root.components().chain(rest.components()).collect())
+}
+
 /// `path` made absolute and with `.`/`..` removed, as a command run in `cwd` means it. A link is not followed.
 pub fn absolute(path: &Path, cwd: &Path) -> PathBuf {
     let joined = if path.is_absolute() { path.to_path_buf() } else { cwd.join(path) };
@@ -116,6 +123,21 @@ mod tests {
         let e = resolve(None, None, &d.join("plain"), None).unwrap_err();
         assert_eq!(e, NoVault::None);
         assert!(e.message().contains("--vault <folder>"), "{}", e.message());
+    }
+
+    // spec: CLI-004 (unix: a link to a folder needs no right there; Windows asks for one)
+    #[cfg(unix)]
+    #[test]
+    fn cli_004_a_path_given_through_a_link_to_the_vault_is_named_below_its_stored_path() {
+        let d = tree();
+        let (root, link) = (crate::known_vaults::canonical(&d.join("v")), d.join("link"));
+        std::os::unix::fs::symlink(d.join("v"), &link).unwrap();
+        std::os::unix::fs::symlink(d.join("plain"), d.join("v/out")).unwrap();
+        assert_eq!(rebased(&root, &link), root);
+        assert_eq!(rebased(&root, &link.join("Deep/n.md")), root.join("Deep").join("n.md"));
+        // a link inside the vault stays as written, and a path outside comes back as it is
+        assert_eq!(rebased(&root, &link.join("out/sub")), root.join("out").join("sub"));
+        assert_eq!(rebased(&root, &d.join("plain")), d.join("plain"));
     }
 
     // spec: CLI-004

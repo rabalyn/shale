@@ -12,7 +12,7 @@ use std::collections::HashMap;
 /// The key of a note's name for the comparison of names: no folder, `#heading`, `|alias` or
 /// `.md`, lower case.
 pub fn link_key(name: &str) -> String {
-    let name = name.split('|').next().unwrap_or_default();
+    let name = crate::markdown::wiki_split(name).0;
     let name = name.split('#').next().unwrap_or_default();
     let name = name.rsplit('/').next().unwrap_or_default().trim().to_lowercase();
     name.strip_suffix(".md").map_or(name.clone(), str::to_string)

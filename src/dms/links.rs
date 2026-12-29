@@ -214,7 +214,7 @@ impl Shared {
     }
 
     /// The kept entry of a document, without asking for it.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn peek(&self, id: u64) -> Option<Peek> {
         self.inner().cache.get(&id).map(|(p, _)| p.clone())
     }
@@ -259,7 +259,7 @@ impl Previews {
     }
 
     /// Tests: a server answered by `fetcher` for `base`.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn set_fetcher(&mut self, base: &str, fetcher: Fetcher) {
         self.shared.follow(base);
         self.jobs.clear();
@@ -408,7 +408,7 @@ pub(crate) fn open_menu(ctx: &egui::Context, pos: Pos2, rel: &Path, url: &str) {
 }
 
 /// Whether the menu is open.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn menu_is_open(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp::<Option<Open>>(menu_id()).flatten().is_some())
 }
@@ -420,7 +420,7 @@ fn close_menu(ctx: &egui::Context) {
 /// Draw the menu if it is open; the item that was chosen closes it and is returned. A click elsewhere or Escape closes it.
 pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
     let open = ctx.data(|d| d.get_temp::<Option<Open>>(menu_id()).flatten())?;
-    let mut choice = None;
+    let (mut choice, mut chose_text) = (None, false);
     let area = egui::Area::new(menu_id().with("area")).order(egui::Order::Foreground).fixed_pos(open.pos).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_min_width(180.0);
@@ -434,17 +434,18 @@ pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
                 if ui.button(COPY_ADDRESS).clicked() {
                     choice = Some(Choice::CopyAddress);
                 }
+                chose_text = crate::text_select::more_entries(ui) | crate::editor::menu::popup::more_entries(ui);
             });
         });
     });
-    let pressed_outside = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !area.response.rect.contains(p)));
+    let pressed_outside = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()).is_some_and(|p| !area.response.rect.contains(p) && !crate::editor::menu::popup::on_popup(ctx, p));
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
-    if choice.is_some() || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
+    if choice.is_some() || chose_text || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
         close_menu(ctx);
     }
     choice.map(|choice| Pick { choice, rel: open.rel, url: open.url })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 #[path = "links_tests.rs"]
 mod tests;

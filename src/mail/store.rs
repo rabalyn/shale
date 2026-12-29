@@ -592,20 +592,20 @@ fn writer_loop(mut conn: Connection, root: PathBuf, rx: std::sync::mpsc::Receive
         match cmd {
             Cmd::Stop => break,
             Cmd::Batch { ops, crash_after, reply } => {
-                let r = crate::jobs::catch(|| db::apply_batch(&mut conn, &ops, crash_after)).unwrap_or_else(|e| Err(MailError(e)));
+                let r = crate::jobs::catch_job(crate::job_failure::Job::MailIndex, || db::apply_batch(&mut conn, &ops, crash_after)).unwrap_or_else(|e| Err(MailError(e)));
                 let _ = reply.send(r);
             }
             Cmd::Folder { account, display, name, delimiter, special_use, sync_enabled, reply } => {
-                let r = db::upsert_folder(&conn, &account, &display, &name, delimiter.as_deref(), special_use.as_deref(), sync_enabled);
+                let r = crate::jobs::catch_job(crate::job_failure::Job::MailIndex, || db::upsert_folder(&conn, &account, &display, &name, delimiter.as_deref(), special_use.as_deref(), sync_enabled)).unwrap_or_else(|e| Err(MailError(e)));
                 let _ = reply.send(r);
             }
             Cmd::Backup { date, reply } => {
                 let keep = keep_backups.load(Ordering::Relaxed);
-                let r = crate::jobs::catch(|| make_backup(&conn, &root, &date, keep)).unwrap_or_else(|e| Err(MailError(e)));
+                let r = crate::jobs::catch_job(crate::job_failure::Job::MailIndex, || make_backup(&conn, &root, &date, keep)).unwrap_or_else(|e| Err(MailError(e)));
                 let _ = reply.send(r);
             }
             Cmd::Rebuild { cancel, reply } => {
-                let r = crate::jobs::catch(|| rebuild_in_place(&mut conn, &root, &|| cancel.is_cancelled())).unwrap_or_else(|e| Err(MailError(e)));
+                let r = crate::jobs::catch_job(crate::job_failure::Job::MailIndex, || rebuild_in_place(&mut conn, &root, &|| cancel.is_cancelled())).unwrap_or_else(|e| Err(MailError(e)));
                 let _ = reply.send(r);
             }
             #[cfg(test)]

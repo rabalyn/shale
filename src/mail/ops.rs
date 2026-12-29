@@ -1296,7 +1296,7 @@ pub(crate) mod tests {
             s.set_flags("Trash", 2, &["\\Deleted"]);
             s.uidplus = false;
         }
-        crate::mail::imap_sync::fetch_folder_listing(&e.store, &e.conn, "acct1", "Trash", 100, &SyncOptions { now: Some(NOW), ..SyncOptions::default() }).unwrap();
+        crate::mail::imap_sync::fetch_folder_listing(&e.store, &e.conn, "acct1", "Trash", 100, &Default::default(), &SyncOptions { now: Some(NOW), ..SyncOptions::default() }).unwrap();
         let bin1 = e.by_uid("Trash", 1);
         enqueue(&e.store, &[bin1], &Action::DeleteForever(Confirmed::after_dialog(1)), NOW).unwrap();
         let r = e.run();
@@ -1356,7 +1356,7 @@ pub(crate) mod tests {
         assert!(err.contains("Trash"), "{err}");
         assert!(e.pending().is_empty());
         // list Trash into the index (as opening the folder does)
-        crate::mail::imap_sync::fetch_folder_listing(&e.store, &e.conn, "acct1", "Trash", 100, &SyncOptions { now: Some(NOW), ..SyncOptions::default() }).unwrap();
+        crate::mail::imap_sync::fetch_folder_listing(&e.store, &e.conn, "acct1", "Trash", 100, &Default::default(), &SyncOptions { now: Some(NOW), ..SyncOptions::default() }).unwrap();
         let bin1 = e.by_uid("Trash", 1);
         // a confirmation for another count is refused
         let err = enqueue(&e.store, std::slice::from_ref(&bin1), &Action::DeleteForever(Confirmed::after_dialog(2)), NOW).unwrap_err();
@@ -1633,7 +1633,7 @@ pub(crate) mod tests {
                 }
                 7 => {
                     // browse Trash, then delete forever one or two (sometimes with a wrong count: must be refused)
-                    let _ = crate::mail::imap_sync::fetch_folder_listing(&e.store, &e.conn, "acct1", "Trash", 100, &opts);
+                    let _ = crate::mail::imap_sync::fetch_folder_listing(&e.store, &e.conn, "acct1", "Trash", 100, &Default::default(), &opts);
                     let list = e.list("Trash");
                     if !list.is_empty() {
                         let picked: Vec<MessageSummary> = list.iter().take(1 + rng.below(2)).cloned().collect();

@@ -4,7 +4,7 @@
 
 use crate::markdown::{self, LinkSpan};
 use crate::theme;
-use eframe::egui::{self, text::LayoutJob, Align, Color32, Galley, Pos2, Rect, Stroke, Vec2};
+use eframe::egui::{self, text::LayoutJob, Align, Color32, FontFamily, Galley, Pos2, Rect, Stroke, TextFormat, Vec2};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -267,10 +267,16 @@ pub fn delimiter_row(line: &str) -> Option<Vec<Col>> {
 /// line, a delimiter row with as many cells, and the lines after it that hold a pipe, up to a
 /// blank line. Rows with too few cells are filled up, extra cells are dropped.
 pub fn find_tables(text: &str) -> Vec<Block> {
+    find_tables_in(text, true)
+}
+
+/// The tables of `text`, a note or a run of its whole blocks (EDIT-290); `note`: it starts the note, so a front matter at its start is
+/// skipped (a block further on that starts with `---` is a rule).
+pub fn find_tables_in(text: &str, note: bool) -> Vec<Block> {
     let lines = markdown::lines_with_offsets(text);
     let fenced = markdown::fenced_code_lines(text);
     let mut i = 0;
-    if lines.first().is_some_and(|(_, l)| l.trim() == "---") {
+    if note && lines.first().is_some_and(|(_, l)| l.trim() == "---") {
         if let Some(end) = lines.iter().skip(1).position(|(_, l)| l.trim() == "---") {
             i = end + 2;
         }
@@ -313,16 +319,36 @@ pub fn byte_range(text: &str, lines: &Range<usize>) -> Range<usize> {
     start..end
 }
 
+/// The byte of `text` where the text of the cell `(row, col)` of `block` ends; row 0 is the header.
+pub fn cell_end(text: &str, block: &Block, row: usize, col: usize) -> Option<usize> {
+    let number = block.table_lines().start + if row == 0 { 0 } else { row + 1 };
+    let (start, line) = *markdown::lines_with_offsets(text).get(number)?;
+    let cell = cell_ranges(line).get(col)?.clone();
+    let written = line[cell.clone()].trim_end();
+    Some(start + cell.start + if written.is_empty() { 1.min(cell.len()) } else { written.len() })
+}
+
 /// A change of a table's source text made by the buttons of the editor's grid (EDIT-025).
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Edit {
     /// a new empty column after column `n` (from 0), with `---` in the delimiter row
     InsertColumn(usize),
+    /// a new empty column in front of the first (EDIT-324)
+    InsertColumnFirst,
     DeleteColumn(usize),
     /// a new empty row after data row `n` (from 0), or `None`: right below the header
     InsertRow(Option<usize>),
     /// delete data row `n` (from 0); the header cannot be deleted
     DeleteRow(usize),
+}
+
+/// A new first cell of a line, the pipe in front written as the line has it.
+fn with_cell_first(line: &str, text: &str) -> String {
+    let body = line.trim_start();
+    let indent = &line[..line.len() - body.len()];
+    let rest = body.strip_prefix('|').unwrap_or(body);
+    let gap = if rest.starts_with(' ') || body.starts_with('|') { "" } else { " " };
+    format!("{indent}| {text} |{gap}{rest}")
 }
 
 /// A cell to put after cell `col` of a line: the pipe and the text, written like its neighbours.
@@ -389,6 +415,11 @@ pub fn edit_source(src: &str, edit: Edit) -> Option<String> {
                     _ => "",
                 };
                 *l = with_cell_after(l, after, text);
+            }
+        }
+        Edit::InsertColumnFirst => {
+            for (i, l) in lines.iter_mut().enumerate() {
+                *l = with_cell_first(l, if i == 1 { "---" } else { "" });
             }
         }
         Edit::DeleteColumn(col) if col < ncols && ncols > 1 => {
@@ -491,6 +522,10 @@ fn sizes_after(sizes: &Sizes, ncols: usize, nrows: usize, edit: Edit) -> Sizes {
         Edit::InsertColumn(after) if cols_fit => {
             let w = s.cols[after];
             s.cols.insert(after + 1, w);
+        }
+        Edit::InsertColumnFirst if cols_fit => {
+            let w = s.cols[0];
+            s.cols.insert(0, w);
         }
         Edit::DeleteColumn(col) if cols_fit => {
             s.cols.remove(col);
@@ -630,19 +665,34 @@ fn halign(c: Col) -> Align {
 
 /// One cell as a layout job (the inline formatting of the reading view); the header is bold.
 fn cell_job(text: &str, links: &[(LinkSpan, bool)], base: f32, header: bool) -> (LayoutJob, Spans, Vec<crate::reader::MathAt>) {
-    let (mut job, spans, _, mut maths) = crate::reader::cell_painted(text, links, base, theme::palette().text);
+    let (mut job, spans, _, mut maths) = crate::reader::cell_painted_people(text, links, base, theme::palette().text);
     if header {
-        for s in &mut job.sections {
-            if s.format.color == theme::palette().text {
-                s.format.color = theme::palette().text_strong;
-                s.format.extra_letter_spacing = 0.3;
-            }
+        for s in job.sections.iter_mut().filter(|s| s.format.color == theme::palette().text) {
+            embolden(&mut s.format);
         }
-        for m in maths.iter_mut().filter(|m| m.color == theme::palette().text) {
+        let plain = crate::fonts::is_shale_bold(&crate::fonts::styled(true, false).family);
+        for m in maths.iter_mut().filter(|m| !plain && m.color == theme::palette().text) {
             m.color = theme::palette().text_strong;
         }
     }
     (job, spans, maths)
+}
+
+/// The format of a header cell's text made bold (CFG-039): in the bold face, else imitated.
+fn embolden(format: &mut TextFormat) {
+    if format.font_id.family == FontFamily::Monospace {
+        format.color = theme::palette().text_strong;
+        format.extra_letter_spacing = 0.3;
+        return;
+    }
+    let italic = format.italics || crate::fonts::bold_italic_of(&format.font_id.family).1;
+    let styled = crate::fonts::styled(true, italic);
+    if !crate::fonts::is_shale_bold(&styled.family) {
+        format.color = theme::palette().text_strong;
+    }
+    format.italics = styled.fake_italic;
+    format.extra_letter_spacing = if styled.fake_bold { 0.3 } else { 0.0 };
+    format.font_id.family = styled.family;
 }
 
 /// The words of a job (split at blanks), each as a job of its own with the formats it had: the
@@ -755,6 +805,13 @@ pub fn layout_with(ctx: &egui::Context, table: &Table, sizes: &Sizes, base: f32,
 /// Paint a laid-out table with its top left corner at `origin`: a filled header, lines between
 /// all cells, the text clipped to its cell.
 pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
+    paint_with(painter, origin, laid, |painter, anchor, cell, _| {
+        painter.galley(anchor, cell.galley.clone(), Color32::PLACEHOLDER);
+    });
+}
+
+/// [`paint`] with the text of each cell painted by `text` (the painter is clipped to the cell).
+pub(crate) fn paint_with(painter: &egui::Painter, origin: Pos2, laid: &Laid, mut text: impl FnMut(&egui::Painter, Pos2, &LaidCell, (usize, usize))) {
     let size = laid.size();
     let line = Stroke::new(1.0, theme::palette().faint.gamma_multiply(0.6));
     let head = Rect::from_min_size(origin, Vec2::new(size.x, laid.heights[0]));
@@ -766,7 +823,7 @@ pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
             let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::new(laid.widths[c], laid.heights[r]));
             let cell_painter = painter.with_clip_rect(rect);
             let anchor = laid.anchor(origin, r, c);
-            cell_painter.galley(anchor, cell.galley.clone(), Color32::PLACEHOLDER);
+            text(&cell_painter, anchor, cell, (r, c));
             // the formulas and the pictures of the cell, in the room their hidden text has (EDIT-048, EDIT-114)
             for m in &cell.maths {
                 if let Ok(f) = &m.formula {
@@ -775,6 +832,7 @@ pub fn paint(painter: &egui::Painter, origin: Pos2, laid: &Laid) {
                 }
             }
             crate::reader::paint_pictures(&cell_painter, &cell.galley, anchor, &cell.spans);
+            crate::reader::paint_people_underlines(&cell_painter, &cell.galley, anchor, &cell.spans);
             x += laid.widths[c];
             if c + 1 < row.len() {
                 painter.line_segment([Pos2::new(x, origin.y), Pos2::new(x, origin.y + size.y)], line);
@@ -920,6 +978,7 @@ mod tests {
 
     fn laid(width: f32, aligns: Vec<Col>, header: &[&str], rows: &[&[&str]]) -> Laid {
         let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
         let t = Table { aligns, header: header.iter().map(|s| s.to_string()).collect(), rows: rows.iter().map(|r| r.iter().map(|s| s.to_string()).collect()).collect() };
         let mut out = None;
         let mut full = ctx.run_ui(egui::RawInput::default(), |ui| out = Some(layout(ui.ctx(), &t, &Sizes::default(), 15.0, width, &|_| true)));
@@ -971,7 +1030,7 @@ mod tests {
         assert_eq!(cell.spans.len(), 1);
         assert_eq!(cell.spans[0].1.target, "Target");
         let head = &l.cells[0][0].galley.job.sections[0].format;
-        assert_eq!(head.color, theme::palette().text_strong, "the header is strong");
+        assert!(crate::fonts::is_shale_bold(&head.font_id.family), "the header is bold");
         assert_eq!(cell.galley.job.sections[0].format.color, theme::palette().code);
     }
 
@@ -1176,6 +1235,7 @@ mod tests {
     #[test]
     fn stored_sizes_set_the_columns_and_the_least_row_heights() {
         let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx);
         let t = Table { aligns: vec![Col::Left; 2], header: vec!["A".into(), "B".into()], rows: vec![vec!["1".into(), "2".into()]] };
         let run = |sizes: Sizes, width: f32| {
             let mut out = None;

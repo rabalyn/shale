@@ -33,13 +33,13 @@ impl ShaleApp {
         let mut targets = match (self.notes.get(rel), drawing) {
             (Some(doc), _) => {
                 if doc.unreadable.is_some() {
-                    self.toast(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)));
+                    self.toast_note(format!("“{}” could not be read, so it is not changed", rel_to_string(rel)), rel.to_path_buf());
                     return;
                 }
                 v.outside_targets(&doc.text, rel)
             }
             (None, Some(d)) if d.error.is_some() || d.read_only.is_some() => {
-                self.toast(format!("“{}” could not be read or is read-only, so it is not changed", rel_to_string(rel)));
+                self.toast_note(format!("“{}” could not be read or is read-only, so it is not changed", rel_to_string(rel)), rel.to_path_buf());
                 return;
             }
             (None, Some(d)) => crate::drawing::pictures::outside_targets(&d.scene, v, rel),
@@ -104,31 +104,31 @@ impl ShaleApp {
                 message.push_str(&format!(". “{}” is not open, so its links were left as they are", rel_to_string(rel)));
             }
         }
-        self.toast(message);
+        self.say(crate::messages::Message::new(message).open(crate::messages::Target::Note(rel.to_path_buf())));
     }
 
     /// Point the links of the note `rel` at the copies, without an editor: the open buffer is changed and saved
     /// like a ticked task (EDIT-007).
     fn relink_note(&mut self, rel: &Path, done: &[(String, PathBuf)]) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         let Some(doc) = self.notes.get_mut(rel) else { return };
         let Some(r) = copy_in::relink(&doc.text, done) else { return };
-        doc.text = r.text;
+        doc.text = (r.text).into();
         doc.dirty = true;
-        doc.last_edit = std::time::Instant::now();
+        doc.last_edit = crate::scheduler::now();
         let text = doc.text.clone();
         if let Some(v) = self.vault.as_mut() {
             v.set_note_text(rel, &text);
         }
-        self.save_note(rel);
+        self.save_note(&tree, rel);
     }
 
     /// Point the pictures of the drawing `rel` at the copies and save it: one save, so one step of
     /// its history (MEDIA-031).
     fn relink_drawing(&mut self, rel: &Path, done: &[(String, PathBuf)]) {
-        let Some(_tree) = self.hold_sync_tree() else { return };
+        let Some(tree) = self.hold_sync_tree() else { return };
         if self.drawings.get_mut(rel).is_some_and(|d| d.relink_pictures(done)) {
-            self.save_drawing(rel);
+            self.save_drawing(&tree, rel);
         }
     }
 }

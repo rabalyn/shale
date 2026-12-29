@@ -1,12 +1,13 @@
 ---
 features:
   - "Find and replace in a note"
+created: 2026-11-26T22:27:00+01:00
 ---
 Search the open note, count the matches and change them. Back to [[Start here]]; the other ways to search are in [[Search and pickers]], and the writing itself is in [[Editor]].
 
 # The find bar
 
-![[find-bar.png]]
+![[find-bar.webp]]
 
 **Ctrl+F** (macOS: **Cmd+F**) opens the find bar between the toolbar and the text of the note, in the editor and in the reading view ([[Reading view]]). If one line of text is selected, it becomes the text to find. Every match is shaded behind the text, the current one stronger and with an outline, and the bar counts them: "3 of 12", "No matches", or the reason a regular expression is not valid.
 
@@ -37,9 +38,9 @@ For example, `(\w+) (\w+)` replaced by `$2, $1` turns "John Smith" into "Smith, 
 
 There is no replace in the reading view, in a note that cannot be changed or while a table cell is being edited.
 
-# Ctrl+H, the one shared key
+# Ctrl+H
 
-Ctrl+H is **Find and replace** while the text of an editable note has the keyboard (the scope *Editor*), and everywhere else it keeps its other job: the keyboard one place to the left, into the pane or the file list. Settings → Keybindings shows both under the key. You can give either action another key; the four actions are `note.find`, `note.replace`, `note.find_next` and `note.find_prev` ([[Keyboard shortcuts]]).
+Ctrl+H is **Find and replace** while the text of an editable note has the keyboard (the scope *Editor*), and does nothing elsewhere: the keyboard moves with Ctrl+0 to Ctrl+9 ([[Tabs]]). If you give "Keyboard one place to the left" the key Ctrl+H, the Keybindings tab shows both under the key, and in the editor Ctrl+H stays Find and replace. You can give either action another key; the four actions are `note.find`, `note.replace`, `note.find_next` and `note.find_prev` ([[Keyboard shortcuts]]).
 
 # Vim-style editing
 

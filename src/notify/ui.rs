@@ -4,6 +4,7 @@
 
 use super::{Notification, Target};
 use crate::app::{Action, ShaleApp, View};
+use crate::fonts::BoldText;
 use crate::keys::Action as KeyAction;
 use crate::theme;
 use eframe::egui::{self, Align2, Color32, CornerRadius, Pos2, Rect, Sense, Stroke, Ui, Vec2};
@@ -119,17 +120,20 @@ impl ShaleApp {
 
     /// The cards in the bottom right corner above the toasts (NOTIF-031 to NOTIF-034).
     pub(crate) fn paint_banners(&mut self, ctx: &egui::Context) {
-        if self.notify.banners.is_empty() {
+        // a card is never drawn over the open list of the bell (NOTIF-186)
+        if self.notify.banners.is_empty() || self.notify.popup_open {
             return;
         }
         let screen = ctx.content_rect();
         // above the toasts, which stand at the bottom
-        let mut y = screen.max.y - 46.0 - 46.0 * self.toasts.len() as f32;
+        let mut y = self.toasts.top.filter(|_| !self.toasts.is_empty()).map_or(screen.max.y - 40.0, |top| top - 6.0);
+        let pointer = ctx.pointer_hover_pos();
+        let mut hovered = vec![];
         let (mut open, mut close) = (None, None);
         for b in self.notify.banners.clone().into_iter().rev() {
             let Some(n) = self.notify.entry(b.id).cloned() else { continue };
-            let pos = Pos2::new(screen.max.x - CARD_WIDTH - 20.0, y - 64.0);
-            let area = egui::Area::new(egui::Id::unique(("notify-banner", b.id))).order(egui::Order::Tooltip).fixed_pos(pos).show(ctx, |ui| {
+            let pos = Pos2::new(screen.max.x - 20.0, y);
+            let area = egui::Area::new(egui::Id::unique(("notify-banner", b.id))).order(egui::Order::Tooltip).pivot(Align2::RIGHT_BOTTOM).fixed_pos(pos).show(ctx, |ui| {
                 egui::Frame::new().fill(theme::palette().banner_notice_bg).stroke(Stroke::new(1.0, theme::palette().accent.gamma_multiply(0.6))).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(12, 8)).show(
                     ui,
                     |ui| {
@@ -153,7 +157,15 @@ impl ShaleApp {
             } else if line.clicked() {
                 open = Some(b.id);
             }
+            hovered.push((b.id, pointer.is_some_and(|p| area.response.rect.contains(p))));
             y -= area.response.rect.height() + 8.0;
+        }
+        for (id, on) in hovered {
+            self.notify.hold_banner(id, on);
+        }
+        // a card that was held goes on: wake up when it ends
+        if let Some(wait) = self.notify.next_banner_end() {
+            ctx.request_repaint_after(wait);
         }
         if let Some(id) = close {
             self.notify.banners.retain(|b| b.id != id);
@@ -167,7 +179,8 @@ impl ShaleApp {
     /// or closes the popup.
     pub(crate) fn notify_bell(&mut self, ui: &mut Ui) {
         let unread = self.notify.unread();
-        let colour = if unread > 0 { theme::palette().accent } else { theme::palette().muted };
+        let held = self.held_count();
+        let colour = if unread > 0 || held > 0 { theme::palette().accent } else { theme::palette().muted };
         let text = if unread > 0 { unread.to_string() } else { String::new() };
         let galley = ui.painter().layout_no_wrap(text, egui::FontId::proportional(11.5), colour);
         let size = Vec2::new(16.0 + if galley.size().x > 0.0 { 4.0 + galley.size().x } else { 0.0 }, 18.0);
@@ -182,6 +195,9 @@ impl ShaleApp {
             ui.painter().galley(Pos2::new(rect.min.x + 20.0, rect.center().y - galley.size().y / 2.0), galley, colour);
         }
         let mut tip = if unread > 0 { format!("{unread} unread notification{}", if unread == 1 { "" } else { "s" }) } else { "Notifications".to_string() };
+        if held > 0 {
+            tip.push_str(&format!("; {}", crate::i18n::tr_args("held-tip", &[("count", &held.to_string())])));
+        }
         if dnd {
             tip.push_str(" (do not disturb)");
         }
@@ -199,6 +215,7 @@ impl ShaleApp {
         }
         let entries: Vec<Notification> = self.notify.entries().cloned().collect();
         let (mut open, mut read_all, mut clear) = (None, false, false);
+        let mut followed = None;
         let mut dnd = self.cfg.notifications.dnd.manual;
         let dnd_before = dnd;
         let scheduled = self.notify.dnd_on() && !dnd;
@@ -217,6 +234,7 @@ impl ShaleApp {
                     theme::hint(ui, "On now: the do-not-disturb time of Settings → Notifications.");
                 }
                 ui.separator();
+                let held = self.held_section(ui);
                 if entries.is_empty() {
                     theme::hint(ui, "Nothing yet.");
                 }
@@ -224,7 +242,7 @@ impl ShaleApp {
                     for n in &entries {
                         let mut headline = egui::RichText::new(n.headline()).color(if n.read { theme::palette().muted } else { theme::palette().text });
                         if !n.read {
-                            headline = headline.strong();
+                            headline = headline.bold();
                         }
                         let inner = ui.scope(|ui| {
                             ui.label(headline);
@@ -237,6 +255,8 @@ impl ShaleApp {
                         ui.add_space(4.0);
                     }
                 });
+                ui.separator();
+                followed = self.messages_section(ui).or(held);
             });
         });
         if dnd != dnd_before {
@@ -251,6 +271,11 @@ impl ShaleApp {
         if let Some(id) = open {
             self.notify_open(id);
         }
+        if let Some(followed) = followed {
+            self.notify.popup_open = false;
+            let new_tab = ctx.input(|i| i.modifiers.command);
+            self.follow_message(followed, new_tab);
+        }
         // a click anywhere else, or Escape, closes it
         let outside = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_interact_pos().is_some_and(|p| !area.response.rect.contains(p) && !self.notify.bell.is_some_and(|b| b.contains(p)));
         if outside || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -260,7 +285,7 @@ impl ShaleApp {
 }
 
 /// "12:05" for today, the date for another day, in the local time.
-fn when(time: i64) -> String {
+pub(crate) fn when(time: i64) -> String {
     use crate::time;
     let (day, secs) = time::utc_to_local(time);
     if day == time::today() {

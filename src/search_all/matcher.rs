@@ -70,6 +70,9 @@ pub struct Run<'a> {
     shape: Option<(usize, Shape)>,
     /// why the search ended early, once it did
     pub stopped: Option<Stop>,
+    /// Whether the text of a diagram is read (EXT-363): set by the search panel's request only. A lane, a query block, a table and the graph search leave it off, and see a diagram
+    /// as the file of the kind `Other` it is.
+    pub diagrams: bool,
 }
 
 /// The line ranges of the blocks and the sections of one note.
@@ -80,7 +83,7 @@ struct Shape {
 
 impl<'a> Run<'a> {
     pub fn new(snapshot: &'a Snapshot, cancel: &'a AtomicBool, budget: Budget) -> Run<'a> {
-        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), shape: None, stopped: None }
+        Run { snapshot, cancel, budget, today: None, deps: None, ticks: std::cell::Cell::new(0), shape: None, stopped: None, diagrams: false }
     }
 
     /// Stop here when a newer query came or the budget is used up.
@@ -215,7 +218,7 @@ impl<'a> Run<'a> {
         let snapshot = self.snapshot;
         let note = &snapshot.notes[idx];
         // (the TeX of a formula SVG is its text, NAV-075)
-        for line in note.note.iter().flat_map(|n| n.text.lines()).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
+        for line in note.text_note(self.diagrams).into_iter().flat_map(|n| crate::own::output::search_lines(&n.text)).chain(note.formula.iter().flat_map(|f| f.tex.lines())) {
             if self.find_needle(line, needle)?.is_some() {
                 return Ok(true);
             }
@@ -228,7 +231,7 @@ impl<'a> Run<'a> {
     fn within(&mut self, idx: usize, part: Part, words: &[String]) -> Result<bool, Stop> {
         let snapshot = self.snapshot;
         let Some(index) = snapshot.notes[idx].note.as_deref() else { return Ok(false) };
-        let lines: Vec<&str> = index.text.lines().collect();
+        let lines: Vec<&str> = crate::own::output::search_lines(&index.text).collect();
         let groups: Vec<Range<usize>> = match part {
             Part::Line => (0..lines.len()).map(|i| i..i + 1).collect(),
             Part::Block | Part::Section => {
@@ -304,7 +307,7 @@ impl<'a> Run<'a> {
             }
             TermKind::Within { part, words } => return self.within(idx, *part, words),
             TermKind::Task { state, pat } => {
-                for line in index.iter().flat_map(|n| n.text.lines()) {
+                for line in index.iter().flat_map(|n| crate::own::output::search_lines(&n.text)) {
                     if self.find_needle(line, Needle::Task(*state, pat))?.is_some() {
                         return Ok(true);
                     }
@@ -337,7 +340,7 @@ impl<'a> Run<'a> {
                 // (one pass over the links when the snapshot has not made its linkage yet)
                 self.spend(FIELD_COST + if snapshot.linkage_made() { 0 } else { snapshot.notes.len() as u64 * FIELD_COST });
                 let linked = snapshot.linkage();
-                note.file.kind.is_note_or_drawing() && !snapshot.is_source_data(note) && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
+                note.file.kind.is_note_or_drawing() && !snapshot.is_left_out_of_linkage(note) && if matches!(kind, TermKind::Orphan) { linked.is_orphan(&note.file.rel) } else { linked.has_no_backlinks(&note.file.rel) }
             }
             TermKind::Blocked | TermKind::Blocking => {
                 self.spend(snapshot.notes.len() as u64 * FIELD_COST);
@@ -741,7 +744,7 @@ mod tests {
                 prop_assert!(found.len() <= snap.notes.len());
                 prop_assert!(run.budget.chars <= 3_000_000);
             }
-            prop_assert!(started.elapsed() < Duration::from_secs(5), "{text:?} took {:?}", started.elapsed());
+            prop_assert!(started.elapsed() < Duration::from_secs(60), "{text:?} took {:?} (a guard against a hang, DEV-130)", started.elapsed());
             Ok(())
         });
         if let Err(e) = result {

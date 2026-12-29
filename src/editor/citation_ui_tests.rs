@@ -36,7 +36,7 @@ fn items(ed: &NoteEditor) -> Vec<String> {
 
 /// The colour the layout of the last frame gives the first `word`.
 fn colour_of(ed: &NoteEditor, text: &str, word: &str) -> egui::Color32 {
-    let (galley, _) = ed.last_layout.clone().expect("a frame was laid out");
+    let (galley, _) = ed.last_layout().expect("a frame was laid out");
     let at = text.find(word).unwrap_or_else(|| panic!("{word:?} is not in the text"));
     let section = galley.job.sections.iter().find(|s| s.byte_range.contains(&egui::text::ByteIndex(at))).expect("a section");
     section.format.color
@@ -44,7 +44,7 @@ fn colour_of(ed: &NoteEditor, text: &str, word: &str) -> egui::Color32 {
 
 /// The point on the first `word` of the text, as painted in the last frame.
 fn point_on(ed: &NoteEditor, text: &str, word: &str) -> Pos2 {
-    let (galley, pos) = ed.last_layout.clone().expect("a frame was laid out");
+    let (galley, pos) = ed.last_layout().expect("a frame was laid out");
     let ch = markdown::byte_to_char(text, text.find(word).unwrap_or_else(|| panic!("{word:?} is not in the text"))) + 2;
     pos + galley.pos_from_cursor(CCursor::new(ch)).center().to_vec2()
 }
@@ -172,7 +172,7 @@ fn edit_126_an_unknown_key_a_missing_label_and_a_second_label_are_drawn_like_a_b
     assert_eq!(colour_of(&ed, &text, "@fig:ok"), p.link, "one that does is not");
     assert_eq!(colour_of(&ed, &text, "@todo"), p.text, "a bare word that is no key is no citation and not marked");
     let second = text.rfind("{#fig:ok}").unwrap();
-    let section = ed.last_layout.clone().unwrap().0.job.sections.iter().find(|s| s.byte_range.contains(&egui::text::ByteIndex(second))).unwrap().format.color;
+    let section = ed.last_layout().unwrap().0.job.sections.iter().find(|s| s.byte_range.contains(&egui::text::ByteIndex(second))).unwrap().format.color;
     assert_eq!(section, p.link_missing, "the second label is a duplicate");
     assert_ne!(colour_of(&ed, &text, "{#fig:ok}"), p.link_missing, "the first one counts");
     let _ = std::fs::remove_dir_all(&d);
@@ -203,7 +203,7 @@ fn edit_192_a_caption_in_place_of_an_id_is_drawn_red_with_the_reason_and_the_fix
     h.frame(&mut ed, &mut text, &v, rel, vec![]);
     let p = theme::palette();
     let at = text.find("{#fig: Dies").unwrap();
-    let section = ed.last_layout.clone().unwrap().0.job.sections.iter().find(|s| s.byte_range.contains(&egui::text::ByteIndex(at + 4))).unwrap().format.color;
+    let section = ed.last_layout().unwrap().0.job.sections.iter().find(|s| s.byte_range.contains(&egui::text::ByteIndex(at + 4))).unwrap().format.color;
     assert_eq!(section, p.link_missing, "text that looks like a label and is none is red");
     assert_ne!(colour_of(&ed, &text, "{#fig:ok}"), p.link_missing, "a label is not");
     let on = point_on(&ed, &text, "{#fig: Dies");

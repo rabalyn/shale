@@ -41,6 +41,8 @@ pub enum ReaderAction {
         /// the heading the link names (LINK-015)
         heading: Option<String>,
         new_tab: bool,
+        /// a byte of the note's text inside the clicked link (LINK-043); none when the link is not one of the note's own text
+        at: Option<usize>,
     },
     ToggleTask(usize),
     /// The card of the front matter, edited: set this property of the note to this value (EDIT-180).
@@ -65,17 +67,25 @@ pub enum ReaderAction {
         offset: usize,
         to: crate::callout::Fold,
     },
+    /// "Add person" at an attendee list (EDIT-468): the byte of its head line.
+    AddAttendee {
+        offset: usize,
+    },
     OpenFile(PathBuf),
     /// the file in the system's program (the Open button of an embedded text file, EDIT-205)
     OpenInProgram(PathBuf),
     /// A web link: open in the default browser.
     OpenUrl(String),
+    /// A click on a chip (an address an add-on knows, `link_chip`, FRG-206): open the thing it names in the window of the add-on.
+    OpenChip(String),
     /// A date of a property card: show this day (a day number, `time`) in the calendar (EDIT-108).
     OpenDay(i64),
     /// "Copy into the vault" on an outside embed: the link target whose file is to be copied (MEDIA-021)
     CopyOutside(String),
     /// Confirm or Reject on the possible matches of a Zammad contact with the own address book (ZAM-064, ZAM-066)
     MatchContact(crate::contacts::matching::Decision),
+    /// an answer to a value that waits, at its note (NAV-085)
+    Waiting(Box<crate::people::waiting::Entry>, crate::people::waiting::answer::Answer),
 }
 
 mod details;
@@ -93,6 +103,8 @@ mod transclude;
 pub struct Extras<'a> {
     pub numbers: HashMap<usize, String>,
     pub scroll_to: Option<usize>,
+    /// a line a jump is landing on (EDIT-333): where its block is drawn is written to the cell
+    pub landing: Option<(usize, &'a std::cell::Cell<Option<egui::Rect>>)>,
     /// where the line at the top of the visible part is written, for the outline (LINK-028)
     pub top: Option<&'a std::cell::Cell<Option<usize>>>,
     /// how the front matter is drawn (CFG-050)
@@ -105,9 +117,24 @@ pub struct Extras<'a> {
     pub thesis: Option<std::sync::Arc<crate::thesis::View>>,
     /// a right click on a formula opens its menu (EDIT-151): on in the reading view of a note, off in a preview and in an embedded note
     pub formula_menu: bool,
+    /// the text is a piece of a note, not a note (an article in the reading pane of an add-on's view, EXT-123): a `---` line at its start
+    /// is text, not front matter, and no `lang` of such a block changes how callouts are titled
+    pub body_only: bool,
     /// the text is the body of a callout of a note in this language, its quote marks taken off (EDIT-159): it has no
     /// properties, no folds, no jump of a footnote and no labels by line, and the footnotes are the note's
     pub(crate) nested: Option<Nested>,
+}
+
+impl Extras<'_> {
+    /// The block of the line `line` was drawn: the view goes to it when it is asked for, and a landing is told where it is.
+    fn arrive(&self, line: usize, block: &egui::Response) {
+        if let Some((_, at)) = self.landing.filter(|(wanted, _)| *wanted == line) {
+            at.set(Some(block.rect));
+        }
+        if self.scroll_to == Some(line) {
+            block.scroll_to_me_animation(Some(egui::Align::TOP), egui::style::ScrollAnimation::none());
+        }
+    }
 }
 
 /// Where the body of a callout is drawn (EDIT-159): the language of the note and the id of the callout.
@@ -115,6 +142,17 @@ pub struct Extras<'a> {
 pub(crate) struct Nested {
     lang: crate::thesis::Lang,
     id: egui::Id,
+    /// the body of an attendee list (EDIT-469): its tick boxes say who is present and are no tasks
+    attends: bool,
+    /// inside a callout: a tick box gets an outline that stands out from the tint (EDIT-469)
+    boxed: bool,
+}
+
+impl Nested {
+    /// A block inside the body that `outer` is: what was said of the callout around it stays.
+    fn within(outer: Option<Nested>, lang: crate::thesis::Lang, id: egui::Id) -> Self {
+        Self { lang, id, attends: outer.is_some_and(|n| n.attends), boxed: outer.is_some_and(|n| n.boxed) }
+    }
 }
 
 impl Extras<'_> {
@@ -140,6 +178,19 @@ impl Extras<'_> {
             Some(book) if markdown::headings_numbered(text, vault_default) => book.clone(),
             Some(_) => HashMap::new(),
             None => Self::numbers_of(text, vault_default),
+        }
+    }
+
+    /// The number of the heading at `line`: none when numbering is off for the note, else the book's when the note belongs to one
+    /// (none: it stands alone) and the heading's own `own` otherwise (BOOK-025). The rule of [`Extras::numbers_with`] for one heading, for a caller
+    /// that has the headings already (the outline, PERF-051).
+    pub fn number_for<'a>(numbered: bool, book: Option<&'a HashMap<usize, String>>, line: usize, own: Option<&'a String>) -> Option<&'a String> {
+        if !numbered {
+            return None;
+        }
+        match book {
+            Some(book) => book.get(&line),
+            None => own,
         }
     }
 }
@@ -198,6 +249,25 @@ pub fn scene_cached(ctx: &egui::Context, abs: &Path) -> Option<std::sync::Arc<Sc
     scene
 }
 
+/// The markers Shale wrote on `line`: where their text starts, where their word and date start, where they end.
+fn own_marks(line: &str, runs: &[colour_tags::Run]) -> Vec<(usize, usize, usize)> {
+    let words = crate::people::groups::markers::Words::current();
+    let marks = runs.iter().filter(|r| r.kind == colour_tags::Kind::Mark);
+    marks.filter_map(|r| crate::people::groups::markers::own_stamp(&line[r.inner()], r.rgba, &words).map(|at| (r.inner().start, r.inner().start + at, r.inner().end))).collect()
+}
+
+/// The background of the `<mark>` around `st` and the colour of the text on it; `screen`: on the page of the theme, else on paper. The word
+/// and date of a marker of Shale's are small (EDIT-479).
+fn on_marked(st: &Inline, screen: bool, f: &mut TextFormat) {
+    let Some(bg) = st.bg else { return };
+    let page = if screen { theme::palette().bg_primary } else { Color32::WHITE };
+    let ink = if st.own_mark == 2 { theme::palette().muted } else { f.color };
+    (f.background, f.color) = crate::themes::on_mark(bg, page, ink, st.own_mark > 0, st.fg.is_some());
+    if st.own_mark == 2 {
+        f.font_id.size *= 0.8;
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Inline {
     bold: bool,
@@ -208,6 +278,8 @@ struct Inline {
     /// the innermost `<mark style="background: …">` and `<span style="color: …">` here (EDIT-028)
     bg: Option<[u8; 4]>,
     fg: Option<[u8; 4]>,
+    /// inside a marker that Shale wrote for a group (EDIT-479): 1 its text, 2 its word and date
+    own_mark: u8,
     /// inside `<u>` (EDIT-051)
     under: bool,
     /// inside `<sub>` or `<sup>`, the innermost of them
@@ -248,6 +320,7 @@ fn inline_note_spans(text: &str, notes: &markdown::Footnotes) -> Vec<(LinkSpan, 
                     alias: Some(n.number.to_string()),
                     embed: false,
                     markdown_style: false,
+                    title: None,
                 },
                 true,
             )
@@ -259,7 +332,7 @@ const FOOT_REF: &str = "\u{1}footnote-reference";
 const FOOT_DEF: &str = "\u{1}footnote-definition";
 
 fn footnote_span(range: Range<usize>, label: &str, kind: Foot) -> LinkSpan {
-    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false }
+    LinkSpan { target_range: range.clone(), range, target: label.to_string(), heading: Some(if kind == Foot::Reference { FOOT_REF } else { FOOT_DEF }.to_string()), alias: None, embed: false, markdown_style: false, title: None }
 }
 
 /// The footnote a link span of [`inline_painted`] stands for: what it is and its label.
@@ -408,19 +481,79 @@ fn code_job(word: &str, code: &str, size: f32) -> LayoutJob {
 
 /// Turn one line of markdown into display text with formats and link positions.
 pub(crate) fn inline_job(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool) -> InlineJob {
-    let (job, spans, _, maths) = inline_painted(line, links, size, base_color, strike_all);
+    let (job, spans, _, maths) = painted(line, links, size, base_color, strike_all, false, true);
     (job, spans, maths)
 }
 
-/// `inline_job`, and the text that has colours of its own.
+/// `inline_job`, and the text that has colours of its own. A link to a person is drawn like any other link: the exports that read the
+/// spans (the PDF) colour it themselves with [`person_look`] (PPL-013, #1188).
 pub(crate) fn inline_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool) -> Painted {
-    painted(line, links, size, base_color, strike_all, false)
+    painted(line, links, size, base_color, strike_all, false, false)
 }
 
 /// The text of a table cell as `inline_painted` lays it out, with `<br>` as a line break (EDIT-045).
 pub(crate) fn cell_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32) -> Painted {
-    painted(line, links, size, base_color, false, true)
+    painted(line, links, size, base_color, false, true, false)
 }
+
+/// [`cell_painted`] for the screen: a link to a person is drawn in the person's colour (PPL-013).
+pub(crate) fn cell_painted_people(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32) -> Painted {
+    painted(line, links, size, base_color, false, true, true)
+}
+
+/// The web links and event links of a line as link spans whose target is the address.
+fn web_spans(line: &str) -> Vec<(LinkSpan, bool)> {
+    crate::link_preview::links_in(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true, title: None }, true)).collect()
+}
+
+/// The pointer on a link to a calendar event (CAL-056): its title and time as a tooltip, and a click follows it.
+fn follow_event(ui: &Ui, resp: &egui::Response, address: &str, out: &mut Option<ReaderAction>) {
+    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    resp.clone().on_hover_ui_at_pointer(|ui| {
+        crate::event_link::hover_ui(ui, address);
+        ui.label(egui::RichText::new(crate::i18n::tr("calendar-link-hint")).small().color(theme::palette().muted));
+    });
+    if resp.clicked() || resp.middle_clicked() {
+        *out = Some(ReaderAction::OpenUrl(address.to_string()));
+    }
+}
+
+/// What a link to a person looks like (PPL-013): the link span `l` of a line (`ok`: the note exists) points to a person with a colour in
+/// the vault's snapshot `people` (`colour::with_colours()`, `None` when nobody has a colour). The reading view draws the look; the spans of
+/// [`inline_painted`] carry the link (`LinkSpan::target`, as written), which is all an export needs to ask the same of its own colours.
+pub(crate) fn person_look(people: Option<&crate::people::colour::Snapshot>, l: &LinkSpan, ok: bool) -> Option<crate::people::colour::Look> {
+    if !ok || l.embed || crate::lists::is_web_url(&l.target) {
+        return None;
+    }
+    crate::people::colour::look(&people?.of_link(&l.target))
+}
+
+/// The colour and the underline of a link (`ok`: the note exists), `person` for a link to a person with a colour. A split colour has
+/// its underline painted over the text, in two colours ([`paint_people_underlines`]). A chip has the colour of its state and no underline.
+fn link_look(person: Option<crate::people::colour::Look>, ok: bool, chip: Option<crate::link_chip::Tone>) -> (Color32, Stroke) {
+    if let Some(tone) = chip {
+        return (crate::link_chip::colour_of(tone), Stroke::NONE);
+    }
+    let color = if ok { person.map_or(theme::palette().link, |k| k.text) } else { theme::palette().link_missing };
+    let split = person.is_some_and(|k| k.split.is_some());
+    (color, if split { Stroke::NONE } else { Stroke::new(1.0, color.gamma_multiply(LINK_UNDERLINE)) })
+}
+
+/// The underline of the links of `spans` to people with a split colour, drawn over the galley at `pos` (PPL-013): the layout has no
+/// underline for them (a text format has one colour), so this is the only one.
+pub(crate) fn paint_people_underlines(painter: &egui::Painter, galley: &Galley, pos: Pos2, spans: &[(Range<usize>, LinkSpan, bool)]) {
+    let Some(people) = crate::people::colour::with_colours() else { return };
+    for (range, l, ok) in spans {
+        let Some((left, right)) = person_look(Some(people.as_ref()), l, *ok).and_then(|k| k.split) else { continue };
+        let text = &galley.job.text;
+        let (a, b) = (markdown::byte_to_char(text, range.start.min(text.len())), markdown::byte_to_char(text, range.end.min(text.len())));
+        let rects = crate::find_bar::match_rects(galley, pos, a, b);
+        painter.extend(crate::people::colour::paint::split_underline(&rects, left, right, LINK_UNDERLINE));
+    }
+}
+
+/// How much of the colour of a link its underline shows.
+const LINK_UNDERLINE: f32 = 0.5;
 
 /// The length of the line break tag (`<br>`, `<br/>`, `<br />`, any case) at the start of `s`.
 fn br_len(s: &str) -> Option<usize> {
@@ -431,10 +564,14 @@ fn br_len(s: &str) -> Option<usize> {
     rest[slash..].starts_with('>').then_some(3 + blanks + slash + 1)
 }
 
-fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool) -> Painted {
+/// `people`: a link to a person is drawn in the person's colour (the screen); the exports draw links as the theme says and colour them from
+/// the spans (PPL-013).
+fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool, people: bool) -> Painted {
+    let (screen, people) = (people, people.then(crate::people::colour::with_colours).flatten());
     let mut job = LayoutJob::default();
     let mut paints: Vec<Paint> = Vec::new();
     let runs = colour_tags::find(line);
+    let marked = own_marks(line, &runs);
     let mut link_spans = Vec::new();
     let mut maths: Vec<MathAt> = Vec::new();
     let formulas = markdown::find_math(line);
@@ -445,10 +582,10 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         // bold and italic in the font's own faces where it has them (CFG-039)
         let styled = crate::fonts::styled(st.bold && !st.code, st.italic && !st.code);
         let mut f = TextFormat {
-            font_id: if st.code { FontId::new(size * 0.92, FontFamily::Monospace) } else { FontId::new(size, styled.family) },
+            font_id: if st.code { FontId::new(size * 0.92, FontFamily::Monospace) } else { FontId::new(size, styled.family.clone()) },
             color: if st.code {
                 theme::palette().code
-            } else if st.bold {
+            } else if st.bold && !crate::fonts::is_shale_bold(&styled.family) {
                 theme::palette().text_strong
             } else {
                 color
@@ -470,14 +607,11 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         if st.bold && (st.code || styled.fake_bold) {
             f.extra_letter_spacing = 0.3;
         }
-        // a coloured highlight with readable text on it, and a font colour (EDIT-029)
-        if let Some(bg) = st.bg {
-            f.background = Color32::from_rgba_unmultiplied(bg[0], bg[1], bg[2], bg[3]);
-            f.color = if colour_tags::dark_text_on(bg) { Color32::BLACK } else { Color32::WHITE };
-        }
+        // a font colour, and a coloured highlight (EDIT-029) with text that can be read on it (EDIT-479, EDIT-480)
         if let Some(fg) = st.fg {
             f.color = Color32::from_rgba_unmultiplied(fg[0], fg[1], fg[2], fg[3]);
         }
+        on_marked(st, screen, &mut f);
         if st.under {
             f.underline = Stroke::new(1.0, f.color);
         }
@@ -487,8 +621,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         f
     };
     // web links ride along as link spans whose target is the URL
-    let web: Vec<(LinkSpan, bool)> =
-        crate::lists::find_web_links(line).into_iter().map(|w| (LinkSpan { range: w.range, target_range: w.label_range, target: w.url, heading: None, alias: Some(w.label), embed: false, markdown_style: true }, true)).collect();
+    let web = web_spans(line);
     let b = line.as_bytes();
     let mut i = 0;
     // the text appended since the last look and the colours it was given
@@ -511,6 +644,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
             continue;
         }
         (st.bg, st.fg) = colour_tags::colours_at(&runs, i);
+        st.own_mark = marked.iter().find(|(from, _, to)| (*from..*to).contains(&i)).map_or(0, |(_, stamp, _)| if i < *stamp { 1 } else { 2 });
         (st.under, st.script) = colour_tags::style_at(&runs, i);
         st.code = colour_tags::kbd_at(&runs, i);
         prev = (job.text.len(), st.bg, st.fg);
@@ -557,7 +691,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
             }
         }
         if let Some((l, ok)) = links.iter().chain(web.iter()).find(|(l, _)| l.range.start == i) {
-            let shown = l.display();
+            let (shown, chip) = link_words(l, line);
             let start = job.text.len();
             // a formula SVG: the math of its TeX in place of the embed, which stays in the text, hidden (EDIT-146)
             if let Some((svg, done)) = l.embed.then(|| crate::math::svg::embedded(&l.target)).flatten().and_then(|svg| crate::math::typeset(&svg.tex, size, false).ok().map(|done| (svg, done))) {
@@ -577,10 +711,12 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 let extra = if is_small_inline(pic.size, l, size * 1.5) { crate::embed_size::inline_row_extra(drawn, size * 1.5) } else { 0.0 };
                 append_picture_room(&mut job, &shown, drawn.x, size * 1.5, extra);
             } else {
-                let color = if *ok { theme::palette().link } else { theme::palette().link_missing };
-                let mut f = fmt(&st, color);
-                f.color = if st.strike { theme::palette().done } else { color };
-                f.underline = Stroke::new(1.0, color.gamma_multiply(0.5));
+                // (an address an add-on knows is a chip: its state in colour, glyph and words, FRG-206; a chip is a web address, never a person)
+                let (color, underline) = link_look(person_look(people.as_deref(), l, *ok), *ok, chip);
+                let mut f = TextFormat { color: if st.strike { theme::palette().done } else { color }, ..fmt(&st, color) };
+                // the colour of a link or a person gives way where it cannot be read on a mark (EDIT-480)
+                on_marked(&st, screen, &mut f);
+                chip_look(&mut f, underline, chip.is_some());
                 job.append(&shown, 0.0, f);
             }
             link_spans.push((start..job.text.len(), l.clone(), *ok));
@@ -653,6 +789,32 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
     (job, link_spans, paints, maths)
 }
 
+/// The words a link is drawn with, and the tone of its chip: the words of the link, or for an address an add-on knows (FRG-206) the state as glyph and words in front of the
+/// words of the link, or in place of a bare address. Only the look: the text of the note is the same.
+fn link_words(l: &LinkSpan, line: &str) -> (String, Option<crate::link_chip::Tone>) {
+    let shown = l.display();
+    // (a picture `![alt](address)` is found among the web links too: it is no chip)
+    if l.embed || !crate::lists::is_web_url(&l.target) || line.get(l.range.start..).is_some_and(|t| t.starts_with('!')) {
+        return (shown, None);
+    }
+    match crate::link_chip::chip(&l.target) {
+        Some(chip) => {
+            let words = if l.alias.as_deref() == Some(l.target.as_str()) { chip.bare } else { shown };
+            (format!("{} {words}", chip.icon), Some(chip.tone))
+        }
+        None => (shown, None),
+    }
+}
+
+/// The look of a link's text: with its `underline`, or for a chip on a background of its own.
+fn chip_look(f: &mut TextFormat, underline: Stroke, chip: bool) {
+    if chip {
+        f.background = theme::palette().faint_bg;
+    } else {
+        f.underline = underline;
+    }
+}
+
 /// `f` as sub or superscript (EDIT-051): smaller, placed at the top or the bottom of the row, which
 /// needs the text not to have a line height of its own.
 fn script_format(mut f: TextFormat, raised: bool) -> TextFormat {
@@ -677,10 +839,10 @@ pub(crate) fn underlined(f: &TextFormat) -> bool {
 
 /// The first line of a footnote definition (EDIT-050): its label raised, then the text a little
 /// smaller. `line` is the whole line, `marker` the range of `[^label]:` in it.
-pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize>, links: &[(LinkSpan, bool)], size: f32, color: Color32) -> Painted {
+pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize>, links: &[(LinkSpan, bool)], size: f32, color: Color32, people: bool) -> Painted {
     let lead = line[marker.end..].len() - line[marker.end..].trim_start().len();
     let by = marker.end + lead;
-    let (job, spans, paints, maths) = inline_painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false);
+    let (job, spans, paints, maths) = painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false, false, people);
     let mark = TextFormat { font_id: FontId::new(size * FOOTNOTE_TEXT, crate::fonts::styled(false, false).family), color: theme::palette().link, ..Default::default() };
     let gap = mark.clone();
     let mut out = LayoutJob::default();
@@ -699,9 +861,9 @@ pub(crate) fn footnote_def_painted(line: &str, label: &str, marker: &Range<usize
 }
 
 /// An indented line that goes on with a footnote definition: its text a little smaller.
-pub(crate) fn footnote_text_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, color: Color32) -> Painted {
+pub(crate) fn footnote_text_painted(line: &str, links: &[(LinkSpan, bool)], size: f32, color: Color32, people: bool) -> Painted {
     let by = line.len() - line.trim_start().len();
-    inline_painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false)
+    painted(&line[by..], &shift(links, by), size * FOOTNOTE_TEXT, color, false, false, people)
 }
 
 /// Paint an inline job as a wrapped block and handle link clicks; its formulas are drawn in the
@@ -725,7 +887,8 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
     let galley = ui.ctx().fonts_mut(|f| f.layout_job(job));
     let aligned = matches!(align, Some(markdown::Align::Center | markdown::Align::Right | markdown::Align::Justify));
     let size = if aligned { Vec2::new(ui.available_width().max(galley.size().x), galley.size().y) } else { galley.size() };
-    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let sense = crate::text_select::sense(ui, Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(size, sense);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::GenericContainer, true, TEXT_WITH_LINKS));
     // where the galley's origin is: its middle or its right edge when it is laid out around them
     let anchor = match align {
@@ -733,10 +896,11 @@ fn inline_block_aligned(ui: &mut Ui, job: LayoutJob, spans: &[(Range<usize>, Lin
         Some(markdown::Align::Right) => Pos2::new(rect.right(), rect.min.y),
         _ => rect.min,
     };
-    ui.painter().galley(anchor, galley.clone(), theme::palette().text);
+    crate::text_select::paint(ui, &resp, anchor, galley.clone(), theme::palette().text);
     crate::reader_find::paint_block(ui, &galley, anchor, None);
     paint_maths(ui, &galley, anchor, maths);
     paint_pictures(ui.painter(), &galley, anchor, spans);
+    paint_people_underlines(ui.painter(), &galley, anchor, spans);
     if let Some(site) = site.filter(|_| resp.secondary_clicked()) {
         if let Some((p, hit)) = resp.interact_pointer_pos().and_then(|p| math_hit(&galley, anchor, maths, 0, p, &site.region).map(|h| (p, h))) {
             crate::formula_menu::open(ui.ctx(), p, site.rel, hit);
@@ -851,6 +1015,7 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
             crate::math::paint::paint(&ui.painter().with_clip_rect(ui.clip_rect()), &f, pos, theme::palette().text);
             // the formula itself is what a right click opens the menu on (EDIT-151)
             let drawn = Rect::from_min_size(pos - Vec2::new(0.0, f.layout.ascent), size);
+            crate::text_select::gather(ui.ctx(), rect, None, tex.trim());
             if let (Some((rel, hit)), true) = (menu, resp.secondary_clicked()) {
                 if let Some(p) = resp.interact_pointer_pos().filter(|p| drawn.contains(*p)) {
                     crate::formula_menu::open(ui.ctx(), p, rel, hit());
@@ -860,7 +1025,7 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
         Err(why) => {
             let shown = egui::Frame::new().fill(theme::palette().code_bg).corner_radius(CornerRadius::same(6)).inner_margin(10).show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.label(code_job("", tex.trim_end(), base * 0.9)).on_hover_text(format!("This formula cannot be typeset: {why}"));
+                crate::text_select::label(ui, egui::Label::new(code_job("", tex.trim_end(), base * 0.9))).on_hover_text(format!("This formula cannot be typeset: {why}"));
             });
             if let Some((rel, hit)) = menu {
                 let resp = ui.interact(shown.response.rect, shown.response.id.with("formula-menu"), Sense::click());
@@ -875,9 +1040,19 @@ fn math_block(ui: &mut Ui, tex: &str, base: f32, number: Option<&str>, menu: Opt
 
 /// What the links of a block need: the extra tooltip line for a target (LINK-008, LINK-012) and the path of the note the block is
 /// drawn from, which the preview of a hovered link resolves its target against.
+#[derive(Clone, Copy)]
 struct Links<'a> {
     hint: &'a dyn Fn(&str) -> Option<String>,
     from: &'a Path,
+    /// Where a byte of the text a span was found in is in the text of the note (LINK-043, LINK-044): none when the text is
+    /// no part of the note (a line of the task list). A cell of a table gives its own map; the body of a callout is
+    /// moved into the note's offsets by its caller, as the offsets of a task are.
+    place: Option<&'a dyn Fn(usize) -> Option<usize>>,
+}
+
+/// A byte of the text a block is drawn from, as it is: the place of a link of the text of the note itself.
+fn same_place(byte: usize) -> Option<usize> {
+    Some(byte)
 }
 
 /// The row of the text at character `c` of a laid-out block, as a rect on the screen at the pointer's `x`: where a preview hangs.
@@ -902,22 +1077,34 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
             ui.ctx().data_mut(|d| d.insert_temp(jump_id(), (kind, label.to_string())));
             ui.ctx().request_repaint();
         }
+    } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::event_link::is_address(&l.target)) {
+        follow_event(ui, resp, &l.target, out);
     } else if let Some((_, l, _)) = spans.iter().find(|(r, l, _)| r.contains(&byte) && crate::lists::is_web_url(&l.target)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         // a link to the vault's Paperless server: a preview of the document and a menu (DMS-058, DMS-059)
         let paperless = crate::dms::links::recognise_in(ui.ctx(), &l.target);
-        resp.clone().on_hover_ui_at_pointer(|ui| {
-            if let Some(doc) = &paperless {
-                crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
-            }
-            ui.label(egui::RichText::new(&l.target).color(theme::palette().link));
-            ui.label(egui::RichText::new("Opens in your browser").small().color(theme::palette().muted));
-        });
+        // an address an add-on knows (a chip, FRG-206): its card says what it is; a click opens it there, Ctrl+click (Cmd on a Mac) or a middle click the browser
+        let card = if l.embed { Vec::new() } else { crate::link_chip::card(&l.target) };
+        // the pointer's stay on a web link opens its card, when it has one (EXT-438)
+        if !l.embed {
+            crate::link_preview::report_hover(ui.ctx(), crate::link_preview::Hover { target: crate::link_preview::Target::Web { url: l.target.clone() }, anchor: row });
+        }
+        if !crate::link_preview::card_is_open(ui.ctx(), &l.target) {
+            resp.clone().on_hover_ui_at_pointer(|ui| {
+                if let Some(doc) = &paperless {
+                    crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), l.alias.as_deref().unwrap_or(&l.target));
+                }
+                crate::link_chip::card_ui(ui, &card, &l.target);
+                let hint = if card.is_empty() { "Opens in your browser".to_string() } else { crate::i18n::tr("link-chip-hint") };
+                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+            });
+        }
         if let (true, true, Some(p)) = (paperless.is_some(), resp.secondary_clicked(), ui.input(|i| i.pointer.interact_pos())) {
             crate::dms::links::open_menu(ui.ctx(), p, links.from, &l.target);
         }
         if resp.clicked() || resp.middle_clicked() {
-            *out = Some(ReaderAction::OpenUrl(l.target.clone()));
+            let browser = resp.middle_clicked() || ui.input(|i| i.modifiers.command);
+            *out = Some(if card.is_empty() || browser { ReaderAction::OpenUrl(l.target.clone()) } else { ReaderAction::OpenChip(l.target.clone()) });
         }
     } else if let Some((_, l, ok)) = spans.iter().find(|(r, _, _)| r.contains(&byte)) {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -940,7 +1127,7 @@ fn follow_span(ui: &Ui, resp: &egui::Response, (byte, row): (usize, Rect), spans
         }
         if resp.clicked() || resp.middle_clicked() {
             let new_tab = resp.middle_clicked() || ui.input(|i| i.modifiers.command);
-            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab });
+            *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab, at: links.place.and_then(|place| place(l.target_range.start)) });
         }
     }
 }
@@ -961,7 +1148,7 @@ pub fn inline_line(ui: &mut Ui, text: &str, vault: &Vault, from: &Path, base: f3
         .collect();
     let (job, spans, maths) = inline_job(text, &links, base, theme::palette().text, done);
     let mut out = None;
-    let resp = inline_block(ui, job, &spans, &maths, &Links { hint: &|t| vault.link_hint(t, Some(from)), from }, None, &mut out);
+    let resp = inline_block(ui, job, &spans, &maths, &Links { hint: &|t| vault.link_hint(t, Some(from)), from, place: None }, None, &mut out);
     let plain_click = resp.clicked() && out.is_none();
     (out, plain_click)
 }
@@ -1033,11 +1220,21 @@ pub(crate) fn paint_page_break(painter: &egui::Painter, x0: f32, x1: f32, y: f32
 /// With `extras.folds` (EDIT-095) the blocks that are folded are drawn as their first line and a badge and
 /// every foldable block has its marker; without, nothing is folded and no marker is drawn.
 pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
+    // the whole text is one thing that Select all and the right-click menu are about, unless it is a part of one (TXT-003)
+    if extras.nested.is_some() || crate::text_select::inside_region(ui.ctx()) {
+        return show_blocks(ui, text, vault, rel, caches, look, extras);
+    }
+    crate::text_select::region(ui, egui::Id::unique(("note-text", rel)), |ui| show_blocks(ui, text, vault, rel, caches, look, extras))
+}
+
+fn show_blocks(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Caches, look: (f32, bool), extras: &Extras) -> Option<ReaderAction> {
     let nested = extras.nested;
+    let attends = nested.is_some_and(|n| n.attends);
     // the comments are not shown (EDIT-155): written as spaces, so every offset into the text stays
     let masked = markdown::comments::mask(text);
     // the `^id` of a block is not shown either (LINK-009)
-    let masked = markdown::blocks::mask(&masked).into_owned();
+    // (then the check line is not shown, and a version of the person's is drawn as its text under "Your version", OWN-021; every offset stays)
+    let masked = crate::own::output::mask_for_reading(&markdown::blocks::mask(&masked)).into_owned();
     let text = &*masked;
     let mut folds = extras.folds.as_ref().map(|f| f.borrow_mut());
     let (base, dark_canvas) = look;
@@ -1065,7 +1262,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         }
     }
     let hint = |t: &str| vault.link_hint(t, Some(rel));
-    let links = Links { hint: &hint, from: rel };
+    let links = Links { hint: &hint, from: rel, place: Some(&same_place) };
     let all_links: Vec<(LinkSpan, bool)> = markdown::find_links(text)
         .into_iter()
         .map(|l| {
@@ -1114,7 +1311,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let glossary_blocks = crate::thesis::glossary::blocks(text);
     let mut i = 0;
     // front matter
-    if nested.is_none() && lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
+    if nested.is_none() && !extras.body_only && lines.first().map(|(_, l)| l.trim() == "---").unwrap_or(false) {
         if let Some(end) = lines.iter().skip(1).position(|(_, l)| l.trim() == "---") {
             let raw: Vec<&str> = lines[1..end + 1].iter().map(|(_, l)| *l).collect();
             crate::properties_ui::show(ui, text, &raw, (extras.properties, if extras.card_lines == 0 { crate::config::DEFAULT_CARD_LINES } else { extras.card_lines }), vault, rel, &mut out);
@@ -1127,12 +1324,13 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     let query_blocks = crate::query_block::find(text);
     let callouts: Vec<_> = crate::callout::model::find(text).into_iter().filter(|c| c.depth == 0).collect();
     let detail_blocks: Vec<_> = markdown::details::find(text).into_iter().filter(|d| d.depth == 0).collect();
-    let lang = nested.map_or_else(|| crate::thesis::Lang::property(text).unwrap_or_default(), |n| n.lang);
+    let lang = nested.map_or_else(|| if extras.body_only { crate::thesis::Lang::default() } else { crate::thesis::Lang::property(text).unwrap_or_default() }, |n| n.lang);
     let formulas = markdown::find_math(text);
     let page_breaks = markdown::page_break_lines(text);
     let wrappers = markdown::align_blocks(text);
     // a very large note: what is far from the visible part is not drawn, a space of the height it had is left (EDIT-102)
-    let heights = (nested.is_none() && lines.len() >= CULL_LINES).then(|| {
+    // (while Select all holds, or a selection is made in the note, everything is drawn, so that a copy lacks nothing, TXT-005)
+    let heights = (nested.is_none() && lines.len() >= CULL_LINES && !crate::text_select::keeps_all(ui)).then(|| {
         let key = HeightsKey { text: crate::fold_ui::hash_of(text), width: ui.available_width().to_bits(), base: base.to_bits(), badges: frame.as_ref().map(|f| f.view.badges.clone()).unwrap_or_default() };
         let id = ui.scope_id().with(("reader-heights", rel));
         let shared = ui.data_mut(|d| d.get_temp::<std::sync::Arc<std::sync::Mutex<Heights>>>(id)).unwrap_or_default();
@@ -1145,7 +1343,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
         ui.data_mut(|d| d.insert_temp(id, shared.clone()));
         shared
     });
-    let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).collect();
+    let wanted: Vec<usize> = target.into_iter().chain(extras.scroll_to).chain(extras.landing.map(|(line, _)| line)).collect();
     // the Mermaid blocks of the text (MERM-008): in the body, in list items and in quotes
     let mermaid_blocks = crate::mermaid::blocks::find(text);
     // the reasons that a block in a quote stays code, to be told under its last line: its end line and why
@@ -1209,10 +1407,10 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     if text_embed::show(ui, vault, rel, &slide.link, look, &mut out) || transclude::show(ui, vault, rel, &slide.link, caches, look, &mut out) {
                         return;
                     }
-                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask), caches, (base, dark_canvas), &mut out, |_| {});
+                    let drawn = block_embed(ui, (vault, rel), (&slide.target, slide.ask, slide.link.heading.as_deref()), caches, (base, dark_canvas), &mut out, |_| {});
                     if matches!(drawn, Block::Nothing) {
                         // a file that is not there: its link in the colour of a missing link, as on a line of its own
-                        ui.label(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("![[{}]]", slide.target)).color(theme::palette().link_missing)));
                     }
                 });
                 i = c.lines.end;
@@ -1224,7 +1422,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 // the body is a piece of the note: what it asks for is told in the offsets of the note
                 let from = lines[d.body.start].0;
                 let body = &text[from..lines[d.body.end].0.saturating_sub(1).max(from)];
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id }), ..Default::default() };
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested::within(nested, lang, id)), ..Default::default() };
                 let (mut from_title, mut from_body) = (None, None);
                 details::show(
                     ui,
@@ -1238,11 +1436,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     },
                     |ui| from_body = show(ui, body, vault, rel, caches, look, &inner),
                 );
-                out = match from_body {
-                    Some(ReaderAction::ToggleTask(o)) => Some(ReaderAction::ToggleTask(from + o)),
-                    Some(ReaderAction::ToggleCallout { offset, to }) => Some(ReaderAction::ToggleCallout { offset: from + offset, to }),
-                    other => other.or(from_title).or(out.take()),
-                };
+                out = from_body.map(|a| lifted(a, |o| from + o)).or(from_title).or(out.take());
                 i = d.lines.end;
                 break 'line;
             }
@@ -1250,17 +1444,20 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
             if let Some(c) = callouts.iter().find(|c| c.lines.start == i) {
                 let id = nested.map_or_else(|| ui.scope_id(), |n| n.id).with(("callout", rel, i));
                 let body = crate::callout::model::body(text, c);
-                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id }), ..Default::default() };
+                let own = c.kind == crate::callout::Kind::Attendees;
+                // a group block inside an attendee list is part of it (PPL-042)
+                let attends = own || (c.word.eq_ignore_ascii_case("group") && nested.is_some_and(|n| n.attends));
+                let inner = Extras { properties: extras.properties, thesis: extras.thesis.clone(), nested: Some(Nested { lang, id, attends, boxed: true }), ..Default::default() };
                 let mut from_body = None;
-                let flipped = crate::callout::view::show(ui, id, c, (lang, base), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
+                let mut attend = own.then(|| crate::callout::view::Attend { count: crate::callout::attendees::count_label(text, c, lang), button: extras.formula_menu, add: false });
+                let flipped = crate::callout::view::show(ui, id, c, (lang, base), attend.as_mut(), |ui| from_body = show(ui, &body.text, vault, rel, caches, look, &inner));
                 // what the body asks for is told in the offsets of the body: they are the note's again
-                out = match from_body {
-                    Some(ReaderAction::ToggleTask(o)) => Some(ReaderAction::ToggleTask(body.original(o))),
-                    Some(ReaderAction::ToggleCallout { offset, to }) => Some(ReaderAction::ToggleCallout { offset: body.original(offset), to }),
-                    other => other.or(out.take()),
-                };
+                out = from_body.map(|a| lifted(a, |o| body.original(o))).or(out.take());
                 if let (Some(to), Some(mark)) = (flipped, crate::callout::model::mark_in_line(lines[i].1)) {
                     out = Some(ReaderAction::ToggleCallout { offset: lines[i].0 + mark, to });
+                }
+                if attend.is_some_and(|a| a.add) {
+                    out = Some(ReaderAction::AddAttendee { offset: lines[i].0 });
                 }
                 i = c.lines.end;
                 break 'line;
@@ -1270,7 +1467,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let qlook = crate::query_block::ui::Look::of(ui.ctx(), rel, b, base);
                 let drawn = crate::query_block::ui::draw(ui, rel, b, &qlook, None, None);
                 if let Some((note, new_tab)) = drawn.open {
-                    out = Some(ReaderAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab });
+                    out = Some(ReaderAction::OpenLink { target: crate::query_block::target_of(&note), heading: None, new_tab, at: None });
                 }
                 ui.add_space(6.0);
                 i = b.lines.end;
@@ -1387,8 +1584,9 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                             in_box = Some((rect, resp.on_hover_text("Unfold").clicked()));
                         }
                         None => {
-                            let (pos, galley, _) = egui::Label::new(code_job(&word, code.trim_end(), base * 0.9)).layout_in_ui(ui);
-                            ui.painter().galley(pos, galley.clone(), theme::palette().text);
+                            let sense = crate::text_select::sense(ui, Sense::hover());
+                            let (pos, galley, resp) = egui::Label::new(code_job(&word, code.trim_end(), base * 0.9)).sense(sense).layout_in_ui(ui);
+                            crate::text_select::paint(ui, &resp, pos, galley.clone(), theme::palette().text);
                             crate::reader_find::paint_block(ui, &galley, pos, None);
                         }
                     }
@@ -1445,7 +1643,7 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                             thesis::caption(ui, e, t, base);
                         }
                     };
-                    match block_embed(ui, (vault, rel), (&l.target, l.embed_ask()), caches, (base, dark_canvas), &mut out, before) {
+                    match block_embed(ui, (vault, rel), (&l.target, l.embed_ask(), l.heading.as_deref()), caches, (base, dark_canvas), &mut out, before) {
                         Block::File => {
                             if let Some((t, e)) = figure.filter(|_| !caption_above) {
                                 thesis::caption(ui, e, t, base);
@@ -1486,10 +1684,10 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 ui.add_space(4.0);
             } else if let Some(def) = notes.def_at(i) {
                 // a footnote definition: its label raised, its text a little smaller (EDIT-050)
-                let (job, spans, _, maths) = footnote_def_painted(line, &def.label, &def.marker, &line_links, base, theme::palette().text);
+                let (job, spans, _, maths) = footnote_def_painted(line, &def.label, &def.marker, &line_links, base, theme::palette().text, true);
                 inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
             } else if notes.is_continuation(i) {
-                let (job, spans, _, maths) = footnote_text_painted(line, &line_links, base, theme::palette().text);
+                let (job, spans, _, maths) = footnote_text_painted(line, &line_links, base, theme::palette().text, true);
                 ui.horizontal_top(|ui| {
                     ui.add_space(base * 1.2);
                     inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
@@ -1500,13 +1698,11 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                 let (job, spans, maths) = inline_job(line[level..].trim_start(), &shift(&line_links, level + (line[level..].len() - line[level..].trim_start().len())), size, theme::palette().heading, false);
                 let shown = ui.horizontal_top(|ui| {
                     if let Some(n) = extras.numbers.get(&i) {
-                        ui.label(egui::RichText::new(n).size(size).color(theme::palette().muted));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(n).size(size).color(theme::palette().muted)));
                     }
                     inline_block_aligned(ui, job, &spans, &maths, &links, (site.as_ref(), align), &mut out)
                 });
-                if extras.scroll_to == Some(i) {
-                    shown.response.scroll_to_me(Some(egui::Align::TOP));
-                }
+                extras.arrive(i, &shown.response);
                 // the space above a heading belongs to the section before it (the first block of the note has none before it)
                 if let (Some(t), Some(Some(before))) = (extras.top, seen_before) {
                     if shown.response.rect.min.y > ui.clip_rect().min.y + 1.0 {
@@ -1514,29 +1710,15 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
                     }
                 }
                 ui.add_space(base * 0.2);
-            } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line) {
-                let rest_off = line.len() - rest.len();
-                let row = ui.horizontal_top(|ui| {
-                    ui.add_space(indent);
-                    let t = line.trim_start();
-                    let digits = t.bytes().take_while(|c| c.is_ascii_digit()).count();
-                    if digits > 0 {
-                        ui.label(egui::RichText::new(format!("{}.", &t[..digits])).size(base).color(theme::palette().accent));
-                    }
-                    let mut d = done;
-                    if crate::clickable::pointer(ui.checkbox(&mut d, "")).clicked() {
-                        out = Some(ReaderAction::ToggleTask(off + check));
-                    }
-                    let (job, spans, maths) = inline_job(rest, &shift(&line_links, rest_off), base, theme::palette().text, done);
-                    inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
-                });
-                if nested.is_none() && ui.rect_contains_pointer(row.response.rect) {
+            } else if let Some((check, done, rest, _)) = markdown::parse_task_line(line).filter(|_| !attends || crate::callout::attendees::presence(line).is_some()) {
+                let row = task_row(ui, (line, rest, indent), (off + check, done, attends, nested.is_some_and(|n| n.boxed)), base, (&line_links, &links, site.as_ref()), &mut out);
+                if nested.is_none() && ui.rect_contains_pointer(row.rect) {
                     note_hovered_task(ui.ctx(), None, off + check);
                 }
             } else if let Some((marker, rest_off)) = list_marker(line) {
                 ui.horizontal_top(|ui| {
                     ui.add_space(indent + 4.0);
-                    ui.label(egui::RichText::new(marker).size(base).color(theme::palette().accent));
+                    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(marker).size(base).color(theme::palette().accent)));
                     let (job, spans, maths) = inline_job(&line[rest_off..], &shift(&line_links, rest_off), base, theme::palette().text, false);
                     inline_block(ui, job, &spans, &maths, &links, site.as_ref(), &mut out);
                 });
@@ -1579,9 +1761,52 @@ pub fn show(ui: &mut Ui, text: &str, vault: &Vault, rel: &Path, caches: &mut Cac
     out
 }
 
+/// A list line with a tick box: a task, its box at byte `offset` of the text. In an attendee list (`attends`) the box says who
+/// is present (EDIT-469): a green tick, or the name in grey, never struck through.
+fn task_row(
+    ui: &mut Ui,
+    (line, rest, indent): (&str, &str, f32),
+    (offset, done, attends, boxed): (usize, bool, bool, bool),
+    base: f32,
+    (line_links, links, site): (&[(LinkSpan, bool)], &Links, Option<&Site>),
+    out: &mut Option<ReaderAction>,
+) -> egui::Response {
+    let row = ui.horizontal_top(|ui| {
+        ui.add_space(indent);
+        let t = line.trim_start();
+        let digits = t.bytes().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 {
+            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("{}.", &t[..digits])).size(base).color(theme::palette().accent)));
+        }
+        let mut d = done;
+        let tick = ui.scope(|ui| {
+            if boxed {
+                let p = theme::palette();
+                let w = &mut ui.visuals_mut().widgets;
+                for v in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                    v.bg_stroke = egui::Stroke::new(1.0, p.muted);
+                    if attends {
+                        v.fg_stroke.color = p.good;
+                    }
+                }
+            }
+            ui.checkbox(&mut d, "")
+        });
+        if crate::clickable::pointer(tick.inner).clicked() {
+            *out = Some(ReaderAction::ToggleTask(offset));
+        }
+        let (mut job, spans, maths) = inline_job(rest, &shift(line_links, line.len() - rest.len()), base, theme::palette().text, done && !attends);
+        if attends && !done {
+            job.sections.iter_mut().for_each(|s| s.format.color = theme::palette().muted);
+        }
+        inline_block(ui, job, &spans, &maths, links, site, out);
+    });
+    row.response
+}
+
 /// The line under a Mermaid block that stays code, with the reason (MERM-003).
 fn mermaid_not_drawn(ui: &mut Ui, why: &str, base: f32) {
-    ui.label(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint));
+    crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("Not drawn as a diagram: {why}.")).size((base * 0.8).max(9.0)).color(theme::palette().faint)));
 }
 
 /// How far one level of a quote is from the next in the reading view.
@@ -1688,8 +1913,10 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
         thesis::merge(links, inside)
     };
     let laid = crate::table::layout_with(ui.ctx(), &b.table, &b.meta.sizes, base, ui.available_width(), &|l| vault.exists(&l.target, Some(rel)), &more);
-    let (rect, resp) = ui.allocate_exact_size(laid.size(), Sense::click());
-    crate::table::paint(ui.painter(), rect.min, &laid);
+    // the cells sense a drag below the table: a click, the hover and the right click stay the table's
+    let (id, rect) = ui.allocate_space(laid.size());
+    paint_table(ui, id, rect.min, &laid);
+    let resp = ui.interact(rect, id, Sense::click());
     // the matches of the find bar in the cells (EDIT-138)
     for (r, row) in laid.cells.iter().enumerate() {
         for (c, cell) in row.iter().enumerate() {
@@ -1707,15 +1934,50 @@ fn table_block(ui: &mut Ui, b: &crate::table::Block, (vault, rel, base): (&Vault
             let cell = &laid.cells[r][c];
             if let Some(ch) = char_under(&cell.galley, anchor, hp) {
                 let byte = markdown::char_to_byte(&cell.galley.job.text, ch);
+                // a link of the cell is at the place its text has in the line of the table (LINK-044)
+                let cell_place = |at: usize| table_cell_place(text, b, (r, c), at);
                 // a formula of the cell that failed says why (EDIT-049)
                 if let Some(Err(why)) = cell.maths.iter().find(|m| m.range.contains(&byte)).map(|m| &m.formula) {
                     resp.clone().on_hover_text(format!("This formula cannot be typeset: {why}"));
                 }
-                follow_span(ui, &resp, (byte, row_at(&cell.galley, anchor, ch, hp.x)), &cell.spans, links, out);
+                follow_span(ui, &resp, (byte, row_at(&cell.galley, anchor, ch, hp.x)), &cell.spans, &Links { place: links.place.map(|_| &cell_place as &dyn Fn(usize) -> Option<usize>), ..*links }, out);
             }
         }
     }
     ui.add_space(base * 0.4);
+}
+
+/// [`crate::table::paint`] with cells whose text can be selected; the copied cells of a row are apart by a tab (TXT-004).
+fn paint_table(ui: &mut Ui, table: egui::Id, origin: Pos2, laid: &crate::table::Laid) {
+    let (painter, clip) = (ui.painter().clone(), ui.clip_rect());
+    let sense = crate::text_select::sense(ui, Sense::hover());
+    crate::table::paint_with(&painter, origin, laid, |_, anchor, cell, (r, c)| {
+        let room = laid.cell_rect(origin, r, c);
+        let response = ui.interact(room, table.with((r, c)), sense);
+        let galley = if c + 1 < laid.cells[r].len() { crate::text_select::cell_tail(&cell.galley, ui.ctx()) } else { cell.galley.clone() };
+        ui.set_clip_rect(clip.intersect(room));
+        crate::text_select::paint(ui, &response, anchor, galley, egui::Color32::PLACEHOLDER);
+        ui.set_clip_rect(clip);
+    });
+}
+
+/// The action of the body of a callout or a `<details>` block, told in the offsets of the note: `to_note` moves a byte of the body there.
+fn lifted(action: ReaderAction, to_note: impl Fn(usize) -> usize) -> ReaderAction {
+    match action {
+        ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to_note(o)),
+        ReaderAction::ToggleCallout { offset, to } => ReaderAction::ToggleCallout { offset: to_note(offset), to },
+        ReaderAction::AddAttendee { offset } => ReaderAction::AddAttendee { offset: to_note(offset) },
+        ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: Some(to_note(o)) },
+        other => other,
+    }
+}
+
+/// The byte of `text` that byte `at` of the text of the cell (`row`, `col`) of the table `b` is (LINK-044): the map of the cell
+/// knows the `\|` that took a byte more in the line, and the blanks that were cut off.
+fn table_cell_place(text: &str, b: &crate::table::Block, (row, col): (usize, usize), at: usize) -> Option<usize> {
+    let lines = markdown::lines_with_offsets(text);
+    let (start, line) = lines.get(b.table_lines().start + if row == 0 { 0 } else { row + 1 })?;
+    crate::table::cell_maps(line).get(col)?.get(at).map(|m| start + m)
 }
 
 /// A span of the note as a span of the text of a cell, where it is `range`.
@@ -1777,7 +2039,15 @@ enum Block {
 /// The embed of `target` as a block of its own, the way the reading view shows an embed alone on
 /// its line (EDIT-114) and a slide of a carousel (EDIT-143); `before` draws what goes above a
 /// file (the caption of a figure).
-fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, ask): (&str, crate::markdown::EmbedAsk), caches: &mut Caches, look: (f32, bool), out: &mut Option<ReaderAction>, before: impl FnOnce(&mut Ui)) -> Block {
+fn block_embed(
+    ui: &mut Ui,
+    (vault, rel): (&Vault, &Path),
+    (target, ask, heading): (&str, crate::markdown::EmbedAsk, Option<&str>),
+    caches: &mut Caches,
+    look: (f32, bool),
+    out: &mut Option<ReaderAction>,
+    before: impl FnOnce(&mut Ui),
+) -> Block {
     let width = ask.width;
     let shown = vault.look_media(ui.ctx(), target, Some(rel));
     let outside = matches!(shown, crate::vault::Shown::Outside(_));
@@ -1791,7 +2061,11 @@ fn block_embed(ui: &mut Ui, (vault, rel): (&Vault, &Path), (target, ask): (&str,
             }
             ui.add_space(6.0);
         } else {
-            embed(ui, vault, (&file, &abs, outside.then_some(target)), ask, caches, look, out);
+            // a file that a usable format of an add-on claims is a diagram: its page painted from its display list, also `a.x.svg`; the longest suffix decides (EXT-388)
+            match diagram_face(ui, vault, (&file, &abs), (heading, ask), outside) {
+                Some(face) => diagram_block(ui, face, (&file, heading), out),
+                None => embed(ui, vault, (&file, &abs, outside.then_some(target)), ask, caches, look, out),
+            }
         }
         return Block::File;
     }
@@ -1850,6 +2124,70 @@ fn web_image_block(ui: &mut Ui, w: &crate::web_images::Found, out: &mut Option<R
     }
 }
 
+/// What the diagram that the embed of `file` is shows, when a usable format claims the file (EXT-388): none for any other file, for an outside file (it is not in the vault), and not for a
+/// picture, a sound or a text file whose add-on cannot open it now: those stay what they are.
+fn diagram_face(ui: &Ui, vault: &Vault, (file, abs): (&Path, &Path), (heading, ask): (Option<&str>, crate::markdown::EmbedAsk), outside: bool) -> Option<crate::diagram_embed::Face> {
+    use crate::diagram_embed::{face, Face, Place};
+    let kind = vault.file(file).map(|f| f.kind).unwrap_or(FileKind::Other);
+    if outside || !matches!(kind, FileKind::Other | FileKind::Text) {
+        return None;
+    }
+    let max_w = (ui.available_width() - 20.0).max(40.0);
+    // (the top of the embed on the screen: the page of an embed that is scrolled out of sight is not asked for)
+    let visible = ui.is_rect_visible(Rect::from_min_size(ui.next_widget_position(), Vec2::new(max_w, 240.0)));
+    let place = Place { rel: file, abs, stamp: vault.file(file).and_then(|f| f.modified), heading, width: ask.width, height: ask.height, max_w, visible };
+    face(ui.ctx(), &place).filter(|f| !matches!(f, Face::Unavailable(_)) || (kind == FileKind::Other && crate::media::media_kind(file).is_none()))
+}
+
+/// The frame of a diagram embed, like the one of a drawing: the name and "Open" above, the page below, a click on which opens the tab at the page the link names (EXT-388); or the strip
+/// while it is on its way; or the sentence. An add-on that cannot open the file now leaves the file an unknown file, with the reason after it (EXT-365).
+fn diagram_block(ui: &mut Ui, face: crate::diagram_embed::Face, (file, heading): (&Path, Option<&str>), out: &mut Option<ReaderAction>) {
+    use crate::diagram_embed::Face;
+    let name = vault_name(file);
+    let open = || ReaderAction::OpenLink { target: crate::vault::rel_to_string(file), heading: heading.map(str::to_string), new_tab: false, at: None };
+    let frame = egui::Frame::new().fill(theme::palette().bg_secondary).stroke(Stroke::new(1.0, theme::palette().border)).corner_radius(CornerRadius::same(8)).inner_margin(8);
+    frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(&name).color(theme::palette().muted).small());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button(crate::i18n::tr("diagram-embed-open-button")).clicked() {
+                    *out = Some(open());
+                }
+            });
+        });
+        match face {
+            Face::Page(held, size) => {
+                let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                crate::diagram_embed::paint(ui.painter(), ui.ctx(), rect, &held);
+                if crate::clickable::pointer(resp).on_hover_text(crate::i18n::tr("diagram-embed-open")).clicked() {
+                    *out = Some(open());
+                }
+            }
+            // (the spinner asks for frames: only a strip that is on the screen has one, and that is an embed whose job has started)
+            Face::Loading => {
+                let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 28.0), Sense::hover());
+                if ui.is_rect_visible(rect) {
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| crate::media::widget::show_loading(ui, &name));
+                }
+            }
+            Face::Notice(words) => {
+                crate::media::widget::show_notice(ui, &words);
+            }
+            Face::Unavailable(words) => {
+                ui.label(egui::RichText::new("This kind of file can't be shown here yet.").color(theme::palette().muted));
+                crate::media::widget::show_notice(ui, &words);
+            }
+        }
+    });
+    ui.add_space(6.0);
+}
+
+/// The name of a file of the vault for the frame of its embed.
+fn vault_name(file: &Path) -> String {
+    file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
 /// The strip that stands in place of an outside file that cannot be shown (MEDIA-016).
 fn embed_notice(ui: &mut Ui, text: &str) {
     egui::Frame::new().fill(theme::palette().bg_secondary).stroke(Stroke::new(1.0, theme::palette().border)).corner_radius(CornerRadius::same(8)).inner_margin(8).show(ui, |ui| {
@@ -1878,7 +2216,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
     let (base, dark) = text;
     // a click opens the file: a file of the vault in its program or tab, an outside one through its link (MEDIA-017)
     let open = || match outside {
-        Some(link) => ReaderAction::OpenLink { target: link.to_string(), heading: None, new_tab: false },
+        Some(link) => ReaderAction::OpenLink { target: link.to_string(), heading: None, new_tab: false, at: None },
         None => ReaderAction::OpenFile(target.to_path_buf()),
     };
     let kind = vault.file(target).map(|f| f.kind).unwrap_or(FileKind::Other);
@@ -1887,7 +2225,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
     frame.show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            let label = ui.label(egui::RichText::new(&name).color(theme::palette().muted).small());
+            let label = crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().muted).small()));
             if outside.is_some() {
                 label.on_hover_text(crate::media::outside::NOT_SYNCED);
             }
@@ -1920,7 +2258,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
             FileKind::Note => {
                 // a note on a slide of a carousel: its name, which opens it (a note embedded on a line of its own is drawn by `transclude`, LINK-019)
                 let name = vault.file(target).map(|f| f.display_name()).unwrap_or_default();
-                if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
+                if crate::text_select::link(ui, egui::Label::new(egui::RichText::new(name).size(base * 0.95).color(theme::palette().link))).on_hover_text("Open the note").clicked() {
                     *out = Some(open());
                 }
             }
@@ -1931,11 +2269,10 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                     ui.add_space(6.0);
                     return;
                 }
-                match crate::pdf::view::pdf_pages(ui.ctx(), abs, ask.page.unwrap_or(50)) {
-                    crate::pdf::view::PdfState::Ready { pages, total } => {
-                        // `#page=3` shows that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
-                        let only = ask.page.map(|p| p.min(pages.len()).saturating_sub(1));
-                        for (i, tex) in pages.iter().enumerate().filter(|(i, _)| only.is_none_or(|o| o == *i)) {
+                match crate::pdf::view::pdf_pages(ui.ctx(), abs, crate::pdf::view::Which::of(ask.page, 50)) {
+                    crate::pdf::view::PdfState::Ready { pages, first, total, stopped } => {
+                        // `#page=3` renders that page only (the last one when the file has fewer), `#height=400` at most that high (PDF-045)
+                        for (i, tex) in pages.iter().enumerate().map(|(i, t)| (first + i, t)) {
                             let [tw, th] = tex.size_vec2().into();
                             let k = (w / tw).min(ask.height.unwrap_or(f32::INFINITY) / th).min(1.0);
                             let resp = ui.add(egui::Image::from_texture(egui::load::SizedTexture::new(tex.id(), egui::vec2(tw * k, th * k))).sense(Sense::click()));
@@ -1944,19 +2281,21 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
                             }
                             ui.add_space(4.0);
                         }
-                        if total > pages.len() && only.is_none() {
-                            ui.label(egui::RichText::new(format!("{} more pages — open the PDF to see them all", total - pages.len())).color(theme::palette().muted));
+                        if total > pages.len() && ask.page.is_none() {
+                            // pages left out by the limits of one document say why (PDF-048); else the first 50 are all that is asked for
+                            let words = stopped.map_or_else(|| format!("{} more pages — open the PDF to see them all", total - pages.len()), |why| crate::pdf::view::stopped_line(why, total - pages.len()));
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(words).color(theme::palette().muted)));
                         }
                     }
                     crate::pdf::view::PdfState::Loading => {
                         ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.label(egui::RichText::new("Rendering PDF…").color(theme::palette().muted));
+                            ui.add(crate::spinner::Spinner::new());
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new("Rendering PDF…").color(theme::palette().muted)));
                         });
                         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
                     }
                     crate::pdf::view::PdfState::Failed(e) => {
-                        ui.label(egui::RichText::new(format!("This PDF can't be shown: {e}")).color(theme::palette().muted));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(format!("This PDF can't be shown: {e}")).color(theme::palette().muted)));
                     }
                 }
             }
@@ -2004,7 +2343,7 @@ fn embed(ui: &mut Ui, vault: &Vault, (target, abs, outside): (&Path, &Path, Opti
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use eframe::egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 
@@ -2076,7 +2415,7 @@ mod tests {
         assert!(done.sections.iter().chain(&plain.sections).all(|s| s.format.font_id == FontId::new(14.0, FontFamily::Monospace)), "the same monospace font in both");
     }
 
-    pub(super) fn shapes_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
+    pub(crate) fn shapes_text(shapes: &[egui::epaint::ClippedShape]) -> Vec<(String, Rect)> {
         fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
             match s {
                 egui::Shape::Text(t) => out.push((t.galley.job.text.clone(), t.visual_bounding_rect())),
@@ -2099,6 +2438,8 @@ mod tests {
         let text = "before\n\n<!-- shale-table edit=raw cols=200,90 -->\n| Name | Note |\n|---|:-:|\n| `a|b` | [[Notes and links]] |\n\nafter";
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut frame = |events: Vec<Event>| {
             time += 0.05;
@@ -2133,8 +2474,16 @@ mod tests {
     /// Draw `text` in the reading view of a 700 x 500 window (in a scroll area, like the app's)
     /// for some frames (a scroll is animated); returns the last action and what was painted.
     pub(super) fn read(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<(String, Rect)>) {
+        let (action, shapes) = read_shapes(v, text, extras, frames);
+        (action, shapes_text(&shapes))
+    }
+
+    /// [`read`] with the shapes of the last frame as they are.
+    fn read_shapes(v: &Vault, text: &str, extras: &Extras, frames: Vec<Vec<Event>>) -> (Option<ReaderAction>, Vec<egui::epaint::ClippedShape>) {
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut last = (None, vec![]);
         for (n, events) in std::iter::repeat_with(Vec::new).take(3).chain(frames).chain(std::iter::repeat_with(Vec::new).take(20)).enumerate() {
@@ -2147,21 +2496,44 @@ mod tests {
                     let e = Extras {
                         numbers: extras.numbers.clone(),
                         scroll_to: extras.scroll_to.filter(|_| n == 0),
+                        landing: extras.landing.filter(|_| n == 0),
                         top: None,
                         properties: extras.properties,
                         card_lines: extras.card_lines,
                         folds: None,
                         thesis: extras.thesis.clone(),
                         formula_menu: extras.formula_menu,
+                        body_only: false,
                         nested: None,
                     };
                     action = show(ui, text, v, Path::new("Start here.md"), &mut Caches { scenes: &mut scenes, media: &media }, (15.0, true), &e);
                 });
             });
             out.textures_delta.clear();
-            last = (action.or(last.0), shapes_text(&out.shapes));
+            last = (action.or(last.0), out.shapes);
         }
         last
+    }
+
+    /// Where `shown` is painted: one rectangle for each place, in the order of the shapes. A text that has more in its line (a paragraph with a
+    /// link in it is one galley) gives the rectangle of `shown` inside it.
+    fn places_of(shapes: &[egui::epaint::ClippedShape], shown: &str) -> Vec<Rect> {
+        fn walk(s: &egui::Shape, shown: &str, out: &mut Vec<Rect>) {
+            match s {
+                egui::Shape::Text(t) => {
+                    if let Some(at) = t.galley.job.text.find(shown) {
+                        let from = t.galley.job.text[..at].chars().count();
+                        let (a, b) = (t.galley.pos_from_cursor(egui::text::CCursor::new(from)), t.galley.pos_from_cursor(egui::text::CCursor::new(from + shown.chars().count())));
+                        out.push(Rect::from_min_max(a.min, b.max).translate(t.pos.to_vec2()));
+                    }
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, shown, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|c| walk(&c.shape, shown, &mut out));
+        out
     }
 
     // spec: LINK-014
@@ -2209,6 +2581,82 @@ mod tests {
         assert!((0.0..40.0).contains(&y), "the heading is at the top of the view: {y}");
     }
 
+    // spec: LINK-043
+    #[test]
+    fn link_043_a_click_in_the_reading_view_carries_the_place_of_its_link() {
+        let d = test_dir::TestDir::new("reader-link-place");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        // the same name in the attendee list and in the body: each click says which of the two it was
+        let text = "## Attendees\n\n- [[Zed Missing]]\n\n## Notes\n\nSee [[Zed Missing]] today.\n";
+        let places: Vec<usize> = text.match_indices("[[Zed Missing]]").map(|(i, _)| i).collect();
+        let (_, shapes) = read_shapes(&v, text, &Extras::default(), vec![vec![]]);
+        let mut rows = places_of(&shapes, "Zed Missing");
+        rows.sort_by(|a, b| a.min.y.total_cmp(&b.min.y));
+        assert_eq!(rows.len(), 2, "both links are painted: {rows:?}");
+        for (row, place) in rows.iter().zip(&places) {
+            let at = row.center();
+            let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+            match read(&v, text, &Extras::default(), vec![click(true), click(false)]).0 {
+                Some(ReaderAction::OpenLink { target, at: Some(found), .. }) => {
+                    assert_eq!(target, "Zed Missing");
+                    assert!((*place..*place + "[[Zed Missing]]".len()).contains(&found), "{found} is inside the link at {place}");
+                }
+                _ => panic!("the click carries the place of its link"),
+            }
+        }
+    }
+
+    /// The place in the note that a click on the link shown as `shown` carries, and whether it is inside the link written `written`.
+    fn clicked_inside(v: &Vault, text: &str, shown: &str, written: &str) -> bool {
+        let (_, shapes) = read_shapes(v, text, &Extras::default(), vec![vec![]]);
+        let at = places_of(&shapes, shown).first().unwrap_or_else(|| panic!("{shown} is painted")).center();
+        let click = |pressed| vec![Event::PointerMoved(at), Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }];
+        let start = text.find(written).unwrap_or_else(|| panic!("{written} is in the text"));
+        match read(v, text, &Extras::default(), vec![click(true), click(false)]).0 {
+            Some(ReaderAction::OpenLink { at: Some(found), .. }) => (start..start + written.len()).contains(&found),
+            other => panic!("the click on {shown} carries the place of its link, not {:?}", other.map(|a| matches!(a, ReaderAction::OpenLink { .. }))),
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_in_a_callout_carries_the_place_of_its_link_in_the_note() {
+        let d = test_dir::TestDir::new("reader-link-place-callout");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        // the same name in the body, in the list of a callout under a heading of its own, and in a callout titled with the word
+        let text = "See [[Zed Missing|Body]] today.\n\n> [!info] Meeting\n> ## Attendees\n> - [[Zed Missing|Listed]]\n\n> [!note] Teilnehmer\n> - [[Zed Missing|Titled]]\n";
+        for (shown, written) in [("Body", "[[Zed Missing|Body]]"), ("Listed", "[[Zed Missing|Listed]]"), ("Titled", "[[Zed Missing|Titled]]")] {
+            assert!(clicked_inside(&v, text, shown, written), "{shown}");
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_in_a_nested_callout_carries_the_place_of_its_link_in_the_note() {
+        let d = test_dir::TestDir::new("reader-link-place-nested");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        let text = "# Top\n\n> [!info] Outer\n> See [[Zed Missing|Outer link]] here.\n>\n> > [!tip] Attendees\n> > - [[Zed Missing|Deep]]\n";
+        for (shown, written) in [("Outer link", "[[Zed Missing|Outer link]]"), ("Deep", "[[Zed Missing|Deep]]")] {
+            assert!(clicked_inside(&v, text, shown, written), "{shown}");
+        }
+    }
+
+    // spec: LINK-044
+    #[test]
+    fn link_044_a_click_in_a_table_cell_carries_the_place_of_its_link_in_the_note() {
+        let d = test_dir::TestDir::new("reader-link-place-table");
+        crate::userguide::write_demo_vault(&d).unwrap();
+        let v = Vault::open(&d).unwrap();
+        // a `\|` in an earlier cell takes a byte more in the line than in the text of the cell, and the alias of a link in a cell is written with one
+        let text = "## Attendees\n\n| Name | Link |\n| --- | --- |\n| a \\| b | [[Zed Missing\\|Cell one]] |\n| c | [[Zed Missing\\|Cell two]] |\n\n> [!info] Attendees\n> | Name |\n> | --- |\n> | [[Zed Missing]] |\n";
+        for (shown, written) in [("Cell one", "[[Zed Missing\\|Cell one]]"), ("Cell two", "[[Zed Missing\\|Cell two]]"), ("Zed Missing", "[[Zed Missing]]")] {
+            assert!(clicked_inside(&v, text, shown, written), "{shown}");
+        }
+    }
+
     // spec: EDIT-029
     #[test]
     fn the_reading_view_colours_the_text_and_hides_the_tags() {
@@ -2223,11 +2671,22 @@ mod tests {
         assert_eq!((at("hi").background, at("hi").color), (yellow, Color32::BLACK));
         assert_eq!((at("there").background, at("there").color), (yellow, Color32::from_rgb(255, 0, 0)));
         assert_eq!(at("b ").background, Color32::TRANSPARENT);
-        assert!(at("b ").extra_letter_spacing > 0.0, "bold after the mark is still bold");
+        assert!(crate::fonts::is_shale_bold(&at("b ").font_id.family), "bold after the mark is still bold");
         // the paints say where the colours are, for the PDF
         let hi = job.text.find("hi ").unwrap();
         let there = job.text.find("there").unwrap();
         assert_eq!(paints, vec![(hi..there, Some([255, 255, 0, 255]), None), (there..there + 5, Some([255, 255, 0, 255]), Some([255, 0, 0, 255]))]);
+    }
+
+    // spec: EDIT-479
+    #[test]
+    fn edit_479_the_reading_view_draws_shales_marker_as_a_tint_with_a_small_date() {
+        let line = "<mark style=\"background: #c6efce;\">Anna (added 2026-12-21)</mark>";
+        let (job, _, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
+        let at = |w: &str| format_at(&job, w);
+        assert_ne!(at("Anna").background, Color32::from_rgb(0xc6, 0xef, 0xce));
+        assert!(crate::themes::contrast(at("Anna").color, at("Anna").background) >= 4.5);
+        assert!(at("added").font_id.size < at("Anna").font_id.size);
     }
 
     fn format_at(job: &LayoutJob, word: &str) -> TextFormat {
@@ -2321,16 +2780,16 @@ mod tests {
         let _defined = markdown::DefinedFootnotes::set(notes.defined());
         let links: Vec<(LinkSpan, bool)> = markdown::find_links(line).into_iter().map(|l| (l, true)).collect();
         let def = &notes.defs[0];
-        let (job, spans, _, _) = footnote_def_painted(line, &def.label, &def.marker, &links, 15.0, theme::palette().text);
+        let (job, spans, _, _) = footnote_def_painted(line, &def.label, &def.marker, &links, 15.0, theme::palette().text, false);
         assert_eq!(job.text, "a See bold Notes and links anda");
         let label = format_at(&job, "a See");
         assert_eq!((label.valign, label.color, label.font_id.size), (egui::Align::TOP, theme::palette().link, 15.0 * FOOTNOTE_TEXT * SCRIPT_SCALE));
         assert_eq!(format_at(&job, "See").font_id.size, 15.0 * FOOTNOTE_TEXT);
-        assert_eq!(format_at(&job, "bold").color, theme::palette().text_strong);
+        assert!(crate::fonts::is_shale_bold(&format_at(&job, "bold").font_id.family), "bold is the bold face");
         let kinds: Vec<(Range<usize>, Option<Foot>, String)> = spans.iter().map(|(r, l, _)| (r.clone(), footnote_of(l).map(|f| f.0), l.target.clone())).collect();
         assert_eq!(kinds, [(0..1, Some(Foot::Definition), "a".to_string()), (11..26, None, "Notes and links".to_string()), (30..31, Some(Foot::Reference), "a".to_string())]);
         // an indented line that goes on with it is smaller text
-        let (job, _, _, _) = footnote_text_painted("    more *text*", &[], 15.0, theme::palette().text);
+        let (job, _, _, _) = footnote_text_painted("    more *text*", &[], 15.0, theme::palette().text, false);
         assert_eq!(job.text, "more text");
         assert_eq!(format_at(&job, "more").font_id.size, 15.0 * FOOTNOTE_TEXT);
     }
@@ -2365,6 +2824,8 @@ mod tests {
         let text = "Intro\n\n![Sea](https://example.invalid/a.png)\n\n![](https://example.invalid/b.png)\n\ninline ![x](https://example.invalid/c.png) stays a link\n";
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut frame = |events: Vec<Event>, n: usize| {
             let mut last = vec![];
@@ -2410,6 +2871,8 @@ mod tests {
         let text = "Claim[^1] here.\n\n".to_string() + "filler\n".repeat(80).as_str() + "\n[^1]: The body\n    and more\n\n" + "after\n".repeat(40).as_str();
         let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
         let ctx = egui::Context::default();
+        // bold text is drawn in a face of its own (CFG-039)
+        crate::theme::install_fonts(&ctx);
         let mut time = 0.0;
         let mut frame = |events: Vec<Event>, n: usize| {
             let mut last = vec![];
@@ -2468,10 +2931,11 @@ mod tests {
         assert_eq!((at(&job, "bold").font_id.family, at(&job, "bold").extra_letter_spacing), (fam("system:X:bold"), 0.0));
         assert_eq!((at(&job, "it").font_id.family, at(&job, "it").italics), (fam("system:X:italic"), false));
         assert_eq!(at(&job, "code").font_id.family, FontFamily::Monospace);
-        // Shale's own font has no faces: bold and italic are imitated as before
+        // Shale's own font has a bold face: no spacing and no stronger colour; italic is slanted
         let (job, _, _) = inline_job(line, &[], 15.0, theme::palette().text, false);
-        assert_eq!(at(&job, "bold").font_id.family, FontFamily::Proportional);
-        assert!(at(&job, "bold").extra_letter_spacing > 0.0 && at(&job, "it").italics);
+        let bold = at(&job, "bold");
+        assert_eq!((bold.font_id.family, bold.extra_letter_spacing, bold.color), (fam(theme::BOLD_FONT), 0.0, theme::palette().text));
+        assert!(at(&job, "it").italics);
     }
 
     fn icon_scope(max_width: f32) -> InlinePictures {
@@ -2590,6 +3054,23 @@ mod tests {
         plain(&links);
     }
 
+    // spec: BOOK-025, PERF-051
+    #[test]
+    fn book_025_one_rule_gives_the_number_of_a_heading_to_the_outline_and_to_the_editor() {
+        let own = "# One\n## Two\n# Three\n";
+        // the book's numbers are those of the heading lines of the note
+        let book_of = |text: &str| -> HashMap<usize, String> { markdown::heading_numbers(text).iter().map(|(l, ..)| (*l, format!("B{l}"))).collect() };
+        for (text, default) in [(own.to_string(), true), (own.to_string(), false), (format!("---\nnumbered-headings: true\n---\n{own}"), false), (format!("---\nnumbered-headings: false\n---\n{own}"), true)] {
+            let book = book_of(&text);
+            for b in [None, Some(&book)] {
+                let numbered = markdown::headings_numbered(&text, default);
+                let by_line: HashMap<usize, String> = markdown::heading_numbers(&text).iter().filter_map(|(l, _, _, own)| Extras::number_for(numbered, b, *l, own.as_ref()).map(|n| (*l, n.clone()))).collect();
+                assert_eq!(by_line, Extras::numbers_with(&text, default, b), "{text:?} default {default} book {}", b.is_some());
+            }
+        }
+        assert!(Extras::numbers_with(own, true, None).len() == 3 && Extras::numbers_with(own, false, Some(&book_of(own))).is_empty());
+    }
+
     // spec: EDIT-114
     #[test]
     fn edit_114_an_embed_alone_on_its_line_is_no_picture_in_a_line() {
@@ -2597,5 +3078,138 @@ mod tests {
         let links = markdown::find_links(t);
         let in_line: Vec<bool> = links.iter().map(|l| embed_is_in_a_line(t, &l.range)).collect();
         assert_eq!(in_line, [false, true, true, false]);
+    }
+
+    /// A line with links to the people of `testing::people_vault`, each existing but `[[Nobody]]`.
+    const PEOPLE_LINE: &str = "See [[Anna Berg]], [[Annie|the alias]], [[Adressbuch/Anna Berg]], [[Bob Berg]], [[Notes/Other]] and [[Nobody]].";
+
+    fn people_links() -> Vec<(LinkSpan, bool)> {
+        markdown::find_links(PEOPLE_LINE).into_iter().map(|l| (l.target != "Nobody", l)).map(|(ok, l)| (l, ok)).collect()
+    }
+
+    // spec: PPL-013
+    #[test]
+    fn ppl_013_the_reading_view_draws_a_link_to_a_person_in_the_colour_of_the_person() {
+        use crate::people::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("reader-links", Mode::Auto);
+        let (p, links) = (theme::palette(), people_links());
+        let blue = testing::blue().text(&p).unwrap();
+        let (job, spans, _) = inline_job(PEOPLE_LINE, &links, 14.0, p.text, false);
+        // by name, by alias and by path: the text in the colour, the underline paler, as for any link
+        for word in ["Anna Berg", "the alias", "Adressbuch/Anna Berg"] {
+            let f = format_at(&job, word);
+            assert_eq!((f.color, f.underline.color, f.underline.width), (blue, blue.gamma_multiply(0.5), 1.0), "{word}");
+        }
+        // a person with no colour, a note that is no person and a missing note keep the colours of links
+        for (word, colour) in [("Bob Berg", p.link), ("Notes/Other", p.link), ("Nobody", p.link_missing)] {
+            let f = format_at(&job, word);
+            assert_eq!((f.color, f.underline.color), (colour, colour.gamma_multiply(0.5)), "{word}");
+        }
+        // the spans are the ones of before: the link as written, whether it exists; what a person looks like is asked of them
+        assert_eq!(spans.len(), 6);
+        assert_eq!((spans[0].1.target.as_str(), spans[0].2), ("Anna Berg", true));
+        let people = crate::people::colour::with_colours();
+        let looks: Vec<Option<Color32>> = spans.iter().map(|(_, l, ok)| person_look(people.as_deref(), l, *ok).map(|k| k.text)).collect();
+        assert_eq!(looks, [Some(blue), Some(blue), Some(blue), None, None, None]);
+    }
+
+    // spec: PPL-013
+    #[test]
+    fn ppl_013_a_table_cell_draws_it_too_and_the_painter_of_the_exports_does_not() {
+        use crate::people::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("reader-cells", Mode::Auto);
+        let (p, links) = (theme::palette(), people_links());
+        let blue = testing::blue().text(&p).unwrap();
+        assert_eq!(format_at(&cell_painted_people(PEOPLE_LINE, &links, 14.0, p.text).0, "Anna Berg").color, blue);
+        // the PDF reads these painters and maps the theme's link colour to paper: it sees the colour of links as before
+        for (job, ..) in [inline_painted(PEOPLE_LINE, &links, 14.0, p.text, false), cell_painted(PEOPLE_LINE, &links, 14.0, p.text), footnote_text_painted(PEOPLE_LINE, &links, 14.0, p.text, false)] {
+            assert_eq!(format_at(&job, "Anna Berg").color, p.link);
+        }
+        // the footnotes of the reading view are coloured
+        assert_eq!(format_at(&footnote_text_painted(PEOPLE_LINE, &links, 14.0, p.text, true).0, "Anna Berg").color, blue);
+    }
+
+    // spec: PPL-013, PPL-011
+    #[test]
+    fn ppl_013_with_the_setting_off_no_link_is_coloured_in_the_reading_view() {
+        use crate::people::colour::{testing, Mode};
+        let (_v, _d) = testing::people_vault("reader-off", Mode::Off);
+        let (p, links) = (theme::palette(), people_links());
+        let (job, ..) = inline_job(PEOPLE_LINE, &links, 14.0, p.text, false);
+        for word in ["Anna Berg", "the alias", "Adressbuch/Anna Berg"] {
+            assert_eq!(format_at(&job, word).color, p.link, "{word}");
+        }
+        assert!(crate::people::colour::with_colours().is_none());
+    }
+
+    /// Knows the addresses of one host and says their state in words and with a glyph: what an add-on's decorator does for the chips of the reading view.
+    struct Chips(&'static str);
+
+    impl crate::link_chip::Decorator for Chips {
+        fn chip(&self, url: &str) -> Option<crate::link_chip::Chip> {
+            url.contains(self.0).then(|| crate::link_chip::Chip { icon: "●", bare: "shale#1062 Add-on search, open".into(), tone: crate::link_chip::Tone::Good })
+        }
+
+        fn card(&self, url: &str) -> Vec<String> {
+            if url.contains(self.0) {
+                vec!["Add-on search".to_string(), "● open".to_string()]
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    fn painted_line(line: &str) -> (String, Vec<(Range<usize>, LinkSpan, bool)>) {
+        let (job, spans, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
+        (job.text, spans)
+    }
+
+    // spec: EDIT-476
+    #[test]
+    fn edit_476_the_reading_view_shows_an_address_in_angle_brackets_without_them() {
+        let (text, spans) = painted_line("**Join:** <https://a.org/x_y_z> or <ada@b.org>");
+        assert_eq!(text, "Join: https://a.org/x_y_z or ada@b.org");
+        assert_eq!(spans.iter().map(|s| s.1.target.as_str()).collect::<Vec<_>>(), ["https://a.org/x_y_z", "mailto:ada@b.org"]);
+        assert_eq!(painted_line("`<https://a.org>`").0, "<https://a.org>", "code stays as written");
+    }
+
+    // spec: EXT-316, FRG-206
+    #[test]
+    fn frg_206_a_bare_address_an_add_on_knows_is_a_chip_with_the_state_and_the_words_of_a_link_keep_their_state_in_front() {
+        crate::link_chip::this_is_the_window();
+        crate::link_chip::register("reader-chip-test", std::sync::Arc::new(Chips("readerchip.example")));
+        let known = "https://readerchip.example.test/ada/shale/issues/1062";
+        let (text, spans) = painted_line(&format!("see {known} now"));
+        assert_eq!(text, "see ● shale#1062 Add-on search, open now", "the address is drawn as the chip");
+        assert_eq!((spans.len(), spans[0].1.target.as_str()), (1, known), "a click on it still has the address to follow");
+        // the person's own words stay, with the state before them
+        let (text, spans) = painted_line(&format!("see [my words]({known}) now"));
+        assert_eq!(text, "see ● my words now");
+        assert_eq!(spans[0].1.target, known);
+        // an address nobody knows, a link of a note, an embed and code are what they were
+        let unknown = "https://elsewhere.example.test/ada/shale/issues/1062";
+        assert_eq!(painted_line(&format!("see {unknown} now")).0, format!("see {unknown} now"));
+        assert_eq!(painted_line(&format!("[words]({unknown})")).0, "words");
+        assert_eq!(painted_line(&format!("`{known}`")).0, known, "in code nothing is a link");
+        assert_eq!(painted_line(&format!("![pic]({known})")).0, "pic", "a picture is no chip");
+        // the export to PDF and TeX paints with the same function on a job of its own: it gets the plain link
+        let plain = format!("see {known} now");
+        let on_a_job = plain.clone();
+        assert_eq!(std::thread::spawn(move || painted_line(&on_a_job).0).join().unwrap(), plain, "what is exported does not change");
+        crate::link_chip::unregister("reader-chip-test");
+        assert_eq!(painted_line(&plain).0, plain, "with the add-on off the link is the plain link of today");
+    }
+
+    // spec: FRG-206
+    #[test]
+    fn frg_206_the_find_bar_of_the_reading_view_looks_in_the_words_a_chip_draws_and_the_source_of_the_note_keeps_the_address() {
+        crate::link_chip::this_is_the_window();
+        crate::link_chip::register("reader-chip-find", std::sync::Arc::new(Chips("readerfind.example")));
+        let source = "see https://readerfind.example.test/ada/shale/issues/1062 now";
+        let (drawn, _) = painted_line(source);
+        let by = |text: &str, needle: &str| crate::find::find_all(text, &crate::find::Query::literal(needle)).unwrap().matches.len();
+        assert_eq!((by(&drawn, "add-on search"), by(&drawn, "issues/1062")), (1, 0), "the reading view finds the words of the chip and not the address behind it");
+        assert_eq!(by(source, "issues/1062"), 1, "the text of the note, which the editor, the search over everything and the export read, still has the address");
+        crate::link_chip::unregister("reader-chip-find");
     }
 }

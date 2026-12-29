@@ -7,7 +7,7 @@ use crate::theme;
 use eframe::egui::{self, Align2, Area, Frame, Id, Margin, Order, Pos2, Response, Sense, Ui, Vec2, Widget};
 use std::time::Duration;
 
-/// How far the indicator sits from the right and the top edge of the pane: in the row of the tabs, clear of the content.
+/// How far the indicator sits from the right edge and below the top edge of the pane's body (the gap under the tab bar and the header, JOB-042).
 const INDENT: Vec2 = Vec2::new(-12.0, 5.0);
 
 /// The widget, off while any task of `keys` runs; hovering it then says what runs. Every button
@@ -22,7 +22,7 @@ pub fn button(ui: &mut Ui, busy: &Busy, keys: &[&Key], widget: impl Widget) -> R
 pub fn status(ui: &mut Ui, busy: &Busy, key: &Key) -> bool {
     let Some(task) = busy.info(key) else { return false };
     ui.horizontal(|ui| {
-        ui.add(egui::Spinner::new().size(14.0));
+        ui.add(crate::spinner::Spinner::new().size(14.0));
         theme::hint(ui, &task.label);
         cancel_button(ui, busy, &task);
     });
@@ -58,7 +58,7 @@ pub fn summary(tasks: &[TaskInfo]) -> String {
 }
 
 /// The indicator of work in the background, drawn with its top right corner at `top_right` (the
-/// top right of the editor pane) plus a small indent: a spinner and the text of the task, or the
+/// top right of the editor pane's body, just below its tab bar and header) plus a small indent, which is the gap below them: a spinner and the text of the task, or the
 /// number of tasks. Hovering it, or a click that pins it open, lists the tasks with how long they
 /// run and Cancel where the work can stop. Nothing is drawn while nothing runs (JOB-007).
 pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
@@ -83,7 +83,7 @@ pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
             if expanded {
                 egui::Grid::new(id.with("list")).num_columns(4).spacing([8.0, 6.0]).show(ui, |ui| {
                     for t in &tasks {
-                        ui.add(egui::Spinner::new().size(14.0));
+                        ui.add(crate::spinner::Spinner::new().size(14.0));
                         ui.label(&t.label);
                         theme::hint(ui, elapsed(t.started.elapsed()));
                         cancel_button(ui, busy, t);
@@ -92,7 +92,7 @@ pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
                 });
             } else {
                 ui.horizontal(|ui| {
-                    ui.add(egui::Spinner::new().size(14.0));
+                    ui.add(crate::spinner::Spinner::new().size(14.0));
                     theme::hint(ui, summary(&tasks));
                 });
             }
@@ -106,6 +106,8 @@ pub fn indicator(ctx: &egui::Context, busy: &Busy, top_right: Pos2) {
             d.insert_temp(id, !pinned);
         }
     });
-    // the elapsed time and the spinner move
-    ctx.request_repaint_after(Duration::from_millis(250));
+    // the spinners ask for their own pictures (PERF-082); the elapsed time of the open list moves once a second, while somebody can see it
+    if expanded && ctx.input(|i| i.focused) {
+        ctx.request_repaint_after(Duration::from_secs(1));
+    }
 }

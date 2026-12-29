@@ -120,19 +120,19 @@ impl SignInDialog {
     }
 
     /// Takes the add-on's result in as the next step.
-    fn take_step(&mut self, result: &Value, stored: bool) -> Result<(), String> {
+    fn take_step(&mut self, result: &Value, stored: bool, session_secret: bool) -> Result<(), String> {
         match self.flow.as_mut() {
             Some(flow) => Arc::get_mut(flow).ok_or_else(|| "the sign-in is still busy".to_string())?.advance(result),
             None => {
                 let step: FlowStep = serde_json::from_value(result.clone()).map_err(|e| format!("the add-on's answer is not a sign-in step: {e}"))?;
-                self.flow = Some(Arc::new(SignIn::start(&self.addon, &self.account, step, stored)?));
+                self.flow = Some(Arc::new(SignIn::start_with(&self.addon, &self.account, step, stored, session_secret)?));
                 Ok(())
             }
         }
     }
 
     /// Every frame, without waiting: the add-on's answer to the last request, if it has come.
-    fn poll(&mut self, stored: bool, requester: Option<&Requester>) {
+    fn poll(&mut self, stored: bool, session_secret: bool, requester: Option<&Requester>) {
         let mut arrived = None;
         if let Some(p) = &self.first {
             if let Some(answer) = p.wait(Duration::ZERO) {
@@ -148,7 +148,7 @@ impl SignInDialog {
         let Some(result) = arrived else { return };
         self.first = None;
         self.work = Work::Idle;
-        match result.and_then(|v| self.take_step(&v, stored)) {
+        match result.and_then(|v| self.take_step(&v, stored, session_secret)) {
             Ok(()) => self.entered(requester),
             Err(why) => self.failed = Some(why),
         }
@@ -282,7 +282,8 @@ fn step(ui: &mut Ui, d: &mut SignInDialog, view: View, acts: &mut Vec<Act>) {
 pub fn draw(app: &mut ShaleApp, ctx: &Context, state: &mut dyn Any) -> bool {
     let Some(d) = state.downcast_mut::<SignInDialog>() else { return true };
     let requester = app.addons_app.requester(&d.addon);
-    d.poll(app.addons_app.keeps_secrets(&d.addon), requester.as_ref());
+    // (an add-on that is handed its own session gets the code of a redirect once, EXT-168, EXT-171)
+    d.poll(app.addons_app.keeps_secrets(&d.addon), app.addons_app.hands_session(&d.addon), requester.as_ref());
     if d.busy() {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
@@ -327,12 +328,16 @@ impl ShaleApp {
     /// Opens the sign-in dialog of `account` of add-on `addon` (Settings → Add-ons): the add-on is asked for the first step
     /// (EXT-012). Refused, in words, for an add-on that has no sign-in flow or is not switched on.
     pub(crate) fn addon_sign_in(&mut self, ctx: &Context, addon: &str, account: &str) {
+        // the add-on is not asked for a first step while a dialog that holds something is in the way (#1519)
+        if self.refuse_for_dialog() {
+            return;
+        }
         let Some(source) = Key::new(addon, super::register::SIGN_IN).ok().and_then(|k| ModalSource::of_key(&k)) else {
             self.toast(format!("{} has no sign-in, or is switched off.", name_of(addon)));
             return;
         };
         match self.addon_invoke(ctx, addon, &start_request(account)) {
-            Ok(first) => self.modal = Some(Modal::of_source(source, SignInDialog::new(addon, account, first))),
+            Ok(first) => self.open_modal(Modal::of_source(source, SignInDialog::new(addon, account, first))),
             Err(why) => self.toast(why),
         }
     }

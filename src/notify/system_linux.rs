@@ -56,9 +56,27 @@ fn escape_markup(text: &str) -> String {
 fn notify(conn: &Connection, note: &SystemNote) -> zbus::Result<u32> {
     // the sound is Shale's own (NOTIF-157); the entry ties the notification to Shale's launcher
     let hints = HashMap::from([("suppress-sound", Value::from(true)), ("desktop-entry", Value::from("shale"))]);
-    let actions = ["default", "Open"].to_vec();
-    let reply = conn.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &(APP_NAME, 0u32, ICON, note.summary.as_str(), escape_markup(&note.body).as_str(), actions, hints, -1i32))?;
+    call_notify(conn, &note.summary, &note.body, ["default", "Open"].to_vec(), hints, -1)
+}
+
+/// The `Notify` call itself: the body is escaped to stay text (SEC-052); `expire_ms` is the service's default for -1 and never for 0.
+fn call_notify(conn: &Connection, summary: &str, body: &str, actions: Vec<&str>, hints: HashMap<&str, Value<'_>>, expire_ms: i32) -> zbus::Result<u32> {
+    let reply = conn.call_method(Some(SERVICE), PATH, Some(SERVICE), "Notify", &(APP_NAME, 0u32, ICON, summary, escape_markup(body).as_str(), actions, hints, expire_ms))?;
     reply.body().deserialize::<u32>()
+}
+
+/// One notification of urgency critical that stays until the person closes it, on the session bus (BUILD-080): the message at the end of
+/// the program when the window could not open. It has no action and nobody listens for a click, because the program ends right after.
+pub(super) fn post_critical(summary: &str, body: &str) -> Result<(), String> {
+    post_critical_with(Connection::session, summary, body)
+}
+
+/// [`post_critical`] on the bus that `connect` opens (a test gives one that fails).
+fn post_critical_with(connect: impl FnOnce() -> zbus::Result<Connection>, summary: &str, body: &str) -> Result<(), String> {
+    let conn = connect().map_err(|e| e.to_string())?;
+    // urgency is a byte: 0 low, 1 normal, 2 critical
+    let hints = HashMap::from([("urgency", Value::from(2u8)), ("desktop-entry", Value::from("shale"))]);
+    call_notify(&conn, summary, body, Vec::new(), hints, 0).map(|_| ()).map_err(|e| e.to_string())
 }
 
 /// Watches the signals of the service on a thread of its own, which ends with the connection.
@@ -91,12 +109,19 @@ fn listen(conn: &Connection, ids: Ids, clicks: Clicks) -> zbus::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::escape_markup;
+    use super::{escape_markup, post_critical_with};
 
     // spec: SEC-052
     #[test]
     fn the_body_of_a_notification_is_text_not_markup() {
         assert_eq!(escape_markup("a <b>x</b> & <a href=\"u\">l</a>"), "a &lt;b&gt;x&lt;/b&gt; &amp; &lt;a href=&quot;u&quot;&gt;l&lt;/a&gt;");
         assert_eq!(escape_markup("plain text"), "plain text");
+    }
+
+    // spec: BUILD-080
+    #[test]
+    fn build_080_a_bus_that_cannot_be_reached_is_an_error_text_not_a_hang() {
+        let err = post_critical_with(|| Err(zbus::Error::Failure("no bus here".into())), "Shale", "text").unwrap_err();
+        assert!(err.contains("no bus here"), "{err}");
     }
 }

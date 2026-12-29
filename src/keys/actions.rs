@@ -105,6 +105,7 @@ macro_rules! source_actions {
     };
     (@scope MailView) => { Scope::MAIL_VIEW };
     (@scope ChatBox) => { Scope::CHAT_BOX };
+    (@scope ForgeTree) => { Scope::FORGE_TREE };
     (@consts $n:expr;) => {};
     (@consts $n:expr; $name:ident $($rest:ident)*) => {
         impl Action {
@@ -120,6 +121,7 @@ source_actions! {
     CHAT_ITALIC => "chat.italic", "Chat box: Italic button", ChatBox, ["Ctrl+I"];
     CHAT_CODE => "chat.code", "Chat box: Code button", ChatBox, ["Ctrl+E"];
     CHAT_LINK => "chat.link", "Chat box: Link button", ChatBox, ["Ctrl+K"];
+    FORGE_STAR => "forge.star", "Forge tree: favourite the chosen repository, or take it off", ForgeTree, ["S"];
     // Mail view: the Shift keys come before the bare key of the same letter (egui lets a bare key match with Shift held)
     MAIL_REPLY_ALL => "mail.reply_all", "Reply all", MailView, ["Shift+R"];
     MAIL_FORWARD => "mail.forward", "Forward", MailView, ["Shift+F"];
@@ -129,8 +131,11 @@ source_actions! {
     MAIL_LOAD => "mail.load", "Load the message (or the list of the folder) from the server", MailView, ["Shift+L"];
     MAIL_NEXT => "mail.next", "Next folder, message or line of the pane with the keyboard", MailView, ["J", "Down"];
     MAIL_PREV => "mail.prev", "Previous folder, message or line of the pane with the keyboard", MailView, ["K", "Up"];
-    MAIL_NEXT_FOLDER => "mail.next_folder", "Next folder", MailView, ["Ctrl+J"];
-    MAIL_PREV_FOLDER => "mail.prev_folder", "Previous folder", MailView, ["Ctrl+K"];
+    MAIL_NEXT_FOLDER => "mail.next_folder", "Next folder", MailView, ["Shift+J", "Ctrl+J"];
+    MAIL_PREV_FOLDER => "mail.prev_folder", "Previous folder", MailView, ["Shift+K", "Ctrl+K"];
+    // H / L step out of / into the pane: the mail folders, the mail list, the open mail (KEY-079)
+    MAIL_PANE_OUT => "mail.pane_out", "Out of the pane: the keyboard one pane to the left (folders, list, open mail)", MailView, ["H"];
+    MAIL_PANE_IN => "mail.pane_in", "Into the pane: the keyboard one pane to the right (folders, list, open mail)", MailView, ["L"];
     MAIL_MARK => "mail.mark", "Mark the message for a selection", MailView, ["X"];
     MAIL_SEARCH => "mail.search", "Search mail", MailView, ["Slash"];
     MAIL_SEARCH_SCOPE => "mail.search_scope", "Search all folders or this folder", MailView, ["T"];

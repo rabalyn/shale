@@ -104,6 +104,20 @@ pub(crate) fn segments(md: &str) -> Vec<(String, Option<String>)> {
 
 /// A wrapped paragraph with clickable links. Returns the address that was clicked.
 pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
+    rich_text_with(ui, md, size, color, None, false)
+}
+
+/// [`rich_text`] for a cell of a table that is not the last of its row: what is copied has a tab behind it (TXT-004).
+pub(crate) fn rich_text_cell(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Option<String> {
+    rich_text_with(ui, md, size, color, None, true)
+}
+
+/// Like [`rich_text`], and while the pointer is on a link `hover` says where it goes (the words of a tooltip made from the address of the link).
+pub(crate) fn rich_text_hover(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: &dyn Fn(&str) -> String) -> Option<String> {
+    rich_text_with(ui, md, size, color, Some(hover), false)
+}
+
+fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Option<&dyn Fn(&str) -> String>, cell: bool) -> Option<String> {
     let parts = segments(md);
     let pal = theme::palette();
     let mut job = LayoutJob::default();
@@ -118,15 +132,22 @@ pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Opt
                 Some(_) => TextFormat { font_id: crate::fonts::font(size), color: pal.link, underline: Stroke::new(1.0, pal.link.gamma_multiply(0.6)), ..Default::default() },
                 None => TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() },
             };
-            if style.bold && link.is_none() {
-                fmt.color = pal.text_strong;
-            }
             fmt.italics = style.italic;
+            if style.bold {
+                let bold = crate::fonts::styled(true, style.italic);
+                // code stays monospace, so only the colour can say that it is bold
+                if link.is_none() && (style.code || !crate::fonts::is_shale_bold(&bold.family)) {
+                    fmt.color = pal.text_strong;
+                }
+                fmt.italics = bold.fake_italic;
+                fmt.font_id.family = bold.family;
+            }
             if style.strike {
                 fmt.strikethrough = Stroke::new(1.0, fmt.color);
             }
             if style.code {
                 fmt.font_id = egui::FontId::monospace(size * 0.95);
+                fmt.italics = style.italic;
                 fmt.background = pal.code_bg;
             }
             drawn += run.chars().count();
@@ -137,15 +158,18 @@ pub(crate) fn rich_text(ui: &mut Ui, md: &str, size: f32, color: Color32) -> Opt
         }
         at += drawn;
     }
-    let (pos, galley, resp) = egui::Label::new(job).sense(Sense::click()).layout_in_ui(ui);
-    ui.painter().galley(pos, galley.clone(), color);
+    let sense = crate::text_select::sense(ui, Sense::click());
+    let (pos, galley, resp) = egui::Label::new(job).sense(sense).layout_in_ui(ui);
+    let shown = if cell { crate::text_select::cell_tail(&galley, ui.ctx()) } else { galley.clone() };
+    crate::text_select::paint(ui, &resp, pos, shown, color);
     let hit = |p: egui::Pos2| {
         let i = galley.cursor_from_pos(p - pos).index.0;
         ranges.iter().find(|(a, b, _)| i >= *a && i < *b).map(|r| r.2.clone())
     };
-    if let Some(p) = resp.hover_pos() {
-        if hit(p).is_some() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+    if let Some(url) = resp.hover_pos().and_then(&hit) {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if let Some(words) = hover {
+            let _tip = resp.clone().on_hover_text(words(&url));
         }
     }
     if resp.clicked() {

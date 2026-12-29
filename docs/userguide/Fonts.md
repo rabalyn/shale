@@ -1,8 +1,9 @@
 ---
 features:
   - "Fonts and text sizes"
+created: 2026-11-17T09:25:38+01:00
 ---
-![[settings-fonts.png]]
+![[settings-fonts.webp]]
 
 Settings → Fonts sets the font and the text size of six areas of the window:
 
@@ -36,8 +37,9 @@ very many fonts. The size is in points, 8 to 48; code stays in a monospace font.
 
 Bold and italic text (`**bold**`, `*italic*`, quotes) is drawn in the chosen font's own bold, italic
 and bold-italic faces when they are installed, as for most fonts that come in a family of styles. A
-font that has only a regular face (and Shale's own font) gets a slanted or wider-spaced imitation
-instead; bold text is also a little brighter either way.
+font that has only a regular face gets a slanted or wider-spaced imitation instead. Shale's own
+font has a real bold face (Ubuntu Bold); its italic is slanted. In a font you chose, bold text is
+also a little brighter.
 
 A font that is no longer installed (or comes with settings from another computer) is replaced by
 Shale's own font, you are told once, and the row says "not installed". The name stays in the settings

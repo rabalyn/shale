@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 620" width="760" height="620" role="img" aria-labelledby="t d">
+<title id="t">Idle and heavy views: before and now</title>
+<desc id="d">Paired bars, each row on its own scale. Unfocused window: 200 frames in 120 s before, 10 now. Focused window with the cursor in the note: 314 frames in 120 s on 0.8.2, 278 at the finished branch, 16 after the cursor rests. Graph tab open for 40 s: 690 frames before, 175 now; main thread 4628 ms before, 499 ms now. Quick switcher: 907 ms per switch before, 413 ms now.</desc>
+<style>
+.bg{fill:#ffffff}.tx{fill:#24292f;font:13px sans-serif}.tt{fill:#24292f;font:bold 16px sans-serif}.pt{fill:#24292f;font:bold 13px sans-serif}.sm{fill:#57606a;font:12px sans-serif}
+.gr{stroke:#d0d7de;stroke-width:1;fill:none}.ax{stroke:#57606a;stroke-width:1.5;fill:none}.tg{stroke:#1a7f37;stroke-width:1.5;stroke-dasharray:6 4;fill:none}.tgt{fill:#1a7f37;font:12px sans-serif}
+.b{stroke:#bc4c00;fill:#bc4c00}.a{stroke:#0969da;fill:#0969da}.c{stroke:#8250df;fill:#8250df}.d{stroke:#57606a;fill:#57606a}
+.ln{fill:none;stroke-width:2.5}.dash{stroke-dasharray:5 4}
+@media (prefers-color-scheme: dark){.bg{fill:#0d1117}.tx,.tt,.pt{fill:#e6edf3}.sm{fill:#9da7b3}.gr{stroke:#30363d}.ax{stroke:#9da7b3}.tg{stroke:#56d364}.tgt{fill:#56d364}.b{stroke:#f0883e;fill:#f0883e}.a{stroke:#58a6ff;fill:#58a6ff}.c{stroke:#c297ff;fill:#c297ff}.d{stroke:#9da7b3;fill:#9da7b3}}
+</style>
+<rect class="bg" width="760" height="620" rx="6"/>
+<text class="tt" x="40.0" y="28.0" text-anchor="start" >Resting and heavy views: before and now</text>
+<text class="sm" x="40.0" y="48.0" text-anchor="start" >Each row has its own scale; the longer bar is the before value. One run each, 120 s idle windows in the rig.</text>
+<rect class="b" x="40.0" y="62.0" width="12.0" height="12.0"/>
+<text class="tx" x="58.0" y="72.0" text-anchor="start" >Before</text>
+<rect class="a" x="122.0" y="62.0" width="12.0" height="12.0"/>
+<text class="tx" x="140.0" y="72.0" text-anchor="start" >Now</text>
+<text class="pt" x="40.0" y="108.0" text-anchor="start" >Unfocused window, frames in 120 s</text>
+<rect class="b" x="40.0" y="118.0" width="420.0" height="20.0"/>
+<text class="tx" x="468.0" y="133.0" text-anchor="start" >200</text>
+<rect class="a" x="40.0" y="144.0" width="21.0" height="20.0"/>
+<text class="tx" x="69.0" y="159.0" text-anchor="start" >10</text>
+<text class="pt" x="40.0" y="212.0" text-anchor="start" >Focused, cursor in the note, frames in 120 s</text>
+<rect class="b" x="40.0" y="222.0" width="420.0" height="20.0"/>
+<text class="tx" x="468.0" y="237.0" text-anchor="start" >314 (0.8.2)</text>
+<rect class="a" x="40.0" y="248.0" width="21.4" height="20.0"/>
+<text class="tx" x="69.4" y="263.0" text-anchor="start" >16</text>
+<text class="sm" x="40.0" y="290.0" text-anchor="start" >278 at the finished branch, before the cursor rested</text>
+<text class="pt" x="40.0" y="316.0" text-anchor="start" >Graph tab open for 40 s, frames</text>
+<rect class="b" x="40.0" y="326.0" width="420.0" height="20.0"/>
+<text class="tx" x="468.0" y="341.0" text-anchor="start" >690</text>
+<rect class="a" x="40.0" y="352.0" width="106.5" height="20.0"/>
+<text class="tx" x="154.5" y="367.0" text-anchor="start" >175</text>
+<text class="pt" x="40.0" y="420.0" text-anchor="start" >Graph tab open for 40 s, main thread (ms)</text>
+<rect class="b" x="40.0" y="430.0" width="420.0" height="20.0"/>
+<text class="tx" x="468.0" y="445.0" text-anchor="start" >4,628</text>
+<rect class="a" x="40.0" y="456.0" width="45.3" height="20.0"/>
+<text class="tx" x="93.3" y="471.0" text-anchor="start" >499</text>
+<text class="pt" x="40.0" y="524.0" text-anchor="start" >Quick switcher, main thread per switch (ms)</text>
+<rect class="b" x="40.0" y="534.0" width="420.0" height="20.0"/>
+<text class="tx" x="468.0" y="549.0" text-anchor="start" >907</text>
+<rect class="a" x="40.0" y="560.0" width="191.2" height="20.0"/>
+<text class="tx" x="239.2" y="575.0" text-anchor="start" >413</text>
+<text class="sm" x="40.0" y="602.0" text-anchor="start" >about 30 typed letters, 20 switches</text>
+</svg>

@@ -20,7 +20,9 @@
 //! - [[Release notes 0.9]]
 //! ```
 
+use crate::i18n::tr;
 use crate::markdown::{self, front_matter_lines, front_matter_values};
+use crate::property_doc::{Holds, Property};
 
 /// What a card shows besides its title (BOARD-010), as `card-shows:` names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,7 +71,7 @@ fn front_value(text: &str, key: &str) -> Option<String> {
 
 /// Is the note a board: `type: board` in its front matter (BOARD-001)?
 pub fn is_board(text: &str) -> bool {
-    front_value(text, "type").is_some_and(|v| v.trim().eq_ignore_ascii_case("board"))
+    crate::note_types::type_value(text).as_deref() == Some(crate::note_types::known::BOARD_VALUE)
 }
 
 /// The properties of the board (BOARD-005).
@@ -414,6 +416,14 @@ impl Board {
         }
     }
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("status", || tr("property-status")).words(&[("todo", None), ("doing", None), ("done", None)]),
+    Property::new("due", || tr("property-due")).holds(Holds::Date),
+    Property::new("cards", || tr("property-cards")).words(&[("every-lane", None)]),
+    Property::new("card-shows", || tr("property-card-shows")),
+];
 
 #[cfg(test)]
 mod tests {

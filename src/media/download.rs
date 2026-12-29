@@ -3,7 +3,7 @@
 //! A vault synced with `--skip-smudge` holds a few lines of text where a song or a picture should
 //! be. The players and pictures ask this state about a file: if it is a pointer, they say "Not
 //! downloaded (12 MB)" with a Download link instead of failing to decode it. A request made here
-//! is taken by the app, which runs `git lfs pull` in a background job (`app/sync.rs`) and reports
+//! is taken by the app, which downloads it in a background job (`app/sync.rs`) and reports
 //! back; a play button that asked for it starts the sound when the file has arrived. Whether a file
 //! is a pointer comes from the look-up of the file (`look::Facts::pointer`, made on a worker,
 //! MEDIA-024): nothing here touches the file system.

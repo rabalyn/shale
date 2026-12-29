@@ -34,8 +34,11 @@ impl W {
         app.open(Path::new("Start here.md"), false);
         // these tests drive the Linux/Windows defaults; macOS has other keys for six actions (KEY-019)
         app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
+        // the two actions that move the keyboard one place have no default key since KEY-075: these tests bind Ctrl+H / Ctrl+L, as a person can
+        app.keymap.set(crate::keys::Action::FocusSidebar, crate::keys::Binding::parse("Ctrl+H").unwrap()).unwrap();
+        app.keymap.set(crate::keys::Action::FocusEditor, crate::keys::Binding::parse("Ctrl+L").unwrap()).unwrap();
         app.open(Path::new("Notes and links.md"), true);
-        let mut w = W { app, hl: Headless::new(), dir };
+        let mut w = W { app, hl: Headless::new_held(), dir };
         w.frames(4);
         w.app.tabbar.active = 0;
         w.frames(2);
@@ -327,10 +330,10 @@ impl W {
     fn long_notes(&mut self, rels: &[&str]) {
         for rel in rels {
             let doc = self.app.notes.get_mut(Path::new(rel)).unwrap();
-            doc.text = (0..150).map(|i| format!("line number {i}\n")).collect();
+            doc.text = (0..150).map(|i| format!("line number {i}\n")).collect::<String>().into();
             doc.dirty = true;
         }
-        self.app.flush_all();
+        let _ = self.app.flush_all();
         self.frames(3);
     }
 
@@ -391,7 +394,7 @@ fn the_selection_and_scroll_of_notes_in_both_panes_and_the_reading_view_come_bac
     assert!(saved[1].tabs[0].reading && !saved[0].tabs[0].reading);
 
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     assert!(again.pane_bar(1).tabs[0].reading && !again.pane_bar(0).tabs[0].reading, "the reading view comes back for that tab only");
     assert_eq!(again.pane_bar(0).tabs[0].place.cursor.map(ordered), Some((10, 25)));
@@ -433,12 +436,13 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     // pane 1: Tasks, Graph (open), Settings file
     w.split("Tasks.md");
     w.app.show_view(View::SettingsFile, true);
-    w.app.show_view(View::Graph, true);
+    w.app.show_view(View::graph(), true);
     w.app.graphs.global.show_orphans = false;
+    w.app.graphs.global.show_all = true;
     w.app.show_view(View::Unlinked, true);
     w.app.unlinked.mode = crate::unlinked::Mode::NoBacklinks;
     w.app.unlinked.sort = crate::unlinked::Sort::NameDesc;
-    w.app.show_view(View::Graph, true);
+    w.app.show_view(View::graph(), true);
     w.frames(3);
     w.app.save_config();
     w.app.vdata.save().unwrap();
@@ -450,7 +454,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     assert_eq!(saved[0].tabs[0].view.as_deref(), Some("mail"), "the pinned tab is first");
 
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     let notes = |v: Vec<View>| v.into_iter().filter(|v| *v != View::Empty).collect::<Vec<_>>();
     assert_eq!(kinds(&again, 0), notes(left.clone()), "the first pane: the tabs in their order");
@@ -458,10 +462,10 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     assert_eq!(kinds(&again, 0)[0], View::mail());
     assert!(again.pane_bar(0).tabs[0].pinned && !again.pane_bar(0).tabs[1].pinned);
     assert_eq!(again.pane_bar(0).tabs[again.pane_bar(0).active].view, View::Tasks);
-    assert_eq!(again.pane_bar(1).tabs[again.pane_bar(1).active].view, View::Graph);
+    assert_eq!(again.pane_bar(1).tabs[again.pane_bar(1).active].view, View::graph());
     assert_eq!((again.cal.main.mode, again.cal.main.anchor), (Mode::Day, 20_500));
     assert_eq!((again.tasks.query.as_str(), again.tasks.only_due, again.tasks.show_done), ("#home", true, false));
-    assert!(!again.graphs.global.show_orphans && again.graphs.global.show_missing);
+    assert!(!again.graphs.global.show_orphans && again.graphs.global.show_missing && again.graphs.global.show_all);
     assert!(kinds(&again, 1).contains(&View::Unlinked));
     assert_eq!((again.unlinked.mode, again.unlinked.sort), (crate::unlinked::Mode::NoBacklinks, crate::unlinked::Sort::NameDesc), "the Unlinked tab comes back with its switch and sort");
 
@@ -475,7 +479,7 @@ fn every_kind_of_tab_comes_back_in_its_pane_with_its_pin_and_place() {
     let mut again = reopen(&w2);
     assert_eq!(kinds(&again, 0), vec![View::mail(), View::calendar()]);
     assert!(again.mail.restore.is_some());
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     assert_eq!(again.cal.main.mode, Mode::Month, "a calendar tab without a place shows the default");
     assert_eq!(again.pane_bar(0).active, 1);
@@ -495,11 +499,11 @@ fn ext_046_a_tab_of_a_view_that_is_not_registered_is_saved_again_where_it_was() 
     w.app.vdata.state.panes = panes.clone();
     w.app.vdata.save().unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     let kinds = |a: &ShaleApp, p: usize| a.pane_bar(p).tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
     assert_eq!(kinds(&again, 0), vec![View::calendar(), View::Tasks], "nothing is shown for them");
-    assert_eq!(kinds(&again, 1), vec![View::Graph]);
+    assert_eq!(kinds(&again, 1), vec![View::graph()]);
     let saved = again.saved_panes();
     // (a tab that is shown saves the place of its view; the tabs that were not restored come back as they were)
     let views = |p: &crate::vault_state::SavedPane| p.tabs.iter().map(|t| t.view.clone()).collect::<Vec<_>>();
@@ -537,7 +541,7 @@ fn ext_052_a_parked_tab_of_a_closed_pane_goes_to_the_pane_that_took_its_width_an
     w.app.vdata.state.panes = panes.clone();
     w.app.vdata.save().unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     assert_eq!(again.panes.len(), 3);
     assert_eq!(again.saved_panes().iter().map(folders).collect::<Vec<_>>(), [["calendar", "zero"], ["tasks", "one"], ["graph", "two"]]);
@@ -562,7 +566,7 @@ fn ext_052_a_pane_that_opens_before_a_parked_tab_does_not_move_it_to_another_pan
     w.app.vdata.state.panes = panes;
     w.app.vdata.save().unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     again.focus_pane(0);
     again.add_pane_right();
@@ -581,7 +585,7 @@ fn a_selection_behind_the_end_of_a_note_that_shrank_on_disk_is_kept_inside_it() 
     w.app.vdata.save().unwrap();
     crate::fsutil::write_atomic(&w.dir.join("Start here.md"), "short \u{e4}\u{f6}\u{fc}\n".as_bytes()).unwrap();
     let mut again = reopen(&w);
-    let mut hl = Headless::new();
+    let mut hl = Headless::new_held();
     hl.frames(&mut again, 4);
     let n = "short \u{e4}\u{f6}\u{fc}\n".chars().count();
     assert_eq!(again.pane_bar(0).tabs[0].editor.selection_chars(hl.ctx()).map(ordered), Some((n, n)), "clamped to the end of the text, on a character");
@@ -596,18 +600,18 @@ fn the_state_is_written_every_few_seconds_only_when_it_changed_and_not_at_every_
     let path = crate::vault_state::VaultData::state_path(&w.dir);
     // (only the state is written here, never the global config: that is what `save_config` does too)
     w.app.persist_config = true;
-    w.app.vdata.save().unwrap();
-    w.app.state_tick.0 = std::time::Instant::now();
+    w.app.save_vault_state().unwrap();
+    w.app.state_tick.0 = crate::scheduler::now();
     w.select_in(0, 12, 12);
     let on_disk = || crate::fsutil::read_to_string(&path).unwrap();
     assert!(!on_disk().contains("\"cursor\": [\n"), "frames alone write nothing: {}", on_disk());
-    w.app.state_tick.0 = std::time::Instant::now() - std::time::Duration::from_secs(6);
+    w.app.state_tick.0 = crate::scheduler::now() - std::time::Duration::from_secs(6);
     w.frames(1);
     assert!(on_disk().contains("12"), "a cursor that moved is written after the pause: {}", on_disk());
     // nothing changed: the file is not touched again, however many frames run
     let stamp = std::fs::metadata(&path).unwrap().modified().unwrap();
     std::thread::sleep(std::time::Duration::from_millis(30));
-    w.app.state_tick.0 = std::time::Instant::now() - std::time::Duration::from_secs(6);
+    w.app.state_tick.0 = crate::scheduler::now() - std::time::Duration::from_secs(6);
     w.frames(1);
     assert_eq!(std::fs::metadata(&path).unwrap().modified().unwrap(), stamp);
 }
@@ -724,11 +728,8 @@ fn ctrl_l_from_the_search_box_goes_into_the_first_pane() {
     let mut w = W::new("searchbox");
     w.split("Tasks.md");
     w.app.side.left = crate::app::LeftPanel::Search;
-    w.key(Key::H, CTRL);
-    w.key(Key::H, CTRL);
-    assert_eq!(w.app.panes.focused, 0);
-    w.key(Key::H, CTRL);
     w.frames(2);
+    assert_eq!(w.app.panes.focused, 1, "the second pane is the one in use");
     assert!(w.keyboard_pane().is_none(), "the search box has the keyboard");
     w.key(Key::L, CTRL);
     assert_eq!((w.app.panes.focused, w.keyboard_pane()), (0, Some(0)));

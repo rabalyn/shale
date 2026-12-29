@@ -95,3 +95,23 @@ fn ext_005_a_service_request_naming_a_foreign_or_malformed_account_is_refused_be
     assert_eq!(answer(&rx).unwrap_err().code, INVALID_PARAMS);
     assert_eq!(answer(&rx).unwrap_err().code, INVALID_PARAMS);
 }
+
+// spec: EXT-410
+#[test]
+fn ext_410_the_gate_of_a_dispatch_is_asked_first_for_every_request_and_its_error_is_the_answer() {
+    use shale_source_protocol::framing::{Id, Request, INTERNAL_ERROR};
+    use std::collections::HashSet;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let open = Arc::new(AtomicBool::new(true));
+    let gate = Arc::clone(&open);
+    let dispatch = Dispatch::new().only_when(move |_| if gate.load(Ordering::SeqCst) { Ok(()) } else { Err(RpcError::new(INTERNAL_ERROR, "closed")) }).route(methods::VAULT_PROPOSE, |p| Ok(json!({"echo": p.clone()})));
+    let accounts = HashSet::from(["a".to_string()]);
+    let ask = |method: &str, params: serde_json::Value| dispatch.handle(&Request { id: Id::Number(1), method: method.to_string(), params }, &accounts, &[]);
+    assert_eq!(ask(methods::VAULT_PROPOSE, json!({"account": "a"})).unwrap(), json!({"echo": {"account": "a"}}));
+    open.store(false, Ordering::SeqCst);
+    // not the account's error, not the route's, not "does not offer": the gate's, for a routed method and for one with no route
+    for (method, params) in [(methods::VAULT_PROPOSE, json!({"account": "a"})), (methods::VAULT_PROPOSE, json!({"account": "other"})), (methods::VAULT_STATE, json!({}))] {
+        let e = ask(method, params).unwrap_err();
+        assert_eq!((e.code, e.message.as_str()), (INTERNAL_ERROR, "closed"));
+    }
+}

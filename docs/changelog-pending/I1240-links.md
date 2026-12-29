@@ -1,0 +1,3 @@
+### Added
+
+- **An add-on can ask for a link to its own page** (#1240, #1093): the manifest's `[[links]]` name a place of Shale (the end of Settings → Import, the Import dialog, the New note dialog, the chat view or the add-on's row on the Add-ons page), a short plain text, optionally the text in other languages, and optionally one section of the add-on's page. A link only opens that page. A link that Shale cannot use (an unknown place, an empty text, a section the page does not have, more than 16 for an add-on or 4 for one place) is left out alone: the add-on still loads, and its page lists the link under **Links not shown** with the reason. The signed add-on list may carry the same links for an add-on that is not installed yet.

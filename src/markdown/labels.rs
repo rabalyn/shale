@@ -60,6 +60,9 @@ pub enum Part {
 }
 
 impl Part {
+    /// The words of `thesis-part:` (the editor lists them, EDIT-314).
+    pub const NAMES: [&'static str; 4] = ["abstract", "declaration", "preface", "appendix"];
+
     /// The part a word names (`abstract`, `declaration`, `preface`, `appendix`; case does not matter).
     pub fn named(word: &str) -> Option<Part> {
         match word.trim().to_lowercase().as_str() {

@@ -2,12 +2,13 @@
 //! - centred labels inside shapes (Excalidraw "bound text": a text element with `containerId`),
 //! - connections that snap to a shape's anchor points and stay attached when the shape moves
 //!   (`startBinding` / `endBinding` with a `fixedPoint`, plus the shape's `boundElements`),
-//! - line endings (arrowheads), extra dash patterns and fonts,
+//! - the choice of line endings (arrowheads), dash patterns and fonts,
 //! - the style panel and the arrange / spread buttons.
 
-use super::layout::{self as lay, anchor_point, anchor_ratios, nearest_anchor};
 use super::*;
 use crate::clickable::ComboBoxPointer;
+use crate::diagram_canvas::layout::{self as lay, anchor_point, anchor_ratios};
+use crate::diagram_canvas::{snap, SnapShape};
 use eframe::egui::text::LayoutJob;
 use eframe::egui::{Align, FontFamily};
 use std::collections::HashMap;
@@ -65,24 +66,6 @@ pub fn is_labelable(e: &Element) -> bool {
     is_shape(e) || is_connector(e)
 }
 
-/// The point at half the length of a polyline (where the label of a line or arrow sits); `None` for no points.
-/// A polyline of zero length gives its first point.
-pub fn path_midpoint(abs: &[Pos2]) -> Option<Pos2> {
-    let total: f32 = abs.windows(2).map(|w| (w[1] - w[0]).length()).sum();
-    if total <= 0.0 {
-        return abs.first().copied();
-    }
-    let mut left = total / 2.0;
-    for w in abs.windows(2) {
-        let len = (w[1] - w[0]).length();
-        if left <= len {
-            return Some(if len > 0.0 { w[0] + (w[1] - w[0]) * (left / len) } else { w[0] });
-        }
-        left -= len;
-    }
-    abs.last().copied()
-}
-
 /// Where the label of an element is centred: the middle of the path of an open line or arrow
 /// (as painted, so turned with it), else the middle of its box.
 pub fn label_center(e: &Element) -> Pos2 {
@@ -100,7 +83,7 @@ pub fn is_bindable(e: &Element) -> bool {
 
 /// Text layout used for both measuring and painting. `wrap` in screen points.
 pub fn text_job(e: &Element, zoom: f32, color: Color32, wrap: Option<f32>) -> LayoutJob {
-    let size = (e.font_size.unwrap_or(20.0) as f32 * zoom).max(1.0);
+    let size = (e.letter_size() * zoom).clamp(1.0, 2000.0);
     let mut job = LayoutJob::simple(e.text.clone().unwrap_or_default(), font_id_for(font_family_of(e), size), color, wrap.unwrap_or(f32::INFINITY));
     job.halign = text_align_of(e);
     job
@@ -113,77 +96,6 @@ pub fn binding_of(e: &Element, key: &str) -> Option<(String, Option<[f32; 2]>)> 
     let fp = b.get("fixedPoint").and_then(|v| v.as_array()).and_then(|a| Some([a.first()?.as_f64()? as f32, a.get(1)?.as_f64()? as f32]));
     Some((id, fp))
 }
-
-/// Paint a line ending. Excalidraw names: arrow, triangle, triangle_outline, bar, dot, circle,
-/// circle_outline, diamond, diamond_outline.
-pub fn paint_head(kind: &str, tip: Pos2, from: Pos2, stroke_width: f32, stroke: Stroke, view: &View, out: &mut Vec<Shape>) {
-    let d = tip - from;
-    let len = d.length();
-    if len < 0.1 {
-        return;
-    }
-    let dir = d / len;
-    let perp = Vec2::new(-dir.y, dir.x);
-    let size = (len * 0.45).min(14.0 + stroke_width * 3.0);
-    let s = |p: Pos2| view.to_screen(p);
-    let fill = stroke.color;
-    match kind {
-        "triangle" | "triangle_outline" => {
-            let back = tip - dir * size;
-            let pts = vec![s(tip), s(back + perp * size * 0.5), s(back - perp * size * 0.5)];
-            if kind == "triangle" {
-                out.push(Shape::convex_polygon(pts, fill, stroke));
-            } else {
-                out.push(Shape::closed_line(pts, stroke));
-            }
-        }
-        "bar" => {
-            out.push(Shape::line_segment([s(tip + perp * size * 0.5), s(tip - perp * size * 0.5)], stroke));
-        }
-        "dot" | "circle" | "circle_outline" => {
-            let r = (size * 0.3).max(stroke_width * 1.5);
-            let c = s(tip - dir * r);
-            if kind == "circle_outline" {
-                out.push(Shape::circle_stroke(c, r * view.zoom, stroke));
-            } else {
-                out.push(Shape::circle_filled(c, r * view.zoom, fill));
-            }
-        }
-        "diamond" | "diamond_outline" => {
-            let mid = tip - dir * size * 0.5;
-            let pts = vec![s(tip), s(mid + perp * size * 0.3), s(tip - dir * size), s(mid - perp * size * 0.3)];
-            if kind == "diamond" {
-                out.push(Shape::convex_polygon(pts, fill, stroke));
-            } else {
-                out.push(Shape::closed_line(pts, stroke));
-            }
-        }
-        _ => {
-            // "arrow": open arrowhead
-            for a in [0.45f32, -0.45] {
-                let (sn, cs) = a.sin_cos();
-                let back = Vec2::new(-dir.x * cs + dir.y * sn, -dir.x * sn - dir.y * cs) * size;
-                out.push(Shape::line_segment([s(tip), s(tip + back)], stroke));
-            }
-        }
-    }
-}
-
-/// All line endings offered in the panel: (stored value, label).
-pub const HEADS: [(Option<&str>, &str); 9] = [
-    (None, "None"),
-    (Some("arrow"), "Arrow (open)"),
-    (Some("triangle"), "Triangle (filled)"),
-    (Some("triangle_outline"), "Triangle (outline)"),
-    (Some("bar"), "Bar"),
-    (Some("circle"), "Dot (filled)"),
-    (Some("circle_outline"), "Circle (outline)"),
-    (Some("diamond"), "Diamond (filled)"),
-    (Some("diamond_outline"), "Diamond (outline)"),
-];
-
-/// Stroke patterns offered in the panel.
-pub const STROKE_STYLES: [(&str, &str); 6] = [("solid", "Solid"), ("dashed", "Dashed"), ("dotted", "Dotted"), ("dashdot", "Dash-dot"), ("longdash", "Long dash"), ("sparsedots", "Sparse dots")];
 
 enum Change {
     Stroke(String),
@@ -230,24 +142,26 @@ impl DrawingDoc {
     /// Keep labels centred in their shapes and on the middle of their lines and arrows (and remove
     /// labels whose container is gone). A shape's label wraps inside the shape, others do not.
     pub(super) fn sync_labels(&mut self, ctx: &egui::Context) {
-        let shapes: HashMap<String, (Pos2, Option<f32>)> = self
+        let shapes: HashMap<String, Option<(Pos2, Option<f32>)>> = self
             .scene
             .live()
             .filter(|e| is_labelable(e))
             .map(|e| {
                 let wrap = is_shape(e).then(|| (e.bounds().width() - 16.0).max(20.0));
-                (e.id.clone(), (label_center(e), wrap))
+                (e.id.clone(), e.in_reach().then(|| (label_center(e), wrap)))
             })
             .collect();
         let editing = self.editing_text.clone();
         for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.kind == "text") {
             let Some(cid) = container_of(e) else { continue };
-            let Some((center, wrap)) = shapes.get(&cid) else {
+            let Some(shape) = shapes.get(&cid) else {
                 if editing.as_deref() != Some(e.id.as_str()) {
                     e.is_deleted = true;
                 }
                 continue;
             };
+            // a label or a shape out of reach keeps its numbers (DRAW-047)
+            let Some((center, wrap)) = shape.as_ref().filter(|_| e.in_reach()) else { continue };
             let job = text_job(e, 1.0, Color32::WHITE, *wrap);
             let size = ctx.fonts_mut(|f| f.layout_job(job)).size();
             let (w, h) = (size.x as f64, size.y as f64);
@@ -285,7 +199,7 @@ impl DrawingDoc {
             }
         };
         self.text_buf = self.scene.elements.iter().find(|e| e.id == id).and_then(|e| e.text.clone()).unwrap_or_default();
-        self.editing_text = Some(id);
+        self.open_box(id);
         self.selection = vec![shape_id.to_string()];
     }
 
@@ -293,31 +207,8 @@ impl DrawingDoc {
 
     /// The anchor of a shape near `p` that a connection end would snap to.
     pub(super) fn find_snap(&self, p: Pos2, exclude: Option<&str>) -> Option<(String, [f32; 2], Pos2)> {
-        let reach = 22.0 / self.zoom;
-        let mut best: Option<(String, [f32; 2], Pos2, f32, bool)> = None;
-        for e in self.scene.live().filter(|e| is_bindable(e)) {
-            if Some(e.id.as_str()) == exclude {
-                continue;
-            }
-            let r = e.bounds();
-            if !r.expand(reach).contains(p) {
-                continue;
-            }
-            let inside = hit(e, p, 0.0) || r.contains(p);
-            let (i, q, d) = nearest_anchor(&e.kind, r, p);
-            if !inside && d > reach * 1.5 {
-                continue;
-            }
-            let better = match &best {
-                None => true,
-                // the topmost shape the pointer is inside wins; otherwise the closest anchor
-                Some(b) => (inside && !b.4) || (inside == b.4 && d < b.3),
-            };
-            if better {
-                best = Some((e.id.clone(), anchor_ratios(&e.kind)[i], q, d, inside));
-            }
-        }
-        best.map(|b| (b.0, b.1, b.2))
+        let shapes = self.scene.shown().filter(|e| is_bindable(e) && Some(e.id.as_str()) != exclude).map(|e| SnapShape { id: &e.id, kind: &e.kind, rect: e.bounds(), hit: hit(e, p, 0.0) });
+        snap(shapes, p, self.camera.zoom).map(|s| (s.id, s.ratio, s.point))
     }
 
     /// Attach (or detach with None) one end of a line/arrow to a shape anchor.
@@ -335,13 +226,11 @@ impl DrawingDoc {
                 }
             }
         }
-        let value = match &target {
-            Some((sid, fp)) => json!({"elementId": sid, "focus": 0.0, "gap": 0.0, "fixedPoint": [fp[0], fp[1]]}),
-            None => Value::Null,
-        };
         if let Some(l) = self.scene.elements.iter_mut().find(|e| e.id == line_id) {
+            let value = binding_value(l.extra.get(key), target.as_ref());
             l.extra.insert(key.into(), value);
         }
+        self.follow.bound(line_id, start, target.is_some());
         if let Some((sid, _)) = target {
             if let Some(s) = self.scene.elements.iter_mut().find(|e| e.id == sid) {
                 push_bound(s, line_id, "arrow");
@@ -349,56 +238,66 @@ impl DrawingDoc {
         }
     }
 
-    /// Move connection ends to their shapes' anchors. Returns true if anything moved.
+    /// Move the bound ends of lines and arrows along with their shapes (DRAW-003). An end whose shape did not change stays where
+    /// it is, whatever its binding says. Returns true if anything moved.
     pub(super) fn update_bindings(&mut self) -> bool {
-        let shapes: HashMap<String, (String, Rect)> = self.scene.live().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        let shapes: HashMap<String, (String, Rect)> = self.scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        // a shape that is there but out of reach was not removed (DRAW-047)
+        let unshown: Vec<String> = self.scene.live().filter(|e| !e.in_reach()).map(|e| e.id.clone()).collect();
         let mut any = false;
-        for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && is_connector(e)) {
+        let mut freed = false;
+        for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.in_reach() && is_connector(e)) {
             if e.points.len() < 2 {
                 continue;
             }
             let mut abs: Vec<Pos2> = e.points.iter().map(|p| Pos2::new((e.x + p[0]) as f32, (e.y + p[1]) as f32)).collect();
             let last = abs.len() - 1;
             let mut moved = false;
-            for (key, idx) in [("startBinding", 0usize), ("endBinding", last)] {
+            for (key, idx, start) in [("startBinding", 0usize, true), ("endBinding", last, false)] {
                 let Some((sid, fp)) = binding_of(e, key) else { continue };
-                match (shapes.get(&sid), fp) {
-                    (Some((_, r)), Some(fp)) => {
-                        let p = anchor_point(*r, fp);
-                        if (abs[idx] - p).length() > 0.01 {
+                match shapes.get(&sid) {
+                    Some((_, r)) => {
+                        if let Some(p) = self.follow.place((&e.id, start), &sid, fp, *r, abs[idx]).filter(|p| (abs[idx] - *p).length() > 0.01) {
                             abs[idx] = p;
                             moved = true;
                         }
                     }
-                    (None, _) => {
-                        // the shape was removed: the end stays where it is, unattached
-                        e.extra.insert(key.into(), Value::Null);
-                        moved = true;
+                    // the shape was removed: the end stays where it is, unattached. A binding to what was never there to follow
+                    // (a missing element, a picture, a frame) is left as the file has it.
+                    None => {
+                        if !unshown.contains(&sid) && self.follow.gone((&e.id, start), &sid) {
+                            e.extra.insert(key.into(), Value::Null);
+                            (moved, freed) = (true, true);
+                        }
                     }
-                    _ => {}
                 }
             }
-            if moved {
-                set_abs_points(e, &abs);
-                any = true;
+            if moved && abs.iter().all(|p| p.is_finite()) {
+                any |= elbow::set_path(e, &abs);
             }
         }
-        any
+        // a binding that was emptied is a change, also where the arrow itself stayed
+        any || freed
     }
 
     /// After shapes moved: a connection that now runs through one of its own shapes switches to
     /// the pair of anchors that face each other. Connections that still look fine keep the
     /// anchors the person picked.
     pub(super) fn tidy_connections(&mut self, moved: &[String]) {
-        let shapes: HashMap<String, (String, Rect)> = self.scene.live().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        let shapes: HashMap<String, (String, Rect)> = self.scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
         let mut fixes: Vec<BindingFix> = Vec::new();
-        for e in self.scene.live().filter(|e| e.is_linear() && e.points.len() == 2) {
+        for e in self.scene.shown().filter(|e| e.is_linear() && e.points.len() == 2 && !elbow::is_elbow(e)) {
             let (Some((a, Some(fa))), Some((b, Some(fb)))) = (binding_of(e, "startBinding"), binding_of(e, "endBinding")) else { continue };
             if !moved.contains(&a) && !moved.contains(&b) {
                 continue;
             }
             let (Some((ka, ra)), Some((kb, rb))) = (shapes.get(&a), shapes.get(&b)) else { continue };
             let (p, q) = (anchor_point(*ra, fa), anchor_point(*rb, fb));
+            // an end that stands off its `fixedPoint` (another program put it there) leaves the line alone (DRAW-003)
+            let at = |i: usize| Pos2::new((e.x + e.points[i][0]) as f32, (e.y + e.points[i][1]) as f32);
+            if (at(0) - p).length() > 0.5 || (at(1) - q).length() > 0.5 {
+                continue;
+            }
             let through = (1..10).map(|i| p + (q - p) * (i as f32 / 10.0)).any(|m| ra.shrink(3.0).contains(m) || rb.shrink(3.0).contains(m));
             if through {
                 let (i, j) = lay::best_anchor_pair(ka, *ra, kb, *rb);
@@ -431,13 +330,13 @@ impl DrawingDoc {
 
     /// Shapes to arrange (the selected ones, or all) and the connections between them.
     fn layout_input(&self) -> (Vec<String>, Vec<(String, Rect)>, Vec<LayoutEdge>) {
-        let sel_shapes: Vec<&Element> = self.scene.live().filter(|e| is_bindable(e) && self.selection.contains(&e.id)).collect();
-        let pool: Vec<&Element> = if sel_shapes.len() >= 2 { sel_shapes } else { self.scene.live().filter(|e| is_bindable(e)).collect() };
+        let sel_shapes: Vec<&Element> = self.scene.shown().filter(|e| is_bindable(e) && self.selection.contains(&e.id)).collect();
+        let pool: Vec<&Element> = if sel_shapes.len() >= 2 { sel_shapes } else { self.scene.shown().filter(|e| is_bindable(e)).collect() };
         let ids: Vec<String> = pool.iter().map(|e| e.id.clone()).collect();
         let nodes: Vec<(String, Rect)> = pool.iter().map(|e| (e.kind.clone(), e.bounds())).collect();
         let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
         let mut edges = Vec::new();
-        for e in self.scene.live().filter(|e| e.is_linear()) {
+        for e in self.scene.shown().filter(|e| e.is_linear()) {
             if let (Some((a, _)), Some((b, _))) = (binding_of(e, "startBinding"), binding_of(e, "endBinding")) {
                 if let (Some(&ia), Some(&ib)) = (index.get(a.as_str()), index.get(b.as_str())) {
                     if ia != ib {
@@ -452,12 +351,17 @@ impl DrawingDoc {
     /// Move shapes to new rects and re-pick the best anchors for their connections.
     fn apply_rects(&mut self, ids: &[String], nodes: &[(String, Rect)], rects: &[Rect], edges: &[LayoutEdge]) {
         for (id, r) in ids.iter().zip(rects) {
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == *id) {
+            // a shape is never put out of reach
+            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == *id && rect_within_reach(*r)) {
                 e.x = r.min.x as f64;
                 e.y = r.min.y as f64;
             }
         }
         for (a, b, line) in edges {
+            // the sides an elbow arrow leaves and enters by are part of its route
+            if self.scene.elements.iter().any(|e| &e.id == line && elbow::is_elbow(e)) {
+                continue;
+            }
             let (i, j) = lay::best_anchor_pair(&nodes[*a].0, rects[*a], &nodes[*b].0, rects[*b]);
             self.set_binding(line, true, Some((ids[*a].clone(), anchor_ratios(&nodes[*a].0)[i])));
             self.set_binding(line, false, Some((ids[*b].clone(), anchor_ratios(&nodes[*b].0)[j])));
@@ -505,12 +409,12 @@ impl DrawingDoc {
     pub(super) fn arrange_bar(&mut self, ui: &mut Ui, canvas: Rect, dark: bool) {
         let w = 430.0;
         let r = Rect::from_min_size(Pos2::new(canvas.max.x - w - 10.0, canvas.max.y - 54.0), Vec2::new(w, 46.0));
-        Self::blocker(ui, r, "arrange-block");
+        blocker(ui, r, "arrange-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::right_to_left(egui::Align::Center)));
         let mut act: Option<u8> = None;
         let scope = if self.scene.live().filter(|e| is_bindable(e) && self.selection.contains(&e.id)).count() >= 2 { "the selected shapes" } else { "all shapes" };
         let mut rects: Vec<(String, Rect)> = Vec::new();
-        Self::panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(dark).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 let b = ui.button("Auto arrange");
                 rects.push(("arrange".into(), b.rect));
@@ -596,7 +500,7 @@ impl DrawingDoc {
         // panel's own buttons (egui gives a click to the widget added last), so it uses the
         // panel's size from the previous frame.
         if let Some(prev) = self.props_rect {
-            Self::blocker(ui, prev, "props-block");
+            blocker(ui, prev, "props-block");
         }
         let rects: std::cell::RefCell<Vec<(String, Rect)>> = Default::default();
         let rec = |key: String, resp: egui::Response| -> egui::Response {
@@ -604,7 +508,7 @@ impl DrawingDoc {
             resp
         };
         let mut child = ui.new_child(UiBuilder::new().max_rect(r));
-        let inner = Self::panel_frame(dark).show(&mut child, |ui| {
+        let inner = panel_frame(dark).show(&mut child, |ui| {
             ui.set_width(220.0);
             egui::ScrollArea::vertical().max_height(r.height() - 16.0).auto_shrink([false, true]).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::new(4.0, 4.0);
@@ -886,6 +790,17 @@ fn head_combo(ui: &mut Ui, salt: &str, cur: &Option<String>, rec: &dyn Fn(String
     rec(salt.to_string(), combo.response);
 }
 
+/// The binding of an end after Shale bound or freed it. Of a binding to the same element, keys Shale does not set stay.
+fn binding_value(old: Option<&Value>, target: Option<&(String, [f32; 2])>) -> Value {
+    let Some((sid, fp)) = target else { return Value::Null };
+    let mut map = old.and_then(Value::as_object).filter(|o| o.get("elementId").and_then(Value::as_str) == Some(sid)).cloned().unwrap_or_default();
+    map.insert("elementId".into(), json!(sid));
+    map.insert("focus".into(), json!(0.0));
+    map.insert("gap".into(), json!(0.0));
+    map.insert("fixedPoint".into(), json!([fp[0], fp[1]]));
+    Value::Object(map)
+}
+
 fn push_bound(shape: &mut Element, id: &str, kind: &str) {
     let mut list = shape.extra.get("boundElements").and_then(|v| v.as_array()).cloned().unwrap_or_default();
     if !list.iter().any(|b| b.get("id").and_then(|v| v.as_str()) == Some(id)) {
@@ -1001,22 +916,6 @@ mod tests {
         d.scene.elements.iter_mut().find(|e| e.id == a).unwrap().is_deleted = true;
         d.sync_labels(&ctx);
         assert!(d.scene.elements.iter().find(|e| e.id == id).unwrap().is_deleted);
-    }
-
-    // spec: DRAW-021
-    #[test]
-    fn the_middle_of_a_path_is_at_half_its_length() {
-        let p = Pos2::new;
-        assert_eq!(path_midpoint(&[]), None);
-        assert_eq!(path_midpoint(&[p(5.0, 6.0)]), Some(p(5.0, 6.0)));
-        assert_eq!(path_midpoint(&[p(0.0, 0.0), p(100.0, 0.0)]), Some(p(50.0, 0.0)));
-        // a bent arrow: 200 along, then 100 down: half of 300 is 150, on the first leg
-        assert_eq!(path_midpoint(&[p(0.0, 0.0), p(200.0, 0.0), p(200.0, 100.0)]), Some(p(150.0, 0.0)));
-        // 100 along, then 300 down: half of 400 is 200, 100 down the second leg
-        let m = path_midpoint(&[p(0.0, 0.0), p(100.0, 0.0), p(100.0, 300.0)]).unwrap();
-        assert!((m - p(100.0, 100.0)).length() < 0.01, "{m:?}");
-        // zero length: the point itself
-        assert_eq!(path_midpoint(&[p(7.0, 8.0), p(7.0, 8.0)]), Some(p(7.0, 8.0)));
     }
 
     fn font_ctx() -> egui::Context {
@@ -1212,7 +1111,7 @@ mod tests {
         assert_eq!(d.layout_msg.as_deref(), Some("Nothing to arrange: add at least two shapes"));
         d.spread_shapes(1.25);
         assert_eq!(d.layout_msg.as_deref(), Some("Select at least two shapes"));
-        assert!(positions(&d) == before && d.undo.is_empty() && !d.dirty, "nothing moved, nothing to undo");
+        assert!(positions(&d) == before && !d.history.can_undo() && !d.dirty, "nothing moved, nothing to undo");
         // two shapes at the least distance they may have: pulling them together is refused
         let mut d = DrawingDoc::new(PathBuf::from("t.excalidraw"), "");
         for x in [0.0, 116.5] {
@@ -1224,7 +1123,7 @@ mod tests {
         let before = positions(&d);
         d.spread_shapes(0.8);
         assert_eq!(d.layout_msg.as_deref(), Some("Shapes are as close as they can be without overlapping"));
-        assert!(positions(&d) == before && d.undo.is_empty() && !d.dirty, "nothing moved, nothing to undo");
+        assert!(positions(&d) == before && !d.history.can_undo() && !d.dirty, "nothing moved, nothing to undo");
     }
 
     // spec: DRAW-003

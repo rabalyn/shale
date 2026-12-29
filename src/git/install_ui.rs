@@ -1,4 +1,4 @@
-//! Settings → Sync, the git part (SYNC-023…SYNC-029): which git there is and which one is used, the
+//! Settings → Add-ons → Sync, the git part (SYNC-023…SYNC-029): which git there is and which one is used, the
 //! choice, the managed git (install, update, remove) and the opt-in check for a new version. The
 //! state is one small struct of the sync state; every slow thing (looking, the install, the check)
 //! is a background job (JOB-001).
@@ -141,6 +141,14 @@ impl ManagedState {
         };
         let os_release = if cfg!(target_os = "linux") { crate::fsutil::read_to_string("/etc/os-release").ok() } else { None };
         ManagedState { data, path_var: std::env::var_os("PATH"), select: persist, checks: persist, os_release, ..Default::default() }
+    }
+
+    /// A script run of the UI tests that keeps its settings file (DEV-101, `config =`) selects its git like a real window, so that
+    /// git gets Shale's askpass helper and the sign-ins of the wizard work with a token (SYNC-054, SYNC-110, #1034); it still
+    /// checks nothing by itself and keeps its temporary data folder.
+    pub fn selecting_when(mut self, config_kept: bool) -> ManagedState {
+        self.select |= config_kept;
+        self
     }
 
     /// Tests: a state with this data folder, `PATH` and sources.
@@ -311,7 +319,7 @@ impl ManagedState {
                                 self.begin_update(ctx);
                                 message = Some(format!("Updating the git that Shale installed ({v})"));
                             }
-                            (Some(v), _) => message = Some(format!("A newer git is available ({v}): Settings → Sync")),
+                            (Some(v), _) => message = Some(format!("A newer git is available ({v}): Settings → Add-ons → Sync")),
                             (None, _) if forced => self.notice = Some(Notice::new("The git that Shale installed is up to date.", true)),
                             (None, _) => {}
                         }

@@ -1,11 +1,45 @@
-# cargo-nextest profiles (FORGE-011, FORGE-032, #830).
+# cargo-nextest profiles (FORGE-011, FORGE-032, FORGE-039, #830).
 #
+# `default`: every other local run. A test that runs 30 minutes hangs: it is ended and reported as failed (TIMEOUT), so that
+# it cannot hold the machine-wide test lock (FORGE-031) for hours (#1623). A slow test is only named, each minute.
+[profile.default]
+slow-timeout = { period = "60s", terminate-after = 30 }
+
 # `land`: the profile of `scripts/land.sh`'s test run. It writes a JUnit report with the time of every test
 # (`<target dir>/nextest/land/junit.xml`), which land.sh keeps as the latest one in `<git dir>/land/test-junit.xml`
 # for `scripts/test-times.sh`, and flags a test that runs longer than 30 seconds as SLOW in the landing output
-# (the same threshold as `test-times.sh --slow`). A slow test is not stopped (no `terminate-after`).
+# (the same threshold as `test-times.sh --slow`). A test that runs 30 minutes is ended there too (60 periods of 30 seconds).
 [profile.land]
-slow-timeout = { period = "30s" }
+slow-timeout = { period = "30s", terminate-after = 60 }
 
 [profile.land.junit]
 path = "junit.xml"
+
+# `github`: the profile of the test run on GitHub's macOS and Windows runners (BUILD-081, BUILD-082, .github/workflows/tests.yml).
+# Every failure of the run is reported (no stop at the first). A test that runs 30 minutes (6 periods of 5) is ended
+# and reported as failed (TIMEOUT). The limit is generous on purpose: tests must hold under load, and the longest healthy
+# test measured on a Windows runner (run 50983369548, the whole suite in one process) took 11.5 minutes
+# (`gitsync::random_sync_tests`, then 3.5 minutes for the next one), so 30 minutes is 2.6 times the longest.
+# The `archive.include` entries take along what the host reads beside a helper (the manifest, the template sets of
+# the LaTeX add-on, EXT-106, EXT-272): the build scripts of the add-ons write them into the target folder, where
+# `cargo nextest archive` would not pick them up. An add-on that gets a `manifest.toml` needs its line here
+# (`tests/workflow_rules.rs` checks).
+[profile.github]
+fail-fast = false
+failure-output = "immediate-final"
+final-status-level = "fail"
+slow-timeout = { period = "300s", terminate-after = 6 }
+archive.include = [
+  { path = "release/shale-source-caldav.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-dokuwiki.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-drawio.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-forge.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-immich.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-latex.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-latex.sets", relative-to = "target", on-missing = "error", depth = 16 },
+  { path = "release/shale-source-matrix.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-netbox.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-typst.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-xwiki.toml", relative-to = "target", on-missing = "error" },
+  { path = "release/shale-source-zammad.toml", relative-to = "target", on-missing = "error" },
+]

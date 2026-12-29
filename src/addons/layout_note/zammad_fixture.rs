@@ -57,6 +57,7 @@ pub fn input<'a>(t: &'a Ticket, articles: Option<&'a [ArticleIn]>, tags: Option<
         extra: &[],
         owner: Some(Some("Julia Agent".into())),
         customer: Some(Some("Max Mustermann".into())),
+        state_type: None,
         owner_id: None,
         customer_id: None,
         links: None,
@@ -73,14 +74,17 @@ fn key(k: &str, value: KeyValue) -> LayoutKey {
     LayoutKey { key: k.into(), value }
 }
 
-/// What the add-on sends for the ticket of `t`: the owned parts of its note and the sections of its articles.
+/// What the add-on sends for the ticket of `t`: the owned parts of its note and the sections of its articles, without the callouts of the articles
+/// (ZAM-134; `callout_tests`): the golden files of the built-in Zammad have none.
 pub fn proposal(t: &TicketIn) -> LayoutProposal {
-    shale_addon_zammad::note::proposal(t)
+    let mut p = shale_addon_zammad::note::proposal(t);
+    p.sections.iter_mut().for_each(|s| s.callout = None);
+    p
 }
 
 /// A section with a plain id and body, for the small tests.
 pub fn section(id: &str, body: &str) -> LayoutSection {
-    LayoutSection { id: id.into(), heading: "Ann, 2026-11-02 10:00, mail".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Text, text: body.into() } }
+    LayoutSection { id: id.into(), heading: "Ann, 2026-11-02 10:00, mail".into(), block: vec![format!("id: {id}"), "from: Ann".into()], body: SectionBody { kind: BodyKind::Text, text: body.into() }, callout: None }
 }
 
 /// What the add-on sends for the contact (a Zammad user) `id` of the account `Work`, a note of the family `contact` (EXT-111).
@@ -138,5 +142,6 @@ pub fn sample() -> LayoutProposal {
         too_big: vec![],
         name: "20264711 Printer".into(),
         month: "2026-10".into(),
+        update_only: false,
     }
 }

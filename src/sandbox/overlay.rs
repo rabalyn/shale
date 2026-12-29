@@ -10,6 +10,9 @@
 //! of [`MAX_SIZE`] bytes); a file the user can write (the home, `~`, a link into a user's place) is left as it is and is
 //! not followed. A copy is named by a hash of names and content, is compared with the real files on every reuse, and is
 //! made again when it differs. A program that is not `ssh` never opens these files, so nothing here widens a policy.
+//!
+//! The chain itself ([`ssh_includes`]) is also what the policies of git over ssh read (SEC-101, `policies/etc.rs`), on macOS as well; the
+//! copies are for the user namespace of Linux only.
 
 use std::collections::BTreeSet;
 use std::ffi::OsString;
@@ -24,6 +27,7 @@ pub const MAX_FILES: usize = 64;
 pub const MAX_SIZE: u64 = 64 * 1024;
 
 /// One file bound over another: `copy` (private, read-only) goes over `target` in the new namespace.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Overlay {
     pub copy: PathBuf,
@@ -34,24 +38,26 @@ pub struct Overlay {
 #[derive(Clone, Debug)]
 pub struct Trust {
     owner: u32,
-    /// Folders that are this one or above it are not checked: a test tree lies under `/tmp` or a home, which are not root's.
-    skip_above: Option<PathBuf>,
+    /// Folders that are one of these or above one are not checked: a test tree lies under `/tmp` or a home, which are not root's.
+    /// A test root reached through a link has two forms, as written and canonical, and the ancestors of both are skipped (#1008).
+    skip_above: Vec<PathBuf>,
 }
 
 impl Trust {
     /// Every folder up to `/` is checked, as `safe_path()` of OpenSSH does.
     pub fn new(owner: u32) -> Self {
-        Self { owner, skip_above: None }
+        Self { owner, skip_above: Vec::new() }
     }
 
     /// A test tree: the folders of `root` and above are not looked at, the ones inside it are.
     #[cfg(test)]
     pub fn below(owner: u32, root: &Path) -> Self {
-        Self { owner, skip_above: Some(std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf())) }
+        let canonical = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        Self { owner, skip_above: vec![root.to_path_buf(), canonical] }
     }
 
     fn skipped(&self, folder: &Path) -> bool {
-        self.skip_above.as_ref().is_some_and(|top| top.starts_with(folder) || std::fs::canonicalize(folder).is_ok_and(|f| top.starts_with(f)))
+        self.skip_above.iter().any(|top| top.starts_with(folder) || std::fs::canonicalize(folder).is_ok_and(|f| top.starts_with(f)))
     }
 }
 
@@ -212,6 +218,7 @@ pub fn ssh_includes(ssh_dir: &Path, trust: &Trust) -> Vec<PathBuf> {
 /// The overlays for the system `ssh_config` of `ssh_dir`: `(copy, target)` for each file of [`ssh_includes`] that `readable`
 /// allows (a file the policy does not let the program read needs nothing), with the copies in `copies` (see [`copy_files`]).
 /// Empty when the main file is not readable either, or nothing is included.
+#[cfg(any(target_os = "linux", test))]
 pub fn overlays(ssh_dir: &Path, copies: &Path, trust: &Trust, readable: impl Fn(&Path) -> bool) -> Vec<Overlay> {
     if !readable(&ssh_dir.join("ssh_config")) {
         return vec![];
@@ -224,6 +231,7 @@ pub fn overlays(ssh_dir: &Path, copies: &Path, trust: &Trust, readable: impl Fn(
 /// not trusted: a copy that is there is compared with the real files and made again when it differs in a name or a byte
 /// (a tampered copy cannot carry a `ProxyCommand` into the next run), and when a copy is written the older ones go.
 /// A file that changed or went since [`ssh_includes`] looked fails the whole copy (no overlay at all, never half).
+#[cfg(any(target_os = "linux", test))]
 pub fn copy_files(targets: &[PathBuf], copies: &Path, trust: &Trust) -> Option<Vec<Overlay>> {
     if targets.is_empty() {
         return Some(vec![]);

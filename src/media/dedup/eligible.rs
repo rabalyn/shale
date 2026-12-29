@@ -8,17 +8,17 @@ const READ_MAX: u64 = 1 << 20;
 
 /// The folders an import may link into: the media folder of the vault (and the default `z_media/` that older
 /// files lie in, VAULT-053) and the addons folder (ADDON-001). A file anywhere else is not linked (IMP-107).
-pub(super) struct Reuse {
+pub(super) struct Scope {
     media: MediaFolder,
     addons: PathBuf,
 }
 
-impl Reuse {
-    pub(super) fn of(root: &Path) -> Reuse {
+impl Scope {
+    pub(super) fn of(root: &Path) -> Scope {
         let file = root.join(".shale").join(crate::vault_state::SETTINGS_FILE);
         let stored = crate::limits::read_capped(&file, READ_MAX).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).and_then(|v| v.get("addons_folder")?.as_str().map(str::to_string));
         let addons = stored.unwrap_or_else(|| crate::addons::DEFAULT_FOLDER.to_string());
-        Reuse { media: MediaFolder::load(root), addons: addons.trim_matches('/').split('/').collect() }
+        Scope { media: MediaFolder::load(root), addons: addons.trim_matches('/').split('/').collect() }
     }
 
     /// Whether the vault-relative file `rel` lies below one of the folders.

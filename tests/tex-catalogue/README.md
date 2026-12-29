@@ -6,7 +6,7 @@ thesis-shaped sample note is exported through real-world LaTeX templates with Sh
 
 ## A fixture
 
-`tests/tex-catalogue/<id>/` holds only the adapter, committed:
+`crates/shale-addon-latex/sets/<id>/` holds only the adapter, committed:
 
 - `set.toml`, `settings.toml`, `kinds/*.toml`: Shale's normal template set files;
 - optional `tex/…`: adapter TeX files (a wrapper `.sty` that makes an example document a package);
