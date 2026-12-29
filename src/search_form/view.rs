@@ -41,10 +41,14 @@ pub struct Opts<'a> {
     pub count: Option<&'a str>,
 }
 
-/// The height the filter rows get before they scroll (QUERY-021): a part of the window, so that
-/// the hits below the form keep room, also with large text.
+/// The height the filter rows get before they scroll (QUERY-021): a part of the window, and less
+/// than half of what is left below this place, so that the hits below the form keep room, also
+/// with large text or a tall box above.
 fn rows_height(ui: &Ui) -> f32 {
-    (ui.ctx().content_rect().height() * 0.3).max(100.0)
+    let screen = ui.ctx().content_rect();
+    // (measured from the screen, not from the room of the ui: a popover sizes itself by its content)
+    let below = screen.bottom().min(ui.clip_rect().bottom()) - ui.cursor().top();
+    (screen.height() * 0.3).min(below * 0.45).max(80.0)
 }
 
 /// A one-line text field of the form; a quote is never typed (the language has no way to say it).
@@ -448,6 +452,8 @@ mod tests {
         _dir: test_dir::TestDir,
         /// how wide the window is
         width: f32,
+        /// how high the window is
+        height: f32,
     }
 
     impl Host {
@@ -473,6 +479,7 @@ mod tests {
                 count: None,
                 line_above: false,
                 width: 520.0,
+                height: 700.0,
                 changed: Changed::default(),
                 nodes: vec![],
                 _dir: dir,
@@ -490,7 +497,7 @@ mod tests {
 
         fn frame(&mut self, events: Vec<Event>) {
             self.t += 0.05;
-            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 700.0))), time: Some(self.t), events, ..Default::default() };
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, self.height))), time: Some(self.t), events, ..Default::default() };
             let Host { ctx, st, text, sort, cache, advanced, host_box, with_sort, count, line_above, changed, vault, worker, wait, .. } = self;
             while *wait && worker.busy() {
                 worker.begin_frame(ctx);
@@ -653,6 +660,8 @@ mod tests {
     #[test]
     fn query_021_the_menu_adds_each_kind_of_row_and_a_row_has_a_not_switch() {
         let mut h = Host::new("");
+        // (high enough that all ten rows are on the screen at once, without scrolling)
+        h.height = 1600.0;
         assert!(!h.has("tag is"), "no rows in a blank query");
         for what in What::blanks() {
             h.pick("+ Add filter", what.label());

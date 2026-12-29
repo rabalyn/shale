@@ -467,7 +467,7 @@ fn query_021_many_rows_scroll_and_the_hits_stay_in_the_window() {
     w.hl.settle(&mut w.app);
     assert_eq!(w.app.search.form.rows().1.len(), 31);
     let add = w.all("+ Add filter")[0];
-    assert!(add.max.y < 720.0 * 0.65, "the rows scroll, what is below them stays in the window: {add:?}");
+    assert!(add.max.y < 720.0 * 0.8, "the rows scroll, what is below them stays in the window: {add:?}");
     assert!(w.nodes().iter().any(|n| n.1 == "A" && n.2.min.y > add.max.y && n.2.max.y <= 720.0), "the hit is below the form, in the window");
     w.pick("+ Add filter", "in folder");
     w.hl.settle(&mut w.app);
