@@ -63,17 +63,11 @@ fn make(tree: &TreeGuard, root: &Path, folder: &Path, typed: &str, content: Opti
         std::fs::create_dir_all(dir)?;
     }
     let kind = kind_of(&rel);
-    // a note made from the text of another is a new note: its `created:` and `modified:` come with its first save (VAULT-045)
+    // a note made from the text of another is a new note: it gets its own `created:` and `modified:` now (VAULT-070)
     let text = match content {
-        // (and it never starts with a byte order mark: its properties would be put above it, #1479)
-        Some(t) if kind == FileKind::Note => crate::note_props::unstamped(crate::vault::without_mark(t)),
-        Some(t) => t.to_string(),
+        Some(t) => crate::vault::new_note_text(&rel, t)?,
         None => String::new(),
     };
-    // a note that holds a NUL is never written (#1487)
-    if kind == FileKind::Note {
-        crate::vault::check_note_text(&text)?;
-    }
     fsutil::create_new(&abs, text.as_bytes())?;
     if kind == FileKind::Note {
         run_hooks(tree, root, abs.parent().unwrap_or(root), &abs);

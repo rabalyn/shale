@@ -33,6 +33,28 @@ impl KeptNote {
     }
 }
 
+/// Where, in characters, the place `cursor` (a byte of `made`) is in `written`, the note that was made of `made`. The stamps of
+/// VAULT-045 change lines of the front matter only: a place in it is found again by its line, a place behind it counted from the end.
+fn cursor_in(made: &str, cursor: usize, written: &str) -> usize {
+    let bare = |l: &str| l.trim_end_matches(['\n', '\r']).to_string();
+    let start = made[..cursor].rfind('\n').map_or(0, |i| i + 1);
+    if made[..start].matches('\n').count() < markdown::front_matter_lines(made) {
+        let line = bare(made[start..].split_inclusive('\n').next().unwrap_or_default());
+        let mut same_before = made[..start].split_inclusive('\n').filter(|l| bare(l) == line).count();
+        let mut at = 0;
+        for l in written.split_inclusive('\n') {
+            if bare(l) == line {
+                if same_before == 0 {
+                    return at + made[start..cursor].chars().count();
+                }
+                same_before -= 1;
+            }
+            at += l.chars().count();
+        }
+    }
+    written.chars().count().saturating_sub(made[cursor..].chars().count())
+}
+
 impl ShaleApp {
     /// Makes the new note `what` in `folder`, or keeps it in the dialog when the files are busy (the window only tries the lock, SYNC-160).
     pub(super) fn make_or_keep_note(&mut self, folder: &Path, what: KeptWhat) {
@@ -60,11 +82,9 @@ impl ShaleApp {
                 drop(tree);
                 let Some(rel) = rel else { return };
                 self.open(&rel, false);
-                // counted from the end: the note as written may differ from the text before the cursor (the stamps of VAULT-045)
-                let after = made.text[made.cursor..].chars().count();
                 if let (Some(doc), Some(tab)) = (self.notes.get(&rel), self.tabbar.tabs.get_mut(self.tabbar.active)) {
                     tab.editor.request_focus = true;
-                    tab.editor.pending_cursor = Some(doc.text.chars().count().saturating_sub(after));
+                    tab.editor.pending_cursor = Some(cursor_in(&made.text, made.cursor, &doc.text));
                 }
             }
         }
