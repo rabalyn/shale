@@ -247,3 +247,18 @@ fn xwiki_104_publish_this_note_pushes_the_open_note_alone_through_the_same_job_a
     }
     assert_eq!(server.join().unwrap().len(), 8);
 }
+
+// spec: EDIT-485
+#[test]
+fn edit_485_the_note_property_of_a_sink_that_is_on_is_offered_with_true_and_false() {
+    let mut t = T::new(Kit::new("ui-property", "http://127.0.0.1:1", true));
+    t.hl.frames(&mut t.app, 1);
+    let snapshot = t.app.vault.as_ref().expect("the vault is open").search_snapshot();
+    let vocab = crate::search_form::vocab::Vocab::of(&snapshot, &std::sync::atomic::AtomicBool::new(false)).unwrap();
+    t.app.front_hub.offer(Some(std::sync::Arc::new(vocab)));
+    let offers = t.app.front_hub.offers();
+    let (rel, head) = (std::path::Path::new("Guide.md"), "---\n---\n");
+    assert!(offers.names(rel, head).iter().any(|e| e.value == ADDON), "the sink names its property");
+    let values: Vec<String> = offers.values(rel, head, ADDON).iter().map(|e| e.value.clone()).collect();
+    assert_eq!(values, ["true", "false"]);
+}

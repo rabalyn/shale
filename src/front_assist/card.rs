@@ -30,8 +30,8 @@ impl Card {
         if let Some((_, entries)) = last.as_ref().filter(|(a, _)| *a == asked) {
             return entries.clone();
         }
-        let books = self.shared.books();
-        let entries = Arc::new(build(&vocab, &Note { rel, text: head, books: &books }));
+        let (books, sinks) = (self.shared.books(), self.shared.sinks());
+        let entries = Arc::new(build(&vocab, &Note { rel, text: head, books: &books, sinks: &sinks }));
         *last = Some((asked, entries.clone()));
         entries
     }

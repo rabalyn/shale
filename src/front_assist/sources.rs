@@ -36,6 +36,8 @@ pub(super) struct Shared {
     /// what the list that is open read from the disk: which list, where its word starts and the names with their hints (a list that
     /// has no match is read again by the editor on every frame; the disk is read once for it)
     disk: Mutex<Option<(&'static str, usize, DiskNames)>>,
+    /// the note properties of the sinks that are on
+    sinks: Mutex<Arc<Vec<String>>>,
 }
 
 /// The names a list read from the disk, with their hints.
@@ -56,6 +58,17 @@ impl Shared {
 
     pub(super) fn books(&self) -> Arc<Vec<String>> {
         locked(&self.books).clone()
+    }
+
+    pub(super) fn set_sinks(&self, keys: Vec<String>) {
+        let mut sinks = locked(&self.sinks);
+        if **sinks != keys {
+            *sinks = Arc::new(keys);
+        }
+    }
+
+    pub(super) fn sinks(&self) -> Arc<Vec<String>> {
+        locked(&self.sinks).clone()
     }
 
     pub(super) fn set_vocab(&self, vocab: Option<Arc<Vocab>>) {
@@ -154,6 +167,11 @@ fn candidate(value: &str, detail: String) -> Candidate {
 /// empty line with all of them, scrolls and filters fuzzily as a name is typed.
 pub(super) struct Keys(pub Ctx);
 
+/// What the line of byte `cursor` says after it, without the blanks around.
+fn rest_of_line(text: &str, cursor: usize) -> &str {
+    text[cursor..].lines().next().unwrap_or("").trim()
+}
+
 impl Source for Keys {
     fn area(&self) -> &'static str {
         "front-keys"
@@ -161,8 +179,9 @@ impl Source for Keys {
 
     fn query(&self, text: &str, cursor: usize) -> Option<(usize, String)> {
         let t = typing_at(text, cursor).filter(|t| t.spot == Spot::Key)?;
-        // an empty line lists every name; not in front of a word (a line that is already written, the closing `---`)
-        if t.typed.is_empty() && !text[cursor..].lines().next().unwrap_or("").trim().is_empty() {
+        // an empty line lists every name; never in front of what is written already (a name the cursor was put into, the closing
+        // `---`): a pick would write into the middle of the line
+        if !rest_of_line(text, cursor).is_empty() {
             return None;
         }
         self.0.shared.want();
@@ -176,8 +195,8 @@ impl Source for Keys {
     fn load_in(&self, text: &str, _start: usize) -> Vec<Candidate> {
         // (until the vocabulary is there nothing is listed: the list opens when it has come, with every name in it)
         let Some(vocab) = self.0.shared.vocab() else { return Vec::new() };
-        let books = self.0.shared.books();
-        let note = Note { rel: &self.0.rel, text, books: &books };
+        let (books, sinks) = (self.0.shared.books(), self.0.shared.sinks());
+        let note = Note { rel: &self.0.rel, text, books: &books, sinks: &sinks };
         let kind: Vec<(String, String)> = self.0.fields(text).iter().map(|f| (f.key.clone(), f.label.clone())).collect();
         let names = catalog::names(self.0.shared.table, &vocab, &note, &kind);
         names.into_iter().map(|(key, detail)| Candidate { insert: format!("{key}: "), label: key, detail, back: 0 }).collect()
@@ -255,9 +274,9 @@ impl Values {
         if matches!(key.as_str(), "tags" | "tag") {
             return None;
         }
-        // not in front of a word: a value that is there already
-        let rest = text[cursor..].lines().next().unwrap_or("").trim();
-        if t.typed.is_empty() && !rest.is_empty() && !rest.starts_with(']') {
+        // not in front or in the middle of a value that is there already; the end of a flow list or of its word may follow
+        let rest = rest_of_line(text, cursor);
+        if !rest.is_empty() && !rest.starts_with([']', ',']) {
             return None;
         }
         self.0.shared.want();
@@ -267,9 +286,9 @@ impl Values {
     /// The values of an ordinary property (EDIT-487 to EDIT-489). A list of people picked right behind its name starts its first item.
     fn offered(&self, text: &str, start: usize, key: &str) -> Vec<Candidate> {
         let Some(vocab) = self.0.shared.vocab() else { return Vec::new() };
-        let books = self.0.shared.books();
+        let (books, sinks) = (self.0.shared.books(), self.0.shared.sinks());
         let so_far = closed_flow(text, start);
-        let offers = catalog::values(self.0.shared.table, &vocab, &Note { rel: &self.0.rel, text: &so_far, books: &books }, key);
+        let offers = catalog::values(self.0.shared.table, &vocab, &Note { rel: &self.0.rel, text: &so_far, books: &books, sinks: &sinks }, key);
         let line = text[..start].rsplit('\n').next().unwrap_or("").trim_end();
         let first_item = line.ends_with(':') && catalog::find(self.0.shared.table, key).is_some_and(|p| p.holds == Holds::People);
         offers
