@@ -5,7 +5,7 @@ created: 2026-11-16T18:29:35+01:00
 ---
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
-button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Fonts, Calendar, Notifications, Search, Graph, Focus timer, Add-ons with a page below it for each add-on, the web clipper and the built-in services Feeds, Mail, Paperless, Publishing and Sync, then Import, Templates, Data, Updates, Help) and **Keybindings**, and the button
+button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Drawings, Fonts, Calendar, Notifications, Search, Graph, Focus timer, Add-ons with a page below it for each add-on, the web clipper and the built-in Excalidraw, Feeds, Mail, Paperless, Publishing and Sync, then Import, Templates, Data, Updates, Help) and **Keybindings**, and the button
 **Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
 
 Two files hold settings:
@@ -99,7 +99,7 @@ change within a second.
 | `ctrl_to_follow` | off (a plain click follows a link) | Settings → Editor → Links |
 | `new_notes_next_to_current` | off (new notes go to the vault root) | Settings → Editor → Links |
 | `update_links_on_rename` | on (links, embeds and property links in other notes follow a rename or move) | Settings → Editor → Links |
-| `auto_convert_canvas` | off (asks) | Settings → Editor → Drawings; or the tick in the canvas question |
+| `auto_convert_canvas` | off (asks) | Settings → Drawings; or the tick in the canvas question |
 | `file_sort` | `NameAsc` (file name A to Z); also `NameDesc`, `ModifiedDesc`, `ModifiedAsc`, `CreatedDesc`, `CreatedAsc` | the sort icon above the file list |
 
 ## Appearance and editor
@@ -113,7 +113,7 @@ change within a second.
 | `theme.dark` | `"Shale"` | Appearance, "Dark theme" (with follow system on) |
 | `readable_width` | on | Appearance, "Readable line length" |
 | `language` | `"system"` | Appearance, "Language": `"system"` (the language of the computer, English when Shale has none for it), `"en"`, `"de"`, or the tag of a file in the `i18n` folder next to the settings file (see [[Translating Shale]]); a change applies at once |
-| `dark_canvas` | on | Appearance, "Dark drawing canvas" |
+| `dark_canvas` | on | Drawings, "Dark drawing canvas" |
 | `inline_images` | on | Appearance, "Show embedded images and players inside the editor" |
 | `media_play_button_opacity` | 0.6 (range 0 to 1) | Settings → Appearance, "Play button over the artwork of a sound or video"; global config; the 100% and fullscreen buttons over pictures and videos use it too |
 | `media_volume` | 0.8 (range 0 to 1) | the volume slider of any sound player; one volume for all players; global config |

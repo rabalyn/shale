@@ -57,8 +57,9 @@ whether to convert it:
 it. Shale never edits a canvas, with one exception: when you rename or move a note that a
 canvas links to (and "update links" is on), the canvas's file cards and the `[[links]]` in its text
 cards and in the labels of its groups and arrows follow, as in Obsidian, and the message counts the canvas among the files with new links. Only those
-names change; every other byte of the canvas file stays as it was. Settings → Editor → Drawings ("Convert Obsidian
-canvases … instead of asking") skips the question. "Dark drawing canvas" is in Appearance.
+names change; every other byte of the canvas file stays as it was. Settings → **Drawings** ("Convert Obsidian
+canvases … instead of asking") skips the question. "Dark drawing canvas" is on the same page, which
+the page **Excalidraw** below Settings → Add-ons leads to as well.
 
 ## Diagrams of an add-on (view only)
 

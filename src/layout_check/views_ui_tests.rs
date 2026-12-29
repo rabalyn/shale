@@ -150,6 +150,12 @@ fn account_dialogs() -> [(String, Open); 3] {
     ]
 }
 
+// spec: DEV-240, CFG-098
+#[test]
+fn dev_240_no_layout_faults_in_the_pages_of_drawings() {
+    check("settings-drawings", &settings(&[SettingsTab::Drawings, SettingsTab::Addon(crate::settings::addon_tabs::EXCALIDRAW)]));
+}
+
 // spec: DEV-240
 #[test]
 fn dev_240_no_layout_faults_in_the_dialogs() {

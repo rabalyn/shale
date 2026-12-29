@@ -90,7 +90,7 @@ The names: `bg_primary`, `bg_secondary`, `bg_ribbon`, `bg_hover`, `bg_active`, `
 # What a theme does not change
 
 Colours you set in a note yourself (highlights and font colours, `<mark>` and `<span>`) stay as
-written. The drawing canvas has its own switch ("Dark drawing canvas" in Appearance). The PDF export
+written. The drawing canvas has its own switch ("Dark drawing canvas" in Settings → Drawings). The PDF export
 always prints with Shale's own colours.
 
 # In the settings file
