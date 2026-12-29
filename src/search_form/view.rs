@@ -41,6 +41,12 @@ pub struct Opts<'a> {
     pub count: Option<&'a str>,
 }
 
+/// The height the filter rows get before they scroll (QUERY-021): a part of the window, so that
+/// the hits below the form keep room, also with large text.
+fn rows_height(ui: &Ui) -> f32 {
+    (ui.ctx().content_rect().height() * 0.3).max(100.0)
+}
+
 /// A one-line text field of the form; a quote is never typed (the language has no way to say it).
 fn edit(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> bool {
     let r = ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(width));
@@ -151,27 +157,36 @@ fn filter_rows(ui: &mut Ui, st: &mut State, vault: &Vault, worker: &mut SearchWo
     let mut edited = false;
     st.complete.begin(vault, worker);
     let mut remove = None;
+    // (an open list of a field gets its room beside that of the rows)
+    let listing = if st.complete.listing() { super::complete::MAX_HEIGHT } else { 0.0 };
     let comp = &mut st.complete;
-    for (i, row) in st.rows.iter_mut().enumerate() {
-        ui.push_id(("filter-row", i), |ui| {
-            // (wrapped: a part that has no room goes on to the next line, the form never widens its panel)
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("✕").on_hover_text("Remove this filter").clicked() {
-                    remove = Some(i);
+    let (count, reveal, room) = (st.rows.len(), &mut st.reveal, rows_height(ui) + listing);
+    // (only the rows scroll: "+ Add filter" stays where it is)
+    egui::ScrollArea::vertical().id_salt("form-rows").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, row) in st.rows.iter_mut().enumerate() {
+            let shown = ui.push_id(("filter-row", i), |ui| {
+                // (wrapped: a part that has no room goes on to the next line, the form never widens its panel)
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("✕").on_hover_text("Remove this filter").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.add(egui::Label::new(RichText::new(row.what.label()).color(theme::palette().muted)).extend());
+                    edited |= crate::clickable::pointer(ui.checkbox(&mut row.not, "not")).changed();
+                    edited |= fields(ui, &mut row.what, i, comp, vault, worker, typed);
+                });
+                if let Some((slot, entry)) = comp.list(ui, i) {
+                    take_entry(&mut row.what, slot, entry);
+                    edited = true;
                 }
-                ui.add(egui::Label::new(RichText::new(row.what.label()).color(theme::palette().muted)).extend());
-                edited |= crate::clickable::pointer(ui.checkbox(&mut row.not, "not")).changed();
-                edited |= fields(ui, &mut row.what, i, comp, vault, worker, typed);
+                if let Err(why) = row.term() {
+                    ui.label(RichText::new(why).color(theme::palette().muted).size(11.5));
+                }
             });
-            if let Some((slot, entry)) = comp.list(ui, i) {
-                take_entry(&mut row.what, slot, entry);
-                edited = true;
+            if i + 1 == count && std::mem::take(reveal) {
+                shown.response.scroll_to_me(None);
             }
-            if let Err(why) = row.term() {
-                ui.label(RichText::new(why).color(theme::palette().muted).size(11.5));
-            }
-        });
-    }
+        }
+    });
     *typed |= st.complete.typed;
     if let Some(i) = remove {
         st.rows.remove(i);
@@ -181,6 +196,9 @@ fn filter_rows(ui: &mut Ui, st: &mut State, vault: &Vault, worker: &mut SearchWo
         for what in What::blanks() {
             if ui.button(what.label()).clicked() {
                 st.rows.push(Row { not: false, what });
+                // (the new row is at the end, which may be scrolled away)
+                st.reveal = true;
+                ui.ctx().request_repaint();
                 edited = true;
                 ui.close();
             }

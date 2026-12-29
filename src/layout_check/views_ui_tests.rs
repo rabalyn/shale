@@ -105,6 +105,7 @@ fn dev_240_no_layout_faults_in_the_sidebars() {
             left("files", LeftPanel::Files, "", false),
             left("search", LeftPanel::Search, "shale", false),
             left("search filter form", LeftPanel::Search, "status:done tag:todo", true),
+            left("search filter form, many rows", LeftPanel::Search, "tag:a OR tag:b OR tag:c OR tag:d OR tag:e OR tag:f OR tag:g OR tag:h OR tag:i OR tag:j OR tag:k OR tag:l", true),
             left("tags", LeftPanel::Tags, "", false),
             right("backlinks", START, RightPanel::Backlinks),
             right("outgoing links", START, RightPanel::Outgoing),
