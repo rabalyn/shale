@@ -33,6 +33,9 @@ struct Shared {
     /// How often a caller had to wait in [`TreeLock::hold_for`] because the lock was held (the tests of the window count its waits).
     #[cfg(test)]
     waits: AtomicU64,
+    /// The threads of those waits, one entry for each.
+    #[cfg(test)]
+    waiters: Mutex<Vec<std::thread::ThreadId>>,
     /// How often the lock was taken (the tests count the holds of one action).
     #[cfg(test)]
     takes: AtomicU64,
@@ -101,6 +104,8 @@ impl TreeLock {
             #[cfg(test)]
             waits: AtomicU64::new(0),
             #[cfg(test)]
+            waiters: Mutex::new(Vec::new()),
+            #[cfg(test)]
             takes: AtomicU64::new(0),
         }))
     }
@@ -147,6 +152,13 @@ impl TreeLock {
     #[cfg(test)]
     pub(crate) fn waits(&self) -> u64 {
         self.0.waits.load(Ordering::SeqCst)
+    }
+
+    /// [`TreeLock::waits`] of the calling thread only: a test of the window asks whether the window waited, while a job of the window may well wait.
+    #[cfg(test)]
+    pub(crate) fn waits_here(&self) -> usize {
+        let here = std::thread::current().id();
+        self.0.waiters.lock().unwrap_or_else(PoisonError::into_inner).iter().filter(|t| **t == here).count()
     }
 
     /// How often the lock was taken so far.
@@ -197,6 +209,7 @@ impl TreeLock {
     fn count_wait(&self, held: bool) {
         if held {
             self.0.waits.fetch_add(1, Ordering::SeqCst);
+            self.0.waiters.lock().unwrap_or_else(PoisonError::into_inner).push(std::thread::current().id());
         }
     }
 
