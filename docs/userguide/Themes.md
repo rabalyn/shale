@@ -55,8 +55,9 @@ background and the text colour, takes the accent from magenta, links from blue, 
 code from the other colours, and makes every pair of colours that the window draws easy to read: a colour that is hard to read on
 its background is moved toward white or black until its contrast is 4.5 to 1 (3 to 1 for the accent and
 the greys of marks), and a tinted background (a selected row, a hovered button, a banner) gets less tint
-until the text reads on it. In a selected row the text is the accent when that reads, else the text
-colour. The details are in the specification (CFG-064, CFG-082).
+until the text reads on it. A selected row also stands out from the window and the panels (1.4 to 1): a selection that is too pale
+is moved toward the accent, and the text colour is made darker (or lighter) if needed to stay readable on it.
+In a selected row the text is the accent when that reads, else the text colour. The details are in the specification (CFG-064, CFG-082).
 
 Colours you set in the `[shale]` table below are not corrected, but the window still draws the text of
 selected and hovered rows in a colour that reads.
