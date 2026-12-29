@@ -9,8 +9,8 @@ a folder below `crates/` needs a `Cargo.toml`.
   - `items`: how many of the 655 items that KitchenOwl supplies use it.
   - `source` and `picture`: `own` (a file in `own/`), `tabler` (a picture of Tabler Icons 3.53.0) or `-` (none).
   - `quality`: `fits`, `close`, `stand_in` (shows only the kind of thing) or `none`. The chooser says the last two in words.
-- **`own/`**: 44 drawings made for Shale: the 17 names without a picture that supplied items use, then the 27 most used ones that had only a
-  stand-in. Drawn from the meaning of the word, not from KitchenOwl's pictures, which belong to icons8 and may not be passed on.
+- **`own/`**: 54 drawings made for Shale: the 17 names without a picture that supplied items use, the 27 most used ones that had only a
+  stand-in, and ten more of those. Drawn from the meaning of the word, not from KitchenOwl's pictures, which belong to icons8 and may not be passed on.
   Some serve several names, for example `can_soup` for `tin_can` too.
 - **`tabler.json`**: the Tabler drawings that the table uses, as path data. Only used drawings are kept.
 - **`icon_pack.py`**: makes `tabler.json` and the pack, and checks the limits of EXT-574.
@@ -19,7 +19,7 @@ a folder below `crates/` needs a `Cargo.toml`.
 - **`LICENSE-MIT`**: the licence of `own/` and `icons.tsv`.
 - **`LICENSE-tabler`**: the licence of Tabler Icons (MIT, Paweł Kuna), copied unchanged from the package.
 
-Of the 514 supplied items that name an icon, 426 get a picture that fits or is close, 88 a stand-in, none is without. The 28 names without a
+Of the 514 supplied items that name an icon, 445 get a picture that fits or is close, 69 a stand-in, none is without. The 28 names without a
 picture are used by no supplied item.
 
 **Rules for a drawing** (EXT-574): a grid of 24 by 24, lines of 1.5 with round ends, no fill; only the commands `M L H V C Z` with absolute
