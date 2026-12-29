@@ -20,7 +20,9 @@
 //! - [[Release notes 0.9]]
 //! ```
 
+use crate::i18n::tr;
 use crate::markdown::{self, front_matter_lines, front_matter_values};
+use crate::property_doc::{Holds, Property};
 
 /// What a card shows besides its title (BOARD-010), as `card-shows:` names them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,6 +416,14 @@ impl Board {
         }
     }
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("status", || tr("property-status")).words(&[("todo", None), ("doing", None), ("done", None)]),
+    Property::new("due", || tr("property-due")).holds(Holds::Date),
+    Property::new("cards", || tr("property-cards")).words(&[("every-lane", None)]),
+    Property::new("card-shows", || tr("property-card-shows")),
+];
 
 #[cfg(test)]
 mod tests {

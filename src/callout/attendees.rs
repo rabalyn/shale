@@ -328,6 +328,41 @@ pub fn group_place(text: &str, head: usize, block: &str) -> Option<(Range<usize>
     super::model::find(&after).iter().any(|g| g.lines.start == first && g.depth == c.depth + 1).then_some((range, new))
 }
 
+/// The group block `block` in the place of the tick line `line` of the box whose head is line `head` (EDIT-481), wherever in the
+/// box it is. None when that line is no line of the box itself, or the block would not be part of it.
+pub fn group_instead(text: &str, head: usize, line: usize, block: &str) -> Option<(Range<usize>, String)> {
+    let c = super::model::find(text).into_iter().find(|c| c.lines.start == head && c.kind == Kind::Attendees)?;
+    let lines = markdown::lines_with_offsets(text);
+    let (start, was) = *lines.get(line).filter(|_| c.body.contains(&line))?;
+    if was.trim_start().chars().take_while(|ch| *ch == '>' || *ch == ' ').filter(|ch| *ch == '>').count() != c.depth + 1 {
+        return None;
+    }
+    let head_line = lines.get(head)?.1;
+    let mut marks = head_line[..marks_len(head_line, c.depth + 1)].to_string();
+    if !marks.ends_with(' ') {
+        marks.push(' ');
+    }
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    let (range, new) = (start..start + was.trim_end_matches('\r').len(), group_lines(block, &marks, eol));
+    let after = format!("{}{new}{}", &text[..range.start], &text[range.end..]);
+    super::model::find(&after).iter().any(|g| g.lines.start == line && g.depth == c.depth + 1).then_some((range, new))
+}
+
+/// The link on line `line` of `text`, when that is a tick line of an attendee list that holds one link and nothing else (EDIT-482):
+/// the head line of the list and the link's target.
+pub fn lone_link(text: &str, line: usize) -> Option<(usize, String)> {
+    let lines = markdown::lines_with_offsets(text);
+    let (start, was) = *lines.get(line)?;
+    let head = box_at(text, start)?;
+    let c = super::model::find(text).into_iter().find(|c| c.lines.start == head)?;
+    let content = was.get(marks_len(was, c.depth + 1).min(was.len())..)?;
+    let (at, _) = presence(content)?;
+    let rest = content.get(at + 2..)?.trim();
+    let links = markdown::find_links(rest);
+    let alone = rest.starts_with("[[") && rest.ends_with("]]") && links.len() == 1;
+    alone.then(|| (head, links[0].target.clone()))
+}
+
 /// The lines of the group block `block` behind the quote marks `marks` of a box, each person with an open tick.
 pub fn group_lines(block: &str, marks: &str, eol: &str) -> String {
     let line = |l: &str| match l.strip_prefix("> - ") {
@@ -335,6 +370,16 @@ pub fn group_lines(block: &str, marks: &str, eol: &str) -> String {
         None => format!("{marks}{l}"),
     };
     block.lines().map(line).collect::<Vec<_>>().join(eol)
+}
+
+/// The link targets on the tick lines of the attendee list that holds line `line` of `text`, group blocks inside included, without
+/// those of line `skip`: who is in the box already (EDIT-475).
+pub fn linked(text: &str, line: usize, skip: Option<usize>) -> Vec<String> {
+    let lines = markdown::lines_with_offsets(text);
+    let fenced = fenced_lines(text, &lines);
+    let boxes = super::model::find(text);
+    let Some(c) = boxes.iter().filter(|c| c.kind == Kind::Attendees && c.lines.contains(&line)).max_by_key(|c| c.lines.start) else { return Vec::new() };
+    own_lines(&lines, &fenced, c).into_iter().filter(|(n, cut)| Some(*n) != skip && presence(&lines[*n].1[*cut..]).is_some()).flat_map(|(n, cut)| markdown::find_links(&lines[n].1[cut..])).map(|link| link.target).collect()
 }
 
 /// The lines of the box `c` of `text` that count: its own presence lines (see `own_lines`), on the smallest indent.
@@ -370,7 +415,9 @@ pub fn box_lines(text: &str, callouts: &[Callout]) -> HashMap<usize, Option<bool
 
 /// How many of the box are present, and how many there are. Computed for display, never written.
 pub fn count(text: &str, c: &Callout) -> (usize, usize) {
-    let e = entries(text, c);
+    // (a line with nothing behind its box is nobody yet)
+    let named = |e: &Entry| text[e.offset + 2..].lines().next().is_some_and(|rest| !rest.trim().is_empty());
+    let e: Vec<Entry> = entries(text, c).into_iter().filter(named).collect();
     (e.iter().filter(|e| e.present).count(), e.len())
 }
 

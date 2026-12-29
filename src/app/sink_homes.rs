@@ -17,12 +17,13 @@ impl ShaleApp {
             Err(std::sync::TryLockError::Poisoned(e)) => e.into_inner(),
             Err(std::sync::TryLockError::WouldBlock) => return,
         };
-        let known = self
+        let known: Vec<Known> = self
             .addons_app
             .sink_list(&self.cfg.enabled_addons)
             .into_iter()
             .filter_map(|(addon, decl)| decl.note_property.clone().map(|property| Known { addon, sink: decl.id.clone(), property, home_keys: decl.home_keys.clone() }))
             .collect();
+        self.front_hub.set_sink_properties(known.iter().map(|k| k.property.clone()).collect());
         new_note::set_known(known);
     }
 

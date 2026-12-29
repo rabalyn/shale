@@ -21,6 +21,20 @@ pub mod update;
 pub use change::Change;
 pub use model::{is_group, is_second_copy};
 
+/// PPL-075: what the marker of an added person at the byte `byte` of `text` says on hover.
+pub fn added_tip(text: &str, byte: usize) -> Option<String> {
+    let start = text.get(..byte)?.rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[start..start + text[start..].find('\n').unwrap_or(text.len() - start)];
+    if !line.contains("<mark") {
+        return None;
+    }
+    let found = block::find(text).into_iter().find_map(|b| b.items.iter().find(|i| i.line.start == start).map(|i| (b.group.clone(), i.clone())))?;
+    let (group, item) = found;
+    let link = item.link.start - start..item.link.end - start;
+    let markers::Around::Marker { range, mark: markers::Mark::Added, date, .. } = markers::around(text.get(item.line.clone())?, link, &markers::Words::current()) else { return None };
+    range.contains(&(byte - start)).then(|| crate::i18n::tr_args("group-added-tip", &[("group", &group), ("date", &date)]))
+}
+
 #[cfg(test)]
 mod groups_tests;
 #[cfg(test)]

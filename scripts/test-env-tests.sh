@@ -219,6 +219,8 @@ suites_case "the Forgejo environment" "forgejo_env" tests/forgejo-env/forgejo-en
 suites_case "the askpass fake keyring" "forgejo_env" tests/askpass/secret-tool
 suites_case "the publish of a vault" "forgejo_env" src/site_export/publish/env_tests.rs
 suites_case "the LFS code of git sync" "forgejo_env" src/git/lfs.rs
+suites_case "Shale's LFS transfer" "forgejo_env" src/git/lfs/transfer.rs
+suites_case "the file transfers of curl" "forgejo_env" src/http_curl/file.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
 suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, NetBox, Immich, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs crates/shale-addon-forge/src/k.rs crates/shale-addon-netbox/src/l.rs tests/immich-env/m
@@ -368,7 +370,13 @@ CARGO
 for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge netbox immich; do
   cat > "$TMP/runbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
-echo "$(basename "$0" -env.sh) $*" >> "$SCENARIO/calls"
+n=$(basename "$0" -env.sh)
+# the two copies of the Forgejo stack (DEV-196): the HTTPS one is logged as `forgejo-https`, and the settings of each call are kept
+if [ "$n" = forgejo ]; then
+  echo "$1 ${SHALE_FORGEJO_ENV_PROJECT:-} ${SHALE_FORGEJO_ENV_PORT:-} ${SHALE_FORGEJO_ENV_HTTPS:-}" >> "$SCENARIO/copies"
+  [ "${SHALE_FORGEJO_ENV_HTTPS:-}" != yes ] || n=forgejo-https
+fi
+echo "$n $*" >> "$SCENARIO/calls"
 ENVSH
 done
 printf '#!/bin/sh\n' > "$TMP/runbin/fusermount3"
@@ -409,9 +417,9 @@ MAIL_UP="mail up"
 CAL_RUN="cargo test --locked --no-fail-fast -- --ignored addon_caldav::env_tests --test-threads=1"
 MAIL_RUN="cargo test --locked --no-fail-fast -- --ignored mail_env --test-threads=1"
 TEX_RUN="cargo test --locked --no-fail-fast -- --ignored tex_env --test-threads=4"
-FJ_UP="forgejo up"
+FJ_UP="forgejo up,forgejo-https up"
 FJ_RUN="cargo test --locked --no-fail-fast -- --ignored forgejo_env --test-threads=1"
-FJ_DOWN="forgejo reset"
+FJ_DOWN="forgejo reset,forgejo-https reset"
 SMB_UP="smb up,smb fuse-mount"
 SMB_RUN="cargo test --locked --no-fail-fast -- --ignored smb_fuse_env --test-threads=1"
 SMB_DOWN="smb reset"
@@ -557,6 +565,17 @@ run_case "without /dev/fuse the Samba suite is skipped and the others still run"
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN" "SHALE_ENV_TESTS_SUITES=mail_env smb_fuse_env" SHALE_FUSE_DEVICE=/nonexistent/fuse
 run_case "a Forgejo list starts only the Forgejo stack, no image" \
   "$WARM,$FJ_DOWN,$FJ_UP,$FJ_RUN,$FJ_DOWN" "SHALE_ENV_TESTS_SUITES=forgejo_env"
+# spec: DEV-196: settings of the caller's environment point neither copy (nor its `reset`) at another project; the plain copy starts first
+run_case "the two Forgejo copies are started and taken down with their own settings, whatever the environment says (DEV-196)" \
+  "$WARM,$FJ_DOWN,$FJ_UP,$FJ_RUN,$FJ_DOWN" "SHALE_ENV_TESTS_SUITES=forgejo_env" SHALE_FORGEJO_ENV_PROJECT=shale-forgejo-large SHALE_FORGEJO_ENV_PORT=14000 SHALE_FORGEJO_ENV_HTTPS=yes
+PLAIN="shale-forgejo-env 13000 no"
+TLS="shale-forgejo-https 15000 yes"
+if [ "$(paste -sd, "$SCENARIO/copies")" = "reset $PLAIN,reset $TLS,up $PLAIN,up $TLS,reset $PLAIN,reset $TLS" ]; then
+  echo "ok - dev_196: run names the project, the port and HTTPS of each Forgejo copy itself"
+else
+  echo "not ok - dev_196: run names the project, the port and HTTPS of each Forgejo copy itself: $(paste -sd, "$SCENARIO/copies")"
+  FAILED=1
+fi
 run_case "a CalDAV list builds the helper and starts only the CalDAV stack, no image (EXT-198, EXT-199)" \
   "$WARM,$CAL_BUILD,$CAL_DOWN,$CAL_UP,$CAL_RUN,$CAL_DOWN" "SHALE_ENV_TESTS_SUITES=addon_caldav::env_tests"
 run_case "a mail list starts only the mail stack, no image" \
@@ -717,8 +736,9 @@ for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge netbox i
   cat > "$TMP/pbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
+[ "$n" != forgejo ] || [ "${SHALE_FORGEJO_ENV_HTTPS:-}" != yes ] || n=forgejo-https
 echo "begin $n $1" >> "$SCENARIO/events"
-case "$1" in reset|status) ;; *) sleep "${FAKE_SLEEP:-0}" ;; esac
+case "$1" in reset|status) ;; *) sleep "${FAKE_SLEEP:-0}" || exit 1 ;; esac
 echo "finish $n $1" >> "$SCENARIO/events"
 case " ${FAKE_FAIL_HELPER:-} " in *" $n $1 "*) echo "$n $1 broke" >&2; exit 1 ;; esac
 ENVSH
@@ -758,7 +778,7 @@ S=1
 par_run "all" FAKE_SLEEP=$S
 check "run: all seven suites ran, with their own thread counts, and the run ends well" '[ "$CODE" = 0 ] && grep -qx "start matrix_env --test-threads=1" "$EVENTS" && grep -qx "start smb_fuse_env --test-threads=1" "$EVENTS" && grep -qx "start addon_caldav::env_tests --test-threads=1" "$EVENTS" && grep -qx "start mail_env --test-threads=1" "$EVENTS" && grep -qx "start forgejo_env --test-threads=1" "$EVENTS" && grep -qx "start tex_env --test-threads=4" "$EVENTS" && grep -qx "start zammad::env_tests --test-threads=1" "$EVENTS"'
 # sequential: 3 helpers (3 S) + the two warm-ups (2 S) + 6 suites of 3 S (18 S) = 23 S = 23 s;
-# at the same time: helpers S + warm-ups 2 S + suites 3 S = 6 S = 6 s plus the polling.
+# at the same time: helpers 2 S (the two Forgejo copies go one after the other) + warm-ups 2 S + suites 3 S = 7 S plus the polling.
 # The bound 12 S (about half of the sum) sits in the middle: measured 7.4 s, so 4 s of extra overhead are fine, and the sum (23 s) fails by far.
 LIMIT_MS=$((S * 12000))
 check "run: the stacks, the image and the suites go at the same time (about as long as the slowest, not the sum)" '[ "$MS" -lt "$LIMIT_MS" ]'
@@ -801,6 +821,27 @@ check "run: and the stacks are taken down again" '[ "$(grep -c "^begin caldav re
 par_run "image failing" FAKE_FAIL_HELPER="tex build"
 check "run: an image that cannot be built fails the run before any suite" '
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the TeX image could not be built" && ! grep -q "^start " "$EVENTS"'
+
+# spec: DEV-196: both Forgejo copies are taken down in every case: a failed start of either, a stopped run
+# once before the stacks and at least once at the end (a signal's trap and the exit trap may both run the cleanup)
+both_reset() { [ "$(grep -c "^begin forgejo reset$" "$EVENTS")" -ge 2 ] && [ "$(grep -c "^begin forgejo-https reset$" "$EVENTS")" -ge 2 ]; }
+par_run "forgejo plain failing" FAKE_FAIL_HELPER="forgejo up" SHALE_ENV_TESTS_SUITES="forgejo_env"
+check "run: when the plain Forgejo copy does not come up the HTTPS one is not started, both are shown and taken down (DEV-196)" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "a stack did not come up: up-forgejo" && ! grep -q "^begin forgejo-https up$" "$EVENTS" &&
+  grep -qx "begin forgejo status" "$EVENTS" && grep -qx "begin forgejo-https status" "$EVENTS" && both_reset && ! grep -q "^start " "$EVENTS"'
+par_run "forgejo https failing" FAKE_FAIL_HELPER="forgejo-https up" SHALE_ENV_TESTS_SUITES="forgejo_env"
+check "run: when the HTTPS Forgejo copy does not come up no suite starts and both copies are taken down (DEV-196)" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "forgejo-https up broke" && both_reset && ! grep -q "^start " "$EVENTS"'
+# a run stopped while the first copy starts (the stand-in would take a minute)
+N=$((N + 1)); export SCENARIO="$TMP/p$N"; mkdir -p "$SCENARIO"; EVENTS="$SCENARIO/events"; : > "$EVENTS"
+env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES=forgejo_env FAKE_SLEEP=60 PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
+  SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" sh "$SCRIPT" run podman > "$SCENARIO/out" 2>&1 &
+STOPPED=$!
+i=0; while [ "$i" -lt 600 ] && ! grep -qx "begin forgejo up" "$EVENTS"; do i=$((i + 1)); sleep 0.1; done
+kill -TERM "$STOPPED" 2>/dev/null
+wait "$STOPPED"; CODE=$?; MS=0; OUT=$(cat "$SCENARIO/out")
+check "run: a run stopped while the Forgejo copies start takes both down and starts nothing more (DEV-196)" '
+  [ "$CODE" != 0 ] && grep -qx "begin forgejo up" "$EVENTS" && ! grep -q "^begin forgejo-https up$" "$EVENTS" && both_reset && ! grep -q "^start " "$EVENTS"'
 
 # the warm-up (#462): one cargo before any suite, so a fresh toolchain is installed once
 par_run "warm-up" FAKE_SLEEP=0.05

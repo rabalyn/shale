@@ -8,10 +8,12 @@
 
 use crate::busy::Cancel;
 use crate::drawing::{self, Element, Scene, View};
+use crate::i18n::tr;
 use crate::markdown;
 use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
 use crate::pdf::write::{restyle, Bookmark, Dest, Doc, FontKind, Image, Page, Rgba, TextStyle};
+use crate::property_doc::{Holds, Property};
 use crate::theme;
 use crate::vault::{FileKind, Vault};
 use eframe::egui::{self, Color32, Pos2, Shape, Vec2};
@@ -2344,7 +2346,7 @@ pub fn draw_scene(page: &mut Page, scene: &Scene, area: [f32; 4], dark: bool, bg
     let ctx = egui::Context::default();
     let painter = egui::Painter::new(ctx, egui::LayerId::background(), egui::Rect::EVERYTHING);
     let no_textures = crate::drawing::pictures::Pictures::new();
-    for e in scene.live() {
+    for e in scene.shown() {
         let picture = if e.kind == "image" { e.extra.get("fileId").and_then(|v| v.as_str()).and_then(|id| pictures.get(id)) } else { None };
         if let Some(&idx) = picture {
             let b = e.bounds();
@@ -2399,7 +2401,7 @@ fn draw_text_element(page: &mut Page, e: &Element, view: &View, dark: bool) {
         3 | 8 => FontKind::Mono,
         _ => FontKind::Hand,
     };
-    let size = e.font_size.unwrap_or(20.0) as f32 * view.zoom;
+    let size = e.letter_size() * view.zoom;
     let mut color = drawing::parse_color(&e.stroke_color).unwrap_or(Color32::BLACK);
     if dark {
         color = drawing::dark_variant(color);
@@ -2476,6 +2478,27 @@ pub fn export_drawing(scene: &Scene, title: &str, opts: &ExportOptions, pictures
     draw_scene(doc.page(p), scene, [left + (aw - dw) / 2.0, top + (ah - dh) / 2.0, dw, dh], dark, None, &pics);
     finish(doc, &ExportOptions { page_numbers: false, ..opts.clone() }, Vec::new()).map(|m| m.bytes)
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("print-paper", || tr("property-print-paper")),
+    Property::new("print-margins", || tr("property-print-margins")),
+    Property::new("print-font", || tr("property-print-font")),
+    Property::new("print-font-sans", || tr("property-print-font-sans")),
+    Property::new("print-font-mono", || tr("property-print-font-mono")),
+    Property::new("print-font-size", || tr("property-print-font-size")),
+    Property::new("print-line-spacing", || tr("property-print-line-spacing")),
+    Property::new("print-paragraph-spacing", || tr("property-print-paragraph-spacing")),
+    Property::new("print-align", || tr("property-print-align")).words(&[("justify", None), ("left", None)]),
+    Property::new("print-heading-color", || tr("property-print-heading-color")),
+    Property::new("print-heading-weight", || tr("property-print-heading-weight")).words(&[("bold", None), ("normal", None)]),
+    Property::new("print-heading-sizes", || tr("property-print-heading-sizes")),
+    Property::new("print-title", || tr("property-print-title")).holds(Holds::Flag),
+    Property::new("print-toc", || tr("property-print-toc")).holds(Holds::Flag),
+    Property::new("print-toc-page-break", || tr("property-print-toc-page-break")).holds(Holds::Flag),
+    Property::new("print-break-before", || tr("property-print-break-before")).words(&[("1", None), ("2", None), ("3", None)]),
+    Property::new("print-include-books", || tr("property-print-include-books")).holds(Holds::Flag).fits(&["book"]),
+];
 
 #[cfg(test)]
 pub(crate) mod tests {

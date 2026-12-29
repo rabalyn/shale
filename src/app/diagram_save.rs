@@ -4,16 +4,24 @@
 
 use super::diagram_tab::Notice;
 use super::{conflict_message, ShaleApp, View};
+use crate::extension::diagram::Built;
 use crate::git::TreeGuard;
 use crate::i18n::{tr, tr_args};
 use crate::vault::FileStamp;
-use crate::vault::{rel_to_string, Saved};
+use crate::vault::{rel_to_string, Saved, Stamp};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// How long leaving the vault or the program waits for the add-ons, for all diagrams together.
 pub(super) const LEAVE_LIMIT: Duration = Duration::from_secs(10);
 const SETTLE_STEP: Duration = Duration::from_millis(5);
+
+/// What "Save as…" writes of a diagram (VAULT-078): the bytes, and the checked file they come from when there are edits.
+pub(super) struct DiagramCopy {
+    pub(super) bytes: Arc<[u8]>,
+    built: Option<Built>,
+}
 
 impl ShaleApp {
     /// Asks for a save of the diagram `rel` without waiting for the add-on: written now when the checked file is there, else by [`ShaleApp::autosave_diagrams`] when it
@@ -168,6 +176,60 @@ impl ShaleApp {
                 self.toast_note(tr_args("diagram-save-failed", &[("name", rel_to_string(rel).as_str()), ("why", why.as_str())]), rel.to_path_buf());
             }
         }
+    }
+
+    /// The bytes of the diagram at `rel` for a new file: what it was read or written as when nothing was changed, else only a checked file that holds every change. A text that is in no
+    /// change refuses. When the checked file is not there yet, it is asked for, so that a second try finds it.
+    pub(super) fn diagram_copy(&mut self, rel: &Path) -> Result<DiagramCopy, String> {
+        let unchecked = || tr_args("diagram-not-checked", &[("name", rel_to_string(rel).as_str())]);
+        let tab = self.diagram_tabs.tab_mut(rel).ok_or_else(unchecked)?;
+        tab.apply_typed();
+        let doc = tab.doc.as_mut().ok_or_else(unchecked)?;
+        if doc.held_text().is_some() {
+            return Err(doc.refusal().map_or_else(unchecked, str::to_string));
+        }
+        if !doc.changed() {
+            return Ok(DiagramCopy { bytes: Arc::clone(&doc.base), built: None });
+        }
+        if let Some(built) = doc.built().cloned() {
+            return Ok(DiagramCopy { bytes: Arc::clone(&built.bytes), built: Some(built) });
+        }
+        if let Some(session) = &tab.session {
+            doc.want_save();
+            doc.start_build(session);
+        }
+        if doc.checking() {
+            return Err(tr_args("diagram-checking", &[("name", rel_to_string(rel).as_str()), ("button", tr("unplaced-save-as-button").as_str())]));
+        }
+        Err(unchecked())
+    }
+
+    /// The diagram, now at `new`, starts from the file that "Save as…" wrote there.
+    pub(super) fn diagram_copy_written(&mut self, new: &Path, copy: &DiagramCopy) {
+        let Some(abs) = self.vault.as_ref().map(|v| v.abs(new)) else { return };
+        let Some(tab) = self.diagram_tabs.tab_mut(new) else { return };
+        let stamp = Stamp::of_bytes(&copy.bytes);
+        if let Some(doc) = tab.doc.as_mut() {
+            match &copy.built {
+                Some(built) => {
+                    // (a file the add-on could not make whole counts as foreign: a later write keeps it)
+                    if built.refused.is_none() {
+                        doc.written(built, stamp);
+                    } else {
+                        doc.copied(built);
+                    }
+                    if let Some(session) = &tab.session {
+                        session.written(built);
+                    }
+                }
+                None => {
+                    doc.error = None;
+                    doc.retry.clear();
+                }
+            }
+        }
+        tab.watch.opened = stamp_if_still(&abs, &copy.bytes).or(tab.watch.opened.take());
+        crate::app::diagram_tab::written::record(self.addons_app.data_root(), &abs, stamp);
     }
 
     /// After a write of a diagram whose edits came from the recovery folder: that file is not offered again. What it holds and the write did not take goes into a new one first; when that

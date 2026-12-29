@@ -29,6 +29,29 @@ pub fn contrast(a: Color32, b: Color32) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
+/// Black or white, whichever stands out more from `bg`: at least 4.58:1 on every colour.
+pub fn readable_ink(bg: Color32) -> Color32 {
+    if contrast(Color32::BLACK, bg) >= contrast(Color32::WHITE, bg) {
+        Color32::BLACK
+    } else {
+        Color32::WHITE
+    }
+}
+
+/// How text on a `<mark>` of the colour `rgba` is drawn on `page` (EDIT-479, EDIT-480): the background and the colour of the text that
+/// would be `ink`. A mark that Shale wrote itself (`own`) is a soft tint of the theme under text that keeps its colour, moved until it can
+/// be read; on any other mark the text is black or white, unless the writer gave a font colour (`chosen`).
+pub fn on_mark(rgba: [u8; 4], page: Color32, ink: Color32, own: bool, chosen: bool) -> (Color32, Color32) {
+    let over = mix(page, Color32::from_rgb(rgba[0], rgba[1], rgba[2]), f32::from(rgba[3]) / 255.0);
+    let bg = if own { mix(page, over, 0.3) } else { over };
+    let text = match () {
+        _ if chosen => ink,
+        _ if own => lift(ink, bg, readable_ink(bg), 4.5),
+        _ => readable_ink(bg),
+    };
+    (bg, text)
+}
+
 /// `c`, moved towards `toward` in steps of a twentieth until its contrast against `bg` is at
 /// least `min` (it ends at `toward` when that never happens).
 pub fn lift(c: Color32, bg: Color32, toward: Color32, min: f32) -> Color32 {

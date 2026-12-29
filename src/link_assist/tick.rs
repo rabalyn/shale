@@ -2,7 +2,7 @@
 //! does, and a pick writes their link in its place. It also opens on an empty line that was just made (EDIT-474), with no row chosen,
 //! so that Enter stays the text's until something is typed or an arrow key is pressed.
 
-use super::at_names::{wiki_link, Names};
+use super::at_names::{in_box, wiki_link, Names};
 use super::LinkAssist;
 use crate::callout::attendees;
 use crate::editor::{BoxOut, EditorAction};
@@ -11,6 +11,7 @@ use crate::markdown;
 use crate::vault::Vault;
 use eframe::egui::{self, Key, Modifiers, Ui};
 use egui::text::{CCursor, CCursorRange};
+use std::path::Path;
 
 /// No row is marked.
 const NONE: usize = usize::MAX;
@@ -28,10 +29,6 @@ pub(super) struct Tick {
     waiting: bool,
     /// how many line breaks the text had before the keys of this frame
     breaks: Option<usize>,
-    /// a line was made behind the text box, which has its cursor on it from the next frame on
-    late: bool,
-    /// a line was made in the last frame
-    made: bool,
     /// this frame: the link of the row picked by the keyboard
     pub(super) pick: Option<String>,
 }
@@ -54,12 +51,16 @@ impl LinkAssist {
         self.tick.breaks = Some(breaks(text));
         self.tick.pick = None;
         let n = self.tick.list.rows().count();
-        if !self.tick.list.open || n == 0 {
+        if !self.tick.list.open {
             return;
         }
         if crate::overlay::take_esc(ui.ctx(), self.id.with("tick")) {
             self.tick.dismissed = self.tick.line;
             self.tick.close();
+            return;
+        }
+        // (only the line that says everyone is in the box: the other keys are the text's)
+        if n == 0 {
             return;
         }
         let (down, up) = ui.input_mut(|i| (super::down_key(i), super::up_key(i)));
@@ -82,17 +83,11 @@ impl LinkAssist {
         let Some((new, at)) = attendees::starter(text, cursor) else { return };
         *text = new;
         self.set_cursor_byte(ui, text, at);
-        self.tick.late = true;
     }
 
     /// After the text box: open, fill and draw the list of the line the cursor is on, and write its pick.
-    pub(super) fn tick_step(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, out: &BoxOut, typing: bool) -> (bool, Option<EditorAction>) {
-        if std::mem::take(&mut self.tick.late) {
-            self.tick.made = true;
-            ui.ctx().request_repaint();
-            return (false, None);
-        }
-        let grew = self.tick.breaks.take().is_some_and(|n| breaks(text) > n) | std::mem::take(&mut self.tick.made);
+    pub(super) fn tick_step(&mut self, ui: &mut Ui, (note, text): (&Path, &mut String), vault: &Vault, out: &BoxOut, typing: bool) -> (bool, Option<EditorAction>) {
+        let grew = self.tick.breaks.take().is_some_and(|n| breaks(text) > n);
         let typed_now = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Text(_) | egui::Event::Paste(_) | egui::Event::Ime(egui::ImeEvent::Commit(_)))));
         let area = self.id.with("tick");
         let on_list = self.tick.list.open && ui.input(|i| i.pointer.interact_pos()).zip(ui.ctx().memory(|m| m.area_rect(area))).is_some_and(|(p, r)| r.contains(p));
@@ -122,14 +117,17 @@ impl LinkAssist {
             self.tick.names = Names::default();
         }
         let mut names = std::mem::take(&mut self.tick.names);
-        if let Some(listing) = self.fill_names(vault, true, &typed.text, &mut names) {
+        let line = text[..typed.line].matches('\n').count();
+        // a line of a block inside the list takes no group
+        let takes = || attendees::box_at(text, typed.start).is_some_and(|head| attendees::group_instead(text, head, line, "> [!group] g\n> - p").is_some());
+        if let Some(listing) = self.fill_names(vault, true, &typed.text, &mut names, (&|| in_box(vault, note, text, line, Some(line)), &takes)) {
             // nothing typed, or only the row that would make a contact: a name can stay as text
             self.tick.waiting = typed.text.is_empty() || listing.rows.first().is_some_and(|r| !names.exists(&r.link));
             self.tick.list.listing = listing;
             self.tick.list.sel = if self.tick.waiting { NONE } else { 0 };
         }
         self.tick.names = names;
-        let any = self.tick.list.rows().next().is_some();
+        let any = self.tick.list.rows().next().is_some() || self.tick.list.listing.hint.is_some();
         self.tick.list.open = any;
         let mut picked = self.tick.pick.take();
         if picked.is_none() && self.tick.list.open {
@@ -139,6 +137,23 @@ impl LinkAssist {
             picked = drawn.clicked.and_then(|c| self.tick.list.rows().nth(c.row).map(|r| r.link.clone()));
         }
         let Some(name) = picked else { return (false, None) };
+        if let Some(group) = self.tick.names.group(&name) {
+            let (block, said) = self.group_pick(vault, (note, text), &group, (line, Some(line)));
+            let said = said.map(EditorAction::Say);
+            let placed = block.and_then(|block| attendees::box_at(text, typed.start).and_then(|head| attendees::group_instead(text, head, line, &block)));
+            self.tick.close();
+            let Some((range, new)) = placed else { return (false, said) };
+            let before = text.clone();
+            let end = range.start + new.len();
+            text.replace_range(range, &new);
+            let end = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, end)));
+            sel.record_edit(ui.ctx(), &before, text, end);
+            sel.set(ui.ctx(), end);
+            ui.ctx().memory_mut(|m| m.request_focus(self.id));
+            ui.ctx().request_repaint();
+            self.tick_written = Some(before);
+            return (true, said);
+        }
         let new = !self.tick.names.exists(&name);
         let before = text.clone();
         let lead = if text[..typed.start].ends_with(' ') { "" } else { " " };

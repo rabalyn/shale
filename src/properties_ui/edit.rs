@@ -2,6 +2,7 @@
 //! [`ReaderAction::SetProperty`]; the window writes it into the note. The card keeps no value of its own beyond the
 //! text a field holds while it has the focus.
 
+use super::offers;
 use crate::properties::{self, Card, PropType, Value};
 use crate::reader::ReaderAction;
 use crate::theme;
@@ -36,10 +37,14 @@ fn set(key: &str, value: Value) -> Option<ReaderAction> {
 /// The rows of `c` as widgets. `text` is the note, which says which rows may be changed (a text block or a nested
 /// map is shown and left alone).
 pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
+    offers::open(ui, rel, text);
     for (key, values, plain) in c.edit_rows() {
-        let ty = c.type_of(key, &vault.prop_types);
+        let mut ty = c.type_of(key, &vault.prop_types);
         // text that is not one plain string (a list under a declared text type) is not flattened
         let free = properties::editable(text, key) && (ty != PropType::Text || plain || values.is_empty());
+        if ty == PropType::Text && offers::many(ui, rel, key) {
+            ty = PropType::List;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{key}:")).color(theme::palette().muted));
             let one = values.first().map_or("", |v| v.trim());
@@ -106,33 +111,16 @@ fn delete_menu(ui: &mut Ui, key: &str) -> Option<ReaderAction> {
 fn add_property(ui: &mut Ui, vault: &Vault, rel: &Path, present: &[&str], out: &mut Option<ReaderAction>) {
     let name_id = Id::unique((ui.scope_id(), "shale-property-new", rel));
     let type_id = Id::unique((ui.scope_id(), "shale-property-new-type", rel));
-    let names_id = Id::unique((ui.scope_id(), "shale-property-names", rel));
     ui.horizontal_wrapped(|ui| {
         let mut name: String = ui.ctx().data(|d| d.get_temp(name_id)).unwrap_or_default();
         let mut chosen: PropType = ui.ctx().data(|d| d.get_temp(type_id)).unwrap_or(PropType::Text);
         let r = ui.add(egui::TextEdit::singleline(&mut name).id(name_id).hint_text("Add property").desired_width(140.0));
-        // the names of the vault: gathered once while the field is in use
-        let active = r.has_focus() || !name.trim().is_empty();
-        let names: std::sync::Arc<Vec<String>> = if active {
-            let cached: Option<std::sync::Arc<Vec<String>>> = ui.ctx().data(|d| d.get_temp(names_id));
-            cached.unwrap_or_else(|| {
-                let names = std::sync::Arc::new(properties::names_in(vault.notes.values().map(|n| n.text.as_str())));
-                ui.ctx().data_mut(|d| d.insert_temp(names_id, names.clone()));
-                names
-            })
-        } else {
-            ui.ctx().data_mut(|d| d.remove_temp::<std::sync::Arc<Vec<String>>>(names_id));
-            Default::default()
-        };
+        let active = r.has_focus() || !name.trim().is_empty() || offers::held(ui, name_id);
+        if let Some(n) = offers::names(ui, name_id, active, rel, &name) {
+            name = n;
+        }
         let typed = name.trim().to_lowercase();
         let ok = properties::valid_name(&name, present);
-        if active {
-            for n in names.iter().filter(|n| !present.contains(&n.as_str()) && n.contains(&typed) && **n != typed).take(5) {
-                if crate::clickable::clickable(ui, egui::Label::new(RichText::new(n).small().color(theme::palette().tag))).on_hover_text("Use this name").clicked() {
-                    name = n.clone();
-                }
-            }
-        }
         // a name that has a type takes it
         let declared = vault.prop_types.get(&typed);
         let ty = declared.unwrap_or(chosen);
@@ -212,6 +200,15 @@ pub(super) fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: im
     let id = Id::unique((ui.scope_id(), "shale-property-field", rel, key));
     let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));
+    let held = offers::held(ui, id);
+    if let Some(value) = offers::values(ui, id, r.has_focus() || held, rel, key, if buf == current { "" } else { &buf }) {
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        return (value != current && valid(&value)).then_some(value);
+    }
+    if held && r.lost_focus() {
+        ui.ctx().data_mut(|d| d.insert_temp(id, buf));
+        return None;
+    }
     let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
     if r.lost_focus() || escaped {
         ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
@@ -259,8 +256,18 @@ fn list(ui: &mut Ui, rel: &Path, key: &str, values: &[String]) -> Option<ReaderA
     let enter = r.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
     let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
     let backspace = r.has_focus() && was_empty && buf.is_empty() && ui.input(|i| i.key_pressed(Key::Backspace));
+    let held = offers::held(ui, id);
+    if let Some(value) = offers::values(ui, id, r.has_focus() || held, rel, key, &buf) {
+        let mut next = items.clone();
+        if !next.contains(&value) {
+            next.push(value);
+        }
+        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        r.request_focus();
+        return set(key, Value::List(next));
+    }
     // a comma ends an item as Enter does
-    let ended = buf.contains(',') || enter || r.lost_focus();
+    let ended = buf.contains(',') || enter || (r.lost_focus() && !held);
     if escaped {
         buf.clear();
         r.surrender_focus();

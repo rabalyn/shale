@@ -49,7 +49,7 @@ pub fn path(kind: Kind) -> &'static str {
         // a picture
         Kind::Carousel => "M3 6 H21 V18 H3 Z M3 15 L9 10 L14 15 L17 12 L21 16",
         // two people
-        Kind::Attendees => "M5.5 8 C5.5 6.07 7.07 4.5 9 4.5 C10.93 4.5 12.5 6.07 12.5 8 C12.5 9.93 10.93 11.5 9 11.5 C7.07 11.5 5.5 9.93 5.5 8 Z M3 20 C3 16.5 5.5 14.5 9 14.5 C12.5 14.5 15 16.5 15 20 M15 4.8 C17 5 18.5 6.3 18.5 8 C18.5 9.7 17 11 15 11.2 M17 14.8 C19.5 15.5 21 17.3 21 20",
+        Kind::Attendees | Kind::Group => "M5.5 8 C5.5 6.07 7.07 4.5 9 4.5 C10.93 4.5 12.5 6.07 12.5 8 C12.5 9.93 10.93 11.5 9 11.5 C7.07 11.5 5.5 9.93 5.5 8 Z M3 20 C3 16.5 5.5 14.5 9 14.5 C12.5 14.5 15 16.5 15 20 M15 4.8 C17 5 18.5 6.3 18.5 8 C18.5 9.7 17 11 15 11.2 M17 14.8 C19.5 15.5 21 17.3 21 20",
         // `shape` never gives a custom type
         Kind::Custom(_) => unreachable!("shape() resolves a custom type"),
     }

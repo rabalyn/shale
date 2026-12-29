@@ -35,7 +35,7 @@ src/config.rs | default | 106
 src/data_usage/caches.rs | builtin | 152
 src/diagram_canvas/layout.rs | layered | 189
 src/dialog.rs | show_inner | 120
-src/drawing.rs | continue_drag | 176
+src/drawing.rs | continue_drag | 172
 src/drawing.rs | ui | 202
 src/drawing/connect.rs | properties | 246
 src/editor.rs | show_text | 403
@@ -45,7 +45,6 @@ src/fold_ui.rs | paint | 131
 src/gitsync/wizard/ui.rs | body | 210
 src/history/compare_ui.rs | body | 206
 src/html_markdown.rs | convert | 141
-src/http_curl.rs | request_hop | 101
 src/import.rs | import | 208
 src/import/dialog.rs | show | 264
 src/import/tb_store.rs | mork_rows | 103

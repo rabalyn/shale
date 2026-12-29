@@ -2,10 +2,11 @@
 //! member in the order of `members`, without markers.
 
 use super::block;
-use super::model::person_notes;
+use super::model::{found_members, member_link};
 use crate::file_drag::links::link_for;
 use crate::vault::Vault;
-use std::path::Path;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 
 /// What is inserted for a group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,8 +33,38 @@ pub fn for_group(vault: &Vault, books: &[String], group: &Path, from: Option<&Pa
         How::Link => vec![],
         How::People => {
             let note = vault.notes.get(group)?;
-            person_notes(vault, books, group, &note.text).iter().filter_map(|p| link_for(vault, p, from)).collect()
+            // with the name the group writes for each (PPL-072)
+            found_members(vault, books, group, &note.text).0.iter().filter_map(|(p, alias)| member_link(vault, p, alias.as_deref(), from)).collect()
         }
     };
     Some(text(how, &group_link, &people))
+}
+
+/// A group to be put into an attendee list (EDIT-481): its block without those who are in the list already.
+pub struct ForBox {
+    /// none: there is nobody to put in
+    pub block: Option<String>,
+    /// the names of the members who are in the list already, each left out of the block
+    pub already: Vec<String>,
+    /// the members no person note answers to (PPL-071)
+    pub missing: Vec<String>,
+}
+
+/// The block of the group note `group` for a list of the note `from` that holds the person notes `present`. None when the vault has no
+/// such group note.
+pub fn for_box(vault: &Vault, books: &[String], group: &Path, from: Option<&Path>, present: &HashSet<PathBuf>) -> Option<ForBox> {
+    let group_link = link_for(vault, group, from)?;
+    let note = vault.notes.get(group)?;
+    let (found, missing) = found_members(vault, books, group, &note.text);
+    let (there, new): (Vec<_>, Vec<_>) = found.into_iter().partition(|(rel, _)| present.contains(rel));
+    let people: Vec<String> = new.iter().filter_map(|(p, alias)| member_link(vault, p, alias.as_deref(), from)).collect();
+    let already = there.iter().map(|(rel, alias)| alias.clone().unwrap_or_else(|| rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default())).collect();
+    let block = (!people.is_empty()).then(|| text(How::People, &group_link, &people));
+    Some(ForBox { block, already, missing })
+}
+
+/// The members of the group note `group` that no person note answers to, by the name written for each (PPL-071): a block of its people
+/// is without them.
+pub fn not_found(vault: &Vault, books: &[String], group: &Path) -> Vec<String> {
+    vault.notes.get(group).map_or_else(Vec::new, |note| found_members(vault, books, group, &note.text).1)
 }

@@ -103,7 +103,10 @@ pub fn classify(error: &str) -> Problem {
         Problem::SshKey
     } else if has(&["host key verification failed", "remote host identification has changed"]) {
         Problem::HostKey
-    } else if has(&["ssl certificate", "certificate verify failed", "unable to get local issuer", "self-signed", "self signed", "ssl: no alternative certificate", "error setting certificate"]) && !has(&["authentication failed"]) {
+    // "certificate verification failed" is what a git with GnuTLS says (Debian, Ubuntu)
+    } else if has(&["ssl certificate", "certificate verify failed", "certificate verification failed", "unable to get local issuer", "self-signed", "self signed", "ssl: no alternative certificate", "error setting certificate"])
+        && !has(&["authentication failed"])
+    {
         Problem::Certificate
     } else if has(&["text/html", "<html", "<!doctype html", "unable to update url base from redirection", "-http-push failed"]) {
         Problem::LoginPage

@@ -21,10 +21,10 @@ pub(crate) use crate::gitsync::schedule::GIT_SYNC;
 pub(crate) const LFS_SETUP: Key = Key::new("git-lfs-setup");
 
 /// The LFS download queue as a task (JOB-026): one download runs at a time, the others wait in
-/// `pulls`. It cannot be stopped, because `git lfs pull` writes the files itself.
+/// `pulls`. It cannot be stopped: the download takes no stop request.
 pub(crate) const LFS_DOWNLOAD: Key = Key::new("git-lfs-download");
 
-/// A running `git lfs pull`: for one file a player asked for, or for the whole vault (`always`).
+/// A running LFS download: for one file a player asked for, or for the whole vault (`always`).
 struct PullJob {
     vault: PathBuf,
     /// The file (absolute); None: the whole repository.
@@ -91,6 +91,8 @@ pub struct SyncState {
     pull: Option<PullJob>,
     /// Files asked for while a download runs (absolute paths); None: the whole vault.
     pub(crate) pulls: VecDeque<Option<PathBuf>>,
+    /// The failure of the last download of the whole vault that was told: the same one is not told again (SYNC-250).
+    pull_told: Option<String>,
     /// `git --version`, looked up once (None inside = git is missing).
     pub(crate) git_version: Option<Option<String>>,
     /// What the cheap checks found when the last sync failed for an SSH key (SYNC-077): written by the
@@ -159,6 +161,7 @@ impl SyncState {
         self.lfs_job = None;
         self.pull = None;
         self.pulls.clear();
+        self.pull_told = None;
         self.last_start = None;
         self.last = None;
         self.last_report = None;
@@ -297,7 +300,7 @@ impl ShaleApp {
             self.sync.pull = None;
             match (file, same_vault, r) {
                 (Some(abs), _, r) => self.media.download_done(ctx, &abs, r),
-                (None, true, Err(e)) => self.toast(format!("Downloading the LFS files failed: {e}")),
+                (None, true, r) => self.whole_pull_ended(r),
                 _ => {}
             }
             ctx.request_repaint();
@@ -311,7 +314,19 @@ impl ShaleApp {
         }
     }
 
-    /// `git lfs pull` in the background, holding the tree lock: for one file (SYNC-020, VAULT-018
+    /// A download of the whole vault ended. It follows every sync, so a failure that did not change is not told again.
+    fn whole_pull_ended(&mut self, r: Result<(), String>) {
+        match r {
+            Ok(()) => self.sync.pull_told = None,
+            Err(e) if self.sync.pull_told.as_ref() != Some(&e) => {
+                self.toast(format!("Downloading the LFS files failed: {e}"));
+                self.sync.pull_told = Some(e);
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// An LFS download in the background, the tree lock held while files are written: for one file (SYNC-020, VAULT-018
     /// checks its path) or for the whole vault.
     /// False: a download task is still listed, nothing was started.
     fn start_pull(&mut self, ctx: &egui::Context, root: PathBuf, file: Option<PathBuf>) -> bool {
@@ -1220,6 +1235,27 @@ mod tests {
         wait(&mut app);
         let texts = h.texts(&mut app);
         assert!(has(&texts, "Last sync ") && has(&texts, "up to date with the remote") && !has(&texts, "failed"), "{texts:?}");
+    }
+
+    // spec: SYNC-250, SEC-105
+    #[test]
+    fn sync_250_the_same_lfs_refusal_is_told_once_by_the_sync_and_the_download() {
+        let root = test_dir::TestDir::new("app-sync-lfs-told");
+        let v = root.join("vault");
+        std::fs::create_dir_all(&v).unwrap();
+        let mut app = app_on(&v);
+        let told = |app: &ShaleApp, part: &str| app.toasts.iter().filter(|(t, _)| t.contains(part)).count();
+        let refusal = "“a.mp3” was not uploaded, so nothing was pushed: 192.168.1.5 is not the server itself";
+        for _ in 0..2 {
+            app.after_sync(&v, Err(refusal.into()));
+            app.whole_pull_ended(Err(refusal.into()));
+        }
+        assert_eq!((told(&app, "Git sync failed"), told(&app, "Downloading the LFS files failed")), (1, 1), "{:?}", app.toasts);
+        // another problem is told, and the old one again after a success
+        app.whole_pull_ended(Err("another".into()));
+        app.whole_pull_ended(Ok(()));
+        app.whole_pull_ended(Err("another".into()));
+        assert_eq!(told(&app, "Downloading the LFS files failed"), 3, "{:?}", app.toasts);
     }
 
     // spec: JOB-011

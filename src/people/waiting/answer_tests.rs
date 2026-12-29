@@ -297,3 +297,68 @@ fn nav_084_ten_answers_of_three_notes_write_each_note_once_and_a_failing_note_ke
         assert_eq!(listed(root).len(), if fails.is_empty() { 0 } else { 3 }, "{fails}");
     }
 }
+
+// spec: PPL-063, EDIT-478
+#[test]
+fn edit_478_adding_a_value_to_a_row_of_links_keeps_each_link_whole() {
+    let dir = TestDir::new("answer-links");
+    let root: &Path = &dir;
+    put(root, ANNA, "---\nphones: [[Ben]], [[Carl]]\n---\nText.\n");
+    keep(root, "phones", "\"2\"");
+    let entry = listed(root).remove(0);
+    give(root, &entry, Answer::Add).unwrap();
+    assert_eq!(read(root, ANNA), "---\nphones: [\"[[Ben]]\", \"[[Carl]]\", \"2\"]\n---\nText.\n");
+}
+
+// spec: PPL-075, PPL-076
+#[test]
+fn ppl_076_a_row_answers_its_own_block_and_only_added_people_take_one_button() {
+    let green = |name: &str| format!("> - <mark style=\"background: #c6efce;\">[[{name}]] (added 2026-12-14)</mark>\n");
+    let note = format!("> [!group] [[Choir]]\n{}\ntext\n\n> [!group] [[Choir]]\n{}", green("Anna"), green("Ben"));
+    let dir = TestDir::new("answer-two-blocks");
+    let root: &Path = &dir;
+    put(root, "Book/List.md", &note);
+    let entries = listed(root);
+    let nth: Vec<_> = entries
+        .iter()
+        .map(|e| match &e.what {
+            What::Block { nth, .. } => *nth,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(nth, [Some((1, 2)), Some((2, 2))]);
+    assert_eq!(offered(&entries[1]), [Answer::KeepList]);
+    assert_eq!(label(&entries[1], Answer::KeepList), crate::i18n::tr("waiting-marks-ok"));
+    assert_eq!(give(root, &entries[1], Answer::UpdateList), Err(Refused::NotOffered));
+    give(root, &entries[1], Answer::KeepList).unwrap();
+    assert_eq!(read(root, "Book/List.md"), note.replace(&green("Ben"), "> - [[Ben]]\n"));
+}
+
+// spec: PPL-075
+#[test]
+fn ppl_075_the_mark_of_an_added_person_says_why_it_is_there() {
+    let line = "> - <mark style=\"background: #c6efce;\">[[Ben]] (added 2026-12-14)</mark> and more";
+    let text = format!("> [!group] [[Choir]]\n{line}\n");
+    let at = |s: &str| text.find(s).unwrap();
+    let tip = crate::i18n::tr_args("group-added-tip", &[("group", "Choir"), ("date", "2026-12-14")]);
+    assert_eq!(crate::people::groups::added_tip(&text, at("Ben")), Some(tip));
+    assert_eq!(crate::people::groups::added_tip(&text, at("and more")), None);
+    assert_eq!(crate::people::groups::added_tip(&text, at("[!group]")), None);
+}
+
+// spec: PPL-064, PPL-076
+#[test]
+fn ppl_076_a_row_listed_before_the_blocks_changed_takes_no_line_of_another_block() {
+    let block = "> [!group] [[Choir]]\n> - ~~[[Cara]]~~ (removed 2026-12-14)\n";
+    let dir = TestDir::new("answer-moved");
+    let root: &Path = &dir;
+    put(root, "Book/List.md", block);
+    let old = listed(root);
+    let row = old.iter().find(|e| matches!(e.what, What::Block { .. })).unwrap();
+    // the same group inserted above, while the list on screen is the old one
+    let now = format!("> [!group] [[Choir]]\n> - ~~[[Dana]]~~ (removed 2026-12-15)\n\n{block}");
+    put(root, "Book/List.md", &now);
+    let answered = answer(&TreeLock::default().hold(), root, Path::new("Book"), &old, row, Answer::UpdateList, &mut Disk(root));
+    assert_eq!(answered, Err(Refused::Changed));
+    assert_eq!(read(root, "Book/List.md"), now);
+}

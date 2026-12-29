@@ -47,7 +47,7 @@ pub fn resolver_sockets_where(exists: &dyn Fn(&Path) -> bool) -> Vec<PathBuf> {
 pub const PROXY_VARS: [&str; 7] = ["https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY"];
 
 /// The variables that name a certificate file or folder of the person's own; the files are read too.
-const CA_VARS: [&str; 3] = ["SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"];
+pub const CA_VARS: [&str; 3] = ["SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE"];
 
 /// The variables of Shale's environment that `curl` gets: the proxy, the certificate files and what Windows needs
 /// to run a program at all. Nothing else: not `HOME` and not `CURL_HOME` (no `.curlrc`), not `SSLKEYLOGFILE`
@@ -274,7 +274,7 @@ pub fn version_policy(macos: bool) -> Policy {
 }
 
 /// [`check_version_run`] for the curl of this computer, asked once per run of Shale (confined, no network).
-fn installed_version_ok() -> Result<(), String> {
+pub(crate) fn installed_version_ok() -> Result<(), String> {
     static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
     OK.get_or_init(|| {
         let mut cmd = crate::program::confined("curl", &version_policy(cfg!(target_os = "macos")));
@@ -309,11 +309,13 @@ pub fn unbrokered_exit(code: i32, stderr: &str) -> i32 {
 /// broker (the caller adds [`proxy_args`]; the broker resolves the name, checks it against the hop's link and connects; on Windows
 /// too, #1250). `who` is named in the connection log;
 /// `target` is the kind of address the core found for this hop. Keep the command until curl has ended.
-pub fn confined_curl(f: &Fetch, target: Target, who: &str) -> Result<(std::process::Command, PathBuf), String> {
+pub fn confined_curl(f: &Fetch, target: Target, who: &str, budget: u64) -> Result<(std::process::Command, PathBuf), String> {
     installed_version_ok()?;
     let mut policy = curl(f);
     policy.target = target;
-    crate::program::confined_net("curl", &policy, &link_for(f.url, who, target))
+    let mut link = link_for(f.url, who, target);
+    link.budget = budget;
+    crate::program::confined_net("curl", &policy, &link)
 }
 
 /// The arguments that point curl at the broker's socket (SEC-071): `--proxy socks5h://localhost/<socket>` (the broker resolves the

@@ -74,6 +74,8 @@ impl W {
         doc.dirty = true;
         self.app.vault.as_mut().unwrap().set_note_text(rel, &new);
         self.app.save_note(crate::git::TreeGuard::shared_test(), rel);
+        // the typing is over (PPL-073)
+        self.app.groups_typing_over(crate::git::TreeGuard::shared_test(), true);
         self.hl.settle(&mut self.app);
         self.hl.frames(&mut self.app, 2);
         self.hl.settle(&mut self.app);
@@ -84,6 +86,7 @@ impl W {
         let rel = Path::new(rel);
         self.dirty_edit(rel, f);
         self.app.save_note(crate::git::TreeGuard::shared_test(), rel);
+        self.app.groups_typing_over(crate::git::TreeGuard::shared_test(), true);
     }
 
     /// The buffer of `rel` changed by `f`, not saved.
@@ -272,4 +275,108 @@ fn ppl_044_the_update_of_a_block_inside_an_open_person_note_changes_no_other_not
     // Meeting and Plan only: Ben's note is open, so it went through its buffer, not the job; no round of "changed" followed
     assert_eq!((w.app.history.groups.totals.read, w.app.history.groups.totals.written), (2, 2));
     assert!(!w.read("Meeting.md").contains("changed") && !w.read("Plan.md").contains("changed"));
+}
+
+// spec: PPL-071
+#[test]
+fn ppl_071_inserting_all_people_names_the_members_that_were_not_found() {
+    let mut w = W::with("not-found", &[("Adressbuch/Team A.md", "---\ntype: group\nmembers: [[Anna]], [[Nobody]]\n---\n")]);
+    w.app.open(Path::new("Host.md"), false);
+    w.hl.frames(&mut w.app, 3);
+    w.app.insert_group(Path::new("Host.md"), &group(), How::People);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.buffer("Host.md").contains("> - [[Anna]]"), "{}", w.buffer("Host.md"));
+    assert!(w.hl.text.iter().any(|(t, _)| t.contains("left out: 1 (Nobody)")), "{:?}", w.hl.text);
+}
+
+/// The note typed in and saved, as the autosave does, while it stays in front.
+fn typed(w: &mut W, f: impl Fn(&str) -> String) {
+    let rel = group();
+    w.dirty_edit(&rel, f);
+    w.app.save_note(crate::git::TreeGuard::shared_test(), &rel);
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.settle(&mut w.app);
+}
+
+fn without_ben(text: &str) -> String {
+    text.replace("  - \"[[Ben]]\"\n", "")
+}
+
+fn with_ben(text: &str) -> String {
+    text.replace("  - \"[[Anna]]\"\n", "  - \"[[Anna]]\"\n  - \"[[Ben]]\"\n")
+}
+
+/// Leave the note that is in front.
+fn leave(w: &mut W) {
+    w.app.open(Path::new("Host.md"), false);
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.settle(&mut w.app);
+}
+
+// spec: PPL-073
+#[test]
+fn ppl_073_members_retyped_with_a_save_in_between_mark_nothing() {
+    let mut w = W::new("retyped");
+    w.app.open(&group(), false);
+    w.hl.frames(&mut w.app, 3);
+    typed(&mut w, without_ben);
+    assert_eq!((w.read("Meeting.md"), w.read("Plan.md")), (MEETING.to_string(), PLAN.to_string()), "nothing is compared while it is typed");
+    typed(&mut w, with_ben);
+    leave(&mut w);
+    assert_eq!((w.read("Meeting.md"), w.read("Plan.md")), (MEETING.to_string(), PLAN.to_string()));
+}
+
+// spec: PPL-073
+#[test]
+fn ppl_073_a_group_note_is_compared_when_it_is_left_or_rests_with_no_half_typed_name() {
+    let mut w = W::new("left");
+    w.app.open(&group(), false);
+    w.hl.frames(&mut w.app, 3);
+    typed(&mut w, without_ben);
+    assert_eq!(w.read("Meeting.md"), MEETING);
+    leave(&mut w);
+    assert!(w.read("Meeting.md").contains(&w.removed("Ben")), "{}", w.read("Meeting.md"));
+
+    let mut w = W::new("rests");
+    w.app.open(&group(), false);
+    w.hl.frames(&mut w.app, 3);
+    typed(&mut w, |t| t.replace("[[Ben]]", "[[Car]]"));
+    crate::scheduler::advance(super::group_update::GROUP_QUIET);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.settle(&mut w.app);
+    assert_eq!(w.read("Meeting.md"), MEETING, "a name of nobody is still being typed");
+    typed(&mut w, |t| t.replace("[[Car]]", "[[Cara]]"));
+    crate::scheduler::advance(super::group_update::GROUP_QUIET);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.settle(&mut w.app);
+    let text = w.read("Meeting.md");
+    assert!(text.contains(&w.removed("Ben")) && text.contains(&w.added("Cara")), "{text}");
+}
+
+// spec: PPL-073
+#[test]
+fn ppl_073_a_change_still_being_typed_is_not_lost_when_shale_ends() {
+    let mut w = W::new("ends");
+    w.app.open(&group(), false);
+    w.hl.frames(&mut w.app, 3);
+    typed(&mut w, without_ben);
+    assert_eq!(w.read("Meeting.md"), MEETING);
+    w.app = ShaleApp::build(Options { screenshot: None, vault: Some(w.dir.to_path_buf()), view: None, keys: None }, false);
+    w.hl = Headless::new_held();
+    w.hl.settle(&mut w.app);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.settle(&mut w.app);
+    assert!(w.read("Meeting.md").contains(&w.removed("Ben")), "{}", w.read("Meeting.md"));
+}
+
+// spec: PPL-074
+#[test]
+fn ppl_074_a_person_removed_and_back_before_the_answer_has_the_line_as_it_was() {
+    let mut w = W::new("back");
+    w.edit("Adressbuch/Team A.md", without_ben);
+    assert!(w.read("Meeting.md").contains(&w.removed("Ben")));
+    w.edit("Adressbuch/Team A.md", with_ben);
+    assert_eq!((w.read("Meeting.md"), w.read("Plan.md")), (MEETING.to_string(), PLAN.to_string()));
 }

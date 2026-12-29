@@ -27,33 +27,19 @@ fn names(list: &[&str]) -> BTreeSet<String> {
     list.iter().map(|s| s.to_string()).collect()
 }
 
-/// The five policies of a git run on a vault, with the system's own `gitconfig` of the machine left out of the environment.
+/// The policies of a git run on a vault, with the system's own `gitconfig` of the machine left out of the environment.
 struct Policies {
     local: Policy,
     probe: Policy,
     web: Policy,
     ssh: Policy,
-    lfs_web: Policy,
-    lfs_ssh: Policy,
 }
 
 fn git_policies(dir: &Path) -> Policies {
     let env = |name: &str| -> Option<OsString> { (name == "GIT_CONFIG_SYSTEM").then(|| OsString::from("/dev/null")) };
     let (vault, temp) = (dir.join("vault"), dir.join("tmp"));
     let run = GitRun { program: Path::new("/usr/bin/git"), dir: &vault, git_dirs: &[], temp: &temp, env: &env };
-    let lfs = |remote: &Remote| {
-        let mut p = git::remote(&run, remote);
-        git::lfs_transfer(&mut p, &run);
-        p
-    };
-    Policies {
-        local: git::local(&run),
-        probe: git::probe(Path::new("/usr/bin/git"), None),
-        web: git::remote(&run, &Remote::Web(443)),
-        ssh: git::remote(&run, &Remote::Ssh(None)),
-        lfs_web: lfs(&Remote::Web(443)),
-        lfs_ssh: lfs(&Remote::Ssh(None)),
-    }
+    Policies { local: git::local(&run), probe: git::probe(Path::new("/usr/bin/git"), None), web: git::remote(&run, &Remote::Web(443)), ssh: git::remote(&run, &Remote::Ssh(None)) }
 }
 
 fn fetch(url: &str) -> Fetch<'_> {
@@ -84,16 +70,13 @@ fn sec_101_the_entries_of_each_policy_are_listed_in_full_for_linux_and_macos() {
         "group",
         "nsswitch.conf",
     ];
-    let lookup = ["resolv.conf", "hosts", "nsswitch.conf", "host.conf", "gai.conf", "services"];
-    let cases: [(&str, Need, Vec<String>); 8] = [
+    let cases: [(&str, Need, Vec<String>); 6] = [
         ("curl download", Need::CURL, with(&TLS_NAMES)),
         ("curl version", Need::BASE, with(&[])),
         ("git local", Need::GIT, with(&git)),
         ("git probe", Need::BASE, with(&[])),
         ("git over http", Need::GIT_WEB, with(&[&git[..], &TLS_NAMES[..]].concat())),
         ("git over ssh", Need::GIT_SSH, with(&[&git[..], &ssh[..]].concat())),
-        ("lfs over http", Need { names: true, ..Need::GIT_WEB }, with(&[&git[..], &TLS_NAMES[..], &lookup[..]].concat())),
-        ("lfs over ssh", Need { names: true, tls: true, ..Need::GIT_SSH }, with(&[&git[..], &ssh[..], &TLS_NAMES[..], &lookup[..]].concat())),
     ];
     for (what, need, list) in cases {
         let list: Vec<&str> = list.iter().map(String::as_str).collect();
@@ -127,7 +110,6 @@ fn sec_101_every_policy_of_curl_and_git_reads_its_entries_and_never_etc_or_a_fol
     let tls = TLS_NAMES;
     let plus = |more: &[&str]| -> BTreeSet<String> { base.iter().chain(more).map(|s| s.to_string()).collect() };
     let ssh_only = ["ssh/ssh_config", "ssh/ssh_config.d", "ssh/ssh_known_hosts", "ssh/ssh_known_hosts2", "ssh/crypto.conf", "ssh/crypto", "passwd", "group", "nsswitch.conf"];
-    let lookup = ["resolv.conf", "hosts", "nsswitch.conf", "host.conf", "gai.conf", "services"];
     assert_eq!(below_etc(&curl), plus(&tls), "curl download");
     // Apple's curl reads the settings of its TLS library to say which version it is
     assert_eq!(below_etc(&version), plus(if cfg!(target_os = "macos") { &["ssl/openssl.cnf"] } else { &[] }), "curl version");
@@ -135,11 +117,8 @@ fn sec_101_every_policy_of_curl_and_git_reads_its_entries_and_never_etc_or_a_fol
     assert_eq!(below_etc(&g.probe), plus(&[]), "git probe");
     assert_eq!(below_etc(&g.web), plus(&[&["gitconfig", "gitattributes"][..], &tls[..]].concat()), "git over http");
     assert_eq!(below_etc(&g.ssh), plus(&[&["gitconfig", "gitattributes", "crypto-policies", "ssl/openssl.cnf", "pki/tls/openssl.cnf", "pki/tls/openssl.d"][..], &ssh_only[..]].concat()), "git over ssh");
-    assert_eq!(below_etc(&g.lfs_web), plus(&[&["gitconfig", "gitattributes"][..], &tls[..], &lookup[..]].concat()), "lfs over http");
-    let lfs_ssh = [&["gitconfig", "gitattributes", "crypto-policies", "ssl/openssl.cnf", "pki/tls/openssl.cnf", "pki/tls/openssl.d"][..], &ssh_only[..], &tls[..], &lookup[..]].concat();
-    assert_eq!(below_etc(&g.lfs_ssh), plus(&lfs_ssh), "lfs over ssh");
     assert!(names(&["ld.so.cache"]).is_subset(&below_etc(&version)), "the loader's cache is read by every run");
-    for (what, p) in [("curl", &curl), ("curl version", &version), ("local", &g.local), ("probe", &g.probe), ("http", &g.web), ("ssh", &g.ssh), ("lfs http", &g.lfs_web), ("lfs ssh", &g.lfs_ssh)] {
+    for (what, p) in [("curl", &curl), ("curl version", &version), ("local", &g.local), ("probe", &g.probe), ("http", &g.web), ("ssh", &g.ssh)] {
         for etc in ["/etc", "/private/etc"] {
             assert!(!p.read.iter().any(|r| Path::new(etc).starts_with(r)), "{what} reads {etc} or a folder above it: {:?}", p.read);
         }
@@ -148,21 +127,20 @@ fn sec_101_every_policy_of_curl_and_git_reads_its_entries_and_never_etc_or_a_fol
 
 // spec: SEC-101
 #[test]
-fn sec_101_no_policy_reads_the_secrets_of_etc_and_only_an_lfs_transfer_reads_the_resolver_files() {
+fn sec_101_no_policy_reads_the_secrets_of_etc_or_the_resolver_files() {
     let _plain = without_scan();
     let dir = test_dir::TestDir::new("etc-secrets");
     let g = git_policies(&dir);
     let curl = curl_with(&fetch("https://example.org/"), &|_| None);
     let root = root(cfg!(target_os = "macos"));
     let reads = |p: &Policy, name: &str| p.read.iter().any(|r| root.join(name).starts_with(r));
-    let all = [("curl", &curl), ("local", &g.local), ("probe", &g.probe), ("http", &g.web), ("ssh", &g.ssh), ("lfs http", &g.lfs_web), ("lfs ssh", &g.lfs_ssh)];
+    let all = [("curl", &curl), ("local", &g.local), ("probe", &g.probe), ("http", &g.web), ("ssh", &g.ssh)];
     for (what, p) in all {
         for secret in ["shadow", "ssl/private", "pki/tls/private", "ssh/ssh_host_ed25519_key", "ssh/ssh_host_rsa_key", "ssh/sshd_config", "krb5.conf", "sudoers"] {
             assert!(!reads(p, secret), "{what} reads {secret}");
         }
-        let lfs = what.starts_with("lfs");
         for file in ["resolv.conf", "hosts", "host.conf", "gai.conf", "services"] {
-            assert_eq!(reads(p, file), lfs, "{what}: {file}");
+            assert!(!reads(p, file), "{what}: {file}");
         }
         assert_eq!(reads(p, "passwd"), what.ends_with("ssh"), "{what}: passwd is for ssh");
     }
@@ -395,7 +373,7 @@ mod layouts {
     #[test]
     fn sec_101_the_listed_entries_do_not_depend_on_what_the_system_has() {
         let dir = test_dir::TestDir::new("etc-empty");
-        for need in [Need::BASE, Need::CURL, Need::GIT_SSH, Need::LFS] {
+        for need in [Need::BASE, Need::CURL, Need::GIT_SSH, Need::GIT_ANY] {
             assert_eq!(read(&dir, need, &[]), entries_in(&dir.join("etc"), need), "nothing there: the same list");
         }
     }

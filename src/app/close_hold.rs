@@ -383,7 +383,7 @@ impl ShaleApp {
             Err(why) => (now.into_iter().map(|u| if u.bytes.is_some() { Unkept { why: why.clone(), ..u } } else { u }).collect(), Vec::new()),
         };
         for (id, file) in copies {
-            self.close_hold.placed.remember(&id, file);
+            self.close_hold.placed.remember_copy(&id, file);
         }
         if left.is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);

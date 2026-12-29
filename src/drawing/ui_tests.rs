@@ -5,7 +5,7 @@
 use super::*;
 use eframe::egui::{Event, Modifiers, PointerButton, RawInput};
 
-struct H {
+pub(super) struct H {
     ctx: egui::Context,
     t: f64,
     /// the vault the drawing lives in (for links and the `[[` / `[!` helpers)
@@ -19,13 +19,13 @@ struct H {
 }
 
 impl H {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let ctx = egui::Context::default();
         crate::theme::install_fonts(&ctx);
         H { ctx, t: 0.0, vault: crate::vault::Vault::default(), actions: vec![], mods: Modifiers::NONE, texts: vec![] }
     }
 
-    fn frame(&mut self, d: &mut DrawingDoc, mut events: Vec<Event>) {
+    pub(super) fn frame(&mut self, d: &mut DrawingDoc, mut events: Vec<Event>) {
         self.t += 0.05;
         events.insert(0, Event::ModifiersChanged(self.mods));
         let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 1300.0))), time: Some(self.t), events, ..Default::default() };
@@ -49,7 +49,7 @@ impl H {
         out.shapes.iter().for_each(|c| walk(&c.shape, &mut self.texts));
     }
 
-    fn settle(&mut self, d: &mut DrawingDoc) {
+    pub(super) fn settle(&mut self, d: &mut DrawingDoc) {
         for _ in 0..3 {
             self.frame(d, vec![]);
         }
@@ -71,7 +71,7 @@ impl H {
     }
 
     /// Press a key (with modifiers) for one frame.
-    fn key(&mut self, d: &mut DrawingDoc, key: egui::Key, modifiers: Modifiers) {
+    pub(super) fn key(&mut self, d: &mut DrawingDoc, key: egui::Key, modifiers: Modifiers) {
         self.frame(d, vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
         self.frame(d, vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }]);
     }
@@ -82,12 +82,12 @@ impl H {
     }
 
     /// Where the world point `p` is on screen right now.
-    fn screen(d: &DrawingDoc, p: Pos2) -> Pos2 {
+    pub(super) fn screen(d: &DrawingDoc, p: Pos2) -> Pos2 {
         View { origin: Self::rect(d, "canvas").min, offset: d.camera.offset, zoom: d.camera.zoom }.to_screen(p)
     }
 
     /// Click the control named `key` (as recorded in `ui_rects`).
-    fn click(&mut self, d: &mut DrawingDoc, key: &str) {
+    pub(super) fn click(&mut self, d: &mut DrawingDoc, key: &str) {
         let r = Self::rect(d, key);
         self.click_at(d, r.center());
     }

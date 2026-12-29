@@ -6,6 +6,26 @@
 
 use super::*;
 
+mod batch;
+mod config;
+#[cfg(test)]
+mod config_tests;
+mod folder;
+mod group;
+#[cfg(test)]
+mod group_tests;
+mod login;
+mod pushed;
+mod server;
+mod ssh;
+mod transfer;
+#[cfg(test)]
+mod transfer_tests;
+
+// for the tests against a real Forgejo, which run on Linux only
+#[cfg(all(test, target_os = "linux"))]
+pub(crate) use transfer::UPLOADS;
+
 /// First line of Shale's block in `.gitattributes`.
 pub const BEGIN: &str = "# shale-media-begin";
 /// Last line of Shale's block in `.gitattributes`.
@@ -435,20 +455,77 @@ pub(crate) fn check_config(git: &Git, vault: &Path) -> Result<(), String> {
 /// The ref a media push goes by, there only while it runs.
 pub(crate) const PUSHING: &str = "refs/shale/pushing";
 
+/// The LFS files of the commit `tip` that the history `known` does not hold go to the server before the commit does
+/// (SYNC-021, SYNC-250); any error means that the commit must not be pushed. A folder remote is git-lfs's own job
+/// (`git lfs push`, with no network); every other is Shale's transfer (SEC-105). `cancel` ends a transfer that runs.
+pub(crate) fn push(git: &Git, vault: &Path, tip: &str, known: Option<&str>, branch: &str, cancel: &crate::busy::Cancel) -> Result<(), String> {
+    check_config(git, vault)?;
+    let server = server::find(git, vault, true)?;
+    let folder = matches!(server, server::Server::Folder);
+    let files = pushed::pointers(git, vault, tip, known)?;
+    if files.is_empty() {
+        return if folder { push_to_folder(git, vault, tip, cancel) } else { Ok(()) };
+    }
+    let media = media_dir(git, vault)?;
+    if folder {
+        // git-lfs copies an object of the right size as it is, damaged or not
+        transfer::check_stored(vault, &media, &files, &|p, from| folder::mend(git, vault, p, from))?;
+        return push_to_folder(git, vault, tip, cancel);
+    }
+    crate::http_curl::stoppable(cancel.flag(), || transfer::send(git, vault, &media, server, files, branch))
+}
+
 /// `git lfs push origin <ref>`: explicit, so it works with git hooks turned off. The ref points at the very commit that was
 /// checked and is pushed next (SYNC-236), so the media of a commit that came later do not go.
-pub(crate) fn push(git: &Git, vault: &Path, tip: &str) -> Result<(), String> {
-    check_config(git, vault)?;
+fn push_to_folder(git: &Git, vault: &Path, tip: &str, cancel: &crate::busy::Cancel) -> Result<(), String> {
     git.ok(vault, args!["update-ref", PUSHING, tip])?;
-    let sent = git.ok(vault, args!["lfs", "push", REMOTE, PUSHING]).map(|_| ());
+    let sent = git.run_until(vault, args!["lfs", "push", REMOTE, PUSHING], cancel).and_then(|out| match out {
+        Some(o) if o.ok => Ok(()),
+        Some(o) => Err(format!("git lfs push: {}", o.stderr)),
+        None => Err("the transfer was stopped".to_string()),
+    });
     if let Err(e) = git.ok(vault, args!["update-ref", "-d", PUSHING]) {
         tracing::warn!("{PUSHING} could not be removed: {e}");
     }
     sent
 }
 
+/// The objects of the pointer files at `rels` into the store `media`: Shale's transfer (SEC-105, SYNC-250), or `folder_args`,
+/// a `git lfs fetch`, when the remote is a folder.
+fn fetch(git: &Git, vault: &Path, media: &Path, rels: &[PathBuf], folder_args: &[&OsStr]) -> Result<(), String> {
+    let server = server::find(git, vault, false)?;
+    if matches!(server, server::Server::Folder) {
+        rels.iter().filter_map(|rel| pointer_of(&vault.join(rel))).for_each(|p| set_damaged_aside(media, &p));
+        return git.ok(vault, folder_args).map(|_| ()).map_err(|e| match rels {
+            [rel] => format!("“{}” was not downloaded: {e}", super::names::show(rel)),
+            _ => e,
+        });
+    }
+    let wanted = rels.iter().filter_map(|rel| Some((pointer_of(&vault.join(rel))?, super::names::show(rel)))).collect();
+    transfer::fetch(git, vault, media, server, wanted)
+}
+
+/// Read the object of `p` in the store `media` whole. An error of the kind `InvalidData` says that it is not the one the
+/// pointer names.
+fn read_object(media: &Path, p: &Pointer) -> std::io::Result<()> {
+    crate::fsutil::open_read(object_of(media, p)).and_then(|file| copy_checked(file, &mut std::io::sink(), p))
+}
+
+/// git-lfs looks only at the size of an object it holds: a damaged one is moved to `lfs/bad`, where `git lfs fsck` puts
+/// them, so that it is brought again (SYNC-250). Only one that was read whole and is wrong is moved.
+fn set_damaged_aside(media: &Path, p: &Pointer) {
+    if !read_object(media, p).is_err_and(|e| e.kind() == std::io::ErrorKind::InvalidData) {
+        return;
+    }
+    let object = object_of(media, p);
+    let bad = media.parent().unwrap_or(media).join("bad");
+    if let Err(e) = std::fs::create_dir_all(&bad).and_then(|()| crate::fsutil::rename_replace(&object, &bad.join(&p.oid))) {
+        tracing::warn!("a damaged LFS object could not be moved to {}: {e}", bad.display());
+    }
+}
+
 /// What an LFS pointer file says.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Pointer {
     pub oid: String,
     pub size: u64,
@@ -467,7 +544,7 @@ pub fn parse_pointer(bytes: &[u8]) -> Option<Pointer> {
     let (mut oid, mut size) = (None, None);
     for l in lines {
         if let Some(h) = l.strip_prefix("oid sha256:") {
-            oid = Some(h.to_string()).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
+            oid = Some(h.to_ascii_lowercase()).filter(|h| h.len() == 64 && h.bytes().all(|b| b.is_ascii_hexdigit()));
         } else if let Some(s) = l.strip_prefix("size ") {
             size = s.parse().ok();
         }
@@ -536,8 +613,8 @@ fn object_of(media: &Path, p: &Pointer) -> PathBuf {
 }
 
 /// Stream the object `from` into `to`, and fail when its size or SHA-256 is not the one of the pointer `p`.
-fn copy_checked(mut from: std::fs::File, to: &mut std::fs::File, p: &Pointer) -> std::io::Result<()> {
-    use std::io::{Read, Write};
+fn copy_checked(mut from: std::fs::File, to: &mut impl std::io::Write, p: &Pointer) -> std::io::Result<()> {
+    use std::io::Read;
     let mut hash = aws_lc_rs::digest::Context::new(&aws_lc_rs::digest::SHA256);
     let (mut block, mut size) = (vec![0u8; 64 * 1024], 0u64);
     loop {
@@ -582,9 +659,9 @@ fn need_filters(git: &Git, vault: &Path) -> Result<(), String> {
     Err("git-lfs is installed, but its filters are not set up for this vault (git lfs install --local), so no file was put in place".to_string())
 }
 
-/// Download the real file of the LFS pointer at `rel` (SYNC-020): `git lfs fetch --include=<rel>
-/// --exclude=""` without the sync's tree lock, then Shale puts it in place holding the lock, because that rewrites the file in the
-/// vault (DATA-019, SYNC-201).
+/// Download the real file of the LFS pointer at `rel` (SYNC-020): into the store without the sync's tree lock (`git lfs fetch
+/// --include=<rel> --exclude=""` for a folder remote, else Shale's transfer), then Shale puts it in place holding the lock,
+/// because that rewrites the file in the vault (DATA-019, SYNC-201).
 pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<(), String> {
     let pattern = include_pattern(rel)?;
     let _flow = tracing::info_span!("flow.git_lfs_download", peer = "sync").entered();
@@ -603,8 +680,11 @@ pub fn download(git: &Git, vault: &Path, rel: &Path, tree: &TreeLock) -> Result<
             include.push(&pattern);
             let args = [OsString::from("lfs"), OsString::from("fetch"), include, OsString::from("--exclude=")];
             let list: Vec<&OsStr> = args.iter().map(OsString::as_os_str).collect();
-            tracing::info_span!("flow.git_lfs_download.pull", peer = "remote").in_scope(|| git.ok(vault, &list)).map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))?;
-            media_dir(git, vault)
+            let media = media_dir(git, vault)?;
+            tracing::info_span!("flow.git_lfs_download.pull", peer = "remote")
+                .in_scope(|| fetch(git, vault, &media, &[rel.to_path_buf()], &list))
+                .map_err(|e| format!("{e} (is the computer online, and does the remote's LFS store hold this file?)"))?;
+            Ok(media)
         },
         |held, media| place(held, vault, &media, rel).map(|_| ()),
     )
@@ -618,7 +698,7 @@ pub(super) fn pointers_among(vault: &Path, listed: &[u8]) -> Vec<PathBuf> {
     names.filter_map(|n| super::names::path_of(n).ok()).filter(|rel| pointer_of(&vault.join(rel)).is_some()).collect()
 }
 
-/// `git lfs fetch` for the whole repository and every pointer put in place, the setting `always` after a sync (SYNC-020): the fetch
+/// Every LFS file of the repository that is still a pointer, fetched and put in place, the setting `always` after a sync (SYNC-020): the fetch
 /// without the tree lock, the writing holding it (DATA-019). One file that cannot be written does not keep the others back.
 pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> {
     let _flow = tracing::info_span!("flow.git_lfs_pull_all", peer = "sync").entered();
@@ -630,12 +710,16 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
     transfer_then_replace(
         tree,
         || {
-            tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| git.ok(vault, args!["lfs", "fetch"]))?;
-            media_dir(git, vault)
-        },
-        |held, media| {
+            let media = media_dir(git, vault)?;
             let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.stdout;
-            let mut failed = None;
+            let rels = pointers_among(vault, &listed);
+            // a file that fails does not keep the others back: what came is put in place, and the failure is told after
+            let fetched = tracing::info_span!("flow.git_lfs_pull_all.pull", peer = "remote").in_scope(|| fetch(git, vault, &media, &rels, args!["lfs", "fetch"]));
+            Ok((media, fetched))
+        },
+        |held, (media, fetched)| {
+            let listed = git.ok(vault, args!["lfs", "ls-files", "--name-only"])?.stdout;
+            let mut failed = fetched.err();
             for rel in pointers_among(vault, &listed) {
                 if let Err(e) = place(held, vault, &media, &rel) {
                     failed.get_or_insert(e);
@@ -646,7 +730,7 @@ pub fn pull_all(git: &Git, vault: &Path, tree: &TreeLock) -> Result<(), String> 
     )
 }
 
-/// Whether a finished sync is followed by `git lfs pull`: the vault's setting says `always` and
+/// Whether a finished sync is followed by [`pull_all`]: the vault's setting says `always` and
 /// the repository sends files to LFS (SYNC-020).
 pub fn pull_after_sync(setting: &crate::vault_state::LfsDownload, vault: &Path) -> bool {
     *setting == crate::vault_state::LfsDownload::Always && in_use(vault)
@@ -654,15 +738,19 @@ pub fn pull_after_sync(setting: &crate::vault_state::LfsDownload, vault: &Path) 
 
 /// For a conflict copy (SYNC-022): the real file when `blob` is a pointer whose object this
 /// repository holds, so the copy is playable at once; `git add` turns it back into the same
-/// pointer. Anything else (not a pointer, object not here, too big) stays as it is, so a pointer
-/// never becomes a broken file and raw media never bypasses LFS.
+/// pointer. Anything else (not a pointer, object not here or damaged, too big) stays as it is, so
+/// a pointer never becomes a broken file and raw media never bypasses LFS.
 pub(crate) fn expand(git: &Git, vault: &Path, blob: Vec<u8>) -> Vec<u8> {
     let Some(p) = parse_pointer(&blob).filter(|p| p.size <= MAX_EXPAND) else { return blob };
     let Ok(common) = git.run(vault, args!["rev-parse", "--git-common-dir"]) else { return blob };
     let object = object_of(&vault.join(common.text()).join("lfs").join("objects"), &p);
-    match crate::fsutil::read(&object) {
-        Ok(real) if real.len() as u64 == p.size => real,
-        _ => blob,
+    if !std::fs::metadata(&object).is_ok_and(|m| m.is_file() && m.len() == p.size) {
+        return blob;
+    }
+    let mut real = Vec::new();
+    match crate::fsutil::open_read(&object).and_then(|file| copy_checked(file, &mut real, &p)) {
+        Ok(()) => real,
+        Err(_) => blob,
     }
 }
 

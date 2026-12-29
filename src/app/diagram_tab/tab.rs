@@ -45,6 +45,13 @@ pub(super) struct Meta {
     pub read_only_suffix: bool,
 }
 
+impl DiagramTab {
+    /// The suffix of the format the diagram was opened with.
+    pub(in crate::app) fn ending(&self) -> Option<String> {
+        self.meta.as_ref().map(|m| m.suffix.clone())
+    }
+}
+
 /// One page that was read.
 pub(super) struct Shown {
     pub page: DisplayPage,

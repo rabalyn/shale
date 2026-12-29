@@ -10,8 +10,8 @@
 # [exceptions]: one line `from -> to` per module pair that breaks the rule today, sorted. The
 # list may only shrink: an entry whose use is gone fails the test and is deleted (regenerate:
 # `SHALE_REGEN_LISTS=1 cargo test --test layers --test fn_length`, which removes and never adds).
-# A new pair is added by hand only when the coupling cannot be avoided, with an issue that
-# removes it. The docs/shared-modules.md index has a line for each base and shared module.
+# A new pair is added by hand only with the approval of the owner (ADR-0090, DEV-241), with an
+# issue that removes it. The docs/shared-modules.md index has a line for each base and shared module.
 #
 # What the scan cannot see (tests/rs_scan/mod.rs, tests/layers.rs): a path made by a macro, a
 # module reached only through a re-export or a callback (coupling by data, not by name), `super::`
@@ -184,6 +184,7 @@ proc_run base
 program base
 properties shared
 properties_ui shared
+property_doc base
 publish_rules shared
 pulse shared
 push_status shared

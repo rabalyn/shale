@@ -1,7 +1,7 @@
 //! The list of a link source opened at a place in a text, without its prefix (EXT-444): what the palette and a menu call. It is the list of the typed prefix
 //! (the same rows, keys and drawing) with a search field of its own. The text is untouched until the pick, which is one change and one step of undo.
 
-use super::at_names::{wiki_link, Names, NOTES, PEOPLE};
+use super::at_names::{in_box, wiki_link, Names, NOTES, PEOPLE};
 use super::LinkAssist;
 use crate::editor::{BoxOut, EditorAction};
 use crate::markdown;
@@ -139,7 +139,7 @@ impl LinkAssist {
         let Some(at) = self.at.take() else {
             let (changed, action) = self.after(ui, text, vault, output, typing, handled);
             let out = BoxOut::of(output, self.sel(), ui.clip_rect());
-            let (ticked, made) = self.tick_step(ui, text, vault, &out, typing);
+            let (ticked, made) = self.tick_step(ui, (note, text), vault, &out, typing);
             return (changed || ticked, action.or(made));
         };
         let out = BoxOut::of(output, self.sel(), ui.clip_rect());
@@ -185,7 +185,7 @@ impl LinkAssist {
         let (picked, rect) = if at.owner == crate::dms::completion::OWNER {
             self.at_documents(ui, id, pos, &mut at.query)
         } else if at.owner == NOTES || at.owner == PEOPLE {
-            self.at_name_rows(ui, id, pos, vault, &mut at)
+            self.at_name_rows(ui, id, pos, (vault, text), &mut at)
         } else {
             let Some(drawn) = self.at_rows(ui, id, pos, &mut at) else {
                 self.close_at(ui, true);
@@ -197,6 +197,13 @@ impl LinkAssist {
             ui.ctx().request_repaint();
         }
         if let Some(picked) = picked {
+            if let (Chosen::Name { name, .. }, Some(a)) = (&picked, at.attendee.as_ref()) {
+                if let Some(group) = at.names.group(name) {
+                    let written = self.write_group(ui, (note, text), vault, (&place, &a.lead), &group);
+                    self.close_at(ui, true);
+                    return written;
+                }
+            }
             let written = self.write_at(ui, text, (&place, at.attendee.as_ref().map(|a| a.lead.as_str())), picked);
             self.close_at(ui, true);
             return written;
@@ -241,9 +248,13 @@ impl LinkAssist {
     }
 
     /// The notes or the people for the search field.
-    fn at_name_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, vault: &crate::vault::Vault, at: &mut At) -> (Option<Chosen>, Rect) {
+    fn at_name_rows(&mut self, ui: &Ui, id: egui::Id, pos: Pos2, (vault, text): (&crate::vault::Vault, &str), at: &mut At) -> (Option<Chosen>, Rect) {
         let person = at.owner == PEOPLE;
-        if let Some(listing) = self.fill_names(vault, person, &at.query, &mut at.names) {
+        // the box of "Add person": the line the link goes to is one of it
+        let boxed = at.place.as_ref().filter(|_| at.attendee.is_some()).map(|p| (p.note.as_path(), text[..p.range.start].matches('\n').count()));
+        let present = || boxed.map(|(note, line)| in_box(vault, note, text, line, None)).unwrap_or_default();
+        let groups = || at.attendee.is_some();
+        if let Some(listing) = self.fill_names(vault, person, &at.query, &mut at.names, (&present, &groups)) {
             self.ext.listing = listing;
             self.ext.sel = 0;
         }
@@ -317,6 +328,24 @@ impl LinkAssist {
         let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, place.range.start + link.len())));
         self.sel().record_edit(ui.ctx(), &before, text, cursor);
         (true, action)
+    }
+
+    /// A group picked in the list of "Add person": its people at the end of the box (EDIT-481), as one step of undo.
+    fn write_group(&mut self, ui: &Ui, (note, text): (&Path, &mut String), vault: &crate::vault::Vault, (place, lead): (&Place, &str), group: &Path) -> (bool, Option<EditorAction>) {
+        use crate::callout::attendees;
+        let head = attendees::box_at(text, place.range.start).filter(|_| place.unchanged(text) && attendees::takes_person(text, place.range.start, lead));
+        let Some(head) = head else {
+            return (false, Some(EditorAction::Say(crate::i18n::tr("link-at-changed"))));
+        };
+        let (block, said) = self.group_pick(vault, (note, text), group, (head, None));
+        let said = said.map(EditorAction::Say);
+        let Some((range, new)) = block.and_then(|block| attendees::group_place(text, head, &block)) else { return (false, said) };
+        let before = text.clone();
+        let end = range.start + new.len();
+        text.replace_range(range, &new);
+        let cursor = CCursorRange::one(CCursor::new(markdown::byte_to_char(text, end)));
+        self.sel().record_edit(ui.ctx(), &before, text, cursor);
+        (true, said)
     }
 
     /// Ends the list at a place; `focus`: the text box gets the keyboard back (not after a click elsewhere).

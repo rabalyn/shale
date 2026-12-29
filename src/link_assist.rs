@@ -9,6 +9,7 @@
 
 mod at;
 mod at_names;
+mod group;
 mod tick;
 pub use at_names::{NOTES, PEOPLE};
 
@@ -101,6 +102,8 @@ pub struct LinkAssist {
     /// the text box only takes text (the capture window, a question of a template, #1205): no entry makes a note, a contact or a
     /// block ID, and the `[!` picker and the `[[d ` list stay shut, so no pick needs the app to do more than write its link
     pub links_only: bool,
+    /// this frame: the `!` menu asked for a contact group
+    asked_group: bool,
     /// the box shows a note, so a pick of the list of a link source may download the file into the vault (EXT-441); [`LinkAssist::after_or_at`] says so each frame
     pub downloads: bool,
     pub(crate) ac_active: bool,
@@ -213,6 +216,7 @@ impl LinkAssist {
             numbered_headings: true,
             outside: OutsideFiles::default(),
             links_only: false,
+            asked_group: false,
             downloads: false,
             ac_active: false,
             ac_start: None,
@@ -313,7 +317,7 @@ impl LinkAssist {
     pub fn takes_keys(&self) -> bool {
         let lists = [&self.tags, &self.cites, &self.callouts, &self.bang];
         self.ac_active && !self.ac_items.is_empty()
-            || self.tick.list.open
+            || self.tick.list.open && self.tick.list.rows().next().is_some()
             || self.media.active && !self.media.items.is_empty()
             || self.media.asking.is_some()
             || self.dms.open && (!self.dms.rows.is_empty() || self.dms.rest().can_ask())
@@ -480,6 +484,12 @@ impl LinkAssist {
         if self.picker_before.is_some() {
             self.text_before.push_str(text);
         }
+    }
+
+    /// What this frame's lists asked the app to do: a contact group of the `!` menu (EDIT-484), or the vault's settings.
+    fn asked(&mut self, notice: bool) -> Option<EditorAction> {
+        let group = std::mem::take(&mut self.asked_group).then_some(EditorAction::InsertGroup);
+        group.or_else(|| notice.then_some(EditorAction::OpenVaultSettings))
     }
 
     /// After the text box: the `[[` list and the `[!` picker. `typing` = keys type text (not
@@ -720,8 +730,8 @@ impl LinkAssist {
         changed |= self.tags.after_in(ui, self.id, text, &crate::tag_assist::Tags(vault), out, typing);
         let (listed, notice) = self.note_lists(ui, text, out, typing);
         changed |= listed;
-        if notice {
-            action = Some(EditorAction::OpenVaultSettings);
+        if let Some(asked) = self.asked(notice) {
+            action = Some(asked);
         }
         // While a suggestion popup is open, switch the desktop input method (IBus, Fcitx, dead
         // keys) off for this window: otherwise it may keep Esc and the arrow keys for itself and
@@ -839,6 +849,7 @@ impl LinkAssist {
             changed = true;
         }
         changed |= self.bang.after_in(ui, self.id, text, &crate::insert_assist::Bang, out, typing);
+        self.asked_group = self.bang.took.take().is_some_and(|label| label == crate::insert_assist::GROUP_ACTION);
         changed |= self.template.after_in(ui, self.id, text, out, typing);
         changed |= self.front.after_in(ui, self.id, text, out, typing);
         (changed, self.cites.notice_clicked)
@@ -1040,7 +1051,10 @@ impl LinkAssist {
             return;
         }
         let (list, labels) = match people_q {
-            Some(pq) => self.people_list(vault, &pq),
+            Some(pq) => {
+                let (list, labels, _) = self.people_list(vault, &pq, &Default::default());
+                (list, labels)
+            }
             None => self.notes_list(vault, q, embed),
         };
         self.ac_items = list;
@@ -1049,8 +1063,9 @@ impl LinkAssist {
         self.ac_made = Some(key);
     }
 
-    /// The `[[p ` list: the people of the address books whose names the text finds, then the row that makes a contact.
-    fn people_list(&mut self, vault: &Vault, pq: &str) -> (Vec<(String, bool)>, Vec<String>) {
+    /// The `[[p ` list: the people of the address books whose names the text finds, then the row that makes a contact. The people
+    /// of the notes `present` are left out (EDIT-475); true with the lists when that left none of the found ones.
+    fn people_list(&mut self, vault: &Vault, pq: &str, present: &std::collections::HashSet<std::path::PathBuf>) -> (Vec<(String, bool)>, Vec<String>, bool) {
         let mut labels: Vec<String> = Vec::new();
         let mut list: Vec<(String, bool)> = Vec::new();
         let prefixes: Vec<String> = self.books.iter().map(|b| b.trim().trim_matches('/').to_lowercase()).filter(|b| !b.is_empty()).map(|b| format!("{b}/")).collect();
@@ -1069,6 +1084,11 @@ impl LinkAssist {
             .filter_map(|f| needle.score(&f.shown_key).map(|s| (s, f.shown.clone(), f.rel.clone())))
             .collect();
         items.sort_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        let qt = pq.trim();
+        let found = !items.is_empty();
+        let known = items.iter().any(|(_, name, rel)| present.contains(rel) && crate::vault::name_key(name) == crate::vault::name_key(qt));
+        items.retain(|(_, _, rel)| !present.contains(rel));
+        let all_in = found && items.is_empty();
         // that the other record of a contact exists (ZAM-066): after the name, in the list only
         let views = crate::contacts::contact_view::of_vault(vault);
         let mut suffixes: Vec<String> = Vec::new();
@@ -1078,15 +1098,14 @@ impl LinkAssist {
             labels.push(name);
             suffixes.push(views.suffix(&rel));
         }
-        let qt = pq.trim();
-        if !qt.is_empty() && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
+        if !qt.is_empty() && !known && !labels.iter().any(|n| crate::vault::name_key(n) == crate::vault::name_key(qt)) {
             list.push((markdown::link_safe_name(qt), false));
             labels.push(format!("＋ New contact “{}” in {}", markdown::link_safe_name(qt), self.people_dir.trim().trim_matches('/')));
         }
         for (label, suffix) in labels.iter_mut().zip(suffixes) {
             label.push_str(&suffix);
         }
-        (list, labels)
+        (list, labels, all_in)
     }
 
     /// The `[[` list of notes and files for `q`, then the row that creates the note typed.

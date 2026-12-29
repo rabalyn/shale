@@ -266,6 +266,67 @@ fn addon_008_changing_the_addons_folder_asks_then_moves_the_folder_with_its_link
     assert!(app.addons_field.problem.as_deref().is_some_and(|p| p.contains("could not be moved")) && app.addons_field.ask.is_none());
 }
 
+/// A vault with the addons folder "addons", one note in it and a link to it.
+fn filled_addons_vault(tag: &str) -> test_dir::TestDir {
+    let d = test_dir::TestDir::new(tag);
+    put(&d, "addons/Mail/2026/11/2026-12-01 Hello.md", "---\ntype: email\nimported: 2026-12-01\n---\n\n# Hello\n");
+    put(&d, "Home.md", "# Home\n\n[mail](addons/Mail/2026/11/2026-12-01 Hello.md)\n");
+    d
+}
+
+fn journals_of(vault: &Path) -> usize {
+    crate::vault::move_journal::journals(&crate::vault::move_journal::default_base(), vault).len()
+}
+
+/// The next start: the setting names the folder where it is, in the window and in the file, and no journal is left.
+fn the_setting_is_put_right(d: &Path) {
+    let app = app_on(d);
+    assert_eq!(app.vdata.settings.addons_folder, "Quellen");
+    assert_eq!(crate::vault_state::VaultData::load(d).0.settings.addons_folder, "Quellen");
+    assert_eq!(journals_of(d), 0);
+}
+
+// spec: ADDON-008, VAULT-075, VAULT-079
+#[test]
+fn addon_008_a_power_cut_between_the_folder_rename_and_the_setting_is_put_right_at_the_next_start() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-cut");
+    let d = filled_addons_vault("addons-move-cut");
+    // the rename as the window makes it, cut off before the setting is saved
+    let mut vault = crate::vault::Vault::open(&d).unwrap();
+    let base = crate::vault::move_journal::default_base();
+    let (_, journal) = vault.rename_addons_folder(crate::git::TreeGuard::shared_test(), &base, &[], Path::new("addons"), Path::new("Quellen"), true).unwrap();
+    assert!(journal.is_some_and(|j| j.is_file()), "the journal stays until the setting is saved");
+    assert_eq!(crate::vault_state::VaultData::load(&d).0.settings.addons_folder, "addons");
+    the_setting_is_put_right(&d);
+}
+
+// spec: ADDON-008, VAULT-075, VAULT-079
+#[test]
+fn addon_008_a_setting_that_cannot_be_saved_keeps_the_journal_of_the_folder_move() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-unsaved");
+    let d = filled_addons_vault("addons-move-unsaved");
+    let mut app = app_on(&d);
+    // another program left something that is not the settings: the save is refused and the file is left alone
+    put(&d, ".shale/settings.json", "not the settings");
+    app.addons_folder_move("addons", "Quellen");
+    assert!(d.join("Quellen").is_dir() && !d.join("addons").exists(), "{:?}", app.toasts);
+    assert_eq!(journals_of(&d), 1);
+    drop(app);
+    std::fs::remove_file(d.join(".shale/settings.json")).unwrap();
+    the_setting_is_put_right(&d);
+}
+
+// spec: ADDON-008, VAULT-079
+#[test]
+fn addon_008_a_folder_move_that_is_saved_leaves_no_journal() {
+    let _cfg = crate::config::testing::TestConfig::new("addons-move-saved");
+    let d = filled_addons_vault("addons-move-saved");
+    let mut app = app_on(&d);
+    app.addons_folder_move("addons", "Quellen");
+    assert_eq!(app.vdata.settings.addons_folder, "Quellen");
+    assert_eq!(journals_of(&d), 0);
+}
+
 // spec: ADDON-030
 #[test]
 fn addon_030_the_button_in_settings_vault_runs_the_move_again_and_the_line_beside_it_says_what_it_did() {

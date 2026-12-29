@@ -78,7 +78,7 @@ def open_phase(run):
 
 def scroll_phase(run):
     """Wheel down, Ctrl+End, wheel up, Ctrl+Home. The pointer is in the note; the hover preview is off in the settings."""
-    _, count = case_of(run)
+    name, count = case_of(run)
     lines = ["0 M 700 400", "200 H"]
     lines += [f"{500 + i * 120} W down 3" for i in range(40)] + ["5500 K ff57 2", "8000 H"]
     lines += [f"{8500 + i * 120} W up 3" for i in range(40)] + ["13500 K ff50 2", "16000 H"]
@@ -88,7 +88,8 @@ def scroll_phase(run):
     require(len(pictures) == 3, "a picture of the note is missing")
     moved = signatures_differ(pictures[0], pictures[1]) and signatures_differ(pictures[1], pictures[2])
     run.result["scrolled"] = moved
-    require(moved or count < LONG_NOTE_COUNT, "scrolling to the end and back did not move the note")
+    short = count < LONG_NOTE_COUNT or name.startswith("Backlinks")  # the note many others link to has one line of its own
+    require(moved or short, "scrolling to the end and back did not move the note")
 
 
 def wait_on_disk(run, text):

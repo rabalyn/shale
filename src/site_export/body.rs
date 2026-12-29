@@ -680,7 +680,7 @@ pub fn convert(env: &Env, st: &mut State, from: &Path, body: &str) -> String {
     let (mut edits, mut keep) = link_edits(env, st, from, &text, &raw, &math, &mut late);
     keep.extend(math);
     dollar_edits(&text, &keep, &raw, &mut edits);
-    late.assemble(&apply(&text, &mut edits))
+    crate::colour_tags::readable_marks(&late.assemble(&apply(&text, &mut edits)))
 }
 
 /// The attributes of a picture tag of the note that the page keeps; a text that is only the path of a note or file that is not published goes (SITE-107).

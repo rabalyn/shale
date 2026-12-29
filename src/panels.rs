@@ -606,21 +606,19 @@ impl ShaleApp {
         let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
         let bl = self.vault_cache.backlinks(v, rel);
         let um = self.vault_cache.unlinked(v, rel);
+        // only the entries in view are laid out (PERF-093)
+        let (rows, actions) = (&mut self.side.link_rows, &mut self.actions);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             section_header(ui, &format!("Linked mentions  {}", bl.len()));
             if bl.is_empty() {
                 ui.label(muted(format!("No notes link to “{name}” yet.")).size(12.5));
             }
-            for (src, lines) in bl.iter() {
-                self.mention_block(ui, src, lines);
-            }
+            rows.show(ui, "linked", bl.len(), MENTION_H, |ui, i| mention_block(ui, v, actions, &bl[i]));
             ui.add_space(10.0);
             match &um {
                 Some(um) => {
                     section_header(ui, &format!("Unlinked mentions  {}", um.len()));
-                    for (src, lines) in um.iter() {
-                        self.mention_block(ui, src, lines);
-                    }
+                    rows.show(ui, "unlinked", um.len(), MENTION_H, |ui, i| mention_block(ui, v, actions, &um[i]));
                 }
                 None => {
                     section_header(ui, "Unlinked mentions");
@@ -635,33 +633,38 @@ impl ShaleApp {
         let Some(v) = self.vault.as_ref() else { return };
         // what settled, made once per update of the panels, not at every key (PERF-062)
         let out = self.vault_cache.outgoing(v, rel, self.side.settle.epoch());
+        // only the entries in view are laid out (PERF-094)
+        let (rows, actions) = (&mut self.side.link_rows, &mut self.actions);
         egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             section_header(ui, &format!("Links  {}", out.linked.len()));
-            for (display, r) in &out.linked {
+            rows.show(ui, "links", out.linked.len(), LINK_H, |ui, i| {
+                let (display, r) = &out.linked[i];
                 let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link)));
                 if resp.clicked() {
-                    self.actions.push(Action::Open { rel: r.clone(), new_tab: false });
+                    actions.push(Action::Open { rel: r.clone(), new_tab: false });
                 }
-            }
+            });
             if !out.outside.is_empty() {
                 // media outside the vault: no notes, nothing to create (MEDIA-016)
                 ui.add_space(10.0);
                 section_header(ui, &format!("Outside the vault  {}", out.outside.len()));
-                for (display, target) in &out.outside {
+                rows.show(ui, "outside", out.outside.len(), LINK_H, |ui, i| {
+                    let (display, target) = &out.outside[i];
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(display).color(theme::palette().link))).on_hover_text("Click to open it with your system's program");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        actions.push(Action::OpenLink { target: target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
-                }
+                });
             }
             ui.add_space(10.0);
             section_header(ui, &format!("Not created yet  {}", out.missing.len()));
-            for m in &out.missing {
+            rows.show(ui, "missing", out.missing.len(), LINK_H, |ui, i| {
+                let m = &out.missing[i];
                 // a path link whose name exists in other places: offer them (LINK-012)
                 ui.horizontal_wrapped(|ui| {
                     let resp = crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&m.display).color(theme::palette().link_missing))).on_hover_text("Click to create this note");
                     if resp.clicked() {
-                        self.actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
+                        actions.push(Action::OpenLink { target: m.target.clone(), heading: None, at: None, from: Some(rel.to_path_buf()), new_tab: false });
                     }
                     if writable && !m.candidates.is_empty() {
                         ui.menu_button(egui::RichText::new("Fix link").small(), |ui| {
@@ -669,7 +672,7 @@ impl ShaleApp {
                             for c in &m.candidates {
                                 if ui.button(markdown::strip_md_ext(&rel_to_string(c))).clicked() {
                                     // by names, found again in the note as it is: "Nothing to fix" when the link was changed since
-                                    self.actions.push(Action::FixLink { note: rel.to_path_buf(), target: m.target.clone(), to: c.clone() });
+                                    actions.push(Action::FixLink { note: rel.to_path_buf(), target: m.target.clone(), to: c.clone() });
                                     ui.close();
                                 }
                             }
@@ -678,7 +681,7 @@ impl ShaleApp {
                         .on_hover_text(format!("No file at this path; {} file(s) have this name", m.candidates.len()));
                     }
                 });
-            }
+            });
         });
     }
 
@@ -811,25 +814,6 @@ impl ShaleApp {
             let id = self.graphs.local.id.clone();
             graph_event(&mut self.graphs, &id, &mut self.vdata, self.persist_config, &mut self.actions, c);
         }
-    }
-
-    fn mention_block(&mut self, ui: &mut Ui, src: &Path, lines: &[(usize, String)]) {
-        let Some(v) = self.vault.as_ref() else { return };
-        let name = v.file(src).map(|f| f.display_name()).unwrap_or_default();
-        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().text_strong))).clicked() {
-            self.actions.push(Action::Open { rel: src.to_path_buf(), new_tab: false });
-        }
-        for (line, text) in lines.iter().take(5) {
-            let shown: String = text.chars().take(160).collect();
-            let resp = egui::Frame::new().fill(theme::palette().bg_primary).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                ui.add(egui::Label::new(egui::RichText::new(shown).size(12.5).color(theme::palette().muted)).wrap());
-            });
-            if resp.response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Go to this line").clicked() {
-                self.actions.push(Action::GotoLine { rel: src.to_path_buf(), line: *line });
-            }
-        }
-        ui.add_space(6.0);
     }
 
     pub fn tasks_view(&mut self, ui: &mut Ui) {
@@ -1521,6 +1505,31 @@ impl ShaleApp {
         }
         self.put_back_modal(modal, keep);
     }
+}
+
+/// The heights a mention block and a link row are taken to have until they were drawn once (PERF-093, PERF-094).
+const MENTION_H: f32 = 70.0;
+const LINK_H: f32 = 18.0;
+
+/// One note that mentions the shown one: its name and up to five of the lines.
+fn mention_block(ui: &mut Ui, v: &crate::vault::Vault, actions: &mut Vec<Action>, (src, lines): &(PathBuf, Vec<(usize, String)>)) {
+    let name = v.file(src).map(|f| f.display_name()).unwrap_or_default();
+    if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).color(theme::palette().text_strong))).clicked() {
+        actions.push(Action::Open { rel: src.clone(), new_tab: false });
+    }
+    for (line, text) in lines.iter().take(5) {
+        let shown: String = text.chars().take(160).collect();
+        let resp = egui::Frame::new().fill(theme::palette().bg_primary).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(6, 4)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.add(egui::Label::new(egui::RichText::new(shown).size(12.5).color(theme::palette().muted)).wrap());
+        });
+        if resp.response.interact(Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Go to this line").clicked() {
+            actions.push(Action::GotoLine { rel: src.clone(), line: *line });
+        }
+    }
+    // the space after the block is part of its height: a row of the list
+    let end = ui.min_rect().bottom() + 6.0;
+    ui.expand_to_include_y(end);
 }
 
 fn section_header(ui: &mut Ui, t: &str) {

@@ -75,7 +75,7 @@ Some changes are not made on their own: a one-line property of a person that two
 ![[to-approve.webp]]
 
 - They are listed under **To approve** in [[Unlinked notes]], with the person, the field, the value in the note, the waiting value, where it comes from and its day. The message after a sync leads there. The person's own note shows them at the top of its properties card, marked **not accepted yet**, with the same buttons; the editor shows the card for such a note even where it shows the properties as one line (not in the Raw view).
-- The answers: **Take new value** writes the waiting value into the note; **Keep mine** (or **Leave empty**) leaves the note as it is; for a phone or mail list, **Add as second number** or **address**; for a group, **Update the list** or **Keep as it is**, and **Remove here too** or **Keep this person**. **Take new value** and **Keep mine** speak of the note: after a sync, the value in the note can be the one the other computer sent first, and the waiting one yours, so read both before you click.
+- The answers: **Take new value** writes the waiting value into the note; **Keep mine** (or **Leave empty**) leaves the note as it is; for a phone or mail list, **Add as second number** or **address**; for a group, **Update the list** or **Keep as it is** (**OK, remove the marks** when people were only added), and **Remove here too** or **Keep this person**; a note with several blocks of one group has a row for each. **Take new value** and **Keep mine** speak of the note: after a sync, the value in the note can be the one the other computer sent first, and the waiting one yours, so read both before you click.
 - Tick several rows to answer them at once; only the answers that all of them allow are offered. **Undo** in the message, or Ctrl+Z in the list, takes the last answers back; a note you changed since is left as it is and the value waits again.
 - The [[Search syntax|search]] finds a waiting value too and says that it is not accepted yet. The quick switcher and the matching of people use accepted values only.
 - A renamed or moved note takes its waiting values along. Moving a person to the trash names them in the question, and they are thrown away with the note: restoring the note does not bring them back. A value whose note cannot be found stays in the list with **Discard**, which asks first.
@@ -95,10 +95,12 @@ members:
 ---
 ```
 
+Written by hand, the members may also stand in one line: `members: [[Anna]], [[Ben]]`.
+
 A group is not a person: it is not offered as a person, not matched to mail senders and has no contact card of its own. A person's card
 shows a **Groups** line with a link to each group the person is in.
 
-- **Inserting a group**: **Insert group…** in the command palette ([[Command palette]]) puts a group at the cursor; the question for people of a
+- **Inserting a group**: **Contact group…** in the Insert menu (formatting toolbar or right-click) and the `!` menu, or **Insert group…** in the command palette ([[Command palette]]), puts a group at the cursor; the question for people of a
   template ([[Templates]]) lists the groups too, marked "(group)". Shale asks **Insert the link to the group** (one `[[Team A]]` line) or
   **Insert all its people**, which writes a **group block**, a callout with one line for each member in the order of `members`:
 
@@ -108,11 +110,14 @@ shows a **Groups** line with a link to each group the person is in.
 > - [[Ben]]
 ```
 
+  Each person is written with the name the group gives them (`[[261212_Anna|Anna]]`). A member that no person note answers to is left
+  out, and Shale says how many there are and names them.
+
   Use the group question on a line of its own in a template, not behind a prefix such as `- `.
 - **The block follows the group**: when the members of a group change, or the note of a member really changes, Shale marks the group blocks
   in the notes that link to the group (the backlinks of the group), and nothing else in those notes:
   `~~[[Anna]]~~ (removed 2026-12-14)` for a person who left, a green `(added 2026-12-14)` line at the end of the block for a new member, a
-  yellow `(changed 2026-12-14)` line for a member whose note changed. The word is in the language of the window, and a line shows only the
+  yellow `(changed 2026-12-14)` line for a member whose note changed. Shale draws these markers as a soft tint of the theme with the date small behind the name, and in the editor the mouse over an added one says why it is there. Only the net change is marked: a person who is back before you answered the removal gets the line as it was, and a group note you are typing in is compared when you are done. The word is in the language of the window, and a line shows only the
   latest state; the earlier ones are in the file history ([[File history]]). Text you wrote on a person's line (a note after the name, a tick box) stays: Shale replaces only the link and its own marker, and leaves a line alone whose
   `~~` or `<mark>` is not exactly its own. A person you deleted from a block by hand is not written
   again. A change is a real one only when the note differs in more than `created`, `modified`, `updated` and `synced` (and the `synced` of

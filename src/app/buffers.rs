@@ -54,13 +54,49 @@ buffer_kinds!(Note, Drawing, Text, Diagram);
 pub(crate) type Remap<'a> = &'a dyn Fn(&Path) -> Option<PathBuf>;
 
 impl ShaleApp {
-    /// The open buffers of `kind` with unsaved edits.
+    /// The open buffers of `kind` with unsaved text ([`ShaleApp::unsaved`]).
     pub(crate) fn dirty_of(&self, kind: BufferKind) -> Vec<PathBuf> {
+        let paths: Vec<&PathBuf> = match kind {
+            BufferKind::Note => self.notes.keys().collect(),
+            BufferKind::Drawing => self.drawings.keys().collect(),
+            BufferKind::Text => self.text_tabs.keys().collect(),
+            BufferKind::Diagram => self.diagram_tabs.paths().collect(),
+        };
+        paths.into_iter().filter(|p| self.unsaved(kind, p)).cloned().collect()
+    }
+
+    /// The one place that decides whether the open buffer of `kind` at `p` has unsaved text: it was edited, or it is the only copy of its text (DATA-044).
+    pub(crate) fn unsaved(&self, kind: BufferKind, p: &Path) -> bool {
         match kind {
-            BufferKind::Note => self.notes.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect(),
-            BufferKind::Drawing => self.drawings.iter().filter(|(_, d)| d.dirty).map(|(r, _)| r.clone()).collect(),
-            BufferKind::Text => self.text_tabs.iter().filter(|(_, t)| t.doc.as_ref().is_some_and(|d| d.dirty)).map(|(r, _)| r.clone()).collect(),
-            BufferKind::Diagram => self.diagram_tabs.dirty().map(|(r, _)| r.clone()).collect(),
+            // (a buffer of a file that could not be read holds nothing)
+            BufferKind::Note => self.notes.get(p).is_some_and(|d| d.dirty || (d.unreadable.is_none() && self.no_file_for(p))),
+            // (a canvas is only shown: it holds no text that a file would have to keep)
+            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.dirty || (d.error.is_none() && d.read_only.is_none() && self.no_file_for(p))),
+            BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty || self.no_file_for(p)),
+            BufferKind::Diagram => self.diagram_tabs.get(p).is_some_and(|t| t.dirty() || (t.doc.is_some() && self.no_file_for(p))),
+        }
+    }
+
+    /// Whether `p` is unplaced (VAULT-072) and no file is there, so that no save can make one.
+    fn no_file_for(&self, p: &Path) -> bool {
+        self.vault.as_ref().is_some_and(|v| v.unplaced.contains(p) && v.abs(p).symlink_metadata().is_err())
+    }
+
+    /// A file is at an unplaced path again. A buffer without edits whose file holds other text now was the only copy of its own: it counts as
+    /// edited from here on, so that nothing reads over it and its save keeps both (DATA-044, DATA-003). A diagram tab watches its file itself.
+    pub(super) fn hold_on_to_only_copies(&mut self) {
+        let Some(v) = self.vault.as_ref() else { return };
+        for rel in &v.unplaced {
+            let Ok(there) = crate::fsutil::read(v.abs(rel)).map(|bytes| crate::vault::Stamp::of_bytes(&bytes)) else { continue };
+            if let Some(d) = self.notes.get_mut(rel).filter(|d| d.unreadable.is_none() && d.base != there) {
+                d.dirty = true;
+            }
+            if let Some(d) = self.drawings.get_mut(rel).filter(|d| d.error.is_none() && d.read_only.is_none() && d.base != there) {
+                d.dirty = true;
+            }
+            if let Some(d) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()).filter(|d| d.base != there) {
+                d.dirty = true;
+            }
         }
     }
 
@@ -80,14 +116,9 @@ impl ShaleApp {
         BufferKind::ALL.iter().find_map(|k| self.dirty_of(*k).into_iter().find(|p| p.starts_with(below)))
     }
 
-    /// Has a buffer of any kind at `p` unsaved edits?
+    /// Has a buffer of any kind at `p` unsaved text?
     pub(crate) fn is_dirty_at(&self, p: &Path) -> bool {
-        BufferKind::ALL.iter().any(|k| match k {
-            BufferKind::Note => self.notes.get(p).is_some_and(|d| d.dirty),
-            BufferKind::Drawing => self.drawings.get(p).is_some_and(|d| d.dirty),
-            BufferKind::Text => self.text_tabs.get(p).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty),
-            BufferKind::Diagram => self.diagram_tabs.get(p).is_some_and(|t| t.dirty()),
-        })
+        BufferKind::ALL.iter().any(|k| self.unsaved(*k, p))
     }
 
     /// Did the last save of a buffer at `p` fail (the tab shows a red mark, DATA-009)?
@@ -237,20 +268,22 @@ impl ShaleApp {
         let (mut out, mut problems) = (Vec::new(), Vec::new());
         for kind in BufferKind::ALL {
             match kind {
-                BufferKind::Note => out.extend(self.notes.iter().filter(|(_, d)| d.dirty && d.unreadable.is_none()).map(|(r, d)| (r.clone(), d.text.clone().into_bytes()))),
+                BufferKind::Note => out.extend(self.notes.iter().filter(|(r, d)| d.unreadable.is_none() && self.unsaved(BufferKind::Note, r)).map(|(r, d)| (r.clone(), d.text.clone().into_bytes()))),
                 BufferKind::Drawing => {
-                    for (r, d) in self.drawings.iter().filter(|(_, d)| d.dirty) {
+                    for (r, d) in self.drawings.iter().filter(|(r, _)| self.unsaved(BufferKind::Drawing, r)) {
                         match d.file_text() {
                             Ok(t) => out.push((r.clone(), t.into_bytes())),
                             Err(e) => problems.push((r.clone(), format!("could not save “{}” and could not rescue it either: {e}", rel_to_string(r)))),
                         }
                     }
                 }
-                BufferKind::Text => out.extend(self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|d| d.dirty).map(|d| (r.clone(), d.rescue_bytes())))),
+                BufferKind::Text => out.extend(self.text_tabs.iter().filter_map(|(r, t)| t.doc.as_ref().filter(|_| self.unsaved(BufferKind::Text, r)).map(|d| (r.clone(), d.rescue_bytes())))),
                 BufferKind::Diagram => {
-                    for (r, tab) in self.diagram_tabs.dirty() {
+                    for r in &self.dirty_of(BufferKind::Diagram) {
+                        let Some(tab) = self.diagram_tabs.get(r) else { continue };
                         let abs = self.vault.as_ref().map(|v| v.abs(r)).unwrap_or_default();
-                        for (end, bytes) in tab.doc.iter().flat_map(|d| d.rescue(&abs)) {
+                        // (without edits there is nothing but the bytes of the file: no file of edits is made)
+                        for (end, bytes) in tab.doc.iter().flat_map(|d| d.rescue(&abs)).filter(|(end, _)| tab.dirty() || end.is_empty()) {
                             let mut name = r.as_os_str().to_os_string();
                             name.push(end);
                             out.push((PathBuf::from(name), bytes));

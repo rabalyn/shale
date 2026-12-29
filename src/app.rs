@@ -363,6 +363,7 @@ mod state_privacy;
 #[cfg(test)]
 mod state_privacy_tests;
 mod trash_job;
+mod unplaced_save;
 #[cfg(test)]
 mod unsaved_tests;
 pub(crate) use graph_left_out::graph_event;
@@ -395,6 +396,7 @@ mod path_paste;
 mod property_edit;
 #[cfg(test)]
 mod property_edit_tests;
+pub(crate) mod property_table;
 mod purge;
 mod purge_earlier;
 mod redirect_ask;
@@ -867,6 +869,8 @@ pub enum Action {
     Rescan,
     /// show a message (the app's toast)
     Toast(String),
+    /// ask for a contact group to insert into the open note (EDIT-484)
+    InsertGroup,
     /// open a web or mail address (checked, see `opener`)
     OpenUrl(String),
     /// a click on an address that an add-on knows (a chip, FRG-206): open the thing it names in the window of the add-on; the browser when it is not known any more
@@ -908,6 +912,9 @@ pub struct TasksFilter {
 
 /// What the Export button asked the person about before replacing a file: the note or folder, the file, and its size and time when asked (DATA-016).
 pub(crate) type ExportReplace = (PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>);
+
+/// What a rename or move did to the links, and the notes that could not be updated.
+pub(crate) type MovedLinks = (crate::vault::LinkUpdate, Vec<(PathBuf, String)>);
 
 pub struct ShaleApp {
     pub cfg: Config,
@@ -1536,7 +1543,7 @@ impl ShaleApp {
             tree: FileTree::default(),
             search: SearchBox::default(),
             search_worker: Default::default(),
-            front_hub: Default::default(),
+            front_hub: crate::front_assist::Hub::new(property_table::ALL),
             query_blocks: Default::default(),
             boards: Default::default(),
             keymap_view: Default::default(),
@@ -2069,8 +2076,8 @@ impl ShaleApp {
         }
         self.history_flush_now();
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
-            let bad = rel_to_string(&bad);
-            self.toast_note(format!("“{bad}” has changes that could not be saved, so the vault is not switched"), PathBuf::from(&bad));
+            let why = self.unplaced_unsaved(&bad).unwrap_or_else(|| format!("“{}” has changes that could not be saved, so the vault is not switched", rel_to_string(&bad)));
+            self.toast_note(why, bad);
             self.ask_about_unsaved_diagrams();
             return false;
         }
@@ -3112,6 +3119,8 @@ impl ShaleApp {
         if let Some(tree) = &tree {
             tree.own_save();
             self.flush_dirty(tree);
+            // (whoever asks for every buffer on disk is about to use the files: a held group note is compared now, PPL-073)
+            self.groups_typing_over(tree, true);
         }
         let files = self.dirty_buffers();
         if files.is_empty() {
@@ -3230,18 +3239,27 @@ impl ShaleApp {
     /// Rename or move `rel` to `to` the way VAULT-016 says: links elsewhere are rewritten (when the
     /// setting is on), open buffers and tabs follow. Returns what happened to links and the notes
     /// that could not be updated. No toast: the callers tell.
-    pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<(crate::vault::LinkUpdate, Vec<(PathBuf, String)>), String> {
+    #[cfg(test)]
+    pub(crate) fn rename_path(&mut self, rel: &Path, to: &Path) -> Result<MovedLinks, String> {
+        Ok(self.rename_path_as(rel, to, false)?.0)
+    }
+
+    /// The rename on the window's thread; with `addons_folder` the move is the one of the addons folder, and its journal is returned to be
+    /// removed once the setting is saved (ADDON-008).
+    pub(super) fn rename_path_as(&mut self, rel: &Path, to: &Path, addons_folder: bool) -> Result<(MovedLinks, Option<PathBuf>), String> {
         let tree = self.hold_sync_tree().ok_or("The sync is still changing files in the vault; try again in a moment")?;
         self.flush_dirty(&tree);
         let update_links = self.cfg.update_links_on_rename;
         let books = self.vdata.settings.book_folders();
         let v = self.vault.as_mut().ok_or("no vault")?;
         let is_dir = v.abs(rel).is_dir();
-        let changed = v.rename_journaled(&tree, &move_journal::default_base(), &books, rel, to, update_links).map_err(|e| e.to_string())?;
+        let base = move_journal::default_base();
+        let (changed, journal) =
+            if addons_folder { v.rename_addons_folder(&tree, &base, &books, rel, to, update_links).map_err(|e| e.to_string())? } else { (v.rename_journaled(&tree, &base, &books, rel, to, update_links).map_err(|e| e.to_string())?, None) };
         tree.moved();
         let failed = v.failed_rewrites.clone();
         let failed = self.follow_move(Some(&tree), rel, to, is_dir, &changed.changed, failed);
-        Ok((changed, failed))
+        Ok(((changed, failed), journal))
     }
 
     /// Finish what a rename or move that was interrupted had planned (VAULT-075). Before the first sync of the vault, under its lock;
@@ -3256,7 +3274,8 @@ impl ShaleApp {
             return;
         };
         let Some(v) = self.vault.as_mut() else { return };
-        let done = v.recover_moves(&tree, &base);
+        let data = &mut self.vdata;
+        let done = v.recover_moves_with(&tree, &base, &mut |from, to| addons_move::follow_folder(data, &tree, from, to));
         if !done.rewritten.is_empty() {
             tree.moved();
         }
@@ -3504,7 +3523,7 @@ impl ShaleApp {
             KeyAction::NotePreview if !reading => self.toggle_live_preview(),
             KeyAction::NoteNewTab => self.tabbar.new_tab(View::Empty),
             KeyAction::NoteOpenSource => self.open_note_source(),
-            KeyAction::NoteTurnIntoNote | KeyAction::NoteChangeType => self.note_entry_key(ctx, a),
+            KeyAction::NoteTurnIntoNote | KeyAction::NoteChangeType | KeyAction::NoteGroup => self.note_entry_key(ctx, a),
             KeyAction::NoteSinkCheck => {
                 let rel = rel.clone();
                 self.sink_note_act(crate::app::sink_note_bar::Act::Check, &rel);
@@ -4541,6 +4560,7 @@ impl ShaleApp {
                 Action::AttachToMail(rel) => self.attach_from_list(&rel),
                 Action::Rescan => self.rescan(),
                 Action::Toast(m) => self.toast(m),
+                Action::InsertGroup => self.insert_group_asked(),
                 Action::OpenUrl(url) => self.open_address(&url),
                 Action::OpenChip(url) => self.open_chip(&url),
                 Action::CreatePerson(name) => self.create_person(&name),
@@ -5301,6 +5321,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
         EditorAction::PaperlessPick { id, title, link, flip } => app_actions.push(Action::PaperlessPick { id, title, link, note: from.to_path_buf(), flip }),
         EditorAction::OpenUrl(url) => app_actions.push(Action::OpenUrl(url)),
         EditorAction::Say(message) => app_actions.push(Action::Toast(message)),
+        EditorAction::InsertGroup => app_actions.push(Action::InsertGroup),
         EditorAction::OpenChip(url) => app_actions.push(Action::OpenChip(url)),
         EditorAction::OpenDay(day) => app_actions.push(Action::open_calendar_day(day)),
         EditorAction::FilesChanged => app_actions.push(Action::Rescan),

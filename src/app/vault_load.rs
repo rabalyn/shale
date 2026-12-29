@@ -268,7 +268,7 @@ impl ShaleApp {
         if let Some(bad) = self.first_dirty_buffer(Path::new("")) {
             if self.vault_load.tell_unsaved_once() {
                 let file = crate::vault::rel_to_string(&bad);
-                let told = crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]);
+                let told = self.unplaced_unsaved(&bad).unwrap_or_else(|| crate::i18n::tr_args("vault-load-unsaved", &[("file", file.as_str())]));
                 self.toast_note(told, bad.to_path_buf());
             }
         }
@@ -297,6 +297,9 @@ impl ShaleApp {
         self.vault_cache.poll();
         if self.vault_load.is_loading() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if self.vault_load.arrived() {
+            self.groups_compare_held();
         }
         // the vault that is open is not left while updates of its group lists run or wait: they are finished first (#1431)
         if self.vault.is_some() && self.groups_pending() {

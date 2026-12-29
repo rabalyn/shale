@@ -65,6 +65,8 @@ pub(super) struct Plan {
     pub(super) tell: Tell,
     /// the open notes the job leaves to the window, from its start on
     pub(super) claims: Option<Claims>,
+    /// the buffers of what moves whose file was not there before the job started: the job cannot have moved them (VAULT-072)
+    pub(super) gone: Vec<PathBuf>,
 }
 
 /// The links of the open notes, by the path each note has after the move.
@@ -140,6 +142,8 @@ pub(crate) struct MoveJob {
     left: bool,
     /// The "Rename all" that has ended and is not told yet: it is, once the files are free.
     pub(super) report: Option<Box<Batch>>,
+    /// The unplaced file that "Save as…" was asked for, its vault, and the answer while the vault's files are in use (VAULT-078).
+    pub(super) save_as: Option<(PathBuf, PathBuf, Option<PathBuf>)>,
     /// What a test does on the job's thread before the move: wait for a gate, arm a fault, panic.
     #[cfg(test)]
     pub(crate) hook: Option<Box<dyn FnOnce() + Send>>,
@@ -307,19 +311,21 @@ impl ShaleApp {
             _ => return self.save_all_for_move(tree),
         };
         self.flush_dirty(tree);
-        match self.first_dirty_buffer(at) {
-            Some(p) if matches!(tell, Some(Tell::Trashed { .. })) => Err(format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at))),
-            Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())])),
-            None => Ok(()),
-        }
+        let Some(p) = self.first_dirty_buffer(at) else { return Ok(()) };
+        Err(self.unplaced_unsaved(&p).unwrap_or_else(|| match tell {
+            Some(Tell::Trashed { .. }) => format!("“{}” has changes that could not be saved, so “{}” is not moved to the trash", rel_to_string(&p), rel_to_string(at)),
+            _ => tr_args("move-job-unsaved", &[("name", rel_to_string(&p).as_str())]),
+        }))
     }
 
     /// Save what is unsaved; one buffer that cannot be saved refuses the move before anything changed.
     pub(super) fn save_all_for_move(&mut self, tree: &TreeGuard) -> Result<(), String> {
         self.flush_dirty(tree);
+        // (a held group note is compared before anything moves, PPL-073, VAULT-077)
+        self.groups_typing_over(tree, true);
         self.groups_before_move();
         match self.dirty_buffers().first() {
-            Some(p) => Err(tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())])),
+            Some(p) => Err(self.unplaced_unsaved(p).unwrap_or_else(|| tr_args("move-job-unsaved", &[("name", rel_to_string(p).as_str())]))),
             None => Ok(()),
         }
     }
@@ -343,7 +349,7 @@ impl ShaleApp {
             return Err(tr_args("move-job-gone", &[("name", rel_to_string(&rel).as_str())]));
         }
         let is_dir = v.abs(&rel).is_dir();
-        Ok(Plan { rel, to, is_dir, update_links, tell, claims: None })
+        Ok(Plan { rel, to, is_dir, update_links, tell, claims: None, gone: Vec::new() })
     }
 
     pub(crate) fn move_busy_message(&self) -> String {
@@ -397,6 +403,7 @@ impl ShaleApp {
             self.toast(why);
             return None;
         }
+        plan.gone = self.gone_below(&plan.rel);
         let seen = self.vault.changes();
         let mut vault = self.vault.as_ref()?.detached();
         // the open notes are the window's: the job does not write them
@@ -648,7 +655,7 @@ impl ShaleApp {
     }
 
     fn move_finish(&mut self, plan: Plan, tree: &Arc<TreeGuard>, result: Result<LinkUpdate, String>, failed: Vec<(PathBuf, String)>, open: OpenLinks) -> Option<Stage> {
-        let Plan { rel, to, is_dir, tell, claims, .. } = plan;
+        let Plan { rel, to, is_dir, tell, claims, gone, .. } = plan;
         match tell {
             Tell::Trashed { named, said } => {
                 let brought = self.move_job.brought().take();
@@ -661,7 +668,9 @@ impl ShaleApp {
             }
             _ => {}
         }
-        let places = if result.is_err() { self.buffer_places(&rel, &to, is_dir) } else { Vec::new() };
+        let mut places = if result.is_err() { self.buffer_places(&rel, &to, is_dir) } else { Vec::new() };
+        // another program had taken these away: this move did not, so it says nothing about where they are
+        places.retain(|(old, _, _)| !gone.contains(old));
         // an error can come after the files moved (a lost connection): the disk says
         let happened = result.is_ok() || self.vault.as_ref().is_some_and(|v| v.abs(&rel).symlink_metadata().is_err() && v.abs(&to).symlink_metadata().is_ok());
         let why_not = result.as_ref().err().cloned();
@@ -690,6 +699,13 @@ impl ShaleApp {
             self.tell_done(tree, (rel, to), tell, &changed, &failed);
         }
         None
+    }
+
+    /// The buffers at or below `rel` that have no file. One that cannot be looked at is not among them: it may be there.
+    fn gone_below(&self, rel: &Path) -> Vec<PathBuf> {
+        let Some(v) = self.vault.as_ref() else { return Vec::new() };
+        let gone = |p: &PathBuf| p.starts_with(rel) && v.abs(p).symlink_metadata().is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+        self.buffer_paths().into_iter().filter(gone).collect()
     }
 
     /// The buffers a move was about, each with the path it was to get and where its file is now.

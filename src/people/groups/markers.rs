@@ -111,6 +111,13 @@ fn stamp_start(s: &str, mark: Mark, words: &Words) -> Option<usize> {
     word_date(&inner[open_at + 1..], mark, words).then_some(at)
 }
 
+/// The byte where the word and date start in `inner`, the text of a `<mark>` of the colour `rgba`, when it is a marker that Shale wrote
+/// for an added or a changed person (EDIT-479): the colour alone makes no marker.
+pub fn own_stamp(inner: &str, rgba: [u8; 4], words: &Words) -> Option<usize> {
+    let mark = [(GREEN, Mark::Added), (YELLOW, Mark::Changed)].into_iter().find(|(colour, _)| crate::colour_tags::parse_hex(colour) == Some(rgba))?.1;
+    stamp_start(inner, mark, words)
+}
+
 /// What lies around the link `link` (a byte range of `line`) of a block line: Shale's own marker (with what a person typed in it), nothing,
 /// or something Shale cannot tell from the person's own text. Never guesses: only the exact form is a [`Around::Marker`], and its word
 /// must be one Shale writes for that form: "removed" for `~~`, "added" for the green and "changed" for the yellow `<mark>`.
@@ -139,5 +146,22 @@ pub fn around(line: &str, link: Range<usize>, words: &Words) -> Around {
         Around::Foreign
     } else {
         Around::Plain
+    }
+}
+
+#[cfg(test)]
+mod stamp_tests {
+    use super::*;
+
+    // spec: EDIT-479
+    #[test]
+    fn edit_479_only_a_marker_in_shales_form_and_colour_has_a_stamp() {
+        let words = Words::current();
+        let rgba = |c: &str| crate::colour_tags::parse_hex(c).unwrap();
+        let inner = format!("[[Anna]] ({} 2026-12-21)", words.of(Mark::Added));
+        assert_eq!(own_stamp(&inner, rgba(GREEN), &words), Some("[[Anna]]".len()));
+        assert_eq!(own_stamp(&inner, rgba(YELLOW), &words), None, "the word of the other colour");
+        assert_eq!(own_stamp(&inner, rgba("#000080"), &words), None, "a colour of the person's own");
+        assert_eq!(own_stamp("[[Anna]] (hello)", rgba(GREEN), &words), None);
     }
 }

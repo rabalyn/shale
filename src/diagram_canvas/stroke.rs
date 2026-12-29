@@ -20,10 +20,19 @@ pub const HEADS: [(Option<&str>, &str); 9] = [
     (Some("diamond_outline"), "Diamond (outline)"),
 ];
 
+/// The longest polyline (screen points) that gets a dash pattern.
+const LONGEST_PATTERNED: f32 = 200_000.0;
+
+/// Whether the polyline is short enough for dashes: each is a shape of its own, so a line far longer than any screen is drawn solid
+/// (DRAW-047). A length that is no number is not short either.
+pub fn takes_dashes(points: &[Pos2]) -> bool {
+    points.windows(2).map(|w| (w[1] - w[0]).length()).sum::<f32>() <= LONGEST_PATTERNED
+}
+
 /// The shapes of the polyline `points` (screen coordinates) in the pattern `style` (a name of
 /// `STROKE_STYLES`; any other name is a solid line), added to `out`.
 pub fn stroke_shapes(points: Vec<Pos2>, stroke: Stroke, style: &str, out: &mut Vec<Shape>) {
-    match style {
+    match if takes_dashes(&points) { style } else { "solid" } {
         "dashed" => out.extend(Shape::dashed_line(&points, stroke, stroke.width * 4.0 + 4.0, stroke.width * 3.0 + 3.0)),
         "dotted" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 2.5 + 3.0, stroke.width * 0.6 + 0.5)),
         "sparsedots" => out.extend(Shape::dotted_line(&points, stroke.color, stroke.width * 5.0 + 8.0, stroke.width * 0.7 + 0.6)),

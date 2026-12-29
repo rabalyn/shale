@@ -1174,6 +1174,7 @@ impl ShaleApp {
             View::Empty => self.empty_view(ui),
             View::Note(rel) => self.note_view(ui, rel),
             View::Drawing(rel) => {
+                self.unplaced_bar(ui, &rel);
                 let dark = self.cfg.interface.dark_canvas;
                 let outside = self.cfg.outside_files;
                 match (self.drawings.get_mut(&rel), self.vault.as_ref()) {
@@ -1421,6 +1422,8 @@ impl ShaleApp {
                         unreadable_note(ui, why, doc.kept.as_deref());
                         return;
                     }
+                    // the lists of the front matter, of the editor and of the properties card (EDIT-491)
+                    self.front_hub.tick(ui.ctx(), vault, &mut self.search_worker, || self.vdata.settings.book_folders());
                     if reading {
                         let text = doc.text.clone();
                         let at = tab.editor.landing.reader_begin(ui, &rel, tab.reader_line.take());
@@ -1448,7 +1451,6 @@ impl ShaleApp {
                         }
                     } else {
                         tab.editor.apply_settings(&self.cfg, &self.vdata.settings, &self.media);
-                        self.front_hub.tick(vault, &mut self.search_worker);
                         note_aids(&mut tab.editor, &thesis, &rel, &vault.root, &self.front_hub);
                         if let Some(sel) = tab.place.restore_cursor.take() {
                             tab.editor.restore_selection_chars(ui.ctx(), &doc.text, sel);

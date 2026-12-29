@@ -2,8 +2,9 @@
 # The CI job "env-tests" (DEV-005, CALENV-004): runs the real-server suites of the CalDAV and mail
 # test environments and the LuaLaTeX suite of the TeX environment (TEX-020). The fourth suite, `forgejo_env`
 # (SYNC-066), runs the sync wizard's server path against a real Forgejo (`tests/forgejo-env/`): `suites` names it
-# for `src/git/host/`, `src/gitsync/wizard/`, `src/git/credentials.rs`, `src/git/lfs.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
-# the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again. The sixth suite, `matrix_env` (CHAT-240), signs in to
+# for `src/git/host/`, `src/gitsync/wizard/`, `src/git/credentials.rs`, `src/git/lfs.rs`, `src/git/lfs/`, `src/http_curl/file.rs`, `src/site_export/publish` (the publish of a vault, SITE-062), `tests/forgejo-env/` and `tests/askpass`; `run` starts
+# the Forgejo stack for it (SHALE_FORGEJO_ENV_SH) and takes it down again, in two copies (DEV-196): the plain one (project shale-forgejo-env, port 13000)
+# and then one whose own address is HTTPS (project shale-forgejo-https, port 15000, TLS 15443), for the tests `forgejo_env_https_…`. The sixth suite, `matrix_env` (CHAT-240), signs in to
 # the real Matrix test stack on the homelab (Synapse, MAS, Keycloak; ADR-0045): it needs NO podman stack, only the LAN and the
 # variables of `matrix-env.env`, which `run` sources from `/etc/shale-test/` (the CI job container; SHALE_TEST_ETC_DIR names another
 # folder, which the script tests point at an empty one so that no machine's real files are read, #1086) or `~/.config/shale-test/`
@@ -376,7 +377,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/calendar/|src/addon_caldav/|tests/caldav-env/)'; then out="$out addon_caldav::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/mail|tests/mail-env/)'; then out="$out mail_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/pdf/tex|src/latex_engine|crates/shale-addon-latex/|assets/tex/|tests/tex-env/)'; then out="$out tex_env"; fi
-    if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(src/git/host/|src/gitsync/wizard/|src/git/credentials\.rs|src/git/lfs\.rs|src/git/lfs/|src/http_curl/file\.rs|src/site_export/publish|tests/forgejo-env/|tests/askpass)'; then out="$out forgejo_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(src/netshare_env_tests\.rs|src/fsutil\.rs|crates/shale-fsio/|src/vault\.rs|tests/smb-env/)'; then out="$out smb_fuse_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(extension/|tests/ext-env/|scripts/extension-crx\.mjs)'; then out="$out extension_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-matrix/|src/extension/chat/|tools/matrix-seed/|Cargo\.lock$)'; then out="$out matrix_env"; fi
@@ -658,10 +659,20 @@ EOF
       kill "$1" 2>/dev/null || true
     }
 
+    # the two copies of the Forgejo stack (DEV-196): <up|reset|status> of one, always with all three settings, so that nothing in the
+    # caller's environment can point a `reset` at another project
+    forgejo_plain() { env SHALE_FORGEJO_ENV_PROJECT=shale-forgejo-env SHALE_FORGEJO_ENV_PORT=13000 SHALE_FORGEJO_ENV_HTTPS=no sh "$forgejo_sh" "$1"; }
+    forgejo_https() { env SHALE_FORGEJO_ENV_PROJECT=shale-forgejo-https SHALE_FORGEJO_ENV_PORT=15000 SHALE_FORGEJO_ENV_HTTPS=yes sh "$forgejo_sh" "$1"; }
+    # one after the other: `up` takes the machine lock, and both copies use the certificates of tests/forgejo-env/certs/
+    forgejo_up() { forgejo_plain up && forgejo_https up; }
+
     down() {
       if [ "$need_caldav" = yes ]; then sh "$caldav_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_mail" = yes ]; then sh "$mail_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" reset >/dev/null 2>&1 || true; fi
+      if [ "$need_forgejo" = yes ]; then
+        forgejo_plain reset >/dev/null 2>&1 || true
+        forgejo_https reset >/dev/null 2>&1 || true
+      fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" reset >/dev/null 2>&1 || true; fi
       if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" reset >/dev/null 2>&1 || true; fi
@@ -809,7 +820,7 @@ EOF
     stacks=""
     if [ "$need_caldav" = yes ]; then start_job up-caldav sh "$caldav_sh" up; stacks="$stacks up-caldav"; fi
     if [ "$need_mail" = yes ]; then start_job up-mail sh "$mail_sh" up; stacks="$stacks up-mail"; fi
-    if [ "$need_forgejo" = yes ]; then start_job up-forgejo sh "$forgejo_sh" up; stacks="$stacks up-forgejo"; fi
+    if [ "$need_forgejo" = yes ]; then start_job up-forgejo forgejo_up; stacks="$stacks up-forgejo"; fi
     if [ "$need_zammad" = yes ]; then start_job up-zammad sh "$zammad_sh" up; stacks="$stacks up-zammad"; fi
     if [ "$need_xwiki" = yes ]; then start_job up-xwiki sh "$xwiki_sh" up; stacks="$stacks up-xwiki"; fi
     if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
@@ -843,7 +854,7 @@ EOF
       echo "a stack did not come up:$stacks_failed" >&2
       if [ "$need_caldav" = yes ]; then sh "$caldav_sh" status || true; fi
       if [ "$need_mail" = yes ]; then sh "$mail_sh" status || true; fi
-      if [ "$need_forgejo" = yes ]; then sh "$forgejo_sh" status || true; fi
+      if [ "$need_forgejo" = yes ]; then forgejo_plain status || true; forgejo_https status || true; fi
       if [ "$need_smb" = yes ]; then sh "$smb_sh" status || true; fi
       if [ "$need_zammad" = yes ]; then sh "$zammad_sh" status || true; fi
       if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" status || true; fi

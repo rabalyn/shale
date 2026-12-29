@@ -355,3 +355,24 @@ fn zam_134_the_words_of_the_kinds_draw_as_built_in_types_and_a_vaults_own_type_w
     assert_eq!(Kind::from_word("zammad-out"), Kind::Success);
     super::custom::set(&[]);
 }
+
+// spec: EDIT-483
+#[test]
+fn edit_483_group_is_drawn_as_the_attendee_list_is_and_a_type_of_the_vault_wins() {
+    assert_eq!(Kind::from_word("Group"), Kind::Group);
+    assert_eq!(super::icons::path(Kind::Group.shape()), super::icons::path(Kind::Attendees));
+    for p in [super::palette::print(Kind::Group), super::palette::print(Kind::Attendees)] {
+        assert_eq!(p.bar, super::palette::print(Kind::Attendees).bar);
+    }
+    assert!(!Kind::BUILTIN.contains(&Kind::Group), "no type of the pickers");
+    assert!(super::export::site_css().contains(".callout[data-callout=\"group\"]"));
+}
+
+// spec: EDIT-483
+#[test]
+fn edit_483_a_type_group_of_the_vault_wins_over_the_built_in_word() {
+    super::custom::set(&[super::custom::CustomType { name: "group".into(), colour: "#e0a030".into(), ..Default::default() }]);
+    assert!(matches!(Kind::from_word("group"), Kind::Custom(_)));
+    super::custom::set(&[]);
+    assert_eq!(Kind::from_word("group"), Kind::Group);
+}

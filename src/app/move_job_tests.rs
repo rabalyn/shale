@@ -769,6 +769,44 @@ fn vault_072_the_mark_of_a_path_without_a_buffer_goes() {
     assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
 }
 
+/// Another program deletes `V/B.md`, then the folder `V` is moved to `into`, which the job refuses before it touches a file.
+fn delete_outside_then_fail_to_move(w: &mut W, into: &str) {
+    fs::remove_file(w.dir.join("V").join("B.md")).unwrap();
+    w.app.start_move(Path::new("V"), Path::new(into)).unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Moving “V” failed")), "{:?}", w.app.toasts);
+    assert!(w.dir.join("V").join("A.md").exists(), "nothing was moved");
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_note_deleted_outside_before_a_move_that_fails_is_not_marked_unplaced() {
+    let mut w = with_open_folder("gone-before");
+    delete_outside_then_fail_to_move(&mut w, "../outside");
+    let path = Path::new("V").join("B.md");
+    assert!(!w.app.vault.as_ref().unwrap().unplaced.contains(&path), "{:?}", w.app.vault.as_ref().unwrap().unplaced);
+    type_into(&mut w, "V/B.md", "kept");
+    w.app.flush_all().unwrap();
+    assert!(read(&w, "V/B.md").contains("kept"));
+}
+
+// spec: VAULT-072
+#[test]
+fn vault_072_a_note_deleted_outside_is_not_given_to_the_file_that_stands_where_a_failed_move_was_to_put_it() {
+    let mut w = with_open_folder("gone-taken");
+    fs::create_dir_all(w.dir.join("X")).unwrap();
+    let root = w.dir.to_path_buf();
+    // another program makes `X/V` while the job is on its way
+    w.app.move_job.hook = Some(Box::new(move || {
+        fs::create_dir_all(root.join("X").join("V")).unwrap();
+        fs::write(root.join("X").join("V").join("B.md"), "other\n").unwrap();
+    }));
+    delete_outside_then_fail_to_move(&mut w, "X");
+    assert_eq!(open_paths(&w), [Path::new("V").join("A.md"), Path::new("V").join("B.md")]);
+    assert_eq!(read(&w, "X/V/B.md"), "other\n");
+}
+
 // spec: VAULT-072, VAULT-073
 #[test]
 fn vault_072_no_scan_is_started_or_applied_while_a_move_holds_the_files() {
@@ -864,4 +902,252 @@ fn vault_072_a_claimed_note_whose_buffer_could_not_be_read_keeps_the_journal() {
     });
     assert_eq!(left(&w), 1);
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Linker")), "{:?}", w.app.toasts);
+}
+
+/// The open note `W/B.md` with the typed word `kept` and no file at either place of a failed rename.
+fn lost_note(tag: &str) -> W {
+    let mut w = with_open_folder(tag);
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    type_into(&mut w, "W/B.md", "kept");
+    assert!(w.app.flush_all().is_err());
+    w
+}
+
+/// Nothing changed: the buffer is where it was, unsaved, and still refused.
+fn still_unplaced(w: &W) {
+    let path = Path::new("W").join("B.md");
+    assert!(w.app.vault.as_ref().unwrap().unplaced.contains(&path));
+    assert!(w.app.notes[&path].dirty && w.app.notes[&path].text.contains("kept"));
+    assert!(!w.dir.join(&path).exists());
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_writes_a_new_file_and_the_note_is_a_normal_one_from_then_on() {
+    let mut w = lost_note("save-as");
+    let new = Path::new("W").join("C.md");
+    let text = w.app.notes[&Path::new("W").join("B.md")].text.to_string();
+    let dest = w.dir.join("W").join("C");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), text, "the text as it is, under the name with its ending");
+    assert_eq!(open_paths(&w), [Path::new("W").join("A.md"), new.clone()]);
+    assert_eq!(w.app.current_path(), Some(new), "the tab follows");
+    assert!(w.app.vault.as_ref().unwrap().unplaced.is_empty());
+    type_into(&mut w, "W/C.md", " and more");
+    w.app.flush_all().unwrap();
+    assert!(read(&w, "W/C.md").contains("and more"));
+    assert!(!w.dir.join("W").join("B.md").exists(), "nothing is made at the old path");
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_never_writes_over_a_file() {
+    let mut w = lost_note("save-as-taken");
+    // (a file that came after the choice: the index does not know it)
+    fs::write(w.dir.join("W").join("C.md"), "theirs\n").unwrap();
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), "theirs\n");
+    still_unplaced(&w);
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains(&crate::i18n::tr("unplaced-save-as-taken"))), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_save_as_makes_nothing_at_a_place_that_is_not_one_for_a_note() {
+    let mut w = lost_note("save-as-places");
+    let outside = test_dir::TestDir::new("save-as-outside");
+    fs::create_dir_all(w.dir.join(".trash")).unwrap();
+    let inside = w.dir.join("W");
+    let places = [outside.join("C.md"), w.dir.join(".trash").join("C.md"), inside.join(".C.md"), inside.join("C?.md"), inside.join("C.excalidraw.md")];
+    for dest in places {
+        w.app.toasts.clear();
+        w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+        assert!(!dest.exists(), "{}", dest.display());
+        assert!(!w.app.toasts.is_empty(), "{}: told why", dest.display());
+        still_unplaced(&w);
+    }
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_the_answer_of_the_dialog_is_taken_and_cancel_changes_nothing() {
+    use crate::file_picker::{Answers, Host, NoSystem};
+    let mut w = lost_note("save-as-dialog");
+    let path = Path::new("W").join("B.md");
+    let ctx = w.app.ctx.clone().unwrap_or_default();
+    // no system dialog: Shale's own picker is open and the person has not answered
+    w.app.pick = Host::with_native(std::sync::Arc::new(NoSystem));
+    w.app.ask_save_unplaced(&ctx, &path);
+    w.hl.frames(&mut w.app, 2);
+    still_unplaced(&w);
+    let dest = w.dir.join("W").join("C.md");
+    w.app.pick = Host::with_native(std::sync::Arc::new(Answers(vec![dest.clone()])));
+    w.app.cfg.system_file_dialog = true;
+    w.app.ask_save_unplaced(&ctx, &path);
+    // while a sync or a save has the vault's files, the answer waits
+    let tree = w.app.hold_sync_tree().expect("the tree gets free");
+    crate::ui_test_support::poll_until("the answer", || {
+        w.hl.frame(&mut w.app, vec![]);
+        !w.app.pick.pending("unplaced-save-as:W/B.md")
+    });
+    w.hl.frames(&mut w.app, 2);
+    assert!(!dest.exists());
+    drop(tree);
+    // break: `unplaced_save_answer` in `pick_tick` (no move runs, so only the usual frame takes the answer)
+    // break: the kept answer in `unplaced_save_answer` (the person would have to pick again)
+    crate::ui_test_support::poll_until("the new file", || {
+        w.hl.frame(&mut w.app, vec![]);
+        dest.exists()
+    });
+    assert!(read(&w, "W/C.md").contains("kept"));
+}
+
+/// The open note `W/B.md` as it was read, without a single edit, and no file at either place of a failed rename.
+fn clean_lost_note(tag: &str) -> (W, test_dir::TestDir) {
+    let mut w = with_open_folder(tag);
+    let recovery = test_dir::TestDir::new(&format!("recovery-{tag}"));
+    w.app.recovery.root = recovery.to_path_buf();
+    fail_after(&mut w, |root| fs::remove_file(root.join("W").join("B.md")).unwrap());
+    assert!(!w.app.notes[&Path::new("W").join("B.md")].dirty);
+    (w, recovery)
+}
+
+/// The text of every file below `dir`.
+fn texts_below(dir: &Path) -> Vec<String> {
+    let entries = fs::read_dir(dir).into_iter().flatten().map(Result::unwrap);
+    entries.flat_map(|e| if e.path().is_dir() { texts_below(&e.path()) } else { vec![fs::read_to_string(e.path()).unwrap()] }).collect()
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_close_puts_a_clean_unplaced_note_into_the_recovery_folder() {
+    let (mut w, recovery) = clean_lost_note("clean-close");
+    assert!(w.app.keep_texts(std::time::Duration::ZERO).is_empty());
+    assert_eq!(texts_below(&recovery), ["b\n"]);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_the_vault_is_not_switched_over_a_clean_unplaced_note() {
+    let (mut w, _recovery) = clean_lost_note("clean-switch");
+    assert!(!w.app.prepare_vault_switch());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains("B.md")), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-078
+#[test]
+fn vault_078_the_refusal_of_a_move_or_a_vault_switch_names_the_file_and_says_save_as() {
+    let (mut w, _recovery) = clean_lost_note("clean-refusal");
+    let want = crate::i18n::tr_args("unplaced-unsaved", &[("name", crate::vault::rel_to_string(&Path::new("W").join("B.md")).as_str())]);
+    let tree = w.app.hold_sync_tree_following().expect("the tree is free");
+    // break: `unplaced_unsaved` in `save_all_for_move`
+    assert_eq!(w.app.save_all_for_move(&tree), Err(want.clone()));
+    drop(tree);
+    // break: `unplaced_unsaved` in `prepare_vault_switch`
+    assert!(!w.app.prepare_vault_switch());
+    assert!(w.app.toasts.iter().any(|(t, _)| t.contains(&want)), "{:?}", w.app.toasts);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_the_folder_of_a_clean_unplaced_note_is_not_moved() {
+    let (mut w, _recovery) = clean_lost_note("clean-move");
+    let path = Path::new("W").join("B.md");
+    let started = w.app.start_rename(Path::new("W"), "Z");
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(!w.dir.join("Z").exists(), "{started:?}");
+    w.app.start_trash(Path::new("W"), Vec::new());
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(w.dir.join("W").join("A.md").exists(), "{:?}", w.app.toasts);
+    assert_eq!(w.app.notes[&path].text.as_str(), "b\n");
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_file_that_comes_back_with_other_text_does_not_replace_a_clean_unplaced_note() {
+    let (mut w, _recovery) = clean_lost_note("clean-back");
+    fs::write(w.dir.join("W").join("B.md"), "theirs\n").unwrap();
+    w.app.rescan();
+    w.app.flush_all().unwrap();
+    let texts = texts_below(&w.dir.join("W"));
+    assert!(texts.iter().any(|t| t == "b\n") && texts.iter().any(|t| t == "theirs\n"), "{texts:?}");
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_save_as_removes_the_recovery_copy_of_the_old_name() {
+    let (mut w, recovery) = clean_lost_note("clean-save-as");
+    assert!(w.app.keep_texts(std::time::Duration::ZERO).is_empty());
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), "b\n");
+    assert!(texts_below(&recovery).is_empty());
+    assert!(w.app.dirty_buffers().is_empty());
+}
+
+// spec: VAULT-078
+#[cfg(unix)]
+#[test]
+fn vault_078_save_as_makes_a_file_only_the_owner_can_read() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut w = lost_note("save-as-private");
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(fs::metadata(dest).unwrap().permissions().mode() & 0o777, 0o600);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_save_as_leaves_the_copies_that_the_person_made() {
+    let (mut w, recovery) = clean_lost_note("person-copy");
+    let elsewhere = test_dir::TestDir::new("person-copy-elsewhere");
+    // outside the recovery folder, inside the vault, and one that the person put into the recovery folder
+    let copies = [elsewhere.join("B.md"), w.dir.join("W").join("copy of B.md"), recovery.join("mine.md")];
+    let id = crate::app::keep_texts::buffer_id(&Path::new("W").join("B.md"));
+    for copy in &copies {
+        fs::write(copy, "b\n").unwrap();
+        w.app.close_hold.placed.remember_copy(&id, copy.clone());
+    }
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&Path::new("W").join("B.md"), &dest);
+    assert_eq!(read(&w, "W/C.md"), "b\n");
+    for copy in &copies {
+        assert_eq!(fs::read_to_string(copy).unwrap(), "b\n", "{}", copy.display());
+    }
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_save_as_leaves_a_recovery_file_with_other_text() {
+    let (mut w, _recovery) = clean_lost_note("other-copy");
+    let path = Path::new("W").join("B.md");
+    let file = w.app.place_text(&crate::app::keep_texts::buffer_id(&path), &path, b"other\n").unwrap();
+    let dest = w.dir.join("W").join("C.md");
+    w.app.save_unplaced_as(&path, &dest);
+    assert_eq!(read(&w, "W/C.md"), "b\n");
+    assert_eq!(fs::read_to_string(file).unwrap(), "other\n");
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_canvas_without_a_file_blocks_nothing_and_says_that_it_is_gone() {
+    let mut w = W::new("canvas-gone");
+    let rel = Path::new("C.canvas");
+    fs::write(w.dir.join(rel), r#"{"nodes":[{"id":"a","type":"text","text":"hi","x":0,"y":0,"width":100,"height":50}],"edges":[]}"#).unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open_canvas_read_only(rel, true);
+    w.quiet();
+    fs::remove_file(w.dir.join(rel)).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(rel.to_path_buf());
+    // break: `d.read_only.is_none()` in the `Drawing` arm of `unsaved`
+    assert!(w.app.dirty_buffers().is_empty());
+    let (rescue, problems) = w.app.buffers_to_rescue();
+    assert!(rescue.is_empty() && problems.is_empty(), "{problems:?}");
+    w.hl.frames(&mut w.app, 2);
+    let want = crate::i18n::tr_args("unplaced-canvas-gone", &[("name", "C.canvas")]);
+    assert!(w.hl.text.iter().any(|(t, _)| t.contains(&want)), "{:?}", w.hl.text);
+    assert!(w.app.prepare_vault_switch(), "{:?}", w.app.toasts);
 }
