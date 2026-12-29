@@ -102,7 +102,7 @@ fn pal_026_a_note_made_with_text_is_handed_to_the_hooks_and_a_drawing_is_not() {
     create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Box"), "Pic.excalidraw", Some("{}")).unwrap();
     let calls = seen.lock().unwrap().clone();
     assert_eq!(calls.len(), 1, "the note with text is handed to the hooks, the drawing is not");
-    assert_eq!(calls[0].1, "text\n", "with the text it was made with");
+    assert_eq!(crate::note_props::without_new_dates(&calls[0].1), "text\n", "with the text it was made with, and its dates");
     assert_eq!(calls[0].0, dir.join(rel.parent().unwrap()), "and the folder the note is really in");
 }
 

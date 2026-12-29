@@ -316,6 +316,19 @@ pub(crate) fn unstamped(text: &str) -> String {
     }
 }
 
+/// Tests only: a note that was just made (VAULT-070) has one `created:` and one `modified:` line, both the
+/// same full timestamp; this is the text without them, to be compared exactly.
+#[cfg(test)]
+pub(crate) fn without_new_dates(text: &str) -> String {
+    let block = markdown::front_matter_lines(text);
+    let dates = |key: &str| text.lines().take(block).filter_map(|l| l.strip_prefix(key)).collect::<Vec<_>>();
+    let (created, modified) = (dates("created: "), dates("modified: "));
+    assert!(created.len() == 1 && created == modified, "one created: and one modified: of the same moment: {text:?}");
+    let shape: String = created[0].chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect();
+    assert!(matches!(shape.as_str(), "0000-00-00T00:00:00+00:00" | "0000-00-00T00:00:00-00:00"), "a full timestamp: {text:?}");
+    unstamped(text)
+}
+
 #[cfg(test)]
 mod writers_tests;
 

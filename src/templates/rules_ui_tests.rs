@@ -155,7 +155,7 @@ fn tpl_043_ctrl_n_with_a_typed_name_in_a_folder_with_a_rule_makes_that_name_from
     w.key(Key::Enter, Modifiers::NONE);
     w.settle();
     assert!(!w.asking());
-    assert_eq!(w.read("Work/Fixed.md"), "fixed\n");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Work/Fixed.md")), "fixed\n");
     assert!(!w.exists("Work/Monday.md"), "the pattern of the template names the file");
 }
 
@@ -171,7 +171,7 @@ fn tpl_090_a_folder_rule_template_with_a_filename_gets_no_date_prefix_and_one_wi
     w.key(Key::Enter, Modifiers::NONE);
     w.key(Key::Enter, Modifiers::NONE);
     w.settle();
-    assert_eq!(w.read("Work/Fixed.md"), "fixed\n", "the filename of the template is the whole name");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Work/Fixed.md")), "fixed\n", "the filename of the template is the whole name");
     // a template without one keeps the prefix rule of the vault
     let mut w = W::new("rule-prefix-daily", &[("Work", "Daily")]);
     w.app.cfg.date_prefix_new_notes = true;
@@ -227,7 +227,7 @@ fn tpl_042_a_note_from_a_chosen_template_keeps_its_own_and_a_note_made_by_a_link
     w.app.new_from_template(Path::new("Work"), "Fixed");
     w.settle();
     assert!(!w.asking());
-    assert_eq!(w.read("Work/Fixed.md"), "fixed\n");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Work/Fixed.md")), "fixed\n");
     // a note that a link makes, and one that an import writes: nothing is applied
     let made = w.app.create_note(Path::new("Work"), "Linked", false).unwrap();
     assert_eq!(made, Path::new("Work").join("Linked.md"));
@@ -235,7 +235,7 @@ fn tpl_042_a_note_from_a_chosen_template_keeps_its_own_and_a_note_made_by_a_link
     w.settle();
     assert!(!w.asking());
     assert_eq!(w.read("Work/Linked.md"), "");
-    assert_eq!(crate::note_props::unstamped(&w.read("Work/Imported.md")), "imported\n", "no template text; the dates are the host's (VAULT-070)");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Work/Imported.md")), "imported\n", "no template text; the dates are the host's (VAULT-070)");
 }
 
 // spec: TPL-044

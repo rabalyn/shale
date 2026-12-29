@@ -200,7 +200,8 @@ fn made_reopen(app: &mut ShaleApp, rel: &Path) -> Option<String> {
         return Some("absent".to_string());
     }
     app.open(rel, false);
-    app.notes.get(rel).filter(|d| d.unreadable.is_none()).map(|d| d.text.as_str().to_string())
+    // (the board is a new note: it has its dates)
+    app.notes.get(rel).filter(|d| d.unreadable.is_none()).map(|d| crate::note_props::without_new_dates(d.text.as_str()))
 }
 
 fn new_board(w: &mut World) {

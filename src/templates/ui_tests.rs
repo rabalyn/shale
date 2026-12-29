@@ -433,7 +433,7 @@ fn tpl_004_a_text_question_completes_double_brackets_and_the_answer_lands_as_typ
     w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking(), "the next Enter answers");
     w.settle();
-    assert_eq!(w.read("Linked/Linked.md"), "See [[John Doe]] today.\n", "the link is in the body as typed");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Linked/Linked.md")), "See [[John Doe]] today.\n", "the link is in the body as typed");
 }
 
 // spec: TPL-004
@@ -486,7 +486,7 @@ fn tpl_067_a_picked_person_is_a_link_in_the_link_setting_and_a_typed_name_is_pla
     w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking());
     w.settle();
-    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n- \\[\\[Zed\\]\\] Nobody\n\nEnd\n", "a person note is a link, a name with none is text that makes no link");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Meetings/Meeting.md")), "## Attendees\n\n- [[Ada Lovelace]]\n- \\[\\[Zed\\]\\] Nobody\n\nEnd\n", "a person note is a link, a name with none is text that makes no link");
 }
 
 // spec: TPL-067
@@ -503,7 +503,7 @@ fn tpl_067_a_person_picked_once_is_not_offered_again() {
     w.key(Key::Enter, Modifiers::NONE);
     w.key(Key::Enter, Modifiers::NONE);
     w.settle();
-    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n- [[Ada Lovelace]]\n\nEnd\n");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Meetings/Meeting.md")), "## Attendees\n\n- [[Ada Lovelace]]\n\nEnd\n");
 }
 
 // spec: TPL-068
@@ -513,7 +513,7 @@ fn tpl_068_nobody_picked_leaves_the_prefix_line_out_of_the_made_note() {
     w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking());
     w.settle();
-    assert_eq!(w.read("Meetings/Meeting.md"), "## Attendees\n\n\nEnd\n");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Meetings/Meeting.md")), "## Attendees\n\n\nEnd\n");
 }
 
 // spec: TPL-069
@@ -998,7 +998,7 @@ fn ppl_041_a_picked_group_asks_for_the_link_or_the_people_and_the_link_answer_is
     w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking());
     w.settle();
-    assert_eq!(w.read("Meetings/Meeting.md"), "## Team\n\n[[Team A]]\n\nEnd\n");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Meetings/Meeting.md")), "## Team\n\n[[Team A]]\n\nEnd\n");
 }
 
 // spec: PPL-041, PPL-042
@@ -1012,7 +1012,7 @@ fn ppl_041_the_people_answer_is_a_group_block_with_one_line_per_member_in_the_or
     w.key(Key::Enter, Modifiers::NONE);
     assert!(!w.asking());
     w.settle();
-    assert_eq!(w.read("Meetings/Meeting.md"), "## Team\n\n> [!group] [[Team A]]\n> - [[Ada Lovelace]]\n> - [[Bob Stone]]\n\nEnd\n");
+    assert_eq!(crate::note_props::without_new_dates(&w.read("Meetings/Meeting.md")), "## Team\n\n> [!group] [[Team A]]\n> - [[Ada Lovelace]]\n> - [[Bob Stone]]\n\nEnd\n");
 }
 
 const ASK_DROP: &str = "{{prompt:Who}} decided\n";

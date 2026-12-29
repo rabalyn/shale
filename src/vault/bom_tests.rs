@@ -250,5 +250,5 @@ fn data_026_a_new_note_and_a_template_with_the_mark_do_not_hold_it_in_the_middle
     assert_eq!(text.matches("---").count(), 2, "one block: {text:?}");
     // the same for the note that `note_create` makes of a template text
     let made = crate::note_create::create_path(crate::git::TreeGuard::shared_test(), &d, Path::new(""), "B", Some("\u{feff}---\ntitle: T\n---\nb\n")).unwrap();
-    assert_eq!(fs::read_to_string(d.join(made)).unwrap(), "---\ntitle: T\n---\nb\n");
+    assert_eq!(crate::note_props::without_new_dates(&fs::read_to_string(d.join(made)).unwrap()), "---\ntitle: T\n---\nb\n");
 }
