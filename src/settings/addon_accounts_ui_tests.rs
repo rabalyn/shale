@@ -267,12 +267,20 @@ fn zam_002_the_account_form_has_the_buttons_check_the_account_and_add_an_example
     assert_eq!((seen.len(), seen[0]["action"].as_str(), seen[0]["account"].as_str()), (1, Some("check"), Some("acct")), "{seen:?}");
     // an example goes into the list, one more each time, and no example twice
     w.click("Add an example");
-    crate::ui_test_support::poll_until("the first example", || w.rows_of_queries() == 1);
+    crate::ui_test_support::poll_until("the first example", || w.shows("Add an example: Added the example “By tag” to the list."));
+    assert_eq!(w.rows_of_queries(), 1);
     w.hl.settle(&mut w.app);
     assert_eq!(w.app.addons_app.form().unwrap().account.values["queries"][0], json!({"name": "By tag", "text": "tags:vpn"}));
     assert!(w.shows("Add an example: Added the example “By tag” to the list."), "{:?}", w.hl.text);
+    // the second call is held by the add-on: the clicks' frames are over before its answer is there, as on a slow machine. Only a frame takes an answer in, so the
+    // wait draws one each time
+    let (open, shut) = std::sync::mpsc::channel();
+    *script.gate.lock().unwrap() = Some(shut);
     w.click("Add an example");
-    crate::ui_test_support::poll_until("the second example", || w.rows_of_queries() == 2);
+    assert_eq!(w.rows_of_queries(), 1, "the call is still running");
+    open.send(()).unwrap();
+    crate::ui_test_support::poll_until("the second example", || w.shows("Add an example: Added the example “By state” to the list."));
+    assert_eq!(w.rows_of_queries(), 2);
     w.hl.settle(&mut w.app);
     w.click("Add an example");
     crate::ui_test_support::poll_until("all examples are in", || w.shows("All the examples are in the list already."));

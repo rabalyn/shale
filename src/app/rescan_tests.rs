@@ -61,7 +61,7 @@ fn frame(app: &mut ShaleApp, ctx: &egui::Context) {
 }
 
 /// Run frames until `ready` holds.
-fn frames_until(app: &mut ShaleApp, what: &str, ready: impl Fn(&ShaleApp) -> bool) {
+fn frames_until(app: &mut ShaleApp, what: &str, mut ready: impl FnMut(&ShaleApp) -> bool) {
     let ctx = egui::Context::default();
     let start = Instant::now();
     while !ready(app) {
@@ -301,11 +301,18 @@ fn wakes_of(ctx: &egui::Context) -> Arc<AtomicUsize> {
 fn wakes_of_a_scan(app: &mut ShaleApp, gates: &Gates, change: impl FnOnce(), late: bool) -> usize {
     // the other jobs of the window wake it at their end too: they are over first
     app.rescan.postpone();
-    frames_until(app, "the jobs of the window did not end", |a| a.busy_jobs().is_empty());
+    // two looks in a row with nothing running, so a frame between them: what a frame made due (a scan that was taken in lets the media of the vault be read
+    // again) is only started by the next frame, and that job would wake `ctx` at its end
+    let mut quiet = 0;
+    frames_until(app, "the jobs of the window did not end", |a| {
+        quiet = if a.busy_jobs().is_empty() { quiet + 1 } else { 0 };
+        quiet == 2
+    });
     let ctx = egui::Context::default();
     app.rescan.due_now();
     frame(app, &ctx);
     assert!(app.rescan.in_flight());
+    assert_eq!(app.busy_jobs(), ["the rescan of the vault"], "only the scan can wake the window");
     if late {
         app.rescan.due_now();
         frame(app, &ctx);

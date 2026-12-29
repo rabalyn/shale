@@ -977,7 +977,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   `Name.excalidraw.md` next to it (Obsidian opens it with the Excalidraw plugin); **Open
   read-only** just shows it. Converting does not change the canvas file (a rename that fixes its links does, EDIT-190). Opening the canvas again
   offers the drawing made before.
-- Tick "Always convert canvases when opening them" (also in Settings → Editor → Drawings) to skip the
+- Tick "Always convert canvases when opening them" (also in Settings → Drawings) to skip the
   question.
 
 ![The question when a canvas is opened](userguide/z_media/screenshots/canvas-convert.webp)

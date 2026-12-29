@@ -9,6 +9,8 @@ use eframe::egui::{self, Color32};
 /// The contrast of text (WCAG AA) and of large text and parts of the UI.
 const TEXT: f32 = 4.5;
 const UI: f32 = 3.0;
+/// The contrast of the selection against the grounds it lies on.
+const SELECTION: f32 = 1.4;
 
 /// One drawn pair: what it is, the foreground, the background and the contrast it needs.
 type Pair = (String, Color32, Color32, f32);
@@ -129,6 +131,50 @@ fn cfg_082_a_user_theme_gets_the_same_derivation() {
     let p = palette_of(&super::format::parse(text).unwrap());
     assert_eq!(failures(&p), Vec::<String>::new());
     assert!(visual_pairs(&p).iter().all(|(_, fg, bg, min)| contrast(*fg, *bg) >= *min));
+}
+
+/// The grounds of the window that the selection lies on, against which it does not stand out enough (CFG-082).
+fn weak_selection(p: &Palette) -> Vec<String> {
+    [("bg_primary", p.bg_primary), ("bg_secondary", p.bg_secondary)]
+        .into_iter()
+        .filter(|(_, ground)| contrast(p.selection_bg, *ground) < SELECTION)
+        .map(|(name, ground)| format!("selection_bg/{name}: {:.2} < {SELECTION} ({:?} on {ground:?})", contrast(p.selection_bg, ground), p.selection_bg))
+        .collect()
+}
+
+// spec: CFG-082
+#[test]
+fn cfg_082_the_selection_stands_out_from_every_ground_in_every_builtin_theme() {
+    let all = themes();
+    assert!(all.iter().any(|(_, p)| p.dark) && all.iter().any(|(_, p)| !p.dark), "a light and a dark theme are checked");
+    let mut bad = vec![];
+    for (name, p) in all {
+        bad.extend(weak_selection(&p).into_iter().map(|f| format!("{name}: {f}")));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// A theme file of these colours with a selection that can hardly be seen.
+fn pale(bg: &str, fg: &str, selection: &str) -> Palette {
+    let text = format!("[colors.primary]\nbackground = '{bg}'\nforeground = '{fg}'\n[colors.normal]\nblack = '#000000'\nred = '#cc3333'\ngreen = '#338833'\nyellow = '#998800'\nblue = '#3366cc'\nmagenta = '#cc3388'\ncyan = '#228888'\nwhite = '#eeeeee'\n[colors.selection]\nbackground = '{selection}'\n");
+    palette_of(&super::format::parse(&text).unwrap())
+}
+
+// spec: CFG-082, CFG-064
+#[test]
+fn cfg_082_a_user_theme_with_a_pale_selection_gets_one_that_stands_out() {
+    for (bg, fg, selection) in [("#fdf6e3", "#586e75", "#faf0de"), ("#ffffff", "#222222", "#f4f4f4"), ("#1e1e1e", "#dadada", "#242424"), ("#002b36", "#839496", "#04303b")] {
+        let p = pale(bg, fg, selection);
+        assert_eq!(weak_selection(&p), Vec::<String>::new(), "{bg}");
+        assert_eq!(failures(&p), Vec::<String>::new(), "{bg}");
+        assert!(visual_pairs(&p).iter().all(|(_, fg, bg, min)| contrast(*fg, *bg) >= *min), "{bg}");
+    }
+    // a selection and a text that are good already are taken as they are
+    let kept = pale("#ffffff", "#222222", "#c0c8e8");
+    assert_eq!((kept.selection_bg, kept.text), (Color32::from_rgb(0xc0, 0xc8, 0xe8), Color32::from_rgb(0x22, 0x22, 0x22)));
+    // a window in a middle grey has no selection that stands out and can be read on: the text wins
+    let grey = pale("#777777", "#000000", "#7a7a7a");
+    assert!(contrast(grey.text, grey.selection_bg) >= TEXT, "{:?} on {:?}", grey.text, grey.selection_bg);
 }
 
 // spec: XWIKI-100

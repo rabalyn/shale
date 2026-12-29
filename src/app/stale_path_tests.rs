@@ -74,7 +74,8 @@ fn vault_077_group_lists_written_but_not_yet_taken_in_leave_nothing_at_the_old_p
     w.hl.frame(&mut w.app, vec![]);
     assert!(w.app.history.groups.running(), "the job runs");
     let dir = w.dir.to_path_buf();
-    wait_for("the job's writes", || ["Meeting.md", "Plan.md"].iter().all(|r| std::fs::read_to_string(dir.join(r)).unwrap().contains("(added ")));
+    // (on Windows a file that is being replaced cannot be read for a moment: ask again)
+    wait_for("the job's writes", || ["Meeting.md", "Plan.md"].iter().all(|r| std::fs::read_to_string(dir.join(r)).is_ok_and(|t| t.contains("(added "))));
     w.app.rename(Path::new("Meeting.md"), "Notes").unwrap();
     finish(&mut w);
     marked(&w, "Notes.md");
@@ -110,7 +111,7 @@ fn vault_077_a_note_that_goes_to_the_trash_while_group_lists_are_on_their_way_do
         assert!(w.app.history.groups.running(), "the job runs");
         if !blocked {
             let dir = w.dir.to_path_buf();
-            wait_for("the job's writes", || ["Meeting.md", "Plan.md"].iter().all(|r| std::fs::read_to_string(dir.join(r)).unwrap().contains("(added ")));
+            wait_for("the job's writes", || ["Meeting.md", "Plan.md"].iter().all(|r| std::fs::read_to_string(dir.join(r)).is_ok_and(|t| t.contains("(added "))));
         }
         w.app.start_trash(Path::new("Meeting.md"), Vec::new());
         drop(held);

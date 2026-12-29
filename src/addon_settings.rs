@@ -163,9 +163,34 @@ static LIVE: Mutex<Option<Arc<Registry<Section>>>> = Mutex::new(None);
 
 /// The registered sections: none are built in, the add-on state of the window publishes the ones of the installed add-ons.
 pub fn sections() -> Arc<Registry<Section>> {
+    #[cfg(test)]
+    if let Some(mine) = HERE.with(|here| here.borrow().clone()) {
+        return mine;
+    }
     // (the registry of nothing is one, the same for every call, so a caller can tell that nothing was published in between)
     static NONE: std::sync::OnceLock<Arc<Registry<Section>>> = std::sync::OnceLock::new();
     LIVE.lock().ok().and_then(|g| g.clone()).unwrap_or_else(|| Arc::clone(NONE.get_or_init(Arc::default)))
+}
+
+#[cfg(test)]
+thread_local!(static HERE: std::cell::RefCell<Option<Arc<Registry<Section>>>> = const { std::cell::RefCell::new(None) });
+
+/// The sections of [`publish_in_this_test`], until this is dropped.
+#[cfg(test)]
+pub(crate) struct Published;
+
+#[cfg(test)]
+impl Drop for Published {
+    fn drop(&mut self) {
+        HERE.with(|here| *here.borrow_mut() = None);
+    }
+}
+
+/// `reg` as the registered sections for this test's thread only, as the window publishes them.
+#[cfg(test)]
+pub(crate) fn publish_in_this_test(reg: Registry<Section>) -> Published {
+    HERE.with(|here| *here.borrow_mut() = Some(Arc::new(reg)));
+    Published
 }
 
 /// Make `reg` the registered sections: what the settings file is written with from now on.

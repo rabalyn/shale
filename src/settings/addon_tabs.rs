@@ -32,6 +32,7 @@ pub const LATEX: AddonKey = AddonKey::fixed("latex", "LaTeX");
 /// The key of the CalDAV add-on's page.
 pub const CALDAV: AddonKey = AddonKey::fixed("caldav", "CalDAV");
 /// The keys of the pages the host makes for the services built into Shale (EXT-230). Their ids have a dot, which no add-on's id has.
+pub const EXCALIDRAW: AddonKey = AddonKey::fixed("shale.excalidraw", "Excalidraw");
 pub const PAPERLESS: AddonKey = AddonKey::fixed("shale.paperless", "Paperless");
 pub const MAIL: AddonKey = AddonKey::fixed("shale.mail", "Mail");
 pub const FEEDS: AddonKey = AddonKey::fixed("shale.feeds", "Feeds");
@@ -39,7 +40,7 @@ pub const PUBLISHING: AddonKey = AddonKey::fixed("shale.publishing", "Publishing
 pub const SYNC: AddonKey = AddonKey::fixed("shale.sync", "Sync");
 
 /// The services built into Shale that have a page of their own.
-pub const BUILT_IN: [AddonKey; 5] = [PAPERLESS, MAIL, FEEDS, PUBLISHING, SYNC];
+pub const BUILT_IN: [AddonKey; 6] = [EXCALIDRAW, PAPERLESS, MAIL, FEEDS, PUBLISHING, SYNC];
 
 /// Whether `id` is a page that the host makes itself: it has no manifest and no switch.
 pub fn is_host(id: &str) -> bool {

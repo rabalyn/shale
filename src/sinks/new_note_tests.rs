@@ -44,7 +44,7 @@ fn xwiki_148_a_new_note_in_the_home_folder_and_in_a_sub_folder_gets_the_property
     let typed = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new(""), "Work/Typed", Some("body\n")).unwrap();
     assert_eq!(read(&dir, &top), "---\nwiki: true\n---\n");
     assert_eq!(read(&dir, &sub), "---\nwiki: true\n---\n");
-    assert_eq!(read(&dir, &typed), "---\nwiki: true\n---\nbody\n", "a note made with a text and a typed folder too");
+    assert_eq!(crate::note_props::without_new_dates(&read(&dir, &typed)), "---\nwiki: true\n---\nbody\n", "a note made with a text and a typed folder too");
 }
 
 // spec: XWIKI-148
@@ -75,9 +75,9 @@ fn xwiki_148_a_templates_front_matter_is_kept_and_its_xwiki_false_wins() {
     let _turn = TEST_TURN.lock().unwrap_or_else(|e| e.into_inner());
     let dir = vault_with_home("new-note-template", "Work");
     let kept = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "A", Some("---\ntitle: T\n---\nb\n")).unwrap();
-    assert_eq!(read(&dir, &kept), "---\ntitle: T\nwiki: true\n---\nb\n", "added to what the note has");
+    assert_eq!(crate::note_props::without_new_dates(&read(&dir, &kept)), "---\ntitle: T\nwiki: true\n---\nb\n", "added to what the note has");
     let own = note_create::create_path(crate::git::TreeGuard::shared_test(), &dir, Path::new("Work"), "B", Some("---\nwiki: false\ntitle: T\n---\nb\n")).unwrap();
-    assert_eq!(read(&dir, &own), "---\nwiki: false\ntitle: T\n---\nb\n", "the template's false wins");
+    assert_eq!(crate::note_props::without_new_dates(&read(&dir, &own)), "---\nwiki: false\ntitle: T\n---\nb\n", "the template's false wins");
 }
 
 // spec: XWIKI-148

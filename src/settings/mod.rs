@@ -33,6 +33,7 @@ mod clipper_page_ui_tests;
 mod data;
 #[cfg(test)]
 mod data_ui_tests;
+mod drawings;
 mod editor;
 pub(crate) mod find;
 mod font_picker;
@@ -65,6 +66,8 @@ mod vault_ui_tests;
 mod vim;
 
 #[cfg(test)]
+mod drawings_ui_tests;
+#[cfg(test)]
 mod find_tests;
 
 pub use find::Find;
@@ -82,6 +85,8 @@ pub enum SettingsTab {
     /// A sub-category of Editor: listed right after it and drawn indented.
     Vim,
     Appearance,
+    /// The settings of drawings (CFG-098).
+    Drawings,
     Fonts,
     Calendar,
     /// The add-ons that ship with Shale: which are on, their state and what this vault needs (EXT-087).
@@ -122,11 +127,12 @@ impl SettingsTab {
     }
 
     /// All the fixed tabs in the order of the list; the pages of the add-ons follow Add-ons (`addon_tabs::list`).
-    pub const ALL: [SettingsTab; 17] = [
+    pub const ALL: [SettingsTab; 18] = [
         SettingsTab::Vault,
         SettingsTab::Editor,
         SettingsTab::Vim,
         SettingsTab::Appearance,
+        SettingsTab::Drawings,
         SettingsTab::Fonts,
         SettingsTab::Calendar,
         SettingsTab::Addons,
@@ -148,6 +154,7 @@ impl SettingsTab {
             SettingsTab::Editor => "Editor",
             SettingsTab::Vim => "Vim",
             SettingsTab::Appearance => "Appearance",
+            SettingsTab::Drawings => "Drawings",
             SettingsTab::Fonts => "Fonts",
             SettingsTab::Calendar => "Calendar",
             SettingsTab::Addons => "Add-ons",
@@ -173,7 +180,8 @@ impl SettingsTab {
             SettingsTab::Vault => "The folder this vault lives in, where its contacts are, and its bibliography",
             SettingsTab::Editor => "How notes are edited: the cursor, links, tables and the toolbar",
             SettingsTab::Vim => "Vim-style editing: the switch, the cursor of normal mode and the link preview",
-            SettingsTab::Appearance => "How notes, drawings and media look",
+            SettingsTab::Appearance => "How notes and media look",
+            SettingsTab::Drawings => "How drawings look and open",
             SettingsTab::Fonts => "The font and text size of the editor, dialogs, mail, calendar and feeds",
             SettingsTab::Calendar => "Calendars and the week",
             SettingsTab::Addons => {
@@ -197,6 +205,7 @@ impl SettingsTab {
 /// The line above a page below Add-ons: a built-in service says what it is for, an add-on's page what it holds.
 fn page_about(key: addon_tabs::AddonKey) -> &'static str {
     match () {
+        _ if key == addon_tabs::EXCALIDRAW => "Excalidraw drawings",
         _ if key == addon_tabs::SYNC => "Keep this vault in a git repository",
         _ if key == addon_tabs::PUBLISHING => "Publish notes of this vault as a website: which notes, and where",
         _ if key == addon_tabs::MAIL => "Fetching and reading mail",
@@ -346,6 +355,7 @@ impl ShaleApp {
                     SettingsTab::Editor => self.editor_tab(ui, tab),
                     SettingsTab::Vim => self.vim_tab(ui, tab),
                     SettingsTab::Appearance => self.appearance_tab(ui),
+                    SettingsTab::Drawings => self.drawings_tab(ui),
                     SettingsTab::Fonts => self.fonts_tab(ui),
                     SettingsTab::Calendar => self.calendar_tab(ui, asks),
                     SettingsTab::Addons => self.addons_tab(ui, tab),

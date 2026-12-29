@@ -838,8 +838,8 @@ impl ShaleApp {
                     ui.painter().rect_filled(r, CornerRadius::same(3), theme::palette().bg_hover);
                     ui.painter().rect_filled(Rect::from_min_size(r.min, Vec2::new(r.width() * frac, r.height())), CornerRadius::same(3), theme::palette().accent);
                     ui.add_space(10.0);
-                    ui.horizontal(|ui| {
-                        ui.add(egui::TextEdit::singleline(&mut self.tasks.query).hint_text("Filter tasks or #tags…").desired_width(260.0));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.tasks.query).hint_text("Filter tasks or #tags…").desired_width(ui.available_width().min(260.0)));
                         crate::clickable::pointer(ui.checkbox(&mut self.tasks.show_done, "Show done"));
                         crate::clickable::pointer(ui.checkbox(&mut self.tasks.only_due, "Only with due date"));
                     });
@@ -873,7 +873,7 @@ impl ShaleApp {
                             ui.add_space(8.0);
                             let name = v.file(rel).map(|f| f.display_name()).unwrap_or_default();
                             let folder = rel.parent().map(rel_to_string).filter(|s| !s.is_empty());
-                            ui.horizontal(|ui| {
+                            ui.horizontal_wrapped(|ui| {
                                 if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(15.0).color(theme::palette().text_strong))).clicked() {
                                     actions.push(Action::Open { rel: rel.clone(), new_tab: false });
                                 }
@@ -883,44 +883,7 @@ impl ShaleApp {
                             });
                             return;
                         };
-                        ui.push_id((rel, t.line), |ui| {
-                            let row = ui.horizontal(|ui| {
-                                ui.add_space(t.indent as f32 * 8.0);
-                                // a cancelled task is listed with the done ones (TASK-007)
-                                let finished = !t.open();
-                                let mut d = finished;
-                                let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
-                                if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
-                                    actions.push(Action::ToggleTask { rel: rel.clone(), offset: t.check_offset });
-                                }
-                                if t.kind == markdown::TaskKind::InProgress && !t.done {
-                                    ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
-                                }
-                                let shown = strip_due(&t.text);
-                                let text_from = ui.cursor().min.x;
-                                let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, finished);
-                                // a click on the text goes to its line: the pointing hand all over it
-                                let text = Rect::from_min_max(Pos2::new(text_from, ui.min_rect().min.y), ui.min_rect().max);
-                                if ui.rect_contains_pointer(text) {
-                                    ui.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                }
-                                if let Some(a) = link {
-                                    crate::app::handle_reader_action(actions, a, rel);
-                                } else if plain {
-                                    actions.push(Action::GotoLine { rel: rel.clone(), line: t.line });
-                                }
-                                if let Some(due) = &t.due {
-                                    let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
-                                    ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
-                                }
-                                if only_due {
-                                    ui.label(muted(v.file(rel).map(|f| f.display_name()).unwrap_or_default()).size(12.0));
-                                }
-                            });
-                            if ui.rect_contains_pointer(row.response.rect) {
-                                crate::reader::note_hovered_task(ui.ctx(), Some(rel.clone()), t.check_offset);
-                            }
-                        });
+                        ui.push_id((rel, t.line), |ui| task_row(ui, v, rel, t, only_due, actions));
                     });
                     if shown == 0 {
                         ui.add_space(20.0);
@@ -1510,6 +1473,48 @@ impl ShaleApp {
 /// The heights a mention block and a link row are taken to have until they were drawn once (PERF-093, PERF-094).
 const MENTION_H: f32 = 70.0;
 const LINK_H: f32 = 18.0;
+
+/// One task of the Tasks view: the box, then its text, due date and note, which go on to more rows beside the box.
+fn task_row(ui: &mut Ui, v: &crate::vault::Vault, rel: &Path, t: &markdown::Task, only_due: bool, actions: &mut Vec<Action>) {
+    let row = ui.horizontal(|ui| {
+        ui.add_space(t.indent as f32 * 8.0);
+        // a cancelled task is listed with the done ones (TASK-007)
+        let finished = !t.open();
+        let mut d = finished;
+        let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
+        if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
+            actions.push(Action::ToggleTask { rel: rel.to_path_buf(), offset: t.check_offset });
+        }
+        if t.kind == markdown::TaskKind::InProgress && !t.done {
+            ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");
+        }
+        ui.horizontal_wrapped(|ui| {
+            let shown = strip_due(&t.text);
+            let text_from = ui.cursor().min.x;
+            let (link, plain) = crate::reader::inline_line(ui, &shown, v, rel, 14.0, finished);
+            // a click on the text goes to its line: the pointing hand all over it
+            let text = Rect::from_min_max(Pos2::new(text_from, ui.min_rect().min.y), ui.min_rect().max);
+            if ui.rect_contains_pointer(text) {
+                ui.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if let Some(a) = link {
+                crate::app::handle_reader_action(actions, a, rel);
+            } else if plain {
+                actions.push(Action::GotoLine { rel: rel.to_path_buf(), line: t.line });
+            }
+            if let Some(due) = &t.due {
+                let overdue = today().map(|d| due.as_str() < d.as_str()).unwrap_or(false) && t.open();
+                ui.label(egui::RichText::new(format!("due {due}")).size(12.0).color(if overdue { theme::palette().link_missing } else { theme::palette().accent }));
+            }
+            if only_due {
+                ui.label(muted(v.file(rel).map(|f| f.display_name()).unwrap_or_default()).size(12.0));
+            }
+        });
+    });
+    if ui.rect_contains_pointer(row.response.rect) {
+        crate::reader::note_hovered_task(ui.ctx(), Some(rel.to_path_buf()), t.check_offset);
+    }
+}
 
 /// One note that mentions the shown one: its name and up to five of the lines.
 fn mention_block(ui: &mut Ui, v: &crate::vault::Vault, actions: &mut Vec<Action>, (src, lines): &(PathBuf, Vec<(usize, String)>)) {

@@ -6544,7 +6544,10 @@ fn dev_240_no_layout_faults_in_the_mail_view_with_an_account() {
         let mut out = w.ctx.run_ui(raw, |ui| app.run_frame(ui));
         out.textures_delta.clear();
         let wide = format!("{}, {} wide", condition.name, size.x);
-        look.frame("mail with an account", &wide, &w.ctx, &out, screen, &[]);
+        // narrower than the three panes need, their strip scrolls sideways and cuts at the edge of the view (MAIL-225)
+        let body = w.rect("mail:body");
+        let sideways: &[Rect] = if body.width() < super::view::PANES_MIN_W { &[body] } else { &[] };
+        look.frame("mail with an account", &wide, &w.ctx, &out, screen, sideways);
     }
     look.finish();
 }

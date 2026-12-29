@@ -92,6 +92,9 @@ const EDGE: f32 = 0.26;
 /// The lowest contrast against the background: text, and everything else that is read.
 pub const TEXT_CONTRAST: f32 = 4.5;
 pub const READ_CONTRAST: f32 = 3.0;
+/// The lowest contrast of the selection against the grounds it lies on: the window and the panels and
+/// popups (CFG-082).
+pub const SELECTION_CONTRAST: f32 = 1.4;
 /// The opacity of the highlight of `==text==` (0 to 255).
 const HIGHLIGHT_ALPHA: u8 = 60;
 
@@ -106,29 +109,46 @@ pub fn lift_all(c: Color32, bgs: &[Color32], toward: Color32, min: f32) -> Color
     (0..=20).map(|step| mix(c, toward, step as f32 / 20.0)).find(|x| bgs.iter().all(|bg| contrast(*x, *bg) >= min)).unwrap_or(toward)
 }
 
+/// The selection and the text colour of a theme whose selection would be `wanted` (CFG-082). The selection is moved
+/// towards `accent`, by the smallest step, until it has [`SELECTION_CONTRAST`] on every one of `grounds`; then the text,
+/// towards `extreme`, until it reads on it. When no text could be read on such a selection, the text wins: both stay.
+fn stand_out(wanted: Color32, text: Color32, accent: Color32, grounds: &[Color32], extreme: Color32) -> (Color32, Color32) {
+    let stands = |c: &Color32| grounds.iter().all(|g| contrast(*c, *g) >= SELECTION_CONTRAST);
+    if stands(&wanted) {
+        return (wanted, text);
+    }
+    let found = (1..=20).map(|k| mix(wanted, accent, k as f32 / 20.0)).find(stands);
+    match found.map(|s| (s, lift(text, s, extreme, TEXT_CONTRAST))) {
+        Some((s, t)) if contrast(t, s) >= TEXT_CONTRAST => (s, t),
+        _ => (wanted, text),
+    }
+}
+
 /// The palette of a theme file: the mapping of CFG-064, then the slots of its `[shale]` table.
 pub fn palette_of(file: &ThemeFile) -> Palette {
     let t = &file.terminal;
     let (bg, fg) = (t.background, t.foreground);
     let dark = file.dark.unwrap_or(luminance(bg) < 0.5);
     let (extreme, n, b) = (if dark { Color32::WHITE } else { Color32::BLACK }, &t.normal, &t.bright);
-    let text = lift(fg, bg, extreme, TEXT_CONTRAST);
+    let readable = lift(fg, bg, extreme, TEXT_CONTRAST);
     // a background that is `share` of the way from `bg` to `to`, with less of `to` (in steps of a
-    // twentieth of the share) until the text reads on it (CFG-082)
-    let tint = |to: Color32, share: f32| (0..=20).map(|k| mix(bg, to, share * (1.0 - k as f32 / 20.0))).find(|c| contrast(text, *c) >= TEXT_CONTRAST).unwrap_or(bg);
-    let (secondary, code_bg) = (tint(fg, SECONDARY), tint(fg, CODE_BG));
+    // twentieth of the share) until `text` reads on it (CFG-082)
+    let tint_for = |text: Color32, to: Color32, share: f32| (0..=20).map(|k| mix(bg, to, share * (1.0 - k as f32 / 20.0))).find(|c| contrast(text, *c) >= TEXT_CONTRAST).unwrap_or(bg);
+    let (secondary, code_bg) = (tint_for(readable, fg, SECONDARY), tint_for(readable, fg, CODE_BG));
     let (surfaces, panels) = ([bg, secondary, code_bg], [bg, secondary]);
+    let accent = lift_all(n[MAGENTA], &panels, extreme, READ_CONTRAST);
+    // the selection of the file when the text can be read on it, else the accent in the background,
+    // as much of it as the text still reads on
+    let wanted = t.selection.filter(|s| contrast(*s, readable) >= TEXT_CONTRAST).unwrap_or_else(|| tint_for(readable, accent, SELECTION));
+    let (selection, text) = stand_out(wanted, readable, accent, &panels, extreme);
+    let tint = |to: Color32, share: f32| tint_for(text, to, share);
     // a colour that is read as text on the surfaces of the window (and on `more`), moved towards
     // the extreme until it has `min` on all of them
     let read_on = |c: Color32, more: &[Color32], min: f32| lift_all(c, &[&surfaces[..], more].concat(), extreme, min);
     let read = |c: Color32| read_on(c, &[], TEXT_CONTRAST);
     // the greys that only have to be told from the background (not read at length)
     let grey = |c: Color32| lift_all(c, &panels, extreme, READ_CONTRAST);
-    let accent = lift_all(n[MAGENTA], &panels, extreme, READ_CONTRAST);
     let link = if contrast(b[BLUE], bg) > contrast(n[BLUE], bg) { b[BLUE] } else { n[BLUE] };
-    // the selection of the file when the text can be read on it, else the accent in the background,
-    // as much of it as the text still reads on
-    let selection = t.selection.filter(|s| contrast(*s, text) >= TEXT_CONTRAST).unwrap_or_else(|| tint(accent, SELECTION));
     let (tag_bg, banner_error_bg, bad_bg, good_bg, warn_bg) = (tint(accent, TAG_BG), tint(n[RED], BANNER), tint(n[RED], STATUS_BG), tint(n[GREEN], STATUS_BG), tint(n[YELLOW], STATUS_BG));
     let green = read_on(n[GREEN], &[good_bg], TEXT_CONTRAST);
     let yellow = read_on(n[YELLOW], &[warn_bg], TEXT_CONTRAST);
