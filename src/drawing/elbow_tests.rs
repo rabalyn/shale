@@ -187,3 +187,17 @@ fn draw_053_a_deleted_shape_empties_the_binding_and_leaves_the_points() {
     assert_eq!(element(&d, "placed").extra["endBinding"], Value::Null);
     sound(&d, "deleted");
 }
+
+// spec: DRAW-053, DRAW-009
+#[test]
+fn draw_053_a_binding_that_was_emptied_is_a_change_where_the_arrow_stayed() {
+    let mut d = open();
+    // turned arrows cannot be moved here
+    for e in d.scene.elements.iter_mut().filter(|e| e.id == "placed" || e.id == "corner") {
+        e.angle = 0.5;
+    }
+    d.selection = vec!["boxB".into()];
+    d.delete_selection();
+    assert!(d.update_bindings(), "nothing moved, but the file has to be saved without the binding");
+    assert_eq!(element(&d, "placed").extra["endBinding"], Value::Null);
+}
