@@ -308,13 +308,15 @@ pub struct State {
     pub(crate) sort: sort::State,
     /// the first widget takes the keyboard in the next frame
     pub(crate) focus: bool,
+    /// the last row is scrolled into view in the next frame: it was just added
+    pub(crate) reveal: bool,
     /// the lists of the value fields (QUERY-029)
     pub(crate) complete: complete::Complete,
 }
 
 impl Default for State {
     fn default() -> State {
-        State { rows: Vec::new(), mode: Mode::All, prefix: String::new(), fit: Fit::Rows, synced: None, sort: sort::State::default(), focus: false, complete: complete::Complete::default() }
+        State { rows: Vec::new(), mode: Mode::All, prefix: String::new(), fit: Fit::Rows, synced: None, sort: sort::State::default(), focus: false, reveal: false, complete: complete::Complete::default() }
     }
 }
 

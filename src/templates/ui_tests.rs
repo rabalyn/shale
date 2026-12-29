@@ -100,6 +100,12 @@ impl W {
     }
 }
 
+/// The front matter lines of a note made at the pinned time: its own `created:` and `modified:` (VAULT-070).
+fn stamps() -> String {
+    let at = crate::note_props::format_timestamp(crate::time::now());
+    format!("created: {at}\nmodified: {at}\n")
+}
+
 /// The date `{{date:YYYY-MM-DD}}` gives with the clock pinned at midday UTC of 2026-12-03, and the guard that pins it.
 fn pinned() -> (crate::time::PinGuard, String) {
     let secs = crate::time::days_from_civil(2026, 12, 3) * 86_400 + 12 * 3600;
@@ -154,7 +160,7 @@ fn tpl_008_a_note_is_made_from_the_template_after_its_questions_in_the_folder_it
     w.settle();
     let rel = format!("Meetings/{date} Standup.md");
     let text = w.read(&rel);
-    assert_eq!(text, "---\ntags: [meeting]\nattendee: Ada\n---\n# Standup\n\nWith Ada on Friday.\n\n", "the template block is gone and the answers are in");
+    assert_eq!(text, format!("---\ntags: [meeting]\nattendee: Ada\n{}---\n# Standup\n\nWith Ada on Friday.\n\n", stamps()), "the template block is gone and the answers are in");
     // the note is open, with the cursor where {{cursor}} was
     let tab = &w.app.tabbar.tabs[w.app.tabbar.active];
     assert_eq!(tab.view.path(), Some(Path::new(&rel)));
@@ -173,7 +179,7 @@ fn tpl_090_a_template_with_a_filename_makes_the_note_without_the_date_prefix() {
     w.app.new_from_template(Path::new(""), "Fixed");
     w.settle();
     assert!(!w.asking(), "a template that does not use the title asks nothing");
-    assert_eq!(w.read("Inbox/Fixed name.md"), "body\n");
+    assert_eq!(w.read("Inbox/Fixed name.md"), format!("---\n{}---\nbody\n", stamps()));
     let names: Vec<String> = std::fs::read_dir(w.dir.join(Path::new("Inbox"))).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
     assert_eq!(names, ["Fixed name.md"], "no note with the date prefix");
 }
@@ -220,6 +226,30 @@ fn tpl_091_a_note_from_a_template_has_its_cursor_at_the_cursor_place_after_anoth
     assert_eq!(text.matches("XYZ").count(), 1, "{text:?}");
 }
 
+// spec: VAULT-070, TPL-091
+#[test]
+fn vault_070_a_note_from_a_template_has_its_created_at_once_and_keeps_it_through_undo() {
+    let (_clock, _) = pinned();
+    let dated = "---\ntemplate:\n  folder: Dated\n  filename: Dated\ncreated: 2001-01-01 10:00\ntitle: {{cursor}}\n---\nbody\n";
+    let empty = "---\ntemplate:\n  folder: Empty\n  filename: Empty\n---\n";
+    let mut w = W::new("created", &[("templates/notes/Dated.md", dated), ("templates/notes/Empty.md", empty)]);
+    w.app.new_from_template(Path::new(""), "Dated");
+    w.settle();
+    let made = format!("---\ntitle: \n{}---\nbody\n", stamps());
+    assert_eq!(w.read("Dated/Dated.md"), made, "its own created:, not the one of the template");
+    assert_eq!(w.read("templates/notes/Dated.md"), dated, "the template is as it was");
+    w.type_text("Plan");
+    let typed = w.app.notes[Path::new("Dated/Dated.md")].text.clone();
+    assert!(typed.starts_with("---\ntitle: Plan\n"), "the cursor is where {{{{cursor}}}} was: {typed:?}");
+    w.key(Key::Z, Modifiers::COMMAND);
+    w.key(Key::Z, Modifiers::COMMAND);
+    assert_eq!(w.app.notes[Path::new("Dated/Dated.md")].text, made, "Undo takes the typing back, not the date");
+    // a note with no text has no block
+    w.app.new_from_template(Path::new(""), "Empty");
+    w.settle();
+    assert_eq!(w.read("Empty/Empty.md"), "");
+}
+
 // spec: TPL-004
 #[test]
 fn tpl_004_escape_makes_no_note_and_no_folder() {
@@ -247,7 +277,7 @@ fn tpl_008_the_folder_is_where_it_was_chosen_else_the_templates_own_and_a_name_t
     w.app.new_from_template(Path::new(""), "Quick");
     w.settle();
     for rel in ["Inbox/Quick 2026.md", "Folder/Quick 2026.md", "Inbox/Quick 2026 1.md"] {
-        assert_eq!(w.read(rel), "quick\n", "{rel}");
+        assert_eq!(w.read(rel), format!("---\n{}---\nquick\n", stamps()), "{rel}");
     }
     assert!(!w.asking(), "a template with no question makes the note at once");
 }

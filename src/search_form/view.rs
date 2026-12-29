@@ -41,6 +41,12 @@ pub struct Opts<'a> {
     pub count: Option<&'a str>,
 }
 
+/// The height the filter rows get before they scroll (QUERY-021): a part of the window, so that
+/// the hits below the form keep room, also with large text.
+fn rows_height(ui: &Ui) -> f32 {
+    (ui.ctx().content_rect().height() * 0.3).max(100.0)
+}
+
 /// A one-line text field of the form; a quote is never typed (the language has no way to say it).
 fn edit(ui: &mut Ui, value: &mut String, hint: &str, width: f32) -> bool {
     let r = ui.add(egui::TextEdit::singleline(value).hint_text(hint).desired_width(width));
@@ -137,7 +143,10 @@ fn take_entry(what: &mut What, slot: Slot, entry: String) {
 /// popover of a lane closes the popover with the choice (#632), and a choice here only closes the list.
 fn add_menu(ui: &mut Ui, label: &str, choices: impl FnOnce(&mut Ui)) {
     let button = ui.button(label);
-    egui::Popup::from_toggle_button_response(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
+    // (an id of its own: the lines above the form come and go with the search, and the id of a button counts the widgets
+    // before it, so the open menu would be another one and close)
+    let id = ui.scope_id().with(("form-add", label));
+    egui::Popup::from_toggle_button_response(&button).id(id).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(110.0);
         choices(ui);
     });
@@ -148,27 +157,36 @@ fn filter_rows(ui: &mut Ui, st: &mut State, vault: &Vault, worker: &mut SearchWo
     let mut edited = false;
     st.complete.begin(vault, worker);
     let mut remove = None;
+    // (an open list of a field gets its room beside that of the rows)
+    let listing = if st.complete.listing() { super::complete::MAX_HEIGHT } else { 0.0 };
     let comp = &mut st.complete;
-    for (i, row) in st.rows.iter_mut().enumerate() {
-        ui.push_id(("filter-row", i), |ui| {
-            // (wrapped: a part that has no room goes on to the next line, the form never widens its panel)
-            ui.horizontal_wrapped(|ui| {
-                if ui.small_button("✕").on_hover_text("Remove this filter").clicked() {
-                    remove = Some(i);
+    let (count, reveal, room) = (st.rows.len(), &mut st.reveal, rows_height(ui) + listing);
+    // (only the rows scroll: "+ Add filter" stays where it is)
+    egui::ScrollArea::vertical().id_salt("form-rows").max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+        for (i, row) in st.rows.iter_mut().enumerate() {
+            let shown = ui.push_id(("filter-row", i), |ui| {
+                // (wrapped: a part that has no room goes on to the next line, the form never widens its panel)
+                ui.horizontal_wrapped(|ui| {
+                    if ui.small_button("✕").on_hover_text("Remove this filter").clicked() {
+                        remove = Some(i);
+                    }
+                    ui.add(egui::Label::new(RichText::new(row.what.label()).color(theme::palette().muted)).extend());
+                    edited |= crate::clickable::pointer(ui.checkbox(&mut row.not, "not")).changed();
+                    edited |= fields(ui, &mut row.what, i, comp, vault, worker, typed);
+                });
+                if let Some((slot, entry)) = comp.list(ui, i) {
+                    take_entry(&mut row.what, slot, entry);
+                    edited = true;
                 }
-                ui.add(egui::Label::new(RichText::new(row.what.label()).color(theme::palette().muted)).extend());
-                edited |= crate::clickable::pointer(ui.checkbox(&mut row.not, "not")).changed();
-                edited |= fields(ui, &mut row.what, i, comp, vault, worker, typed);
+                if let Err(why) = row.term() {
+                    ui.label(RichText::new(why).color(theme::palette().muted).size(11.5));
+                }
             });
-            if let Some((slot, entry)) = comp.list(ui, i) {
-                take_entry(&mut row.what, slot, entry);
-                edited = true;
+            if i + 1 == count && std::mem::take(reveal) {
+                shown.response.scroll_to_me(None);
             }
-            if let Err(why) = row.term() {
-                ui.label(RichText::new(why).color(theme::palette().muted).size(11.5));
-            }
-        });
-    }
+        }
+    });
     *typed |= st.complete.typed;
     if let Some(i) = remove {
         st.rows.remove(i);
@@ -178,6 +196,9 @@ fn filter_rows(ui: &mut Ui, st: &mut State, vault: &Vault, worker: &mut SearchWo
         for what in What::blanks() {
             if ui.button(what.label()).clicked() {
                 st.rows.push(Row { not: false, what });
+                // (the new row is at the end, which may be scrolled away)
+                st.reveal = true;
+                ui.ctx().request_repaint();
                 edited = true;
                 ui.close();
             }
@@ -418,6 +439,8 @@ mod tests {
         wait: bool,
         with_sort: bool,
         count: Option<String>,
+        /// a line stands above the form, as the lines of a search do
+        line_above: bool,
         /// what the frames reported, since the last `take_changed`
         changed: Changed,
         nodes: Vec<(Role, Option<String>, Rect, bool)>,
@@ -448,6 +471,7 @@ mod tests {
                 host_box: false,
                 with_sort: false,
                 count: None,
+                line_above: false,
                 width: 520.0,
                 changed: Changed::default(),
                 nodes: vec![],
@@ -467,13 +491,16 @@ mod tests {
         fn frame(&mut self, events: Vec<Event>) {
             self.t += 0.05;
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(self.width, 700.0))), time: Some(self.t), events, ..Default::default() };
-            let Host { ctx, st, text, sort, cache, advanced, host_box, with_sort, count, changed, vault, worker, wait, .. } = self;
+            let Host { ctx, st, text, sort, cache, advanced, host_box, with_sort, count, line_above, changed, vault, worker, wait, .. } = self;
             while *wait && worker.busy() {
                 worker.begin_frame(ctx);
                 std::thread::yield_now();
             }
             worker.begin_frame(ctx);
             let mut out = ctx.run_ui(raw, |ui| {
+                if *line_above {
+                    ui.label("Searching…");
+                }
                 let mut opts = Opts { vault, worker, prefixes: Prefixes::default(), host_box: *host_box, count: count.as_deref() };
                 let c = show(ui, st, text, cache, advanced, with_sort.then_some(sort), &mut opts);
                 changed.query |= c.query;
@@ -604,6 +631,21 @@ mod tests {
         let (any, advanced) = (h.find("Any of"), h.find("Advanced"));
         assert!(advanced.min.y >= any.max.y, "Advanced is below: {any:?} {advanced:?}");
         assert!(any.max.x <= h.width && advanced.max.x <= h.width, "no button is cut: {any:?} {advanced:?}");
+    }
+
+    // spec: QUERY-021
+    #[test]
+    fn query_021_a_line_that_appears_above_the_form_leaves_the_add_menu_open() {
+        let mut h = Host::new("");
+        h.click("+ Add filter");
+        assert!(h.has("tag is"), "the menu is open");
+        h.line_above = true;
+        h.frames(3);
+        assert!(h.has("tag is"), "it stays open when a line appears above");
+        h.line_above = false;
+        h.frames(3);
+        h.click("tag is");
+        assert_eq!(h.st.rows.len(), 1, "and its choice adds the row");
     }
 
     // spec: QUERY-021, QUERY-031

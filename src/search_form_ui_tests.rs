@@ -458,6 +458,25 @@ fn assert_rows_fit(zoom: f32) {
 
 // spec: QUERY-021
 #[test]
+fn query_021_many_rows_scroll_and_the_hits_stay_in_the_window() {
+    let mut w = W::new("many-rows");
+    w.hl.set_size(eframe::egui::Vec2::new(1280.0, 720.0));
+    w.app.search.query = (0..30).map(|i| format!("tag:x{i}")).chain(["tag:todo".to_string()]).collect::<Vec<_>>().join(" OR ");
+    w.open_sidebar();
+    w.click("⚙");
+    w.hl.settle(&mut w.app);
+    assert_eq!(w.app.search.form.rows().1.len(), 31);
+    let add = w.all("+ Add filter")[0];
+    assert!(add.max.y < 720.0 * 0.65, "the rows scroll, what is below them stays in the window: {add:?}");
+    assert!(w.nodes().iter().any(|n| n.1 == "A" && n.2.min.y > add.max.y && n.2.max.y <= 720.0), "the hit is below the form, in the window");
+    w.pick("+ Add filter", "in folder");
+    w.hl.settle(&mut w.app);
+    let (top, add, row) = (w.all("All of")[0], w.all("+ Add filter")[0], w.all("in folder")[0]);
+    assert!(row.min.y >= top.max.y && row.max.y <= add.min.y, "the added row is scrolled into view: {row:?} between {top:?} and {add:?}");
+}
+
+// spec: QUERY-021
+#[test]
 fn query_021_every_row_of_the_form_fits_the_narrowest_sidebar() {
     assert_rows_fit(1.0);
 }
