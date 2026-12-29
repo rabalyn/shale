@@ -32,7 +32,7 @@ pub fn describe(e: &Entry) -> (String, String) {
     match &e.what {
         What::Stored { field, anonymized: true, .. } => (field.clone(), "The note was anonymized; the value is not shown.".into()),
         What::Stored { field, value, current, .. } | What::New { field, value, current, .. } => (field.clone(), format!("in the note: {}  →  waiting: {}", empty(current), empty(value))),
-        What::Block { group, added, removed } => {
+        What::Block { group, added, removed, nth } => {
             let mut parts = vec![];
             if !added.is_empty() {
                 parts.push(format!("added {}", added.join(", ")));
@@ -40,12 +40,21 @@ pub fn describe(e: &Entry) -> (String, String) {
             if !removed.is_empty() {
                 parts.push(format!("removed {}", removed.join(", ")));
             }
-            (format!("group {}", rel_to_string(Path::new(group))), parts.join("; "))
+            (group_name(group, *nth), parts.join("; "))
         }
-        What::Removed { group, person, own_text } => {
+        What::Removed { group, person, own_text, nth } => {
             let kept = if *own_text { " The line holds your own text and stays." } else { "" };
-            (format!("group {}", rel_to_string(Path::new(group))), format!("{person} was removed from the group.{kept}"))
+            (group_name(group, *nth), format!("{person} was removed from the group.{kept}"))
         }
+    }
+}
+
+/// The group of a row, and which of its blocks in the note it is about when there are several (PPL-076).
+fn group_name(group: &str, nth: Option<(usize, usize)>) -> String {
+    let name = rel_to_string(Path::new(group));
+    match nth {
+        Some((n, total)) => format!("group {name} (list {n} of {total})"),
+        None => format!("group {name}"),
     }
 }
 

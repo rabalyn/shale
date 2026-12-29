@@ -167,3 +167,23 @@ impl ShaleApp {
         self.note_key(&ctx, def.action);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::note_entries::{inserts, What};
+
+    // spec: EDIT-484
+    #[test]
+    fn edit_484_every_command_of_the_palette_that_inserts_into_a_note_is_in_the_insert_list() {
+        // each command of the app's own for the editor is said here to insert or not: a new one has to be put in one of the two
+        let inserts_into_a_note = [("shale:group.insert", What::Group)];
+        let no_insert = ["shale:note.fold_all", "shale:note.unfold_all", "shale:note.bold", "shale:note.italic"];
+        let list = inserts();
+        for (id, what) in &inserts_into_a_note {
+            assert!(list.iter().any(|i| i.what == *what), "{id} is in no insert menu");
+        }
+        for c in super::commands().iter().filter(|c| c.group == "Editor") {
+            assert!(inserts_into_a_note.iter().any(|(id, _)| *id == c.id) || no_insert.contains(&c.id.as_str()), "{}: does it insert into a note?", c.id);
+        }
+    }
+}

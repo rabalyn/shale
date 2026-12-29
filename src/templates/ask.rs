@@ -155,6 +155,11 @@ impl Flow {
         self.group_asked.take()
     }
 
+    /// The entry of the group that is asked about now.
+    pub fn asked_group(&self) -> Option<&str> {
+        self.group_asked.as_deref()
+    }
+
     /// Is the answer for a group asked now?
     pub fn group_asked(&self) -> bool {
         self.group_asked.is_some()

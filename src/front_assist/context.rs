@@ -86,6 +86,6 @@ fn value_at(word: &str, cursor: usize, key: String) -> Option<Typing> {
 /// nothing else, not indented.
 fn list_owner(above: &str) -> Option<String> {
     let owner = above.lines().rev().find(|l| !l.trim_start().starts_with("- ") && l.trim() != "-")?;
-    let key = owner.strip_suffix(':')?;
+    let key = owner.trim_end().strip_suffix(':')?;
     is_key(key).then(|| key.to_lowercase())
 }

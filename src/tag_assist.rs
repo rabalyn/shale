@@ -292,6 +292,8 @@ pub(crate) struct ListAssist {
     pub(crate) notice: Option<String>,
     /// this frame: the link of the notice was clicked
     pub(crate) notice_clicked: bool,
+    /// the label of the entry just written, for a list with an entry that is more than its text
+    pub(crate) took: Option<String>,
 }
 
 impl ListAssist {
@@ -414,6 +416,7 @@ impl ListAssist {
         let cur = markdown::char_to_byte(text, cursor.unwrap_or(0));
         let end = cur + source.tail(text, cur);
         let c = complete(text, start..end, &item);
+        self.took = Some(item.label.clone());
         output.sel.set(ui.ctx(), CCursorRange::one(CCursor::new(c)));
         self.active = false;
         self.ranked_for = None;

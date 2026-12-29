@@ -3,7 +3,7 @@
 
 use super::property_edit::{changed, NOT_SAVED};
 use super::{Options, ShaleApp};
-use crate::properties::Value;
+use crate::properties::{PropType, Value};
 use crate::ui_test_support::{poll_until, Headless};
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2};
 use std::path::Path;
@@ -416,4 +416,15 @@ fn zam_064_reject_writes_own_contact_none_and_the_view_says_so() {
     w.app.match_contact(Path::new(NOTE), &crate::contacts::matching::Decision::Reject);
     assert_eq!(w.text(), OTTO);
     assert!(w.toasted());
+}
+
+// spec: EDIT-477, EDIT-478
+#[test]
+fn edit_478_changing_the_type_of_a_property_that_holds_one_link_keeps_its_brackets() {
+    let note = format!("---\ncreated: {OLD}\nfriend: [[Anna]]\n---\n\nBody\n");
+    let mut w = W::with("link-type", &note, &[]);
+    w.app.set_property_type(Path::new(NOTE), "friend", PropType::Text);
+    assert!(!w.text().contains("friend: Anna"), "{}", w.text());
+    let read = crate::markdown::front_matter_values(&w.text());
+    assert_eq!(read.iter().find(|(k, _)| k == "friend").unwrap().1, ["[[Anna]]"], "{}", w.text());
 }

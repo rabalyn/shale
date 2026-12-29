@@ -433,6 +433,7 @@ impl ShaleApp {
     pub(super) fn note_entry_key(&mut self, ctx: &egui::Context, a: KeyAction) {
         match a {
             KeyAction::NoteTurnIntoNote => self.split_key(ctx),
+            KeyAction::NoteGroup => self.start_insert_group(ctx),
             _ => self.type_key(ctx),
         }
     }

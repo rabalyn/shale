@@ -17,11 +17,13 @@ pub(super) struct Names {
     made: Option<(String, (u64, u64))>,
     /// for each row: the text of its link, and whether what it names exists
     rows: Vec<(String, bool)>,
+    /// the rows that are contact groups: the text of the link and the group note
+    groups: Vec<(String, PathBuf)>,
 }
 
 impl LinkAssist {
     /// The rows for `query`, when the query or the vault changed since `names` was filled.
-    pub(super) fn fill_names(&mut self, vault: &Vault, people: bool, query: &str, names: &mut Names, present: &dyn Fn() -> HashSet<PathBuf>) -> Option<Listing> {
+    pub(super) fn fill_names(&mut self, vault: &Vault, people: bool, query: &str, names: &mut Names, (present, groups): (&dyn Fn() -> HashSet<PathBuf>, &dyn Fn() -> bool)) -> Option<Listing> {
         // a name with one of these would end the link or point into the note: none is searched for or made
         let query = query.split(['[', ']', '|', '#', '^', '\\']).collect::<Vec<_>>().join(" ");
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -41,6 +43,18 @@ impl LinkAssist {
             list.truncate(keep);
             labels.truncate(keep);
         }
+        // where a list takes people, a group is one to be put in with all of them (EDIT-481)
+        names.groups.clear();
+        if people && groups() {
+            for ((link, exists), label) in list.iter().zip(labels.iter_mut()) {
+                let target = link.split('|').next().unwrap_or(link);
+                let Some(rel) = exists.then(|| vault.resolve(target, None)).flatten().filter(|rel| crate::people::groups::model::is_group_note(vault, &self.books, rel)) else { continue };
+                let n = vault.notes.get(&rel).map_or(0, |note| crate::people::groups::model::person_notes(vault, &self.books, &rel, &note.text).len());
+                let name = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+                *label = crate::i18n::tr_args("attendees-group-row", &[("name", name.as_str()), ("people", crate::i18n::tr_count("attendees-group-people", n).as_str())]);
+                names.groups.push((link.clone(), rel));
+            }
+        }
         let header = if people { crate::i18n::tr("menu-link-person") } else { crate::i18n::tr("menu-link-note") };
         let rows = list.iter().zip(labels).map(|((name, _), label)| Row { label, detail: String::new(), link: name.clone(), download: None }).collect();
         names.rows = list;
@@ -51,6 +65,11 @@ impl LinkAssist {
 }
 
 impl Names {
+    /// The group note the row with this link puts in, when it is one.
+    pub(super) fn group(&self, link: &str) -> Option<PathBuf> {
+        self.groups.iter().find(|(name, _)| name == link).map(|(_, rel)| rel.clone())
+    }
+
     /// Whether what the row with this link names exists.
     pub(super) fn exists(&self, link: &str) -> bool {
         self.rows.iter().any(|(name, exists)| name == link && *exists)
@@ -91,7 +110,7 @@ mod tests {
             HashSet::new()
         };
         for query in ["a", "a", "a", "ab", "ab"] {
-            assist.fill_names(&vault, true, query, &mut names, &present);
+            assist.fill_names(&vault, true, query, &mut names, (&present, &|| false));
         }
         assert_eq!(reads.get(), 2);
     }

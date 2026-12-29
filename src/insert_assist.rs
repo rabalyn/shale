@@ -182,7 +182,11 @@ const ACTIONS: &[(&str, &str, &str, usize, &str)] = &[
     ("Callout", "pick a type", "> [!", 0, "callout admonition note info warning tip quote"),
     ("Embed a file", "![[file]], opens the file picker", "[!", 0, "embed file picture image pdf media"),
     ("Attendee list", "who is present", "> [!attendees]\n> - [ ] ", 0, "attendees presence attendance"),
+    (GROUP_ACTION, "a link to a group, or its people", "", 0, "contact group team people"),
 ];
+
+/// The entry of the `!` menu that writes nothing but asks for a contact group (EDIT-484).
+pub(crate) const GROUP_ACTION: &str = "Contact group…";
 
 /// The `!` menu of insert actions (EDIT-170).
 pub(crate) struct Bang;

@@ -337,3 +337,13 @@ fn own_003_a_new_check_line_has_its_entries_sorted_by_id_not_in_the_order_the_pa
     more_sorted.sort();
     assert_eq!(more, more_sorted, "a changed line is sorted by id");
 }
+
+// spec: EXT-097, EDIT-478
+#[test]
+fn edit_478_a_union_list_that_the_note_holds_as_a_row_of_links_keeps_each_link_whole() {
+    let first = go(&with(vec![list("zammad-queries", &["a"])]), None);
+    let by_hand = first.replace("zammad-queries: [a]\n", "zammad-queries: [[Anna]], [[Ben]]\n");
+    assert_ne!(by_hand, first);
+    let second = go(&with(vec![list("zammad-queries", &["c"])]), Some(&by_hand));
+    assert!(second.contains("zammad-queries: [\"[[Anna]]\", \"[[Ben]]\", c]\n"), "{second}");
+}

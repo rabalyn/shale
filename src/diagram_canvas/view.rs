@@ -7,6 +7,52 @@ use eframe::egui::{self, Color32, Pos2, Rect, Ui, Vec2};
 
 const MIN_ZOOM: f32 = 0.1;
 const MAX_ZOOM: f32 = 10.0;
+/// The smallest zoom `fit_rect` gives: a transform with zoom 0 has no way back to the world.
+const MIN_FIT_ZOOM: f32 = 1e-6;
+
+/// How far from the origin, either way, a canvas looks at anything, in world units. An f32 holds every whole number only up to 2^24
+/// (about 1.7e7), so farther out nothing can be placed or drawn to the point, and a view fitted to it would show nothing else
+/// (DRAW-047). What lies farther out, or is no number, is not fitted, painted or hit; the file keeps it.
+pub const REACH: f32 = 1.0e7;
+
+/// How far out a hand can put something: short of `REACH`, so that its own size still fits.
+pub const HAND_REACH: f32 = REACH * 0.99;
+
+/// A place a hand points at, held at the edge.
+pub fn keep_point(p: Pos2) -> Pos2 {
+    Pos2::new(p.x.clamp(-HAND_REACH, HAND_REACH), p.y.clamp(-HAND_REACH, HAND_REACH))
+}
+
+/// A move by hand of what lies in `held`: it stops at the edge, and what already lies beyond it is not pushed.
+pub fn keep_move(held: Rect, by: Vec2) -> Vec2 {
+    let one = |min: f32, max: f32, by: f32| by.clamp((-HAND_REACH - min).min(0.0), (HAND_REACH - max).max(0.0));
+    Vec2::new(one(held.min.x, held.max.x, by.x), one(held.min.y, held.max.y, by.y))
+}
+
+/// Whether this world coordinate or length is within reach; NaN and infinity are not.
+pub fn within_reach(v: f64) -> bool {
+    v.abs() <= f64::from(REACH)
+}
+
+/// Whether the whole of this box is within reach.
+pub fn rect_within_reach(r: Rect) -> bool {
+    [r.min.x, r.min.y, r.max.x, r.max.y].into_iter().all(|v| within_reach(v.into()))
+}
+
+/// A number a file gives for a line width, a letter size or the like, as it is drawn: from 0 to `max`; NaN and negative ones are 0.
+pub fn bounded(v: f64, max: f32) -> f32 {
+    if v >= 0.0 {
+        (v as f32).min(max)
+    } else {
+        0.0
+    }
+}
+
+/// A pan offset the camera can keep: finite, and no farther than a fit of something within reach needs.
+fn kept(offset: Vec2) -> Vec2 {
+    let axis = |v: f32| if v.is_nan() { 0.0 } else { v.clamp(-2.0 * REACH, 2.0 * REACH) };
+    Vec2::new(axis(offset.x), axis(offset.y))
+}
 
 /// World → screen transform.
 #[derive(Clone, Copy)]
@@ -27,10 +73,11 @@ impl View {
 }
 
 /// The view that shows `content` (world coordinates) in the middle of `rect` (screen), grown by
-/// `margin` world units on every side, at the zoom that fits it but at most `max_zoom`.
+/// `margin` world units on every side, at the zoom that fits it but at most `max_zoom`. A content out of reach shows the origin.
 pub fn fit_rect(content: Rect, rect: Rect, margin: f32, max_zoom: f32) -> View {
+    let content = if rect_within_reach(content) { content } else { Rect::from_min_size(Pos2::ZERO, Vec2::ZERO) };
     let b = content.expand(margin);
-    let zoom = (rect.width() / b.width()).min(rect.height() / b.height()).min(max_zoom);
+    let zoom = (rect.width() / b.width()).min(rect.height() / b.height()).min(max_zoom).max(MIN_FIT_ZOOM);
     let shown = b.size() * zoom;
     View { origin: rect.center() - shown / 2.0, offset: -b.min.to_vec2(), zoom }
 }
@@ -67,7 +114,7 @@ impl Camera {
     pub fn fit_once(&mut self, rect: Rect, bounds: impl FnOnce() -> Option<Rect>) {
         if !self.centered {
             self.centered = true;
-            if let Some(b) = bounds() {
+            if let Some(b) = bounds().filter(|b| rect_within_reach(*b)) {
                 let z = (rect.width() / (b.width() + 120.0)).min(rect.height() / (b.height() + 200.0)).clamp(MIN_ZOOM, 1.0);
                 self.zoom = z;
                 self.offset = rect.size() / 2.0 / z - b.center().to_vec2();
@@ -84,16 +131,19 @@ impl Camera {
 
     /// Move the content with the pointer by `screen_delta` screen pixels.
     pub fn pan(&mut self, screen_delta: Vec2) {
-        self.offset += screen_delta / self.zoom;
+        self.offset = kept(self.offset + screen_delta / self.zoom);
     }
 
     /// Zoom by `factor` (kept between 10% and 1000%) so the world point under the screen point `at` stays there.
     pub fn zoom_at(&mut self, canvas: Rect, at: Pos2, factor: f32) {
+        if factor.is_nan() {
+            return;
+        }
         let view = self.view(canvas);
         let before = view.to_world(at);
         self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
         let after = View { zoom: self.zoom, ..view }.to_world(at);
-        self.offset += after - before;
+        self.offset = kept(self.offset + (after - before));
     }
 
     /// Zoom by `factor` about the middle of the canvas.

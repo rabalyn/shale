@@ -1,7 +1,9 @@
 //! Which notes are published (SITE-002, SITE-053…SITE-057): the publishing rules of the vault's
 //! `.shale/settings.json` applied to a note. Reading only (SITE-059): nothing here writes a file.
 
+use crate::i18n::tr;
 use crate::markdown;
+use crate::property_doc::{Holds, Property};
 use crate::vault::{name_key, Vault};
 use crate::vault_state::{PublishSettings, VaultSettings};
 use std::path::Path;
@@ -155,3 +157,6 @@ pub fn chosen_by(s: &PublishSettings, vault: &VaultSettings, c: &Candidate, key:
 pub fn held_back(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> bool {
     s.exclude_notes.iter().all(|n| name_key(n) != name_key(&crate::vault::rel_to_string(c.rel))) && publish_property(c.text).is_none() && rules_choose(s, c) && private_and_not_ticked(s, vault, c)
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[Property::new("publish", || tr("property-publish")).holds(Holds::Flag), Property::new("graph", || tr("property-graph")).holds(Holds::Flag)];

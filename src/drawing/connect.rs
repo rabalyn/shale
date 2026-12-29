@@ -83,7 +83,7 @@ pub fn is_bindable(e: &Element) -> bool {
 
 /// Text layout used for both measuring and painting. `wrap` in screen points.
 pub fn text_job(e: &Element, zoom: f32, color: Color32, wrap: Option<f32>) -> LayoutJob {
-    let size = (e.font_size.unwrap_or(20.0) as f32 * zoom).max(1.0);
+    let size = (e.letter_size() * zoom).clamp(1.0, 2000.0);
     let mut job = LayoutJob::simple(e.text.clone().unwrap_or_default(), font_id_for(font_family_of(e), size), color, wrap.unwrap_or(f32::INFINITY));
     job.halign = text_align_of(e);
     job
@@ -142,24 +142,26 @@ impl DrawingDoc {
     /// Keep labels centred in their shapes and on the middle of their lines and arrows (and remove
     /// labels whose container is gone). A shape's label wraps inside the shape, others do not.
     pub(super) fn sync_labels(&mut self, ctx: &egui::Context) {
-        let shapes: HashMap<String, (Pos2, Option<f32>)> = self
+        let shapes: HashMap<String, Option<(Pos2, Option<f32>)>> = self
             .scene
             .live()
             .filter(|e| is_labelable(e))
             .map(|e| {
                 let wrap = is_shape(e).then(|| (e.bounds().width() - 16.0).max(20.0));
-                (e.id.clone(), (label_center(e), wrap))
+                (e.id.clone(), e.in_reach().then(|| (label_center(e), wrap)))
             })
             .collect();
         let editing = self.editing_text.clone();
         for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.kind == "text") {
             let Some(cid) = container_of(e) else { continue };
-            let Some((center, wrap)) = shapes.get(&cid) else {
+            let Some(shape) = shapes.get(&cid) else {
                 if editing.as_deref() != Some(e.id.as_str()) {
                     e.is_deleted = true;
                 }
                 continue;
             };
+            // a label or a shape out of reach keeps its numbers (DRAW-047)
+            let Some((center, wrap)) = shape.as_ref().filter(|_| e.in_reach()) else { continue };
             let job = text_job(e, 1.0, Color32::WHITE, *wrap);
             let size = ctx.fonts_mut(|f| f.layout_job(job)).size();
             let (w, h) = (size.x as f64, size.y as f64);
@@ -205,7 +207,7 @@ impl DrawingDoc {
 
     /// The anchor of a shape near `p` that a connection end would snap to.
     pub(super) fn find_snap(&self, p: Pos2, exclude: Option<&str>) -> Option<(String, [f32; 2], Pos2)> {
-        let shapes = self.scene.live().filter(|e| is_bindable(e) && Some(e.id.as_str()) != exclude).map(|e| SnapShape { id: &e.id, kind: &e.kind, rect: e.bounds(), hit: hit(e, p, 0.0) });
+        let shapes = self.scene.shown().filter(|e| is_bindable(e) && Some(e.id.as_str()) != exclude).map(|e| SnapShape { id: &e.id, kind: &e.kind, rect: e.bounds(), hit: hit(e, p, 0.0) });
         snap(shapes, p, self.camera.zoom).map(|s| (s.id, s.ratio, s.point))
     }
 
@@ -239,9 +241,11 @@ impl DrawingDoc {
     /// Move the bound ends of lines and arrows along with their shapes (DRAW-003). An end whose shape did not change stays where
     /// it is, whatever its binding says. Returns true if anything moved.
     pub(super) fn update_bindings(&mut self) -> bool {
-        let shapes: HashMap<String, (String, Rect)> = self.scene.live().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        let shapes: HashMap<String, (String, Rect)> = self.scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        // a shape that is there but out of reach was not removed (DRAW-047)
+        let unshown: Vec<String> = self.scene.live().filter(|e| !e.in_reach()).map(|e| e.id.clone()).collect();
         let mut any = false;
-        for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && is_connector(e)) {
+        for e in self.scene.elements.iter_mut().filter(|e| !e.is_deleted && e.in_reach() && is_connector(e)) {
             if e.points.len() < 2 {
                 continue;
             }
@@ -260,7 +264,7 @@ impl DrawingDoc {
                     // the shape was removed: the end stays where it is, unattached. A binding to what was never there to follow
                     // (a missing element, a picture, a frame) is left as the file has it.
                     None => {
-                        if self.follow.gone((&e.id, start), &sid) {
+                        if !unshown.contains(&sid) && self.follow.gone((&e.id, start), &sid) {
                             e.extra.insert(key.into(), Value::Null);
                             moved = true;
                         }
@@ -279,9 +283,9 @@ impl DrawingDoc {
     /// the pair of anchors that face each other. Connections that still look fine keep the
     /// anchors the person picked.
     pub(super) fn tidy_connections(&mut self, moved: &[String]) {
-        let shapes: HashMap<String, (String, Rect)> = self.scene.live().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
+        let shapes: HashMap<String, (String, Rect)> = self.scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.clone(), (e.kind.clone(), e.bounds()))).collect();
         let mut fixes: Vec<BindingFix> = Vec::new();
-        for e in self.scene.live().filter(|e| e.is_linear() && e.points.len() == 2) {
+        for e in self.scene.shown().filter(|e| e.is_linear() && e.points.len() == 2) {
             let (Some((a, Some(fa))), Some((b, Some(fb)))) = (binding_of(e, "startBinding"), binding_of(e, "endBinding")) else { continue };
             if !moved.contains(&a) && !moved.contains(&b) {
                 continue;
@@ -325,13 +329,13 @@ impl DrawingDoc {
 
     /// Shapes to arrange (the selected ones, or all) and the connections between them.
     fn layout_input(&self) -> (Vec<String>, Vec<(String, Rect)>, Vec<LayoutEdge>) {
-        let sel_shapes: Vec<&Element> = self.scene.live().filter(|e| is_bindable(e) && self.selection.contains(&e.id)).collect();
-        let pool: Vec<&Element> = if sel_shapes.len() >= 2 { sel_shapes } else { self.scene.live().filter(|e| is_bindable(e)).collect() };
+        let sel_shapes: Vec<&Element> = self.scene.shown().filter(|e| is_bindable(e) && self.selection.contains(&e.id)).collect();
+        let pool: Vec<&Element> = if sel_shapes.len() >= 2 { sel_shapes } else { self.scene.shown().filter(|e| is_bindable(e)).collect() };
         let ids: Vec<String> = pool.iter().map(|e| e.id.clone()).collect();
         let nodes: Vec<(String, Rect)> = pool.iter().map(|e| (e.kind.clone(), e.bounds())).collect();
         let index: HashMap<&str, usize> = ids.iter().enumerate().map(|(i, s)| (s.as_str(), i)).collect();
         let mut edges = Vec::new();
-        for e in self.scene.live().filter(|e| e.is_linear()) {
+        for e in self.scene.shown().filter(|e| e.is_linear()) {
             if let (Some((a, _)), Some((b, _))) = (binding_of(e, "startBinding"), binding_of(e, "endBinding")) {
                 if let (Some(&ia), Some(&ib)) = (index.get(a.as_str()), index.get(b.as_str())) {
                     if ia != ib {
@@ -346,7 +350,8 @@ impl DrawingDoc {
     /// Move shapes to new rects and re-pick the best anchors for their connections.
     fn apply_rects(&mut self, ids: &[String], nodes: &[(String, Rect)], rects: &[Rect], edges: &[LayoutEdge]) {
         for (id, r) in ids.iter().zip(rects) {
-            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == *id) {
+            // a shape is never put out of reach
+            if let Some(e) = self.scene.elements.iter_mut().find(|e| e.id == *id && rect_within_reach(*r)) {
                 e.x = r.min.x as f64;
                 e.y = r.min.y as f64;
             }

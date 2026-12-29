@@ -34,6 +34,7 @@ impl ShaleApp {
                 self.insert_template(rel, &id);
             }
             Act::Do(What::Formula) => self.thesis_request(rel, Request::Formula),
+            Act::Do(What::Group) => self.start_insert_group(ctx),
             Act::Do(_) => {}
         }
         ctx.request_repaint();
@@ -51,6 +52,7 @@ impl ShaleApp {
         let env = Env {
             types: Arc::new(types),
             type_off: self.type_change_off(&open.rel, &text),
+            group_line: popup::target(ctx).is_some_and(|at| self.group_on_line(&open.rel, &text, at.sel.start).is_some()),
             templates: Arc::new(move |ui: &mut egui::Ui| match crate::templates::insert_menu(ui, &list) {
                 Some(crate::templates::Pick::Insert(id)) => Some(id),
                 _ => None,
@@ -85,6 +87,11 @@ impl ShaleApp {
                 tab.editor.menu_place(ctx, &text, sel);
                 return tab.editor.open_link_list(owner);
             }
+            What::Group => {
+                tab.editor.menu_place(ctx, &text, sel);
+                return self.start_insert_group(ctx);
+            }
+            What::GroupPeople => return self.put_group_people(&rel, &text, sel.start),
             What::TurnIntoNote => {
                 tab.editor.menu_place(ctx, &text, sel.clone());
                 return self.split_from(ctx, &rel, &text, sel);

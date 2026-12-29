@@ -1,9 +1,30 @@
 //! Markdown helpers: wiki-link / task / tag / heading parsing.
 //! Everything here is pure (no UI) so it is easy to unit test.
 
+use crate::i18n::tr;
+use crate::property_doc::{Holds, Property};
 use std::ops::Range;
 
 pub mod blocks;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("title", || tr("property-title")),
+    Property::new("aliases", || tr("property-aliases")),
+    Property::new("tags", || tr("property-tags")),
+    Property::new("tag", || tr("property-tag")).hidden(),
+    Property::new("alias", || tr("property-alias")).hidden(),
+    Property::new("cssclasses", || tr("property-cssclasses")),
+    Property::new("float-numbering", || tr("property-float-numbering")),
+    Property::new("thesis-part", || tr("property-thesis-part")).fits(&["book"]),
+    Property::new("language", || tr("property-language")).fits(&["book"]),
+    Property::new("citation-style", || tr("property-citation-style")).fits(&["book"]),
+    Property::new("bibliography", || tr("property-bibliography")).fits(&["book"]),
+    Property::new("numbered-headings", || tr("property-numbered-headings")).holds(Holds::Flag),
+    Property::new("created", || tr("property-created")).holds(Holds::Date).hidden(),
+    Property::new("modified", || tr("property-modified")).holds(Holds::Date).hidden(),
+    Property::new("priority", || tr("property-priority")).words(&[("highest", None), ("high", None), ("medium", None), ("low", None), ("lowest", None)]),
+];
+
 #[cfg(test)]
 mod blocks_tests;
 pub mod citations;
@@ -1541,16 +1562,49 @@ pub(crate) fn yaml_scalar(v: &str) -> String {
     out
 }
 
+/// The length of the `[[link]]` at the start of `s`: none when it does not start with one or the link is not closed before another bracket.
+fn leading_wiki_link(s: &str) -> Option<usize> {
+    let inner = s.strip_prefix("[[")?;
+    let end = inner.find(['[', ']'])?;
+    (end > 0 && inner[end..].starts_with("]]")).then_some(end + 4)
+}
+
+/// The links of a value that is one `[[link]]` or a row of them separated by commas, each whole (EDIT-477); none for any other value, so
+/// that `[a, b]` and `[[[a]], [[b]]]` stay flow lists. A comment after the last link and a comma after it are allowed.
+pub(crate) fn link_row(value: &str) -> Option<Vec<&str>> {
+    let mut rest = value.trim();
+    let mut links = vec![];
+    loop {
+        let len = leading_wiki_link(rest)?;
+        links.push(&rest[..len]);
+        let after = &rest[len..];
+        let next = after.trim_start();
+        if next.is_empty() || (next.starts_with('#') && next.len() < after.len()) {
+            return Some(links);
+        }
+        let comma = next.strip_prefix(',')?;
+        rest = comma.trim_start();
+        if rest.is_empty() || (rest.starts_with('#') && rest.len() < comma.len()) {
+            return Some(links);
+        }
+    }
+}
+
 /// The items of a flow list (`a, "b, c", 'd'`): cut at the commas outside quotes.
 pub(crate) fn yaml_flow_items(inner: &str) -> Vec<&str> {
-    let (mut items, mut from, mut quote, mut escaped) = (Vec::new(), 0, None, false);
+    let (mut items, mut from, mut quote, mut escaped, mut whole) = (Vec::new(), 0, None, false, 0);
     for (i, c) in inner.char_indices() {
+        // the comma of `[[Doe, Anna]]` ends no item (EDIT-477)
+        if i < whole {
+            continue;
+        }
         match (quote, c) {
             (Some('"'), _) if escaped => escaped = false,
             (Some('"'), '\\') => escaped = true,
             (Some(q), _) if c == q => quote = None,
             (Some(_), _) => {}
             (None, '"' | '\'') if inner[from..i].trim().is_empty() => quote = Some(c),
+            (None, '[') => whole = i + leading_wiki_link(&inner[i..]).unwrap_or(0),
             (None, ',') => {
                 items.push(&inner[from..i]);
                 from = i + 1;
@@ -1563,7 +1617,7 @@ pub(crate) fn yaml_flow_items(inner: &str) -> Vec<&str> {
 }
 
 /// The properties of the front matter as (key in lower case, values): `key: value` has one value,
-/// `key: [a, b]` and a list of `- item` lines have several, `key: |` takes its indented lines.
+/// `key: [a, b]`, a row of links `key: [[a]], [[b]]` ([`link_row`]) and a list of `- item` lines have several, `key: |` takes its indented lines.
 /// Quotes around a value are removed and their escapes decoded (`yaml_scalar`, EDIT-067); nothing
 /// else is interpreted (no dates, no numbers, no nesting).
 pub fn front_matter_values(text: &str) -> Vec<(String, Vec<String>)> {
@@ -1658,13 +1712,17 @@ fn scan_front_matter_entries(text: &str) -> Vec<(String, Vec<String>, bool)> {
             continue;
         };
         let value = value.trim();
-        let scalar = !matches!(value, "" | "|" | ">" | "|-" | ">-") && !(value.starts_with('[') && value.ends_with(']'));
+        // `[[a]], [[b]]` starts and ends like a flow list and is none: the links are the values, and one link is one plain value (EDIT-477)
+        let row = link_row(value);
+        let block = matches!(value, "" | "|" | ">" | "|-" | ">-");
+        let scalar = row.as_ref().map_or_else(|| !block && !(value.starts_with('[') && value.ends_with(']')), |r| r.len() == 1);
         let values = match value {
+            _ if row.is_some() => row.into_iter().flatten().map(str::to_string).collect(),
             "" | "|" | ">" | "|-" | ">-" => vec![],
             v if v.starts_with('[') && v.ends_with(']') => yaml_flow_items(&v[1..v.len() - 1]).into_iter().map(unquote).filter(|x| !x.is_empty()).collect(),
             v => vec![unquote(v)],
         };
-        open = matches!(value, "" | "|" | ">" | "|-" | ">-").then_some(out.len());
+        open = block.then_some(out.len());
         out.push((key.trim().to_lowercase(), values, scalar));
     }
     out
@@ -2833,6 +2891,29 @@ a
         let got = front_matter_values("---\nflow: [a, \"b, \\\"c\\\"\", 'd, e', f]\nblock:\n  - \"x \\\"y\\\"\"\n  - 'it''s'\n---\n");
         assert_eq!(got[0].1, vec!["a", "b, \"c\"", "d, e", "f"]);
         assert_eq!(got[1].1, vec!["x \"y\"", "it's"]);
+    }
+
+    // spec: EDIT-477
+    #[test]
+    fn edit_477_a_value_that_is_a_row_of_links_is_read_as_those_links_whole() {
+        let read = |v: &str| front_matter_entries(&format!("---\nmembers: {v}\n---\n")).remove(0);
+        let got = |v: &str| {
+            let (_, values, plain) = read(v);
+            (values, plain)
+        };
+        let list = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let four = "[[261212_Anna|Anna]], [[261212_Ben|Ben]], [[Carl]], [[Dana|Dana]]";
+        assert_eq!(got(four), (list(&["[[261212_Anna|Anna]]", "[[261212_Ben|Ben]]", "[[Carl]]", "[[Dana|Dana]]"]), false));
+        assert_eq!(got("[[Anna]]"), (list(&["[[Anna]]"]), true), "one link is one plain value, its brackets kept");
+        assert_eq!(got("[[Doe, Anna]]"), (list(&["[[Doe, Anna]]"]), true), "a comma in a name cuts nothing");
+        assert_eq!(got("[[Doe, Anna]], [[Ben]],  # the team"), (list(&["[[Doe, Anna]]", "[[Ben]]"]), false));
+        assert_eq!(got("[[Anna]],[[Ben]]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
+        // flow lists keep their meaning
+        assert_eq!(got("[a, \"b, c\"]"), (list(&["a", "b, c"]), false));
+        assert_eq!(got("[\"[[Anna]]\", \"[[Ben]]\"]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
+        assert_eq!(got("[[[Anna]], [[Ben]]]"), (list(&["[[Anna]]", "[[Ben]]"]), false));
+        assert_eq!(got("[[Doe, Anna], x]"), (list(&["[Doe", "Anna]", "x"]), false), "a list in a list is cut as before");
+        assert_eq!(got("[[[Doe, Anna]], [[Ben]]]"), (list(&["[[Doe, Anna]]", "[[Ben]]"]), false), "the comma of a link in a list cuts nothing");
     }
 
     // spec: TEX-013, TEX-018

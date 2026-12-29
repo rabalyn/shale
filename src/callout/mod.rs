@@ -47,6 +47,9 @@ pub enum Kind {
     Carousel,
     /// the attendee list ([`attendees`]): ticks say who is present
     Attendees,
+    /// `[!group]`, the block of a contact group's people (PPL-042), drawn as the attendee list is; no type of the pickers, and a
+    /// type `group` of the vault wins (EDIT-483)
+    Group,
     /// a type of the vault's table (EDIT-162): the index in the list of `custom`
     Custom(u8),
 }
@@ -92,9 +95,9 @@ impl Kind {
     }
 }
 
-/// The words of the four kinds of a Zammad article (ZAM-134), each drawn as a built-in type. The vault's custom types come first, so a vault can give
+/// The words that come after the vault's custom types: that of a group block (EDIT-483) and the four kinds of a Zammad article (ZAM-134). The vault's custom types come first, so a vault can give
 /// these words its own colour and icon (EDIT-162).
-const ARTICLE_WORDS: &[(Kind, &str)] = &[(Kind::Info, "zammad-in"), (Kind::Success, "zammad-out"), (Kind::Warning, "zammad-internal"), (Kind::Quote, "zammad-system")];
+const ARTICLE_WORDS: &[(Kind, &str)] = &[(Kind::Group, "group"), (Kind::Info, "zammad-in"), (Kind::Success, "zammad-out"), (Kind::Warning, "zammad-internal"), (Kind::Quote, "zammad-system")];
 
 /// The head of a callout from the text of a quote line after its `>` marks (`[!info]- A title`):
 /// the type, the fold mark and the title (empty for none). `None` for a line that is no head: no

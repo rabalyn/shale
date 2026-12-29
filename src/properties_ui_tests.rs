@@ -31,8 +31,12 @@ fn run(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str]) -> (Vec<(St
 
 /// [`run`] with the button and the keys held at the clicks.
 fn run_as(v: &Vault, text: &str, view: PropertiesView, clicks: &[&str], button: PointerButton, modifiers: Modifiers) -> (Vec<(String, Rect)>, Option<ReaderAction>) {
+    run_in(egui::Context::default(), v, text, view, clicks, button, modifiers)
+}
+
+/// [`run_as`] in the context `ctx`.
+fn run_in(ctx: egui::Context, v: &Vault, text: &str, view: PropertiesView, clicks: &[&str], button: PointerButton, modifiers: Modifiers) -> (Vec<(String, Rect)>, Option<ReaderAction>) {
     let (mut scenes, media) = (SceneCache::default(), crate::media::MediaPlayer::default());
-    let ctx = egui::Context::default();
     let mut time = 0.0;
     let mut frame = |events: Vec<Event>| {
         time += 0.05;
@@ -456,4 +460,59 @@ fn edit_218_the_pieces_of_a_value_join_without_the_gap_between_widgets_but_the_k
     let (key, link, dot) = (at("note:"), at("Anna"), at("."));
     assert!(dot.min.x - link.max.x < 2.0, "no gap between the link and the full stop: {link:?} {dot:?}");
     assert!(at("see ").min.x - key.max.x > 2.0, "the key keeps its gap: {key:?}");
+}
+
+/// A context whose card has the lists of completions of the vault `v`.
+fn with_offers(v: &Vault) -> egui::Context {
+    let hub = crate::front_assist::Hub::new(crate::app::property_table::ALL);
+    hub.offer(crate::search_form::vocab::Vocab::of(&v.search_snapshot(), &std::sync::atomic::AtomicBool::new(false)).map(std::sync::Arc::new));
+    let ctx = egui::Context::default();
+    crate::properties_ui::offers::install(&ctx, hub.offers());
+    ctx
+}
+
+fn click_in(v: &Vault, text: &str, clicks: &[&str]) -> Option<ReaderAction> {
+    run_in(with_offers(v), v, text, PropertiesView::Card, clicks, PointerButton::Primary, Modifiers::NONE).1
+}
+
+fn written(a: Option<ReaderAction>) -> Option<(String, crate::properties::Value)> {
+    match a {
+        Some(ReaderAction::SetProperty { key, value }) => Some((key, value)),
+        _ => None,
+    }
+}
+
+// spec: EDIT-491
+#[test]
+fn edit_491_the_card_offers_the_values_and_a_click_writes_the_chosen_one() {
+    let d = test_dir::TestDir::new("props-offers");
+    std::fs::write(d.join("a.md"), "---\nmood: finally\nflavour: [sweet]\n---\n").unwrap();
+    let v = Vault::open(&d).unwrap();
+    let note = "---\nmood: x\nflavour: [sour]\n---\n";
+    let list = written(click_in(&v, note, &["Edit", "add", "sweet"]));
+    assert_eq!(list, Some(("flavour".to_string(), crate::properties::Value::List(vec!["sour".to_string(), "sweet".to_string()]))));
+    let text = written(click_in(&v, note, &["Edit", "x", "finally"]));
+    assert_eq!(text, Some(("mood".to_string(), crate::properties::Value::Text("finally".to_string()))));
+}
+
+// spec: EDIT-491
+#[test]
+fn edit_491_the_card_offers_the_names_for_a_new_property() {
+    let d = test_dir::TestDir::new("props-offer-names");
+    std::fs::write(d.join("a.md"), "---\nmood: fine\n---\n").unwrap();
+    let v = Vault::open(&d).unwrap();
+    let (painted, action) = run_in(with_offers(&v), &v, "---\ntype: group\n---\n", PropertiesView::Card, &["Edit", "Add property", "members"], PointerButton::Primary, Modifiers::NONE);
+    assert!(action.is_none(), "a name alone writes nothing");
+    assert!(texts(&painted).contains(&"members"), "it is in the field: {:?}", texts(&painted));
+}
+
+// spec: EDIT-491, EDIT-488
+#[test]
+fn edit_491_a_person_picked_for_members_is_added_to_a_list_also_when_the_note_holds_none_or_one() {
+    let d = test_dir::TestDir::new("props-offer-members");
+    std::fs::write(d.join("Ben.md"), "---\ntype: person\n---\n").unwrap();
+    let v = Vault::open(&d).unwrap();
+    let list = |a: &[&str]| Some(("members".to_string(), crate::properties::Value::List(a.iter().map(|x| x.to_string()).collect())));
+    assert_eq!(written(click_in(&v, "---\ntype: group\nmembers:\n---\n", &["Edit", "add", "Ben"])), list(&["[[Ben]]"]));
+    assert_eq!(written(click_in(&v, "---\ntype: group\nmembers: \"[[Anna]]\"\n---\n", &["Edit", "add", "Ben"])), list(&["[[Anna]]", "[[Ben]]"]));
 }

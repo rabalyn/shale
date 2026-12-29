@@ -249,6 +249,25 @@ pub fn scene_cached(ctx: &egui::Context, abs: &Path) -> Option<std::sync::Arc<Sc
     scene
 }
 
+/// The markers Shale wrote on `line`: where their text starts, where their word and date start, where they end.
+fn own_marks(line: &str, runs: &[colour_tags::Run]) -> Vec<(usize, usize, usize)> {
+    let words = crate::people::groups::markers::Words::current();
+    let marks = runs.iter().filter(|r| r.kind == colour_tags::Kind::Mark);
+    marks.filter_map(|r| crate::people::groups::markers::own_stamp(&line[r.inner()], r.rgba, &words).map(|at| (r.inner().start, r.inner().start + at, r.inner().end))).collect()
+}
+
+/// The background of the `<mark>` around `st` and the colour of the text on it; `screen`: on the page of the theme, else on paper. The word
+/// and date of a marker of Shale's are small (EDIT-479).
+fn on_marked(st: &Inline, screen: bool, f: &mut TextFormat) {
+    let Some(bg) = st.bg else { return };
+    let page = if screen { theme::palette().bg_primary } else { Color32::WHITE };
+    let ink = if st.own_mark == 2 { theme::palette().muted } else { f.color };
+    (f.background, f.color) = crate::themes::on_mark(bg, page, ink, st.own_mark > 0, st.fg.is_some());
+    if st.own_mark == 2 {
+        f.font_id.size *= 0.8;
+    }
+}
+
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Inline {
     bold: bool,
@@ -259,6 +278,8 @@ struct Inline {
     /// the innermost `<mark style="background: …">` and `<span style="color: …">` here (EDIT-028)
     bg: Option<[u8; 4]>,
     fg: Option<[u8; 4]>,
+    /// inside a marker that Shale wrote for a group (EDIT-479): 1 its text, 2 its word and date
+    own_mark: u8,
     /// inside `<u>` (EDIT-051)
     under: bool,
     /// inside `<sub>` or `<sup>`, the innermost of them
@@ -546,10 +567,11 @@ fn br_len(s: &str) -> Option<usize> {
 /// `people`: a link to a person is drawn in the person's colour (the screen); the exports draw links as the theme says and colour them from
 /// the spans (PPL-013).
 fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color32, strike_all: bool, breaks: bool, people: bool) -> Painted {
-    let people = people.then(crate::people::colour::with_colours).flatten();
+    let (screen, people) = (people, people.then(crate::people::colour::with_colours).flatten());
     let mut job = LayoutJob::default();
     let mut paints: Vec<Paint> = Vec::new();
     let runs = colour_tags::find(line);
+    let marked = own_marks(line, &runs);
     let mut link_spans = Vec::new();
     let mut maths: Vec<MathAt> = Vec::new();
     let formulas = markdown::find_math(line);
@@ -585,14 +607,11 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
         if st.bold && (st.code || styled.fake_bold) {
             f.extra_letter_spacing = 0.3;
         }
-        // a coloured highlight with readable text on it, and a font colour (EDIT-029)
-        if let Some(bg) = st.bg {
-            f.background = Color32::from_rgba_unmultiplied(bg[0], bg[1], bg[2], bg[3]);
-            f.color = if colour_tags::dark_text_on(bg) { Color32::BLACK } else { Color32::WHITE };
-        }
+        // a font colour, and a coloured highlight (EDIT-029) with text that can be read on it (EDIT-479, EDIT-480)
         if let Some(fg) = st.fg {
             f.color = Color32::from_rgba_unmultiplied(fg[0], fg[1], fg[2], fg[3]);
         }
+        on_marked(st, screen, &mut f);
         if st.under {
             f.underline = Stroke::new(1.0, f.color);
         }
@@ -625,6 +644,7 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
             continue;
         }
         (st.bg, st.fg) = colour_tags::colours_at(&runs, i);
+        st.own_mark = marked.iter().find(|(from, _, to)| (*from..*to).contains(&i)).map_or(0, |(_, stamp, _)| if i < *stamp { 1 } else { 2 });
         (st.under, st.script) = colour_tags::style_at(&runs, i);
         st.code = colour_tags::kbd_at(&runs, i);
         prev = (job.text.len(), st.bg, st.fg);
@@ -694,6 +714,8 @@ fn painted(line: &str, links: &[(LinkSpan, bool)], size: f32, base_color: Color3
                 // (an address an add-on knows is a chip: its state in colour, glyph and words, FRG-206; a chip is a web address, never a person)
                 let (color, underline) = link_look(person_look(people.as_deref(), l, *ok), *ok, chip);
                 let mut f = TextFormat { color: if st.strike { theme::palette().done } else { color }, ..fmt(&st, color) };
+                // the colour of a link or a person gives way where it cannot be read on a mark (EDIT-480)
+                on_marked(&st, screen, &mut f);
                 chip_look(&mut f, underline, chip.is_some());
                 job.append(&shown, 0.0, f);
             }
@@ -2654,6 +2676,17 @@ pub(crate) mod tests {
         let hi = job.text.find("hi ").unwrap();
         let there = job.text.find("there").unwrap();
         assert_eq!(paints, vec![(hi..there, Some([255, 255, 0, 255]), None), (there..there + 5, Some([255, 255, 0, 255]), Some([255, 0, 0, 255]))]);
+    }
+
+    // spec: EDIT-479
+    #[test]
+    fn edit_479_the_reading_view_draws_shales_marker_as_a_tint_with_a_small_date() {
+        let line = "<mark style=\"background: #c6efce;\">Anna (added 2026-12-21)</mark>";
+        let (job, _, _, _) = inline_painted(line, &[], 15.0, theme::palette().text, false);
+        let at = |w: &str| format_at(&job, w);
+        assert_ne!(at("Anna").background, Color32::from_rgb(0xc6, 0xef, 0xce));
+        assert!(crate::themes::contrast(at("Anna").color, at("Anna").background) >= 4.5);
+        assert!(at("added").font_id.size < at("Anna").font_id.size);
     }
 
     fn format_at(job: &LayoutJob, word: &str) -> TextFormat {

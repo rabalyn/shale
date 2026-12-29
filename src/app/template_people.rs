@@ -47,9 +47,16 @@ pub(super) fn person_line(vault: &Vault, books: &[String], name: &str) -> String
     }
 }
 
+/// How many members of a group were not found, and their names (PPL-071).
+pub(super) fn missing_text(missing: &[String]) -> String {
+    crate::i18n::tr_args("group-insert-missing", &[("n", missing.len().to_string().as_str()), ("names", missing.join(", ").as_str())])
+}
+
 /// The step that asks what to insert for a picked group (PPL-041): the link or all its people.
-pub(super) fn group_step() -> crate::palette::Step {
-    crate::palette::Step::Choice { label: tr("group-insert-how"), options: vec![tr("group-insert-link"), tr("group-insert-people")], header: String::new(), footer: String::new() }
+pub(super) fn group_step(missing: &[String]) -> crate::palette::Step {
+    // who the people would be without is said before the answer (PPL-071)
+    let footer = if missing.is_empty() { String::new() } else { missing_text(missing) };
+    crate::palette::Step::Choice { label: tr("group-insert-how"), options: vec![tr("group-insert-link"), tr("group-insert-people")], header: String::new(), footer }
 }
 
 impl super::ShaleApp {
@@ -59,6 +66,13 @@ impl super::ShaleApp {
         let books = self.vdata.settings.book_folders();
         let Some(v) = self.vault.as_ref() else { return vec![] };
         people_names(v, &books).into_iter().chain(group_notes(v, &books).iter().map(|g| group_entry(g))).collect()
+    }
+
+    /// The members that the people of the group being asked about would be without (PPL-071).
+    pub(super) fn asked_group_missing(&self, flow: &Flow) -> Vec<String> {
+        let books = self.vdata.settings.book_folders();
+        let asked = self.vault.as_ref().zip(flow.asked_group()).and_then(|(v, name)| Some((v, group_of_entry(v, &books, name)?)));
+        asked.map_or_else(Vec::new, |(v, group)| insert::not_found(v, &books, &group))
     }
 
     /// The lines of the answer to a question for people, one per name picked or typed (TPL-067, TPL-068); a group picked is its link or the

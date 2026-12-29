@@ -12,6 +12,8 @@
 //! event, never at once. The comparison happens on those two events only, never per frame, and reads no file and asks nobody.
 
 use super::{ForgeCommand, ForgeRef, ItemKey, ItemKind};
+use crate::i18n::tr;
+use crate::property_doc::Property;
 use crate::vault::{NoteIndex, Vault};
 use std::collections::hash_map::Entry;
 use std::collections::{HashMap, VecDeque};
@@ -321,3 +323,6 @@ impl FollowState {
         self.queue.len()
     }
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[Property::new("forge-account", || tr("property-forge-account")), Property::new("forge-id", || tr("property-forge-id")), Property::new("forge-updated", || tr("property-forge-updated"))];

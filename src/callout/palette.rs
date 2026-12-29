@@ -25,7 +25,7 @@ pub struct Tokens {
 fn hue(p: &Palette, kind: Kind) -> Color32 {
     match kind {
         Kind::Note | Kind::Info | Kind::Carousel => p.link,
-        Kind::Abstract | Kind::Tip | Kind::Attendees => p.syntax_operator,
+        Kind::Abstract | Kind::Tip | Kind::Attendees | Kind::Group => p.syntax_operator,
         Kind::Todo => p.accent,
         Kind::Success => p.good,
         Kind::Question => p.warn,

@@ -290,11 +290,11 @@ fn ppl_045_every_block_of_the_group_is_updated_and_the_blocks_of_other_groups_ar
 #[test]
 fn ppl_043_a_line_keeps_only_its_latest_state_whatever_the_earlier_marker_or_language() {
     let c = |removed: &[&str], added: &[&str], changed: &[&str]| Change { removed: removed.iter().map(|n| p(n)).collect(), added: added.iter().map(|n| p(n)).collect(), changed: changed.iter().map(|n| p(n)).collect(), ..change("Team A") };
-    // removed, then added again: added, on the same line, not a second one
+    // removed, then added again before anyone answered: the line is plain again, not a second one (PPL-074)
     let removed = apply(NOTE, &c(&["Anna"], &[], &[]), &german()).unwrap();
     assert!(removed.contains("(entfernt 2026-12-14)"));
     let again = apply(&removed, &c(&[], &["Anna"], &[]), &english()).unwrap();
-    assert_eq!(again, NOTE.replace("> - [[Anna]]", "> - <mark style=\"background: #c6efce;\">[[Anna]] (added 2026-12-14)</mark>"));
+    assert_eq!(again, NOTE);
     // added, then changed: changed
     let added = apply(NOTE, &c(&[], &["Cara"], &[]), &english()).unwrap();
     let changed = apply(&added, &c(&[], &[], &["Cara"]), &german()).unwrap();
@@ -410,13 +410,13 @@ fn ppl_046_the_notes_to_update_are_found_by_the_backlinks_of_the_group_and_hold_
     let (v, _d) =
         vault("plan", &[("Meeting.md", MEETING), ("Folder/Other.md", "> [!group] [[Team A]]\n> - [[Ben]]\n"), ("Links only.md", "see [[Team A]]\n"), ("Unrelated.md", "> [!group] [[Team B]]\n> - [[Anna]]\n"), ("Mentions.md", "Team A\n")]);
     let c = Change { added: vec![p("Cara")], ..change("Team A") };
-    let plans = update::plan(&v, std::slice::from_ref(&c));
+    let plans = update::plan(&v, &books(), std::slice::from_ref(&c));
     let names: Vec<PathBuf> = plans.iter().map(|n| n.rel.clone()).collect();
     assert_eq!(names, [PathBuf::from("Folder").join("Other.md"), PathBuf::from("Meeting.md")], "a note that links the group without a block, one of another group and one that only names it are not in the plan");
     assert_eq!(plans[1].links[&p("Cara")], "[[Cara]]", "the link of an added person as the note writes it");
     assert_eq!(plans[1].changes, [c]);
     // nothing changed, nothing to update
-    assert!(update::plan(&v, &[change("Team A")]).is_empty());
+    assert!(update::plan(&v, &books(), &[change("Team A")]).is_empty());
 }
 
 // spec: PPL-046
@@ -577,8 +577,8 @@ fn ppl_045_added_then_changed_then_removed_leaves_the_text_once_and_one_marker()
         assert_eq!(text.matches("[[Anna]]").count(), 1);
         assert_eq!(text.matches(" (").count(), 1, "one marker: {text}");
     }
-    // removed, then added again, comes back to one green marker
-    assert_eq!(anna(&removed, Mark::Added), block_of(&[&format!("> - Chair: {G_OPEN}[[Anna]] (added {DAY}){CLOSE_MARK} brings it")]));
+    // removed, then added again before anyone answered, comes back to the line as it was (PPL-074)
+    assert_eq!(anna(&removed, Mark::Added), first);
 }
 
 // spec: PPL-045
@@ -862,4 +862,40 @@ fn sync_133_a_conflict_copy_of_a_person_or_group_is_no_second_one() {
     assert_eq!(people.iter().filter(|(_, e)| e == "anna@example.org").count(), 1, "{people:?}");
     assert_eq!(people.iter().filter(|(n, _)| n == "Anna").count(), 1, "{people:?}");
     assert!(people.iter().any(|(_, e)| e == "dora@example.org"), "{people:?}");
+}
+
+const HAND: &str = "---\ntype: group\nmembers: [[261212_Anna|Anna]], [[261212_Ben|Ben]], [[Carl]], [[Dana|Dana]]\n---\n";
+
+/// A vault whose group Hand is written by hand as one row of links, and whose people Anna and Ben have dated file names.
+fn hand(tag: &str) -> (Vault, test_dir::TestDir) {
+    vault(tag, &[("Adressbuch/261212_Anna.md", PERSON), ("Adressbuch/261212_Ben.md", PERSON), ("Adressbuch/Carl.md", PERSON), ("Adressbuch/Dana.md", PERSON), ("Adressbuch/Hand.md", HAND)])
+}
+
+// spec: PPL-070, PPL-072
+#[test]
+fn ppl_070_every_member_of_a_row_of_links_is_a_member_with_the_name_written_for_them() {
+    let (v, _d) = hand("row");
+    assert_eq!(member_targets(HAND), ["261212_Anna", "261212_Ben", "Carl", "Dana"]);
+    let block = insert::for_group(&v, &books(), &p("Hand"), None, How::People).unwrap();
+    assert_eq!(block, "> [!group] [[Hand]]\n> - [[261212_Anna|Anna]]\n> - [[261212_Ben|Ben]]\n> - [[Carl]]\n> - [[Dana|Dana]]");
+    assert!(insert::not_found(&v, &books(), &p("Hand")).is_empty());
+    assert_eq!(member_targets("---\nmembers: [[Anna]]\n---\n"), ["Anna"]);
+    assert_eq!(member_targets("---\nmembers: [[Doe, Anna]]\n---\n"), ["Doe, Anna"]);
+    assert_eq!(member_targets("---\nmembers: \"[[Anna]], [[Ben]]\"\n---\n"), ["Anna", "Ben"], "a row in quotes is each of them");
+}
+
+// spec: PPL-071
+#[test]
+fn ppl_071_the_members_that_no_person_note_answers_to_are_named() {
+    let (v, _d) = vault("missing", &[("Adressbuch/Hand.md", "---\nmembers: [[Anna]], [[Carl]], [[x|Dana]], [[Carl]]\n---\n")]);
+    assert_eq!(insert::not_found(&v, &books(), &p("Hand")), ["Carl", "Dana"]);
+}
+
+// spec: PPL-072
+#[test]
+fn ppl_072_an_added_line_keeps_the_name_the_group_writes() {
+    let (v, _d) = vault("alias", &[("Adressbuch/261212_Anna.md", PERSON), ("Adressbuch/Hand.md", "---\nmembers: [[261212_Anna|Anna]]\n---\n"), ("Meet.md", "> [!group] [[Hand]]\n> - [[Ben]]\n")]);
+    let c = Change { added: vec![p("261212_Anna")], ..change("Hand") };
+    let plans = update::plan(&v, &books(), std::slice::from_ref(&c));
+    assert_eq!(plans[0].links[&p("261212_Anna")], "[[261212_Anna|Anna]]");
 }

@@ -48,8 +48,8 @@ impl Followed {
     /// Remember every bound end as it stands: called before an edit.
     pub(super) fn capture(&mut self, scene: &Scene) {
         self.0.clear();
-        let rects: HashMap<&str, Rect> = scene.live().filter(|e| is_bindable(e)).map(|e| (e.id.as_str(), e.bounds())).collect();
-        for e in scene.live().filter(|e| is_connector(e) && e.points.len() >= 2) {
+        let rects: HashMap<&str, Rect> = scene.shown().filter(|e| is_bindable(e)).map(|e| (e.id.as_str(), e.bounds())).collect();
+        for e in scene.shown().filter(|e| is_connector(e) && e.points.len() >= 2) {
             for (key, p, start) in [("startBinding", e.points[0], true), ("endBinding", e.points[e.points.len() - 1], false)] {
                 let Some((shape, _)) = binding_of(e, key) else { continue };
                 let Some(&rect) = rects.get(shape.as_str()) else { continue };

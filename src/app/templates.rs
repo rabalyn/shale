@@ -356,7 +356,7 @@ impl ShaleApp {
         }
         let Some(prompt) = flow.current().cloned() else { return self.template_done(flow) };
         let step = if flow.group_asked() {
-            super::template_people::group_step()
+            super::template_people::group_step(&self.asked_group_missing(&flow))
         } else if prompt.event {
             self.template_event_step()
         } else if prompt.people {

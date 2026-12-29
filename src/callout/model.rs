@@ -93,6 +93,8 @@ impl Kind {
             (Kind::Carousel, Lang::En) => "Carousel",
             (Kind::Attendees, Lang::De) => "Teilnehmer",
             (Kind::Attendees, Lang::En) => "Attendees",
+            (Kind::Group, Lang::De) => "Gruppe",
+            (Kind::Group, Lang::En) => "Group",
             // a custom type has the name it is given (`name`)
             (Kind::Custom(_), _) => "",
         }
@@ -112,6 +114,7 @@ impl Kind {
     pub fn shape(self) -> Kind {
         match self {
             Kind::Custom(i) => super::custom::get(i, |r| r.icon).unwrap_or(Kind::Note),
+            Kind::Group => Kind::Attendees,
             k => k,
         }
     }
