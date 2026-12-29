@@ -21,6 +21,8 @@ pub(crate) struct Entry {
 pub(crate) trait Offers: Send + Sync {
     /// the names of properties the note can get
     fn names(&self, rel: &Path, head: &str) -> Arc<Vec<Entry>>;
+    /// is `key` a list, even while the note holds none or one?
+    fn many(&self, key: &str) -> bool;
     /// the values of the property `key`
     fn values(&self, rel: &Path, head: &str, key: &str) -> Arc<Vec<Entry>>;
 }
@@ -98,4 +100,9 @@ pub(super) fn names(ui: &mut Ui, field: Id, open: bool, rel: &Path, typed: &str)
 pub(super) fn values(ui: &mut Ui, field: Id, open: bool, rel: &Path, key: &str, typed: &str) -> Option<String> {
     let (offers, head) = context(ui, rel).filter(|_| open)?;
     show(ui, field, open, &offers.values(rel, &head, key), typed).map(|e| e.value)
+}
+
+/// Is `key` a list, even while the note `rel` holds none or one of it? A pick then adds to what is there and replaces nothing.
+pub(super) fn many(ui: &Ui, rel: &Path, key: &str) -> bool {
+    context(ui, rel).is_some_and(|(offers, _)| offers.many(key))
 }

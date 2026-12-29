@@ -176,20 +176,20 @@ pub fn add_keys(text: &str, adds: &[(&str, &[&str])]) -> String {
 
 /// The properties of a note read here (EDIT-485).
 pub const PROPERTIES: &[Property] = &[
-    Property::new("type", "property-type").words(&[
-        ("note", "change-type-note"),
-        ("person", "change-type-person"),
-        ("group", "property-type-group"),
-        ("meeting", "change-type-meeting"),
-        ("journal", "change-type-journal"),
-        ("board", "change-type-board"),
-        ("event", "property-type-event"),
+    Property::new("type", || tr("property-type")).words(&[
+        ("note", Some(|| tr("change-type-note"))),
+        ("person", Some(|| tr("change-type-person"))),
+        ("group", Some(|| tr("property-type-group"))),
+        ("meeting", Some(|| tr("change-type-meeting"))),
+        ("journal", Some(|| tr("change-type-journal"))),
+        ("board", Some(|| tr("change-type-board"))),
+        ("event", Some(|| tr("property-type-event"))),
     ]),
-    Property::new("email", "property-email").fits(&["person"]).private(),
-    Property::new("phone", "property-phone").fits(&["person"]).private(),
-    Property::new("organization", "property-organization").fits(&["person"]),
-    Property::new("role", "property-role").fits(&["person"]),
-    Property::new("birthday", "property-birthday").holds(Holds::Date).fits(&["person"]).private(),
+    Property::new("email", || tr("property-email")).fits(&["person"]).private(),
+    Property::new("phone", || tr("property-phone")).fits(&["person"]).private(),
+    Property::new("organization", || tr("property-organization")).fits(&["person"]),
+    Property::new("role", || tr("property-role")).fits(&["person"]),
+    Property::new("birthday", || tr("property-birthday")).holds(Holds::Date).fits(&["person"]).private(),
 ];
 
 #[cfg(test)]

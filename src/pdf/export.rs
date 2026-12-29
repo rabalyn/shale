@@ -8,6 +8,7 @@
 
 use crate::busy::Cancel;
 use crate::drawing::{self, Element, Scene, View};
+use crate::i18n::tr;
 use crate::markdown;
 use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
@@ -2478,6 +2479,27 @@ pub fn export_drawing(scene: &Scene, title: &str, opts: &ExportOptions, pictures
     finish(doc, &ExportOptions { page_numbers: false, ..opts.clone() }, Vec::new()).map(|m| m.bytes)
 }
 
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("print-paper", || tr("property-print-paper")),
+    Property::new("print-margins", || tr("property-print-margins")),
+    Property::new("print-font", || tr("property-print-font")),
+    Property::new("print-font-sans", || tr("property-print-font-sans")),
+    Property::new("print-font-mono", || tr("property-print-font-mono")),
+    Property::new("print-font-size", || tr("property-print-font-size")),
+    Property::new("print-line-spacing", || tr("property-print-line-spacing")),
+    Property::new("print-paragraph-spacing", || tr("property-print-paragraph-spacing")),
+    Property::new("print-align", || tr("property-print-align")).words(&[("justify", None), ("left", None)]),
+    Property::new("print-heading-color", || tr("property-print-heading-color")),
+    Property::new("print-heading-weight", || tr("property-print-heading-weight")).words(&[("bold", None), ("normal", None)]),
+    Property::new("print-heading-sizes", || tr("property-print-heading-sizes")),
+    Property::new("print-title", || tr("property-print-title")).holds(Holds::Flag),
+    Property::new("print-toc", || tr("property-print-toc")).holds(Holds::Flag),
+    Property::new("print-toc-page-break", || tr("property-print-toc-page-break")).holds(Holds::Flag),
+    Property::new("print-break-before", || tr("property-print-break-before")).words(&[("1", None), ("2", None), ("3", None)]),
+    Property::new("print-include-books", || tr("property-print-include-books")).holds(Holds::Flag).fits(&["book"]),
+];
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -4678,27 +4700,6 @@ pub(crate) mod tests {
         assert!(rules.iter().all(|r| (r[2] - r[0] - text_w).abs() < 0.5), "{rules:?}");
     }
 }
-
-/// The properties of a note read here (EDIT-485).
-pub const PROPERTIES: &[Property] = &[
-    Property::new("print-paper", "property-print-paper"),
-    Property::new("print-margins", "property-print-margins"),
-    Property::new("print-font", "property-print-font"),
-    Property::new("print-font-sans", "property-print-font-sans"),
-    Property::new("print-font-mono", "property-print-font-mono"),
-    Property::new("print-font-size", "property-print-font-size"),
-    Property::new("print-line-spacing", "property-print-line-spacing"),
-    Property::new("print-paragraph-spacing", "property-print-paragraph-spacing"),
-    Property::new("print-align", "property-print-align").words(&[("justify", ""), ("left", "")]),
-    Property::new("print-heading-color", "property-print-heading-color"),
-    Property::new("print-heading-weight", "property-print-heading-weight").words(&[("bold", ""), ("normal", "")]),
-    Property::new("print-heading-sizes", "property-print-heading-sizes"),
-    Property::new("print-title", "property-print-title").holds(Holds::Flag),
-    Property::new("print-toc", "property-print-toc").holds(Holds::Flag),
-    Property::new("print-toc-page-break", "property-print-toc-page-break").holds(Holds::Flag),
-    Property::new("print-break-before", "property-print-break-before").words(&[("1", ""), ("2", ""), ("3", "")]),
-    Property::new("print-include-books", "property-print-include-books").holds(Holds::Flag).fits(&["book"]),
-];
 
 #[cfg(test)]
 mod preview {

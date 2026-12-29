@@ -20,17 +20,20 @@ pub enum Holds {
     Flag,
 }
 
+/// A text of the interface, asked for when it is shown: a call with a literal key, which the key lint reads (LANG-002).
+pub type Text = fn() -> String;
+
 /// One property.
 #[derive(Clone, Copy, Debug)]
 pub struct Property {
     pub key: &'static str,
-    /// the i18n message of its short description
-    pub about: &'static str,
+    /// its short description
+    pub about: Text,
     pub holds: Holds,
     /// the kinds of note it belongs to: the `type:` values, `book` for a note of a book
     pub fits: &'static [&'static str],
-    /// the words the readers know for it, each with the i18n message of its meaning (empty: none)
-    pub words: &'static [(&'static str, &'static str)],
+    /// the words the readers know for it, each with its meaning where one is to be said
+    pub words: &'static [(&'static str, Option<Text>)],
     /// contact details: a value is offered only in a note that holds it already
     pub private: bool,
     /// another spelling of a property that is listed: it is known, never offered
@@ -38,7 +41,7 @@ pub struct Property {
 }
 
 impl Property {
-    pub const fn new(key: &'static str, about: &'static str) -> Property {
+    pub const fn new(key: &'static str, about: Text) -> Property {
         Property { key, about, holds: Holds::Text, fits: &[], words: &[], private: false, hidden: false }
     }
 
@@ -52,7 +55,7 @@ impl Property {
         self
     }
 
-    pub const fn words(mut self, words: &'static [(&'static str, &'static str)]) -> Property {
+    pub const fn words(mut self, words: &'static [(&'static str, Option<Text>)]) -> Property {
         self.words = words;
         self
     }

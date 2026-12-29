@@ -3,6 +3,7 @@
 //! the sync then makes today's conflict copy (SYNC-008). The text stays as the server wrote it: only the keys that the merge changes are written.
 
 use super::people_front::{self as front, bare, Entry, Front, Item, Value};
+use crate::i18n::tr;
 use crate::markdown::{cut_yaml_comment, front_matter_lines};
 use crate::people::groups::is_group;
 use crate::property_doc::Property;
@@ -711,4 +712,5 @@ pub(super) fn reads_clearly(bytes: &[u8]) -> bool {
 }
 
 /// The properties of a note read here (EDIT-485).
-pub const PROPERTIES: &[Property] = &[Property::new("identities", "property-identities"), Property::new("emails", "property-emails").private(), Property::new("links", "property-links"), Property::new("synced", "property-synced").hidden()];
+pub const PROPERTIES: &[Property] =
+    &[Property::new("identities", || tr("property-identities")), Property::new("emails", || tr("property-emails")).private(), Property::new("links", || tr("property-links")), Property::new("synced", || tr("property-synced")).hidden()];

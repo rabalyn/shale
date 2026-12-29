@@ -1,6 +1,7 @@
 //! Which notes are published (SITE-002, SITE-053…SITE-057): the publishing rules of the vault's
 //! `.shale/settings.json` applied to a note. Reading only (SITE-059): nothing here writes a file.
 
+use crate::i18n::tr;
 use crate::markdown;
 use crate::property_doc::{Holds, Property};
 use crate::vault::{name_key, Vault};
@@ -158,4 +159,5 @@ pub fn held_back(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> b
 }
 
 /// The properties of a note read here (EDIT-485).
-pub const PROPERTIES: &[Property] = &[Property::new("publish", "property-publish").holds(Holds::Flag), Property::new("xwiki", "property-xwiki").holds(Holds::Flag), Property::new("graph", "property-graph").holds(Holds::Flag)];
+pub const PROPERTIES: &[Property] =
+    &[Property::new("publish", || tr("property-publish")).holds(Holds::Flag), Property::new("xwiki", || tr("property-xwiki")).holds(Holds::Flag), Property::new("graph", || tr("property-graph")).holds(Holds::Flag)];

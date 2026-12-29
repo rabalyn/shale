@@ -17,6 +17,7 @@ use crate::search_all::SearchWorker;
 use crate::search_form::vocab::{Feed, Vocab};
 use crate::tag_assist::{Source, TemplateAid};
 use crate::vault::Vault;
+use eframe::egui;
 use sources::{Ctx, Keys, Shared, Values};
 use std::ops::Range;
 use std::path::Path;
@@ -49,7 +50,9 @@ impl Hub {
     /// Once a frame: ask the search worker for the vocabulary when a list wanted it, and hand it to the lists when it has come. A
     /// vault that changed while a front matter is typed in is read again, off the window's thread (QUERY-030); nothing is asked while
     /// no front matter is.
-    pub(crate) fn tick(&mut self, vault: &Vault, worker: &mut SearchWorker, books: impl FnOnce() -> Vec<String>) {
+    /// The properties card gets the same lists (EDIT-491).
+    pub(crate) fn tick(&mut self, ctx: &egui::Context, vault: &Vault, worker: &mut SearchWorker, books: impl FnOnce() -> Vec<String>) {
+        crate::properties_ui::offers::install(ctx, self.offers());
         let wanted = self.shared.take_wanted();
         if wanted {
             self.shared.set_books(books());

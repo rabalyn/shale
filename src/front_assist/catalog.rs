@@ -80,8 +80,8 @@ pub(super) fn names(table: Table, vocab: &Vocab, note: &Note, first: &[(String, 
     let have: HashSet<String> = note.has().into_iter().map(|(k, _)| k).collect();
     let kinds = note.kinds();
     let all = || table.iter().flat_map(|t| t.iter()).filter(|p| !p.hidden);
-    let described = |p: &Property| (p.key.to_string(), tr(p.about));
-    let about = |key: &str| find(table, key).map_or_else(String::new, |p| tr(p.about));
+    let described = |p: &Property| (p.key.to_string(), (p.about)());
+    let about = |key: &str| find(table, key).map_or_else(String::new, |p| (p.about)());
     let fitting = all().filter(|p| p.fits.iter().any(|f| kinds.iter().any(|k| k == f))).map(described);
     let used = vocab.keys_by_use().into_iter().map(|(k, _)| (k.clone(), about(&k)));
     let mut seen = HashSet::new();
@@ -162,15 +162,15 @@ fn plain(property: Option<&'static Property>, vocab: &Vocab, note: &Note, key: &
     match property.map(|p| p.holds) {
         Some(Holds::Flag) => return vec![offer("true", String::new()), offer("false", String::new())],
         Some(Holds::Date) if property.is_some_and(|p| !p.hidden) => {
-            for (days, about) in [(0, "property-today"), (1, "property-tomorrow")] {
+            for (days, about) in [(0, tr("property-today")), (1, tr("property-tomorrow"))] {
                 let (y, m, d) = crate::time::civil_from_days(crate::time::today() + days);
-                out.push(offer(&format!("{y:04}-{m:02}-{d:02}"), tr(about)));
+                out.push(offer(&format!("{y:04}-{m:02}-{d:02}"), about));
             }
         }
         _ => {}
     }
     for (word, meaning) in property.map_or(&[][..], |p| p.words) {
-        out.push(offer(word, if meaning.is_empty() { String::new() } else { tr(meaning) }));
+        out.push(offer(word, meaning.map_or_else(String::new, |m| m())));
     }
     let listed: HashSet<String> = out.iter().map(|o| o.label.to_lowercase()).collect();
     let seen: Vec<String> = vocab.values_by_use(key).into_iter().map(|(v, _)| v).filter(|v| !listed.contains(&v.to_lowercase())).take(MAX_SEEN).collect();

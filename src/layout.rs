@@ -1423,8 +1423,7 @@ impl ShaleApp {
                         return;
                     }
                     // the lists of the front matter, of the editor and of the properties card (EDIT-491)
-                    self.front_hub.tick(vault, &mut self.search_worker, || self.vdata.settings.book_folders());
-                    crate::properties_ui::offers::install(ui.ctx(), self.front_hub.offers());
+                    self.front_hub.tick(ui.ctx(), vault, &mut self.search_worker, || self.vdata.settings.book_folders());
                     if reading {
                         let text = doc.text.clone();
                         let at = tab.editor.landing.reader_begin(ui, &rel, tab.reader_line.take());

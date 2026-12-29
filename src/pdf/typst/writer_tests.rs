@@ -451,3 +451,19 @@ fn edit_469_an_attendee_list_in_typst_has_its_count_and_no_name_struck_through()
     assert!(b.contains("[☒] Ada") && b.contains("☐ #text(fill: luma(110))[Ben]"), "{b}");
     assert!(!b.contains("#strike"), "{b}");
 }
+
+/// The keys of `shale-callout-colours` in a source.
+fn colour_keys(source: &str) -> Vec<&str> {
+    let after = source.split_once("#let shale-callout-colours = (\n").map_or("", |(_, a)| a);
+    after.lines().take_while(|l| *l != ")").filter_map(|l| l.trim_start().split_once(':').map(|(k, _)| k)).collect()
+}
+
+// spec: TYP-006, EDIT-467
+#[test]
+fn typ_006_types_drawn_alike_give_their_colours_once_and_a_custom_type_has_its_own() {
+    crate::callout::custom::set(&[crate::callout::custom::CustomType { name: "idea".into(), colour: "#e0a030".into(), ..Default::default() }]);
+    let o = typst("> [!attendees]\n> - [ ] Anna\n\n> [!group] Team A\n> - Ben\n\n> [!note]\n> a\n\n> [!idea]\n> b\n", &template::THESIS, None);
+    assert_eq!(colour_keys(&o.source), ["attendees", "note", "custom-0"], "{}", o.source);
+    assert!(o.source.contains("#shale-callout(\"custom-0\", "), "{}", o.source);
+    crate::callout::custom::set(&[]);
+}

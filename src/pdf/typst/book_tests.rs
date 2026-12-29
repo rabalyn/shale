@@ -306,3 +306,15 @@ fn book_028_a_note_that_cannot_be_read_is_no_chapter_of_the_typst_book_and_the_w
     // (removing `plan.unreadable_warnings` in `typst::book::write_book` leaves the note out without a word)
     assert_eq!(w.warnings.iter().filter(|x| x.contains("“Book/Bad.md”")).count(), 1, "{:?}", w.warnings);
 }
+
+// spec: TYP-005, TYP-006
+#[test]
+fn typ_006_a_book_with_a_group_block_in_one_note_and_an_attendee_list_in_another_gives_the_colours_once() {
+    let dir = TestDir::with_name("typst-book-groups", "vault");
+    std::fs::create_dir_all(dir.join("Book")).unwrap();
+    std::fs::write(dir.join("Book/One.md"), "# One\n\n> [!group] Team A\n> - Anna\n").unwrap();
+    std::fs::write(dir.join("Book/Two.md"), "# Two\n\n> [!attendees]\n> - [ ] Ben\n").unwrap();
+    let v = Vault::open(&dir).unwrap();
+    let w = write_book(&v, Path::new("Book"), &opts(false), None).unwrap();
+    assert_eq!(w.source.matches("\n  attendees: (bar:").count(), 1, "{}", w.source);
+}

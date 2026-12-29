@@ -183,8 +183,13 @@ impl Source for Keys {
         names.into_iter().map(|(key, detail)| Candidate { insert: format!("{key}: "), label: key, detail, back: 0 }).collect()
     }
 
+    /// The names that begin with what is typed keep the order of the list (the vault's before the ones it does not use, EDIT-486);
+    /// the other matches follow, best first.
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
-        ranked(query, all, MAX_KEYS)
+        // (a score above 600 is a name that begins with the text, `markdown::fuzzy_score`)
+        let mut hits: Vec<(i32, &Candidate)> = all.iter().filter(|c| c.label != query).filter_map(|c| markdown::fuzzy_score(query, &c.label).map(|s| (s.min(601), c))).collect();
+        hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+        hits.into_iter().take(MAX_KEYS).map(|(_, c)| c.clone()).collect()
     }
 
     fn enter_waits(&self) -> bool {

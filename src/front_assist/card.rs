@@ -3,6 +3,7 @@
 use super::catalog::{self, Note};
 use super::sources::Shared;
 use crate::properties_ui::offers::{Entry, Offers};
+use crate::property_doc::Holds;
 use crate::search_form::vocab::Vocab;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -39,6 +40,10 @@ impl Card {
 impl Offers for Card {
     fn names(&self, rel: &Path, head: &str) -> Arc<Vec<Entry>> {
         self.list(rel, head, "", |vocab, note| catalog::names(self.shared.table, vocab, note, &[]).into_iter().map(|(key, detail)| Entry { label: key.clone(), value: key, detail }).collect())
+    }
+
+    fn many(&self, key: &str) -> bool {
+        catalog::find(self.shared.table, key).is_some_and(|p| p.holds == Holds::People)
     }
 
     fn values(&self, rel: &Path, head: &str, key: &str) -> Arc<Vec<Entry>> {

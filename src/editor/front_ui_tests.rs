@@ -67,7 +67,7 @@ fn edit_310_a_name_is_completed_with_its_colon_and_the_values_of_a_vault_propert
     h.frame(&mut ed, &mut text, &v, &rel, vec![]);
     h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("---\nsta".into())]);
     h.frame(&mut ed, &mut text, &v, &rel, vec![]);
-    assert_eq!(ed.assist.front.open_labels(), ["status"], "the properties of the vault");
+    assert_eq!(ed.assist.front.open_labels(), ["status", "start"], "the properties of the vault before the others");
     h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Tab)]);
     assert_eq!(text, "---\nstatus: ");
     h.frame(&mut ed, &mut text, &v, &rel, vec![Event::Text("dr".into())]);
@@ -119,8 +119,9 @@ fn edit_310_the_lists_open_in_insert_mode_of_vim_lite_and_not_in_normal_mode() {
     h.frame(&mut ed, &mut text, &v, &rel, vec![]);
     assert_eq!(ed.vim_status().as_deref(), Some("INSERT"));
     assert_eq!(ed.assist.front.open_labels(), ["Intro", "Method"]);
+    h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::ArrowDown)]);
     h.frame(&mut ed, &mut text, &v, &rel, vec![key(Key::Enter)]);
-    assert_eq!(text, "---\norder: [Intro");
+    assert_eq!(text, "---\norder: [Method");
 }
 
 // spec: EDIT-310

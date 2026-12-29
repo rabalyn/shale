@@ -39,9 +39,12 @@ fn set(key: &str, value: Value) -> Option<ReaderAction> {
 pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &mut Option<ReaderAction>) {
     offers::open(ui, rel, text);
     for (key, values, plain) in c.edit_rows() {
-        let ty = c.type_of(key, &vault.prop_types);
+        let mut ty = c.type_of(key, &vault.prop_types);
         // text that is not one plain string (a list under a declared text type) is not flattened
         let free = properties::editable(text, key) && (ty != PropType::Text || plain || values.is_empty());
+        if ty == PropType::Text && offers::many(ui, rel, key) {
+            ty = PropType::List;
+        }
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new(format!("{key}:")).color(theme::palette().muted));
             let one = values.first().map_or("", |v| v.trim());

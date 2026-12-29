@@ -135,7 +135,7 @@ fn edit_310_the_names_are_the_vaults_most_used_first_then_the_book_keys_and_not_
     // what is typed picks, and the pick writes the name with its colon
     assert_eq!(labels(&keys, "---\nlatex"), ["latex-template"]);
     assert_eq!(pick(&keys, "---\nlatex", "latex-template"), "---\nlatex-template: ");
-    assert_eq!(labels(&keys, "---\nstat"), ["status", "status_note"]);
+    assert_eq!(labels(&keys, "---\nstat"), ["status", "status_note", "start"]);
     assert!(labels(&keys, "---\ntags: [a]\nthesis-p").contains(&"thesis-part".to_string()));
     // without the vocabulary nothing is listed yet (the list opens when it has come)
     let wait = Keys(Ctx { root: v.root.clone(), rel: "a.md".into(), shared: Arc::new(Shared::default()) });

@@ -488,9 +488,9 @@ fn edit_491_the_card_offers_the_values_and_a_click_writes_the_chosen_one() {
     let d = test_dir::TestDir::new("props-offers");
     std::fs::write(d.join("a.md"), "---\nmood: finally\nflavour: [sweet]\n---\n").unwrap();
     let v = Vault::open(&d).unwrap();
-    let note = "---\nmood: x\nflavour: []\n---\n";
+    let note = "---\nmood: x\nflavour: [sour]\n---\n";
     let list = written(click_in(&v, note, &["Edit", "add", "sweet"]));
-    assert_eq!(list, Some(("flavour".to_string(), crate::properties::Value::List(vec!["sweet".to_string()]))));
+    assert_eq!(list, Some(("flavour".to_string(), crate::properties::Value::List(vec!["sour".to_string(), "sweet".to_string()]))));
     let text = written(click_in(&v, note, &["Edit", "x", "finally"]));
     assert_eq!(text, Some(("mood".to_string(), crate::properties::Value::Text("finally".to_string()))));
 }
@@ -504,4 +504,15 @@ fn edit_491_the_card_offers_the_names_for_a_new_property() {
     let (painted, action) = run_in(with_offers(&v), &v, "---\ntype: group\n---\n", PropertiesView::Card, &["Edit", "Add property", "members"], PointerButton::Primary, Modifiers::NONE);
     assert!(action.is_none(), "a name alone writes nothing");
     assert!(texts(&painted).contains(&"members"), "it is in the field: {:?}", texts(&painted));
+}
+
+// spec: EDIT-491, EDIT-488
+#[test]
+fn edit_491_a_person_picked_for_members_is_added_to_a_list_also_when_the_note_holds_none_or_one() {
+    let d = test_dir::TestDir::new("props-offer-members");
+    std::fs::write(d.join("Ben.md"), "---\ntype: person\n---\n").unwrap();
+    let v = Vault::open(&d).unwrap();
+    let list = |a: &[&str]| Some(("members".to_string(), crate::properties::Value::List(a.iter().map(|x| x.to_string()).collect())));
+    assert_eq!(written(click_in(&v, "---\ntype: group\nmembers:\n---\n", &["Edit", "add", "Ben"])), list(&["[[Ben]]"]));
+    assert_eq!(written(click_in(&v, "---\ntype: group\nmembers: \"[[Anna]]\"\n---\n", &["Edit", "add", "Ben"])), list(&["[[Anna]]", "[[Ben]]"]));
 }

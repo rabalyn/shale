@@ -13,6 +13,7 @@
 
 use super::matching::{link_to, MANUAL, NONE, OWN_CONTACT, OWN_MATCH, OWN_POSSIBLE};
 use crate::git::TreeGuard;
+use crate::i18n::tr;
 use crate::import::people::{clean_name, emails_in};
 use crate::markdown;
 use crate::properties::{self, Value};
@@ -405,7 +406,7 @@ pub(crate) fn run(tree: &crate::git::TreeGuard, root: &Path, own: &Own, contacts
 
 /// The properties of a note read here (EDIT-485).
 pub const PROPERTIES: &[Property] =
-    &[Property::new("name", "property-name"), Property::new("id", "property-id"), Property::new("org-user-id", "property-org-user-id"), Property::new("own-contact", "property-own-contact").holds(Holds::Note)];
+    &[Property::new("name", || tr("property-name")), Property::new("id", || tr("property-id")), Property::new("org-user-id", || tr("property-org-user-id")), Property::new("own-contact", || tr("property-own-contact")).holds(Holds::Note)];
 
 #[cfg(test)]
 #[path = "matching_tests.rs"]

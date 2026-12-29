@@ -7,6 +7,7 @@
 //! (SOC-070…SOC-072) only have to fill the same properties and make an `Ident` of a post; matching,
 //! the plan of the chain and the thread overview work unchanged.
 
+use crate::i18n::tr;
 use crate::markdown;
 use crate::property_doc::{Holds, Property};
 use crate::vault::Vault;
@@ -375,13 +376,13 @@ pub fn set_property(text: &str, key: &str, value: &str) -> Option<String> {
 
 /// The properties of a note read here (EDIT-485).
 pub const PROPERTIES: &[Property] = &[
-    Property::new("message-id", "property-message-id"),
-    Property::new("in-reply-to", "property-in-reply-to"),
-    Property::new("references", "property-references"),
-    Property::new("thread-id", "property-thread-id"),
-    Property::new("thread-ids", "property-thread-ids"),
-    Property::new("network", "property-network"),
-    Property::new("previous", "property-previous").holds(Holds::Note),
-    Property::new("next", "property-next").holds(Holds::Note),
-    Property::new("post-id", "property-post-id"),
+    Property::new("message-id", || tr("property-message-id")),
+    Property::new("in-reply-to", || tr("property-in-reply-to")),
+    Property::new("references", || tr("property-references")),
+    Property::new("thread-id", || tr("property-thread-id")),
+    Property::new("thread-ids", || tr("property-thread-ids")),
+    Property::new("network", || tr("property-network")),
+    Property::new("previous", || tr("property-previous")).holds(Holds::Note),
+    Property::new("next", || tr("property-next")).holds(Holds::Note),
+    Property::new("post-id", || tr("property-post-id")),
 ];

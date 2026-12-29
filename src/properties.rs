@@ -9,6 +9,7 @@
 //! Nothing here interprets dates or numbers beyond cutting a date out of a stamp; the values are the
 //! text of the file (`markdown::front_matter_values`).
 
+use crate::i18n::tr;
 use crate::import::people;
 use crate::markdown;
 use crate::property_doc::{Holds, Property};
@@ -17,23 +18,23 @@ mod convert;
 mod links;
 /// The properties of a note read here (EDIT-485).
 pub const PROPERTIES: &[Property] = &[
-    Property::new("start", "property-start").holds(Holds::Date).fits(&["event"]),
-    Property::new("end", "property-end").holds(Holds::Date).fits(&["event"]),
-    Property::new("all-day", "property-all-day").holds(Holds::Flag).fits(&["event"]),
-    Property::new("location", "property-location").fits(&["event", "meeting"]),
-    Property::new("repeats", "property-repeats").fits(&["event"]),
-    Property::new("calendar", "property-calendar").fits(&["event"]),
-    Property::new("event", "property-event").fits(&["meeting"]),
-    Property::new("attendees", "property-attendees").holds(Holds::People).fits(&["meeting", "event"]),
-    Property::new("organizer", "property-organizer").holds(Holds::Person).fits(&["event"]),
-    Property::new("from", "property-from").holds(Holds::Person),
-    Property::new("to", "property-to").holds(Holds::Person),
-    Property::new("cc", "property-cc").holds(Holds::Person),
-    Property::new("subject", "property-subject"),
-    Property::new("customer", "property-customer").holds(Holds::Person),
-    Property::new("owner", "property-owner").holds(Holds::Person),
-    Property::new("people", "property-people").holds(Holds::People),
-    Property::new("source", "property-source"),
+    Property::new("start", || tr("property-start")).holds(Holds::Date).fits(&["event"]),
+    Property::new("end", || tr("property-end")).holds(Holds::Date).fits(&["event"]),
+    Property::new("all-day", || tr("property-all-day")).holds(Holds::Flag).fits(&["event"]),
+    Property::new("location", || tr("property-location")).fits(&["event", "meeting"]),
+    Property::new("repeats", || tr("property-repeats")).fits(&["event"]),
+    Property::new("calendar", || tr("property-calendar")).fits(&["event"]),
+    Property::new("event", || tr("property-event")).fits(&["meeting"]),
+    Property::new("attendees", || tr("property-attendees")).holds(Holds::People).fits(&["meeting", "event"]),
+    Property::new("organizer", || tr("property-organizer")).holds(Holds::Person).fits(&["event"]),
+    Property::new("from", || tr("property-from")).holds(Holds::Person),
+    Property::new("to", || tr("property-to")).holds(Holds::Person),
+    Property::new("cc", || tr("property-cc")).holds(Holds::Person),
+    Property::new("subject", || tr("property-subject")),
+    Property::new("customer", || tr("property-customer")).holds(Holds::Person),
+    Property::new("owner", || tr("property-owner")).holds(Holds::Person),
+    Property::new("people", || tr("property-people")).holds(Holds::People),
+    Property::new("source", || tr("property-source")),
 ];
 
 #[cfg(test)]

@@ -7,6 +7,7 @@
 use super::super::*;
 use super::render::{self, anchor, anchor_of_line, Msg};
 use super::{owned, transcript};
+use crate::i18n::tr;
 use crate::import::{front, local_stamp, safe_title, yaml};
 use crate::own::line::Entry;
 use crate::property_doc::{Holds, Property};
@@ -386,13 +387,13 @@ pub fn name_of(rel: &std::path::Path) -> String {
 
 /// The properties of a note read here (EDIT-485).
 pub const PROPERTIES: &[Property] = &[
-    Property::new("account", "property-account"),
-    Property::new("room", "property-room"),
-    Property::new("room-id", "property-room-id"),
-    Property::new("month", "property-month"),
-    Property::new("date-end", "property-date-end").holds(Holds::Date),
-    Property::new("senders", "property-senders"),
-    Property::new("undecrypted", "property-undecrypted"),
+    Property::new("account", || tr("property-account")),
+    Property::new("room", || tr("property-room")),
+    Property::new("room-id", || tr("property-room-id")),
+    Property::new("month", || tr("property-month")),
+    Property::new("date-end", || tr("property-date-end")).holds(Holds::Date),
+    Property::new("senders", || tr("property-senders")),
+    Property::new("undecrypted", || tr("property-undecrypted")),
 ];
 
 #[cfg(test)]
