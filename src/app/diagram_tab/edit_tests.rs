@@ -797,7 +797,7 @@ fn ext_367_text_in_the_field_is_saved_when_the_tab_is_closed_the_vault_left_or_t
         if how == "ask" {
             w.until("asked", |w| w.app.diagram_tabs.saving().next().is_none());
         }
-        w.until(how, |_| std::fs::read_to_string(&file).unwrap().contains("a 10 10 text=web"));
+        w.until(how, |_| std::fs::read_to_string(&file).is_ok_and(|t| t.contains("a 10 10 text=web")));
     }
 }
 
