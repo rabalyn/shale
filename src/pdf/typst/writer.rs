@@ -84,9 +84,14 @@ pub fn write_with(text: &str, opts: &Options, people: Option<People>) -> Output 
 pub(super) fn callout_helper(kinds: &[crate::callout::Kind]) -> String {
     let colour = |c| format!("rgb(\"{}\")", palette::hex(c));
     let mut out = String::from("#let shale-callout-colours = (\n");
+    // two types may be drawn alike (a group block and an attendee list): Typst refuses a key twice
+    let mut given = HashSet::new();
     for kind in kinds {
-        let t = palette::print(*kind);
-        out.push_str(&format!("  {}: (bar: {}, tint: {}, title: {}),\n", kind_word(*kind), colour(t.bar), colour(t.tint), colour(t.title)));
+        let word = kind_word(*kind);
+        if given.insert(word.clone()) {
+            let t = palette::print(*kind);
+            out.push_str(&format!("  {word}: (bar: {}, tint: {}, title: {}),\n", colour(t.bar), colour(t.tint), colour(t.title)));
+        }
     }
     out.push_str(")\n");
     out.push_str("#let shale-callout(kind, title, body) = {\n  let c = shale-callout-colours.at(kind)\n  block(width: 100%, inset: 8pt, radius: 2pt, fill: c.tint, stroke: (left: 3pt + c.bar), breakable: true)[#text(weight: \"bold\", fill: c.title)[#title] #parbreak() #body]\n}\n");
@@ -666,7 +671,11 @@ pub(super) fn split_label(text: &str, kind: RefKind) -> (String, Option<String>)
 
 /// The type of a callout as the word the helper gets: the English name of the built-in type it is drawn as.
 fn kind_word(kind: crate::callout::Kind) -> String {
-    kind.shape().label(Lang::En).to_lowercase()
+    // a custom type has colours of its own, so a key of its own: not the one of the built-in type of its icon
+    match kind {
+        crate::callout::Kind::Custom(i) => format!("custom-{i}"),
+        k => k.shape().label(Lang::En).to_lowercase(),
+    }
 }
 
 /// A fenced block as a raw block: a fence longer than any run of backticks inside.

@@ -312,6 +312,7 @@ mod properties;
 mod properties_ui;
 #[cfg(test)]
 mod properties_ui_tests;
+mod property_doc;
 #[cfg(test)]
 mod property_test_support;
 mod publish_rules;

@@ -1,7 +1,9 @@
 //! What a group note is and who is in it (PPL-039), and the index of the groups of every person (PPL-040).
 
+use crate::i18n::tr;
 use crate::markdown;
 use crate::people::books::in_books;
+use crate::property_doc::{Holds, Property};
 use crate::vault::{name_key, Vault};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
@@ -190,3 +192,6 @@ pub fn of_vault(vault: &Vault) -> Arc<Index> {
     *slot = Some((state, index.clone()));
     index
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[Property::new("members", || tr("property-members")).holds(Holds::People).fits(&["group"])];

@@ -2,8 +2,10 @@
 //! introduce which parts, in what order they are read, and what they are called. Pure functions
 //! over the [`Vault`]; the PDF is laid out by `book_export`.
 
+use crate::i18n::tr;
 use crate::markdown;
 use crate::markdown::labels::Role;
+use crate::property_doc::{Holds, Property};
 use crate::vault::{FileKind, Vault};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashSet};
@@ -713,3 +715,23 @@ pub fn warnings(vault: &Vault, dir: &Path, only: Option<&Path>) -> Vec<Warning> 
 pub fn members(plan: &Plan) -> HashSet<PathBuf> {
     plan.notes().into_iter().collect()
 }
+
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("order", || tr("property-order")).holds(Holds::Note).fits(&["book"]),
+    Property::new("folder-note", || tr("property-folder-note")).holds(Holds::Flag).fits(&["book"]),
+    Property::new("export", || tr("property-export")).holds(Holds::Flag),
+    Property::new("exports", || tr("property-exports")),
+    Property::new("latex-template", || tr("property-latex-template")).fits(&["book"]),
+    Property::new("subtitle", || tr("property-subtitle")).fits(&["book"]),
+    Property::new("author", || tr("property-author")),
+    Property::new("date", || tr("property-date")).holds(Holds::Date).fits(&["meeting", "journal", "event"]),
+    Property::new("logo", || tr("property-logo")).fits(&["book"]),
+    Property::new("table-caption", || tr("property-table-caption")).fits(&["book"]),
+    Property::new("figure-caption", || tr("property-figure-caption")).fits(&["book"]),
+    Property::new("templates", || tr("property-templates")).hidden(),
+    Property::new("recipient", || tr("property-recipient")),
+    Property::new("opening", || tr("property-opening")),
+    Property::new("closing", || tr("property-closing")),
+    Property::new("department", || tr("property-department")),
+];

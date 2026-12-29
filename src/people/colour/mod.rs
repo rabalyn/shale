@@ -37,7 +37,12 @@
 //! A [`Hue`] has the same forms ([`Hue::text`], [`Hue::surface`], [`Hue::paper`] …) for a dot of a single hue. Lifting a hue
 //! costs a few contrast sums: cache per `theme::generation()` where a frame draws hundreds of links.
 
+use crate::i18n::tr;
+use crate::property_doc::Property;
 pub mod auto;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[Property::new("colour", || tr("property-colour")).fits(&["person", "group"]), Property::new("color", || tr("property-color")).hidden()];
+
 #[cfg(test)]
 mod card_tests;
 pub mod export;

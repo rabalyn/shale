@@ -1,9 +1,30 @@
 //! Markdown helpers: wiki-link / task / tag / heading parsing.
 //! Everything here is pure (no UI) so it is easy to unit test.
 
+use crate::i18n::tr;
+use crate::property_doc::{Holds, Property};
 use std::ops::Range;
 
 pub mod blocks;
+/// The properties of a note read here (EDIT-485).
+pub const PROPERTIES: &[Property] = &[
+    Property::new("title", || tr("property-title")),
+    Property::new("aliases", || tr("property-aliases")),
+    Property::new("tags", || tr("property-tags")),
+    Property::new("tag", || tr("property-tag")).hidden(),
+    Property::new("alias", || tr("property-alias")).hidden(),
+    Property::new("cssclasses", || tr("property-cssclasses")),
+    Property::new("float-numbering", || tr("property-float-numbering")),
+    Property::new("thesis-part", || tr("property-thesis-part")).fits(&["book"]),
+    Property::new("language", || tr("property-language")).fits(&["book"]),
+    Property::new("citation-style", || tr("property-citation-style")).fits(&["book"]),
+    Property::new("bibliography", || tr("property-bibliography")).fits(&["book"]),
+    Property::new("numbered-headings", || tr("property-numbered-headings")).holds(Holds::Flag),
+    Property::new("created", || tr("property-created")).holds(Holds::Date).hidden(),
+    Property::new("modified", || tr("property-modified")).holds(Holds::Date).hidden(),
+    Property::new("priority", || tr("property-priority")).words(&[("highest", None), ("high", None), ("medium", None), ("low", None), ("lowest", None)]),
+];
+
 #[cfg(test)]
 mod blocks_tests;
 pub mod citations;

@@ -2,10 +2,11 @@
 //! [`Source`]s of the editor's own list (`tag_assist::ListAssist`), so the popup, the keys and the pick are those of tags and citations.
 //! The vocabulary of the vault comes from the search worker (QUERY-030), never from a walk on the window's thread.
 
+use super::catalog::{self, Note, Offer, Table};
 use super::context::{properties, typing_at, Spot};
-use super::known::{fixed_values, BOOK_KEYS};
 use super::tex::{self, KindField};
 use crate::markdown;
+use crate::property_doc::Holds;
 use crate::search_form::vocab::Vocab;
 use crate::tag_assist::{Candidate, Source};
 use crate::theme;
@@ -25,6 +26,10 @@ const MAX_KEYS: usize = 200;
 /// fields of the kind the note names, read once for each name.
 #[derive(Default)]
 pub(super) struct Shared {
+    /// what the features say of the properties they read
+    pub(super) table: Table,
+    /// the folders of the address books
+    books: Mutex<Arc<Vec<String>>>,
     vocab: Mutex<Option<Arc<Vocab>>>,
     wanted: AtomicBool,
     kind: Mutex<Option<(String, Arc<Vec<KindField>>)>>,
@@ -41,11 +46,23 @@ fn locked<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Shared {
+    pub(super) fn new(table: Table) -> Shared {
+        Shared { table, ..Default::default() }
+    }
+
+    pub(super) fn set_books(&self, books: Vec<String>) {
+        *locked(&self.books) = Arc::new(books);
+    }
+
+    pub(super) fn books(&self) -> Arc<Vec<String>> {
+        locked(&self.books).clone()
+    }
+
     pub(super) fn set_vocab(&self, vocab: Option<Arc<Vocab>>) {
         *locked(&self.vocab) = vocab;
     }
 
-    fn vocab(&self) -> Option<Arc<Vocab>> {
+    pub(super) fn vocab(&self) -> Option<Arc<Vocab>> {
         locked(&self.vocab).clone()
     }
 
@@ -66,7 +83,7 @@ impl Shared {
     }
 
     /// A list is open in a front matter: the vocabulary is wanted.
-    fn want(&self) {
+    pub(super) fn want(&self) {
         self.wanted.store(true, Ordering::Relaxed);
     }
 
@@ -132,9 +149,9 @@ fn candidate(value: &str, detail: String) -> Candidate {
     Candidate { insert: written(value), label: value.to_string(), detail, back: 0 }
 }
 
-/// The names of the properties (EDIT-310, EDIT-313): the fields of the kind the note names, the properties of the vault most used first,
-/// the book and export properties; the ones the note has are left out. The list opens on an empty line with all of them, scrolls and
-/// filters fuzzily as a name is typed.
+/// The names of the properties (EDIT-310, EDIT-313, EDIT-486): the fields of the kind the note names, what fits the note, the
+/// properties of the vault most used first, then the rest of what Shale reads; the ones the note has are left out. The list opens on an
+/// empty line with all of them, scrolls and filters fuzzily as a name is typed.
 pub(super) struct Keys(pub Ctx);
 
 impl Source for Keys {
@@ -159,28 +176,20 @@ impl Source for Keys {
     fn load_in(&self, text: &str, _start: usize) -> Vec<Candidate> {
         // (until the vocabulary is there nothing is listed: the list opens when it has come, with every name in it)
         let Some(vocab) = self.0.shared.vocab() else { return Vec::new() };
-        let have: HashSet<String> = properties(text).into_iter().map(|(k, _)| k).collect();
-        let mut seen = HashSet::new();
-        let mut out = Vec::new();
-        let mut add = |key: &str, detail: String| {
-            if !have.contains(key) && seen.insert(key.to_string()) {
-                out.push(Candidate { insert: format!("{key}: "), label: key.to_string(), detail, back: 0 });
-            }
-        };
-        for f in self.0.fields(text).iter() {
-            add(&f.key, f.label.clone());
-        }
-        for (key, _) in vocab.keys_by_use() {
-            add(&key, String::new());
-        }
-        for key in BOOK_KEYS {
-            add(key, String::new());
-        }
-        out
+        let books = self.0.shared.books();
+        let note = Note { rel: &self.0.rel, text, books: &books };
+        let kind: Vec<(String, String)> = self.0.fields(text).iter().map(|f| (f.key.clone(), f.label.clone())).collect();
+        let names = catalog::names(self.0.shared.table, &vocab, &note, &kind);
+        names.into_iter().map(|(key, detail)| Candidate { insert: format!("{key}: "), label: key, detail, back: 0 }).collect()
     }
 
+    /// The names that begin with what is typed keep the order of the list (the vault's before the ones it does not use, EDIT-486);
+    /// the other matches follow, best first.
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
-        ranked(query, all, MAX_KEYS)
+        // (a score above 600 is a name that begins with the text, `markdown::fuzzy_score`)
+        let mut hits: Vec<(i32, &Candidate)> = all.iter().filter(|c| c.label != query).filter_map(|c| markdown::fuzzy_score(query, &c.label).map(|s| (s.min(601), c))).collect();
+        hits.sort_by_key(|h| std::cmp::Reverse(h.0));
+        hits.into_iter().take(MAX_KEYS).map(|(_, c)| c.clone()).collect()
     }
 
     fn enter_waits(&self) -> bool {
@@ -221,15 +230,16 @@ impl Source for Values {
             "order" => self.order(text, start),
             "latex-template" => self.0.shared.read_once("latex-template", start, || tex::pairs(&self.0.root)).iter().map(|(pair, name)| candidate(pair, name.clone())).collect(),
             "bibliography" => self.bibliographies(),
-            _ => match fixed_values(&key) {
-                Some(words) => words.iter().map(|w| candidate(w, String::new())).collect(),
-                None => self.0.shared.vocab().map(|v| v.values_by_use(&key).into_iter().map(|(w, _)| candidate(&w, String::new())).collect()).unwrap_or_default(),
-            },
+            _ => self.offered(text, start, &key),
         }
     }
 
     fn rank(&self, query: &str, all: &[Candidate]) -> Vec<Candidate> {
         ranked(query, all, MAX_ITEMS)
+    }
+
+    fn enter_waits(&self) -> bool {
+        true
     }
 
     fn colour(&self) -> egui::Color32 {
@@ -245,10 +255,30 @@ impl Values {
         if matches!(key.as_str(), "tags" | "tag") {
             return None;
         }
+        // not in front of a word: a value that is there already
+        let rest = text[cursor..].lines().next().unwrap_or("").trim();
+        if t.typed.is_empty() && !rest.is_empty() && !rest.starts_with(']') {
+            return None;
+        }
         self.0.shared.want();
-        // a value the property is known for lists at once; the values of another property from the first letter on
-        let known = matches!(key.as_str(), "order" | "latex-template" | "bibliography") || fixed_values(key).is_some() || self.0.choices(text, key).is_some();
-        (known || !t.typed.is_empty()).then_some((t.start, t.typed))
+        Some((t.start, t.typed))
+    }
+
+    /// The values of an ordinary property (EDIT-487 to EDIT-489). A list of people picked right behind its name starts its first item.
+    fn offered(&self, text: &str, start: usize, key: &str) -> Vec<Candidate> {
+        let Some(vocab) = self.0.shared.vocab() else { return Vec::new() };
+        let books = self.0.shared.books();
+        let so_far = closed_flow(text, start);
+        let offers = catalog::values(self.0.shared.table, &vocab, &Note { rel: &self.0.rel, text: &so_far, books: &books }, key);
+        let line = text[..start].rsplit('\n').next().unwrap_or("").trim_end();
+        let first_item = line.ends_with(':') && catalog::find(self.0.shared.table, key).is_some_and(|p| p.holds == Holds::People);
+        offers
+            .into_iter()
+            .map(|Offer { label, value, detail }| {
+                let insert = if first_item { format!("\n  - {}", written(&value)) } else { written(&value) };
+                Candidate { insert, label, detail, back: 0 }
+            })
+            .collect()
     }
 
     /// The notes and subfolders of the folder of the note that its `order:` does not list yet (BOOK-003), by name without `.md`, in the

@@ -15,6 +15,7 @@ mod colour;
 mod contact;
 mod edit;
 pub mod links;
+pub(crate) mod offers;
 pub mod waiting;
 pub use edit::set_week_monday;
 
