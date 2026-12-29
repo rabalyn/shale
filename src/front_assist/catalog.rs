@@ -47,6 +47,8 @@ pub(super) struct Note<'a> {
     pub text: &'a str,
     /// the folders of the address books
     pub books: &'a [String],
+    /// the note properties of the sinks that are on: the add-ons name them, the table does not (EDIT-485)
+    pub sinks: &'a [String],
 }
 
 impl Note<'_> {
@@ -81,11 +83,12 @@ pub(super) fn names(table: Table, vocab: &Vocab, note: &Note, first: &[(String, 
     let kinds = note.kinds();
     let all = || table.iter().flat_map(|t| t.iter()).filter(|p| !p.hidden);
     let described = |p: &Property| (p.key.to_string(), (p.about)());
-    let about = |key: &str| find(table, key).map_or_else(String::new, |p| (p.about)());
+    let sink = |key: &str| (key.to_string(), tr("property-sink"));
+    let about = |key: &str| find(table, key).map_or_else(|| note.sinks.iter().find(|s| *s == key).map_or_else(String::new, |s| sink(s).1), |p| (p.about)());
     let fitting = all().filter(|p| p.fits.iter().any(|f| kinds.iter().any(|k| k == f))).map(described);
     let used = vocab.keys_by_use().into_iter().map(|(k, _)| (k.clone(), about(&k)));
     let mut seen = HashSet::new();
-    first.iter().cloned().chain(fitting).chain(used).chain(all().map(described)).filter(|(k, _)| !have.contains(k) && seen.insert(k.clone())).collect()
+    first.iter().cloned().chain(fitting).chain(used).chain(all().map(described)).chain(note.sinks.iter().map(|s| sink(s))).filter(|(k, _)| !have.contains(k) && seen.insert(k.clone())).collect()
 }
 
 /// The values of `key` (EDIT-487 to EDIT-489), without those a list of the note holds already.
@@ -93,6 +96,9 @@ pub(super) fn values(table: Table, vocab: &Vocab, note: &Note, key: &str) -> Vec
     #[cfg(test)]
     BUILDS.with(|b| b.set(b.get() + 1));
     let property = find(table, key);
+    if property.is_none() && note.sinks.iter().any(|s| s == key) {
+        return flags();
+    }
     let mut out: Vec<Offer> = match property.map(|p| p.holds) {
         Some(Holds::Person | Holds::People) => people(vocab, note),
         Some(Holds::Note) => {
@@ -107,6 +113,11 @@ pub(super) fn values(table: Table, vocab: &Vocab, note: &Note, key: &str) -> Vec
     let held: HashSet<String> = note.has().into_iter().filter(|(k, _)| k == key).flat_map(|(_, v)| v).flat_map(|v| targets(&v)).collect();
     out.retain(|o| !held.contains(&o.label.to_lowercase()));
     out
+}
+
+/// The values of a property that is on or off.
+fn flags() -> Vec<Offer> {
+    vec![offer("true", String::new()), offer("false", String::new())]
 }
 
 /// The names a value of the note stands for: the text itself, or the targets and aliases of its links, in lower case.
@@ -160,7 +171,7 @@ fn people(vocab: &Vocab, note: &Note) -> Vec<Offer> {
 fn plain(property: Option<&'static Property>, vocab: &Vocab, note: &Note, key: &str) -> Vec<Offer> {
     let mut out: Vec<Offer> = Vec::new();
     match property.map(|p| p.holds) {
-        Some(Holds::Flag) => return vec![offer("true", String::new()), offer("false", String::new())],
+        Some(Holds::Flag) => return flags(),
         Some(Holds::Date) if property.is_some_and(|p| !p.hidden) => {
             for (days, about) in [(0, tr("property-today")), (1, tr("property-tomorrow"))] {
                 let (y, m, d) = crate::time::civil_from_days(crate::time::today() + days);

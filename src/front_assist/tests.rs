@@ -106,6 +106,19 @@ fn edit_310_the_cursor_is_found_in_a_name_a_value_a_flow_list_and_a_list_item() 
 
 // spec: EDIT-310
 #[test]
+fn edit_310_no_list_opens_while_the_cursor_is_inside_what_is_written_already() {
+    let (v, _d) = vault("inside");
+    let (keys, values) = lists(&v, "Note.md");
+    let text = "---\nmodified: 2026-11-16\nstatus: open\nauthors: [Anna, Ben]\n---\n";
+    let after = |word: &str| text.find(word).expect("in the note") + word.len();
+    assert_eq!(keys.query(text, after("\nm")), None, "a click into a written name");
+    assert_eq!(values.query(text, after("status: op")), None, "a click into a written value");
+    assert!(values.query(text, after("status: open")).is_some(), "at the end of the value");
+    assert!(values.query(text, after("[Anna")).is_some(), "at the end of a word of a flow list");
+}
+
+// spec: EDIT-310
+#[test]
 fn edit_310_nothing_is_suggested_outside_the_front_matter() {
     let (v, _d) = vault("outside");
     let (keys, values) = lists(&v, "book/index.md");

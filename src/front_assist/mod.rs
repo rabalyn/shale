@@ -62,6 +62,11 @@ impl Hub {
         }
     }
 
+    /// The note properties of the sinks that are on (their add-ons name them in the manifest, EDIT-485).
+    pub(crate) fn set_sink_properties(&self, keys: Vec<String>) {
+        self.shared.set_sinks(keys);
+    }
+
     /// Give the lists this vocabulary.
     pub(crate) fn offer(&self, vocab: Option<Arc<Vocab>>) {
         self.shared.set_vocab(vocab);

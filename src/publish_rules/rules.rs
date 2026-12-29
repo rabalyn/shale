@@ -159,5 +159,4 @@ pub fn held_back(s: &PublishSettings, vault: &VaultSettings, c: &Candidate) -> b
 }
 
 /// The properties of a note read here (EDIT-485).
-pub const PROPERTIES: &[Property] =
-    &[Property::new("publish", || tr("property-publish")).holds(Holds::Flag), Property::new("xwiki", || tr("property-xwiki")).holds(Holds::Flag), Property::new("graph", || tr("property-graph")).holds(Holds::Flag)];
+pub const PROPERTIES: &[Property] = &[Property::new("publish", || tr("property-publish")).holds(Holds::Flag), Property::new("graph", || tr("property-graph")).holds(Holds::Flag)];
