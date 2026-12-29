@@ -486,7 +486,13 @@ fn vault_073_a_restore_never_replaces_a_file_and_waits_for_the_lock() {
     w.app.start_restore_last();
     w.hl.frames(&mut w.app, 3);
     assert!(w.app.move_job.running(), "waits for the lock");
-    assert_eq!(w.app.sync.tree.waits(), 0);
+    // a job of the window (the file history saves a version on its own thread) may come for the files now and wait for them: the window itself does not
+    let tree = w.app.sync.tree.clone();
+    assert!(std::thread::spawn(move || tree.hold_for(std::time::Duration::ZERO).is_none()).join().unwrap());
+    assert_eq!(w.app.sync.tree.waits_here(), 0, "the window did not wait for the lock");
+    // (and a wait of this thread, the window's, would have been seen)
+    assert!(w.app.sync.tree.hold_for(std::time::Duration::ZERO).is_none());
+    assert_eq!(w.app.sync.tree.waits_here(), 1);
     drop(lock);
     w.app.finish_move_job();
     assert_eq!(fs::read_to_string(w.dir.join(NOTE)).unwrap(), "a new one\n");

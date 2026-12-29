@@ -545,7 +545,7 @@ fn panel_settings_dialog_changes_settings_and_closes() {
     assert_eq!(p.app.cfg.ctrl_to_follow, !ctrl);
     p.click(Show::Modals, "Update links in other notes when renaming");
     assert!(!p.app.cfg.update_links_on_rename);
-    p.click(Show::Modals, "Appearance");
+    p.click(Show::Modals, "Drawings");
     p.click(Show::Modals, "Dark drawing canvas");
     assert_eq!(p.app.cfg.interface.dark_canvas, !dark);
     // opening a vault that is not there is refused with a message, the dialog stays
@@ -616,11 +616,12 @@ fn shown_labels(p: &mut P) -> Vec<String> {
 fn set_001_every_tab_of_the_settings_shows_the_settings_of_its_domain() {
     let mut p = P::new("settings-tabs", &[]);
     let _addons = crate::extension::app::testkit::install_first_party(&mut p.app, "settings-tabs", &["latex"]);
-    let wants: [(SettingsTab, &[&str]); 14] = [
+    let wants: [(SettingsTab, &[&str]); 15] = [
         (SettingsTab::Vault, &["Vault folder", "Address books"]),
         (SettingsTab::Editor, &["Cursor while typing", "Blinking cursor", "Show line numbers in the editor", "Update links in other notes when renaming", "Font colours"]),
         (SettingsTab::Vim, &["Vim-style editing", "Cursor in normal mode", "Esc from insert mode", "Link preview size"]),
-        (SettingsTab::Appearance, &["Readable line length", "Dark drawing canvas"]),
+        (SettingsTab::Appearance, &["Readable line length"]),
+        (SettingsTab::Drawings, &["Dark drawing canvas", "Convert Obsidian canvases to editable drawings when opening them (instead of asking)"]),
         (SettingsTab::Fonts, &["Use the same font and size everywhere", "Font and size"]),
         (SettingsTab::Addon(crate::settings::addon_tabs::SYNC), &["Git sync"]),
         (SettingsTab::Addon(crate::settings::addon_tabs::PUBLISHING), &["Publish this vault as a website"]),

@@ -634,7 +634,7 @@ fn board_001_new_board_makes_a_note_with_type_board_and_one_lane() {
     assert!(w.painted("No board in this vault yet"));
     w.click("New board");
     let made = w.file("Board.md");
-    assert_eq!(made, "---\ntype: board\n---\n# Board\n\n## To do\nquery: #todo\n");
+    assert_eq!(crate::note_props::without_new_dates(&made), "---\ntype: board\n---\n# Board\n\n## To do\nquery: #todo\n");
     assert!(super::file::is_board(&made));
     assert_eq!(w.app.boards.current.as_deref(), Some(Path::new("Board.md")));
     assert_eq!(w.lane("To do"), strs(&["Alpha"]));

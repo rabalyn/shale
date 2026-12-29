@@ -99,6 +99,7 @@ fn ext_230_the_pages_are_in_the_order_of_the_names_without_case_a_missing_name_i
         pages.iter().map(|p| (p.id.as_str(), p.name.as_str(), p.state)).collect::<Vec<_>>(),
         [
             ("paper", "Aardvark", PageState::On),
+            ("shale.excalidraw", "Excalidraw", PageState::On),
             ("shale.feeds", "Feeds", PageState::On),
             ("shale.mail", "Mail", PageState::On),
             ("shale.paperless", "Paperless", PageState::On),
@@ -455,10 +456,10 @@ fn ext_454_the_built_in_services_have_pages_below_add_ons_that_are_never_dimmed_
     let f = with_manifest("pages-454-list", "paper", "name = \"Aardvark\"", "");
     let mut w = W::new("p454-list", f, &[], SettingsTab::Addons);
     let ids: Vec<String> = addon_tabs::list(&w.app.addons_app, &w.app.cfg.enabled_addons).into_iter().filter(|p| addon_tabs::is_host(&p.id)).map(|p| p.id).collect();
-    assert_eq!(ids, ["shale.feeds", "shale.mail", "shale.paperless", "shale.publishing", "shale.sync", "shale.web-clipper"], "by name");
+    assert_eq!(ids, ["shale.excalidraw", "shale.feeds", "shale.mail", "shale.paperless", "shale.publishing", "shale.sync", "shale.web-clipper"], "by name");
     let (addons, notifications) = (w.tab("Add-ons"), w.tab("Notifications"));
     let plain = w.tab_color("Vault");
-    for name in ["Feeds", "Mail", "Paperless", "Publishing", "Sync"] {
+    for name in ["Excalidraw", "Feeds", "Mail", "Paperless", "Publishing", "Sync"] {
         let tab = w.tab(name);
         assert!(tab.min.y > addons.min.y && tab.max.y < notifications.max.y && tab.min.x > addons.min.x, "{name} stands indented below Add-ons: {tab:?}");
         assert_eq!(w.tab_color(name), plain, "{name} is not dimmed");

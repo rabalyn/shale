@@ -1221,7 +1221,10 @@ impl Config {
     /// The settings as JSON for the three-way merge: without the passwords of the calendars and the secrets of the social accounts, which the keyring holds and the file does not
     /// (a password that only memory has is no change on both sides).
     fn merge_view(&self) -> serde_json::Value {
-        serde_json::to_value(self.without_passwords()).unwrap_or(serde_json::Value::Null)
+        // as the file is written: every field of a registered add-on section is there, in memory only what was read or set (#1762)
+        let mut as_written = self.without_passwords();
+        crate::addon_settings::normalize(&crate::addon_settings::sections(), &mut as_written.addons);
+        serde_json::to_value(as_written).unwrap_or(serde_json::Value::Null)
     }
 
     /// A copy without the passwords of the calendars and the secrets of the social accounts.

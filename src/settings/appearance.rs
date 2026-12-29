@@ -1,4 +1,4 @@
-//! The Appearance tab: how notes, drawings and media look.
+//! The Appearance tab: how notes and media look.
 
 use super::anchor::anchor;
 use crate::app::ShaleApp;
@@ -13,7 +13,6 @@ impl ShaleApp {
         changed |= self.theme_section(ui);
         theme::section_break(ui);
         changed |= anchor(ui, "appearance.readable_width", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.readable_width, "Readable line length")).changed());
-        changed |= anchor(ui, "appearance.dark_canvas", |ui| crate::clickable::pointer(ui.checkbox(&mut self.cfg.interface.dark_canvas, "Dark drawing canvas")).changed());
         changed |= anchor(ui, "appearance.properties_editor", |ui| properties_combo(ui, "Properties in the editor", "properties-editor", &mut self.cfg.properties_in_editor));
         changed |= anchor(ui, "appearance.properties_reader", |ui| properties_combo(ui, "Properties in the reading view", "properties-reader", &mut self.cfg.properties_in_reader));
         changed |= anchor(ui, "appearance.properties_card_lines", |ui| {

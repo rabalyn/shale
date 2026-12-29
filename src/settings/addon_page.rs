@@ -6,6 +6,7 @@
 use super::addon_tabs::{self, section_anchor, AddonKey, PageEntry, PageState};
 use super::addons::{self, Action};
 use super::anchor::anchor;
+use super::drawings::{drawing_settings_button, excalidraw_page};
 use super::registry::Extra;
 use super::{addon_accounts, addon_fields, Asks, SettingsTab};
 use crate::app::ShaleApp;
@@ -119,12 +120,17 @@ impl ShaleApp {
         }
         // a switched-off add-on shows what is stored, dimmed, and cannot be changed (EXT-233)
         changed |= ui.add_enabled_ui(entry.state == PageState::On, |ui| self.addon_config_ui(ui, &entry, asks)).inner;
+        // an add-on that brings file formats shows drawings, whose settings are on their own page (CFG-098)
+        if self.addons_app.manifest(id).is_some_and(|m| !m.file_formats.is_empty()) {
+            drawing_settings_button(ui, tab);
+        }
         changed
     }
 
     /// A page the host makes itself (EXT-230, EXT-237): the web clipper's and those of the built-in services. It has no status and is never dimmed.
     fn host_page_ui(&mut self, ui: &mut Ui, key: AddonKey, tab: &mut SettingsTab, asks: &mut Asks) -> bool {
         match () {
+            _ if key == addon_tabs::EXCALIDRAW => excalidraw_page(ui, tab),
             _ if key == addon_tabs::PAPERLESS => self.paperless_tab(ui),
             _ if key == addon_tabs::MAIL => self.mail_tab(ui, asks),
             _ if key == addon_tabs::FEEDS => self.social_tab(ui, asks),

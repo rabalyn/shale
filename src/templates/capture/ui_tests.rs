@@ -8,7 +8,7 @@ use crate::actions::test_support::{cli, env};
 use crate::app::{Modal, Options, ShaleApp};
 use crate::cli::exit::Exit;
 use crate::instance::{self, CallError};
-use crate::note_props::unstamped;
+use crate::note_props::{unstamped, without_new_dates};
 use crate::ui_test_support::Headless;
 use eframe::egui::{vec2, Event, Key, Modifiers, PointerButton, Pos2};
 use std::path::Path;
@@ -228,7 +228,7 @@ fn tpl_035_done_makes_the_new_note_from_the_text_of_the_window_and_stays_where_y
     w.click_text("Done");
     w.settle();
     assert!(w.app.modal.is_none());
-    assert_eq!(w.read(&format!("Meetings/{date} Standup.md")), text);
+    assert_eq!(without_new_dates(&w.read(&format!("Meetings/{date} Standup.md"))), text);
     assert_eq!(w.app.tabbar.tabs.len(), tabs, "no tab was opened");
     assert_eq!(w.app.current_path().as_deref(), Some(Path::new("Host.md")), "back in the note");
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("Captured")), "{:?}", w.app.toasts);
@@ -523,7 +523,7 @@ fn tpl_035_the_text_box_completes_links_headings_aliases_and_tags_as_a_note_does
     w.click_text("Done");
     w.settle();
     let made = w.read(&format!("Meetings/{date} Standup.md"));
-    assert_eq!(made, text, "Done writes the text with the links");
+    assert_eq!(without_new_dates(&made), text, "Done writes the text with the links");
 }
 
 // spec: TPL-035
@@ -820,9 +820,7 @@ fn tpl_095_a_new_note_capture_hides_its_front_matter_and_writes_it_unchanged_in_
     w.click_text("Done");
     w.settle();
     let note = w.read("Standup.md");
-    assert!(note.starts_with("---\n") && note.contains("tags: [meeting]\n---\n"), "the front matter is written as the template has it: {note:?}");
-    assert!(note.contains("typed"), "what was typed is in the body: {note:?}");
-    assert_eq!(note.matches("---\n").count(), 2, "the front matter once: {note:?}");
+    assert_eq!(without_new_dates(&note), "---\ntags: [meeting]\n---\nNotes\n typed", "the front matter as the template has it, once, and what was typed in the body");
 }
 
 // spec: TPL-093

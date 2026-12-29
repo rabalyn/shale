@@ -504,10 +504,67 @@ fn with_element_links(original: &str, block_start: usize, texts_end: Option<usiz
     format!("{}{lines}{}", &part[..s], &part[e..])
 }
 
+/// A file read with `\n` line ends, and the way back to its own bytes (DRAW-008): what is kept of it keeps its line ends, what is
+/// written anew takes those of the part it replaces.
+pub(super) struct Ends<'a> {
+    raw: &'a str,
+    /// the file with every `\r\n` as `\n`, to work on
+    pub(super) lf: String,
+    /// the places in `lf` of the line ends that had a `\r`
+    returns: Vec<usize>,
+}
+
+impl<'a> Ends<'a> {
+    pub(super) fn new(raw: &'a str) -> Ends<'a> {
+        let returns = raw.match_indices("\r\n").enumerate().map(|(n, (at, _))| at - n).collect();
+        Ends { raw, lf: raw.replace("\r\n", "\n"), returns }
+    }
+
+    /// The bytes of the file that are at `part` of `lf`.
+    pub(super) fn kept(&self, part: std::ops::Range<usize>) -> &'a str {
+        let at = |lf: usize| lf + self.returns.partition_point(|&p| p < lf);
+        &self.raw[at(part.start)..at(part.end)]
+    }
+
+    /// `new` (with `\n` line ends) to stand for `part` of `lf`: a line that the part has as well, in the same order, stays as it was,
+    /// any other one ends as most lines of the part do (of the file, when the part has no line end).
+    pub(super) fn rewritten(&self, part: std::ops::Range<usize>, new: &str) -> String {
+        if self.returns.is_empty() {
+            return new.to_string();
+        }
+        let old = self.kept(part);
+        let of = if old.contains('\n') { old } else { self.raw };
+        let returned = of.matches("\r\n").count() * 2 > of.matches('\n').count();
+        let bare = |l: &str| l.strip_suffix('\n').map_or_else(|| (l.to_string(), false), |t| (t.strip_suffix('\r').unwrap_or(t).to_string(), true));
+        let old: Vec<&str> = old.split_inclusive('\n').collect();
+        let olds: Vec<(String, bool)> = old.iter().map(|l| bare(l)).collect();
+        let (mut out, mut next) = (String::with_capacity(new.len()), 0);
+        for line in new.split_inclusive('\n') {
+            let (text, ended) = bare(line);
+            // (an empty line says little: it is only looked for right here)
+            let ahead = if text.is_empty() { 2 } else { 32 };
+            match olds.iter().skip(next).take(ahead).position(|o| o.0 == text && o.1 == ended) {
+                Some(found) => {
+                    out.push_str(old[next + found]);
+                    next += found + 1;
+                }
+                None => {
+                    out.push_str(&text);
+                    if ended {
+                        out.push_str(if returned { "\r\n" } else { "\n" });
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
 /// The file text for `scene`, keeping everything of `original` except the texts, the changed
 /// links and the data.
 pub fn write(original: &str, scene: &Scene) -> Result<String, String> {
-    let original = &original.replace("\r\n", "\n");
+    let ends = Ends::new(original);
+    let original = ends.lf.as_str();
     let mut value = serde_json::to_value(scene).map_err(|e| e.to_string())?;
     let renamed = fix_ids(&mut value);
     let json = serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?;
@@ -517,15 +574,16 @@ pub fn write(original: &str, scene: &Scene) -> Result<String, String> {
     let section = text_section(original, block.start, &block_value(original, &block).unwrap_or_default());
     let (from, end) = match &section {
         Some(t) => {
-            out.push_str(&original[..t.start]);
-            out.push_str(&section_for(&value));
+            out.push_str(ends.kept(0..t.start));
+            out.push_str(&ends.rewritten(t.start..t.end, &section_for(&value)));
             (t.end, Some(t.end))
         }
         None => (0, None),
     };
-    out.push_str(&with_element_links(original, block.start, end, &original[from..block.start], &value, &renamed));
-    out.push_str(&block_data(&json, block.compressed));
-    out.push_str(&original[block.end..]);
+    let between = with_element_links(original, block.start, end, &original[from..block.start], &value, &renamed);
+    out.push_str(&ends.rewritten(from..block.start, &between));
+    out.push_str(&ends.rewritten(block.start..block.end, &block_data(&json, block.compressed)));
+    out.push_str(ends.kept(block.end..original.len()));
     Ok(out)
 }
 
@@ -988,14 +1046,68 @@ mod tests {
         let lines = "https://a.example ^AAAAaaaa\n\n[[B]]   ^BBBBbbbb\n\nhttps://c.example ^CCCCcccc\n\n";
         assert_eq!(head_of(&out), head_of(&file).replace("## Text Elements\n", &format!("## Text Elements\n{lines}")));
         assert_eq!(write(&out, &read(&out).unwrap()).unwrap(), out);
-        // Windows line ends are read the same way
-        assert_eq!(write(&file.replace('\n', "\r\n"), &read(&file).unwrap()).unwrap(), out);
+        // Windows line ends are read the same way, and stay
+        assert_eq!(write(&file.replace('\n', "\r\n"), &read(&file).unwrap()).unwrap(), out.replace('\n', "\r\n"));
         // without the section the links stay below `## Text Elements`, and none is made
         let plain = linked_file(&RECTS, "");
         let mut scene = read(&plain).unwrap();
         set_link(&mut scene, "AAAAaaaa", Some("https://changed.example"));
         let out = write(&plain, &scene).unwrap();
         assert!(out.contains("https://changed.example ^AAAAaaaa\n\n") && !out.contains("Element Links"), "{out}");
+    }
+
+    // spec: DRAW-008
+    #[test]
+    fn draw_008_a_file_keeps_its_line_ends_on_disk_through_edit_undo_and_a_save_without_change() {
+        use crate::app::{Options, ShaleApp};
+        let lf = linked_file(&RECTS, SECTION);
+        // as Shale writes it, with the line ends of Windows
+        let crlf = write(&lf, &read(&lf).unwrap()).unwrap().replace('\n', "\r\n");
+        let dir = test_dir::TestDir::new("draw-crlf");
+        let rel = std::path::Path::new("P.excalidraw.md");
+        std::fs::write(dir.join(rel), &crlf).unwrap();
+        let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+        app.open(rel, false);
+        let on_disk = || std::fs::read_to_string(dir.join(rel)).unwrap();
+        let doc = app.drawings.get_mut(rel).unwrap();
+        doc.changed();
+        app.flush_all().unwrap();
+        assert_eq!(on_disk(), crlf, "a save without a change");
+        let doc = app.drawings.get_mut(rel).unwrap();
+        doc.selection = vec!["AAAAaaaa".into()];
+        doc.delete_selection();
+        app.flush_all().unwrap();
+        let edited = on_disk();
+        assert!(edited != crlf && !edited.replace("\r\n", "").contains('\n'), "every line still ends as before: {edited:?}");
+        app.drawings.get_mut(rel).unwrap().undo();
+        app.flush_all().unwrap();
+        let undone = on_disk();
+        assert!(!undone.replace("\r\n", "").contains('\n'), "{undone:?}");
+        let texts = |f: &str| f.split_once("%%").unwrap().0.to_string();
+        assert_eq!(texts(&undone), texts(&crlf), "what stands before the data is as before");
+    }
+
+    // spec: DRAW-008
+    #[test]
+    fn draw_008_in_a_file_with_mixed_line_ends_only_what_is_written_anew_changes() {
+        let lf = linked_file(&RECTS, SECTION);
+        let saved = write(&lf, &read(&lf).unwrap()).unwrap();
+        // the lines above the texts end as on Windows, the rest does not
+        let (head, rest) = saved.split_once("## Text Elements").unwrap();
+        let mixed = format!("{}## Text Elements{rest}", head.replace('\n', "\r\n"));
+        assert_eq!(write(&mixed, &read(&mixed).unwrap()).unwrap(), mixed, "byte for byte");
+        let mut scene = read(&mixed).unwrap();
+        set_link(&mut scene, "AAAAaaaa", Some("https://changed.example"));
+        let out = write(&mixed, &scene).unwrap();
+        let (new_head, new_rest) = out.split_once("## Text Elements").unwrap();
+        assert_eq!(new_head, head.replace('\n', "\r\n"), "the head keeps its bytes");
+        assert!(!new_rest.contains('\r') && new_rest.contains("https://changed.example ^AAAAaaaa\n"), "{new_rest:?}");
+        // the other way round: one Windows line in the texts stays one, its neighbours stay as they are
+        let one = saved.replace("some other line\n", "some other line\r\n");
+        let mut scene = read(&one).unwrap();
+        set_link(&mut scene, "AAAAaaaa", Some("https://changed.example"));
+        let out = write(&one, &scene).unwrap();
+        assert!(out.contains("some other line\r\n") && out.matches('\r').count() == 1, "{out:?}");
     }
 
     // spec: DRAW-008

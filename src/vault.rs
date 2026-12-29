@@ -1099,7 +1099,7 @@ pub fn name_key(s: &str) -> String {
 /// note and does not take over its `created:` and `modified:`; it gets its own when it is made, from the source where the text knows
 /// them (the `date:` of a mail, the `updated:` of a ticket, the name prefix), else the time it is made. A blank text, a drawing and any
 /// file that is not a Markdown note are made as they are.
-fn new_note_text(rel: &Path, content: &str) -> io::Result<String> {
+pub(crate) fn new_note_text(rel: &Path, content: &str) -> io::Result<String> {
     if kind_of(rel) != FileKind::Note {
         return Ok(content.to_string());
     }

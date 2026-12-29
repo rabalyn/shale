@@ -330,6 +330,11 @@ import-prove-task = Looking for files the vault has already…
 import-prove-running = Looking for files the vault has already… Cancel stops it.
 import-prove-cancelled = Looking for files the vault has already was cancelled: nothing was imported.
 
+# the page Excalidraw below Add-ons and the way to Settings → Drawings (#1766)
+excalidraw-page-built-in = Excalidraw drawings are built into Shale: there is nothing to install or switch on.
+excalidraw-page-files = Shale opens and edits .excalidraw and .excalidraw.md files.
+drawings-settings-button = Drawing settings
+
 # web clipper page #1093 (Settings → Web clipper, below Add-ons)
 clipper-page-name = Web clipper
 clipper-page-extension-title = Browser extension

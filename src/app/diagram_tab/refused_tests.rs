@@ -309,7 +309,7 @@ fn ext_367_kept_edits_of_a_file_whose_folder_is_away_can_be_taken_and_stay_for_t
     // break: the `away` offer of `renamed`
     assert!(w.says(&shown), "{}", toasts(&w));
     w.click(&tr("diagram-recovered-apply-tip"));
-    w.until("saved", |w| std::fs::read(w.vault.join("Other.boxes")).unwrap() == MOVED);
+    w.until("saved", |w| std::fs::read(w.vault.join("Other.boxes")).is_ok_and(|b| b == MOVED));
     // break: `keep_recovered` for an offer that is away
     std::fs::write(&json, &original).unwrap();
     let abs = w.vault.join("Plan.boxes");

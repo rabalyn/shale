@@ -800,3 +800,76 @@ fn cfg_095_a_calendar_added_in_the_window_and_another_one_changed_in_the_file_ar
     assert!(matches!(&back.calendars[1].kind, SourceKind::Caldav { password, .. } if password.expose() == "ui-pw"), "and the keyring has it");
     assert!(w.won_told().is_empty(), "nothing was changed on both sides: {:?}", w.toasts());
 }
+
+/// The settings sections of every bundled add-on that has settings, as the window publishes them.
+fn bundled_sections() -> crate::registry::Registry<crate::addon_settings::Section> {
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
+    let mut manifests: Vec<shale_source_protocol::Manifest> = std::fs::read_dir(crates).unwrap().filter_map(|e| std::fs::read_to_string(e.unwrap().path().join("manifest.toml")).ok()).map(|text| toml::from_str(&text).unwrap()).collect();
+    manifests.sort_by(|a, b| a.id.cmp(&b.id));
+    let mut reg = crate::registry::Registry::new();
+    for m in manifests {
+        let Some(schema) = m.settings_schema else { continue };
+        crate::addon_settings::register(&mut reg, crate::addon_settings::schema::section_of(&m.id, &schema).unwrap()).unwrap();
+    }
+    assert!(reg.len() >= 3, "the add-ons with settings are found");
+    reg
+}
+
+/// A first start: no settings file, the defaults in memory, and the first save.
+fn first_start(tag: &str) -> W {
+    let mut w = W::new(tag);
+    w.app.recovery.root = w.dir.join("recovery-root");
+    std::fs::remove_file(w.file()).unwrap();
+    w.app.cfg = crate::config::Config::default();
+    w.app.save_config();
+    assert!(w.disk().contains("[addons.forge]") && w.disk().contains("link_prefix"), "the file is written whole");
+    assert!(!w.app.cfg.addons.contains_key("forge"), "memory does not hold what only the file was given");
+    w
+}
+
+// spec: CFG-095
+#[test]
+fn cfg_095_a_first_start_with_the_bundled_add_ons_leaves_no_rescued_file_at_the_end() {
+    let _sections = crate::addon_settings::publish_in_this_test(bundled_sections());
+    let mut w = first_start("first-start");
+    // the break: in `merge_view` leave out the `normalize`
+    eframe::App::on_exit(&mut w.app);
+    assert!(!w.app.recovery.root.join(crate::today::today_string()).join("settings/unsaved-settings.toml").exists());
+    assert!(crate::recovery::unseen(&w.app.recovery.root).is_empty(), "the next start says nothing");
+}
+
+// spec: CFG-095
+#[test]
+fn cfg_095_an_add_on_setting_that_is_not_in_the_file_is_still_rescued_also_an_emptied_one() {
+    let _sections = crate::addon_settings::publish_in_this_test(bundled_sections());
+    let mut w = first_start("first-start-missing");
+    let named = |w: &W, disk: &str| w.app.cfg.unsaved_text(Some(disk.as_bytes())).map(|t| t.lines().nth(2).unwrap_or_default().to_string());
+    let set = |w: &mut W, value: &str| {
+        w.app.cfg.addons.insert("forge".into(), serde_json::json!({ "link_prefix": value }));
+    };
+    // set in the window, the file has the default
+    let defaults = w.disk();
+    set(&mut w, "old");
+    assert_eq!(named(&w, &defaults).as_deref(), Some("# addons.forge.link_prefix"));
+    // emptied in the window, the file still has the old value
+    w.app.save_config();
+    let old = w.disk();
+    assert!(old.contains("link_prefix = \"old\""));
+    set(&mut w, "");
+    assert_eq!(named(&w, &old).as_deref(), Some("# addons.forge.link_prefix"));
+}
+
+// spec: CFG-095
+#[test]
+fn cfg_095_an_add_on_setting_changed_by_another_program_after_a_first_start_is_no_clash() {
+    let _sections = crate::addon_settings::publish_in_this_test(bundled_sections());
+    let mut w = first_start("first-start-merge");
+    let theirs = w.disk().replace("link_label = \"short\"", "link_label = \"title\"");
+    assert_ne!(theirs, w.disk());
+    w.write_outside(&theirs);
+    let mut out = crate::config::SaveOutcome::default();
+    w.app.cfg.save(&mut out).unwrap();
+    // the break: in `merge_view` leave out the `normalize` (the window's missing field counts as a change of its own)
+    assert!(out.took_in && out.file_won.is_empty(), "{:?}", out.file_won);
+    assert_eq!(w.disk(), theirs, "the other program's file stays");
+}

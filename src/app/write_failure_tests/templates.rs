@@ -137,9 +137,14 @@ fn make_note_from_template() -> (World, Expect) {
     x.created = true;
     x.buffered = false;
     x.claims = vec!["Created"];
-    x.reopen = made_reopen;
+    x.reopen = made_note_reopen;
     x.reopened = vec!["absent".to_string(), MADE.to_string()];
     (w, x)
+}
+
+/// `made_reopen` for a new note, which has its dates (VAULT-070).
+fn made_note_reopen(app: &mut ShaleApp, rel: &Path) -> Option<String> {
+    made_reopen(app, rel).map(|t| if t == "absent" { t } else { crate::note_props::without_new_dates(&t) })
 }
 
 fn note_from_template(w: &mut World) {

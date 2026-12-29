@@ -329,6 +329,11 @@ import-prove-task = Suche nach Dateien, die der Tresor schon hat …
 import-prove-running = Suche nach Dateien, die der Tresor schon hat … Abbrechen beendet die Suche.
 import-prove-cancelled = Die Suche nach Dateien, die der Tresor schon hat, wurde abgebrochen: es wurde nichts importiert.
 
+# die Seite Excalidraw unter Add-ons und der Weg zu Einstellungen → Zeichnungen (#1766)
+excalidraw-page-built-in = Excalidraw-Zeichnungen sind in Shale eingebaut: Es gibt nichts zu installieren oder einzuschalten.
+excalidraw-page-files = Shale öffnet und bearbeitet .excalidraw- und .excalidraw.md-Dateien.
+drawings-settings-button = Einstellungen für Zeichnungen
+
 # Seite des Web-Clippers #1093 (Einstellungen → Web-Clipper, unterhalb von Add-ons)
 clipper-page-name = Web-Clipper
 clipper-page-extension-title = Browser-Erweiterung
