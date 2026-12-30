@@ -1608,11 +1608,12 @@ mod tests {
     // spec: JOB-026
     #[test]
     fn job_026_the_lfs_download_queue_is_a_task_that_names_the_file_cannot_stop_and_shows_in_the_settings() {
-        // the real git-lfs: without it a download ends at once with "not installed", before it ever waits for the tree lock, and the task is gone before
-        // the settings are drawn (a race the test lost on a loaded machine)
+        // the real git-lfs with its filters set up: without either a download ends at once with an error, before it ever waits for the tree lock,
+        // and the task is gone before the settings are drawn (a race the test lost on a loaded machine)
         let Some(git) = hermetic_lfs() else { return };
         let root = test_dir::TestDir::new("app-lfs-task");
         assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["init", "--quiet"]).envs(git.env.iter().cloned()).status().unwrap().success());
+        assert!(std::process::Command::new("git").arg("-C").arg(&root).args(["lfs", "install", "--local"]).envs(git.env.iter().cloned()).output().unwrap().status.success());
         git::known::trust(&root).unwrap();
         let mut app = app_on(&root);
         app.sync.git = git;

@@ -21,7 +21,9 @@ use crate::link_picture::{self, Shown as Picture};
 use crate::media::remake::Choice;
 use crate::theme;
 use eframe::egui::{self, text::LayoutJob, RichText, TextFormat, Ui};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
+#[cfg(not(test))]
+use std::sync::OnceLock;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// The prefixes Shale itself uses after `[[`: people and documents.
 pub const TAKEN: [&str; 2] = ["p", "d"];
@@ -146,9 +148,19 @@ struct Registry {
     count: u64,
 }
 
+#[cfg(not(test))]
 fn registry() -> MutexGuard<'static, Registry> {
     static REGISTRY: OnceLock<Mutex<Registry>> = OnceLock::new();
     REGISTRY.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// `cargo test` runs the tests as threads of one process: each has a registry of its own, so that no menu shows the sources of another test.
+#[cfg(test)]
+fn registry() -> MutexGuard<'static, Registry> {
+    thread_local! {
+        static REGISTRY: &'static Mutex<Registry> = Box::leak(Box::default());
+    }
+    REGISTRY.with(|r| *r).lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// A prefix as it is compared: letters and digits only, lower case, at most 8 of them; none for anything else.

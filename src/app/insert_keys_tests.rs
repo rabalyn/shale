@@ -8,6 +8,8 @@ struct Fx {
     app: ShaleApp,
     ctx: egui::Context,
     _dir: test_dir::TestDir,
+    /// no autosave in the middle of a test: it writes the properties, which moves the text and the selection
+    _clock: crate::ui_test_support::HeldClock,
 }
 
 impl Fx {
@@ -21,7 +23,7 @@ impl Fx {
         app.open(Path::new("N.md"), false);
         let ctx = egui::Context::default();
         app.ctx = Some(ctx.clone());
-        let mut fx = Fx { app, ctx, _dir: dir };
+        let mut fx = Fx { app, ctx, _dir: dir, _clock: crate::ui_test_support::HeldClock::new() };
         fx.settle();
         let id = fx.editor_id();
         let mut state = egui::text_edit::TextEditState::load(&fx.ctx, id).unwrap_or_default();

@@ -491,7 +491,8 @@ mod tests {
         let link = d.join("link");
         std::os::unix::fs::symlink(&target, &link).unwrap();
         // the data folder itself is the link: the socket would go to the folder it points at
-        assert!(bind(&link).is_err());
+        // (a path too long for a socket goes to a folder of its own instead, and never through the link either)
+        assert!(bind(&link).is_err() || !is_in(&link));
         assert!(!target.join("ctl.sock").exists());
     }
 
