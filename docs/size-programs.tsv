@@ -1,0 +1,13 @@
+# size-programs
+version	program	unpacked	compressed	loaded
+0.10.0-rc.1	shale-source-caldav	982160	492583	1214627
+0.10.0-rc.1	shale-source-dokuwiki	2726376	1163176	3115931
+0.10.0-rc.1	shale-source-drawio	1507144	738258	1788196
+0.10.0-rc.1	shale-source-forge	2209296	1033768	2410680
+0.10.0-rc.1	shale-source-immich	1252416	587908	1378546
+0.10.0-rc.1	shale-source-latex	1278328	616549	1517912
+0.10.0-rc.1	shale-source-matrix	56647656	23546325	78347973
+0.10.0-rc.1	shale-source-netbox	1418704	664578	1546466
+0.10.0-rc.1	shale-source-typst	37419136	16399164	42407317
+0.10.0-rc.1	shale-source-xwiki	1802296	844270	2103615
+0.10.0-rc.1	shale-source-zammad	1575816	745911	1779921
