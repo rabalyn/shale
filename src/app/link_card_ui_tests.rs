@@ -54,7 +54,7 @@ impl W {
         app.cfg.addons.insert(addon.to_string(), account);
         app.open(Path::new("A.md"), false);
         app.focus_editor();
-        let mut w = W { app, hl: Headless::new(), script: f.script, _dirs: [vault, f.dir] };
+        let mut w = W { app, hl: Headless::new_held(), script: f.script, _dirs: [vault, f.dir] };
         w.settle();
         w
     }
