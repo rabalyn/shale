@@ -141,7 +141,9 @@ fn perf_021_a_typed_note_is_saved_at_its_due_time_with_no_other_frame_than_the_o
     assert!(waits[0] <= crate::panel_settle::GAP, "{:?}", waits);
     let saved_at = waits[0] + waits[1];
     assert!(saved_at > Duration::from_millis(500) && saved_at <= Duration::from_millis(800), "{:?}", waits);
-    assert!(asked.frames <= 10, "{} frames in ten seconds: {:?}", asked.frames, asked.causes);
+    // the frames it asked for itself; the vault's watcher adds one for each batch of notices, and a busy machine cuts them into more
+    // batches (a poll every 0.3 s would be more than thirty of either)
+    assert!(asked.waits.len() < 10 && asked.frames <= 20, "{} frames in ten seconds, waits {:?}: {:?}", asked.frames, asked.waits, asked.causes);
     assert!(about(asked.next, SAFETY_EVERY.as_secs()), "nothing is due any more: {:?}", asked.next);
 }
 
