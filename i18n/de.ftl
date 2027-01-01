@@ -1469,6 +1469,7 @@ place-in-properties = Es wurde nichts eingefügt: Die Stelle liegt in den Eigens
 table-changed-ended = Die Tabelle wurde an anderer Stelle geändert, deshalb wurde das Bearbeiten der Zelle beendet.
 table-changed-typed = Die Tabelle wurde an anderer Stelle geändert, deshalb wurde das Bearbeiten der Zelle beendet. Dieser Text wurde nicht geschrieben: { $text }
 table-changed-nothing = Die Tabelle wurde an anderer Stelle geändert, deshalb wurde nichts getan.
+table-left-typed = Eine andere Notiz wurde geöffnet, deshalb wurde dieser Text nicht in die Tabelle geschrieben: { $text }
 export-tree-busy = Es wurde nichts geschrieben: Die Datei liegt im Vault, dessen Dateien gerade von einer Synchronisierung oder einem Speichern in Benutzung sind. Exportiere oder speichere gleich noch einmal
 paperless-remove-hover = Vergisst die Adresse, und das Token, sobald die Einstellungen gespeichert sind (es bleibt im Schlüsselbund, solange ein anderer Vault denselben Server nutzt). Links und heruntergeladene Dateien in Notizen bleiben.
 paperless-token-kept-uses = Das Paperless-Token bleibt im System-Schlüsselbund: Der Vault { $vault } nutzt denselben Server.
