@@ -40,6 +40,12 @@ impl W {
         assert!(self.hl.ctx().memory(|m| m.has_focus(id)), "the text of {rel} has the keyboard");
     }
 
+    /// The cursor goes to the start of the note, as `gg` puts it: a note opened the first time has it at the end.
+    fn to_start(&mut self) {
+        self.app.tabbar.tabs[self.app.tabbar.active].editor.pending_cursor = Some(0);
+        self.hl.frames(&mut self.app, 3);
+    }
+
     fn type_text(&mut self, s: &str) {
         self.hl.frame(&mut self.app, vec![Event::Text(s.into())]);
         self.hl.frames(&mut self.app, 2);
@@ -89,6 +95,7 @@ fn edit_508_ctrl_z_after_going_to_another_note_in_the_same_tab_leaves_that_note_
 #[test]
 fn edit_508_ctrl_z_in_insert_mode_takes_back_the_typing_and_u_and_redo_go_on_from_there() {
     let mut w = W::new("typing", true, "one\n", "b\n");
+    w.to_start();
     w.type_text("i");
     w.type_text("first ");
     w.hl.tap(&mut w.app, Key::Escape, Modifiers::NONE);
@@ -182,6 +189,7 @@ fn edit_511_ctrl_z_in_the_title_field_does_not_rename_the_note_to_the_one_shown_
 #[test]
 fn edit_508_after_ctrl_z_in_normal_mode_the_next_command_acts_on_the_line_that_came_back() {
     let mut w = W::new("cursor", true, "one\ntwo\nthree\n", "b\n");
+    w.to_start();
     w.type_text("dd");
     assert_eq!(w.text("A.md"), "two\nthree\n");
     w.undo();
@@ -195,6 +203,7 @@ fn edit_508_after_ctrl_z_in_normal_mode_the_next_command_acts_on_the_line_that_c
 #[test]
 fn edit_508_a_half_typed_command_does_not_go_on_after_ctrl_z() {
     let mut w = W::new("pending", true, "one\ntwo\nthree\n", "b\n");
+    w.to_start();
     w.type_text("dd");
     w.type_text("d");
     w.undo();
