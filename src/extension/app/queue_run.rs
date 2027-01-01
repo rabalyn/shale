@@ -52,8 +52,9 @@ impl AddonsApp {
                 }
                 continue;
             }
-            // (a request of an earlier binding that is still open: the add-on's `vault/*` requests are refused until it ends, so what waits goes on waiting, EXT-411)
-            if self.paused || self.is_preparing(&id) || self.scheduler.busy_for(&id) || self.matching.running(&id) || self.earlier_request_open(&id) {
+            // (a request of an earlier binding that is still open: the add-on's `vault/*` requests are refused until it ends, so what waits goes on waiting,
+            // EXT-411; or one about its caches, which it answers soon and refuses a run as busy until then)
+            if self.paused || self.is_preparing(&id) || self.scheduler.busy_for(&id) || self.matching.running(&id) || self.request_in_the_way(&id) {
                 continue;
             }
             // the add-on died and is started again after a pause, in which the host refuses every request: what waits keeps its place, and the change of the

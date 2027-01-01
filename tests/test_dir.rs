@@ -169,3 +169,69 @@ fn dev_055_a_folder_that_a_thread_still_writes_into_is_removed_once_it_stops() {
     test_dir::remove_retrying(&path);
     assert!(!path.exists(), "{} is still there", path.display());
 }
+
+/// Drops `dir` on a thread of its own and polls until the removal waits or is over (a bound against a hang only).
+fn drop_on_a_thread(dir: TestDir) -> std::thread::JoinHandle<()> {
+    let path = dir.path().to_path_buf();
+    let removal = std::thread::spawn(move || drop(dir));
+    for _ in 0..60_000 {
+        if removal.is_finished() || test_dir::removal_waits_for(&path) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    removal
+}
+
+// spec: DEV-055
+#[test]
+fn dev_055_a_removal_waits_for_the_work_below_its_folder_and_not_for_other_folders() {
+    let (dir, other) = (TestDir::new("selftest-in-use"), TestDir::new("selftest-in-use-other"));
+    let (path, other_path) = (dir.path().to_path_buf(), other.path().to_path_buf());
+    // a folder that does not exist (yet)
+    let held = test_dir::in_use(&path.join("sub").join("vault"));
+    // the break: in `wait_until_free` let `busy` ask `!reg.held.is_empty()`: this removal then waits for the other folder
+    let removal = drop_on_a_thread(other);
+    assert!(removal.is_finished() && !other_path.exists(), "the folder of another test is not waited for");
+    removal.join().unwrap();
+    // the break: take the `wait_until_free` call out of `Drop for TestDir` and the folder is gone at once
+    let removal = drop_on_a_thread(dir);
+    assert!(test_dir::removal_waits_for(&path) && !removal.is_finished() && path.is_dir(), "the removal waits");
+    drop(held);
+    removal.join().unwrap();
+    assert!(!path.exists() && !test_dir::removal_waits_for(&path));
+}
+
+// spec: DEV-055
+#[test]
+fn dev_055_a_mark_of_a_thread_that_panicked_is_freed() {
+    let dir = TestDir::new("selftest-in-use-panic");
+    let path = dir.path().to_path_buf();
+    let held = test_dir::in_use(&path);
+    let work = std::thread::spawn(move || {
+        let _held = held;
+        panic!("work that fails");
+    });
+    assert!(work.join().is_err());
+    // the break: make `Drop for InUse` return at once when `std::thread::panicking()`: the removal then waits for ever
+    let removal = drop_on_a_thread(dir);
+    assert!(removal.is_finished() && !path.exists(), "nothing holds the folder any more");
+    removal.join().unwrap();
+}
+
+// spec: DEV-055, DEV-049
+#[cfg(unix)]
+#[test]
+fn dev_055_a_removal_sees_work_that_was_marked_through_a_link() {
+    let (dir, links) = (TestDir::new("selftest-in-use-target"), TestDir::new("selftest-in-use-links"));
+    let link = links.join("link");
+    std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+    let path = dir.path().to_path_buf();
+    let held = test_dir::in_use(&link.join("vault"));
+    // the break: make `forms` give the path as given twice: the removal does not see the work behind the link
+    let removal = drop_on_a_thread(dir);
+    assert!(!removal.is_finished() && path.is_dir(), "the removal waits");
+    drop(held);
+    removal.join().unwrap();
+    assert!(!path.exists());
+}

@@ -1,0 +1,72 @@
+# The manifest of the KitchenOwl add-on (KOW-012 to KOW-026, ADR-0091): what the host reads at install and draws. The add-on only reads
+# (`read_only`, EXT-442, no `read_posts`), but for the writing forms of `[[shared_lists.write]]`, and declares no network capability: it reaches KitchenOwl only through the host's
+# `http/request`, with the token that the host keeps in the keyring and adds for this account's server.
+id = "kitchenowl"
+name = "KitchenOwl"
+version = "0.10.0-rc.1"
+read_only = true
+# the languages of i18n/ (EXT-581)
+languages = ["en", "de"]
+
+[protocol]
+min = "1.0"
+max = "1.3"
+
+[capabilities]
+
+# `Authorization: Bearer <token>` (KOW-014).
+[credential]
+field = "token"
+scheme = "bearer"
+
+# The tab and the entry of the ribbon for the shared lists (EXT-561).
+[shared_lists]
+name = "KitchenOwl"
+icon = "shopping-cart"
+
+# The only requests that may write (EXT-593, KOW-024), one for each change of the person: an item put on a list, the amount of an entry,
+# an entry ticked off.
+[[shared_lists.write]]
+method = "POST"
+path = "/api/shoppinglist/{id}/add-item-by-name"
+
+[[shared_lists.write]]
+method = "PUT"
+path = "/api/shoppinglist/{id}/item/{id}"
+
+[[shared_lists.write]]
+method = "DELETE"
+path = "/api/shoppinglist/{id}/item"
+
+# The pictures of the entries (EXT-572): both files are in the package.
+[icon_pack]
+file = "icons.json"
+licences = "LICENSES.txt"
+
+# "Check the account": the version of the server, whose token it is and the households (KOW-015).
+[[actions]]
+id = "check"
+label = { key = "action-check" }
+account = true
+
+# The fields of an account besides the host's own (`id`, `name`, `url`, ..., EXT-104). The address is the host's `url`, with the path the
+# server is served below, if any (KOW-013).
+[account_schema]
+sync = false
+
+[[account_schema.fields]]
+id = "token"
+label = { key = "field-token" }
+kind = "secret"
+required = true
+help = { key = "field-token-help" }
+
+[settings_schema]
+type = "object"
+order = ["pictures"]
+
+[settings_schema.properties.pictures]
+type = "boolean"
+title = { key = "setting-pictures" }
+description = { key = "setting-pictures-description" }
+default = true

@@ -110,4 +110,4 @@ mod tool_policy_tests;
 #[cfg(test)]
 mod writer_env_tests;
 #[cfg(test)]
-mod writer_tests;
+pub(crate) mod writer_tests;

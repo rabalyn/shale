@@ -2,7 +2,7 @@
 //! while one is dragged (DRAW-019, DRAW-020), the marquee, and the scale factors of a resize.
 //! All in world coordinates, so nothing here knows what is selected.
 
-use eframe::egui::{Pos2, Rect};
+use eframe::egui::{Pos2, Rect, Vec2};
 
 /// How close (screen pixels) the pointer must be to a corner of the box to grab it.
 pub const CORNER_HIT_PX: f32 = 9.0;
@@ -46,6 +46,38 @@ pub fn min_scale(k: f32, size: f32) -> f32 {
         return k;
     }
     MIN_BOX / size * if k < 0.0 { -1.0 } else { 1.0 }
+}
+
+/// What the format says of a selection that is resized (DRAW-054).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Keep {
+    /// width to height stays, unless Shift is held
+    pub proportions: bool,
+    /// the least factor of both axes, which are then never mirrored; 0 for none
+    pub least: f32,
+}
+
+/// The factors of a resize by a corner: `now` and `was` lead from the fixed corner to the pointer and to the grabbed corner. With
+/// `proportions` both axes take the larger factor of the two, each keeping its direction; an axis without a size has no say.
+pub fn resize_factors(now: Vec2, was: Vec2, proportions: bool, least: f32) -> Vec2 {
+    let one = |now: f32, was: f32| {
+        let k = min_scale(box_scale(now, was), was.abs());
+        if least > 0.0 {
+            k.max(least)
+        } else {
+            k
+        }
+    };
+    let k = Vec2::new(one(now.x, was.x), one(now.y, was.y));
+    if !proportions {
+        return k;
+    }
+    let larger = match (was.x.abs() > 0.5, was.y.abs() > 0.5) {
+        (true, false) => k.x.abs(),
+        (false, true) => k.y.abs(),
+        _ => k.x.abs().max(k.y.abs()),
+    };
+    Vec2::new(larger.copysign(k.x), larger.copysign(k.y))
 }
 
 /// A click on a unit of elements (one element, or a whole group): with `toggle` (Shift) it is added

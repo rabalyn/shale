@@ -69,7 +69,7 @@ fn attendee_side(ui: &mut Ui, c: &Callout, (now, lang): (&str, Lang), row: Rect,
     let label = painter.layout_no_wrap(crate::i18n::tr("attendees-add-person"), FontId::proportional(base * 0.85), p.link);
     let rect = Rect::from_min_size(Pos2::new(row.max.x - label.size().x - 8.0, row.center().y - label.size().y / 2.0), label.size());
     // takes drags too, so the text box under it does not get the press (EDIT-112)
-    let resp = crate::clickable::pointer(ui.interact(rect, id.with(("callout-add", c.lines.start)), Sense::click_and_drag()));
+    let resp = crate::clickable::ringed(ui, ui.interact(rect, id.with(("callout-add", c.lines.start)), Sense::click_and_drag()));
     painter.galley(rect.min, label, p.link);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::i18n::tr("attendees-add-person")));
     if let Some(count) = crate::callout::attendees::count_label(now, c, lang) {
@@ -338,7 +338,7 @@ impl NoteEditor {
                     let hit = Rect::from_min_max(Pos2::new(area.min.x, row.min.y), Pos2::new(right, row.max.y));
                     // takes drags too, so the text box under it does not get the press (EDIT-112)
                     let resp = ui.interact(hit, id.with(("callout-dots", head)), Sense::click_and_drag());
-                    let resp = crate::clickable::pointer(resp);
+                    let resp = crate::clickable::ringed(ui, resp);
                     let colour = if resp.hovered() { p.text } else { p.faint };
                     let g = painter.layout_no_wrap("\u{2026}".to_string(), FontId::proportional(base), colour);
                     painter.galley(Pos2::new(pos.x + base * (ICON_EM + GAP_EM), row.center().y - g.size().y / 2.0), g, colour);

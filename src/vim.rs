@@ -75,6 +75,12 @@ pub enum VimKey {
     Right,
     Up,
     Down,
+    /// Home and End: `0` and `$` as keys of their own, so that Home is never a digit of a count
+    Home,
+    End,
+    /// Ctrl+Home and Ctrl+End: the first and the last character of the note
+    NoteStart,
+    NoteEnd,
 }
 
 impl VimKey {
@@ -94,6 +100,10 @@ impl VimKey {
             VimKey::Right => "<Right>".into(),
             VimKey::Up => "<Up>".into(),
             VimKey::Down => "<Down>".into(),
+            VimKey::Home => "<Home>".into(),
+            VimKey::End => "<End>".into(),
+            VimKey::NoteStart => "<C-Home>".into(),
+            VimKey::NoteEnd => "<C-End>".into(),
         }
     }
 }
@@ -160,7 +170,12 @@ enum Step {
 }
 
 /// The motions an operator takes (`g` as `gg` comes after its own key).
-const MOTIONS: &str = "hjklwWbBeE0^$G";
+const MOTIONS: &str = "hjklwWbBeE0^$G\u{1}\u{2}\u{3}";
+
+/// What Home, Ctrl+Home and Ctrl+End are for the motions: characters that nobody types (Home is not `0`, which counts).
+const HOME: char = '\u{1}';
+const NOTE_START: char = '\u{2}';
+const NOTE_END: char = '\u{3}';
 
 #[derive(Clone, Debug)]
 pub struct Vim {
@@ -279,6 +294,12 @@ impl Vim {
     }
 
     /// Put the normal-mode cursor where the text box has it (e.g. after a click), on a character.
+    /// The person put the cursor somewhere (a click, a jump): `j` and `k` keep the column of that place.
+    pub fn move_to(&mut self, text: &str, cursor: usize) {
+        self.set_cursor(text, cursor);
+        self.want_col = None;
+    }
+
     pub fn set_cursor(&mut self, text: &str, cursor: usize) {
         let c: Vec<char> = text.chars().collect();
         self.cursor = clamp_normal(&c, cursor);
@@ -329,6 +350,10 @@ impl Vim {
             VimKey::Right => 'l',
             VimKey::Up => 'k',
             VimKey::Down | VimKey::Enter => 'j',
+            VimKey::Home => HOME,
+            VimKey::End => '$',
+            VimKey::NoteStart => NOTE_START,
+            VimKey::NoteEnd => NOTE_END,
             VimKey::Esc => {
                 self.pend = Pending::default();
                 if self.visual() {
@@ -365,7 +390,9 @@ impl Vim {
             }
             Step::Cancel | Step::Restart => self.pend = Pending::default(),
         }
-        if step != Step::Pending && !matches!(ch, 'j' | 'k') {
+        // after `$` (and End) `j` and `k` stay at the line ends
+        let at_the_end = ch == '$' && self.want_col == Some(usize::MAX);
+        if step != Step::Pending && !matches!(ch, 'j' | 'k') && !at_the_end {
             self.want_col = None;
         }
         fx.moved |= self.cursor != before;
@@ -480,9 +507,11 @@ impl Vim {
         let Some((to, _)) = motions::motion(c, pos, ch, n, col, false) else { return Step::Cancel };
         if matches!(ch, 'j' | 'k') {
             self.want_col = Some(col);
+        } else if ch == '$' {
+            self.want_col = Some(usize::MAX);
         }
         let to = if self.visual() { to.min(c.len().saturating_sub(1)) } else { clamp_normal(c, to) };
-        if matches!(ch, 'G' | 'g') && to != pos {
+        if matches!(ch, 'G' | 'g' | NOTE_START | NOTE_END) && to != pos {
             self.jumps.record(c, pos);
         }
         self.cursor = to;
@@ -552,9 +581,9 @@ impl Vim {
                 let e = line_end(c, pos);
                 self.mode = Mode::Insert;
                 fx.changed = true;
-                // on a line of a carousel or an attendee list `o` is Enter at its end (EDIT-207, EDIT-474)
+                // on a line of a carousel, an attendee list or a quote `o` is Enter at its end (EDIT-207, EDIT-474, EDIT-500)
                 let at = crate::markdown::char_to_byte(text, e);
-                if let Some((new, at)) = crate::carousel::continue_slide(text, at).or_else(|| crate::callout::attendees::enter(text, at)) {
+                if let Some((new, at)) = crate::carousel::continue_slide(text, at).or_else(|| crate::callout::attendees::enter(text, at)).or_else(|| crate::callout::quote_enter::enter(text, at)) {
                     *text = new;
                     self.cursor = crate::markdown::byte_to_char(text, at);
                     return Step::Done;
@@ -564,10 +593,16 @@ impl Vim {
             }
             'O' => {
                 let s = line_start(c, pos);
-                replace_chars(text, s, s, "\n");
                 self.mode = Mode::Insert;
-                self.cursor = s;
                 fx.changed = true;
+                // above a quote line the new line has its marks (EDIT-500)
+                if let Some((new, at)) = crate::callout::quote_enter::above(text, crate::markdown::char_to_byte(text, s)) {
+                    *text = new;
+                    self.cursor = crate::markdown::byte_to_char(text, at);
+                    return Step::Done;
+                }
+                replace_chars(text, s, s, "\n");
+                self.cursor = s;
             }
             'x' => {
                 // `3x`: the characters under the cursor, as far as the line goes

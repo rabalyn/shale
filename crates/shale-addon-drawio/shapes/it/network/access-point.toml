@@ -1,0 +1,14 @@
+format = 1
+name = "Access point"
+description = "Wireless network access on a wired port."
+role = "access-point"
+keywords = ["network", "wifi"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN (PoE in)"

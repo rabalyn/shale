@@ -174,12 +174,13 @@ fn job_029_an_import_is_a_task_that_can_stop_and_cancel_of_the_registry_ends_it(
     let task = t.app.busy.info(&super::settings_ui::TEX_JOB).unwrap_or_else(|| panic!("the import is a task; what it said: {:?}; painted: {:?}", t.app.tex.notice, t.painted()));
     assert_eq!((task.label.as_str(), task.cancellable), ("Importing the template set…", true));
     assert!(t.shows("Importing the template set…") && t.shows("Cancel"), "{:?}", t.painted());
-    assert_eq!(t.app.busy.list().len(), 1, "the indicator lists it");
+    assert!(t.app.busy.list().iter().any(|i| i.id == task.id), "the indicator lists it");
     // the indicator's Cancel is the registry's: it reaches the job through the flag of its handle
     assert!(t.app.busy.cancel(task.id));
     t.wait_for_job();
     assert!(t.app.tex.notice.is_some());
-    assert!(t.app.busy.list().is_empty());
+    // (only this key: a job of the start that ran over 2 s may still be listed on a slow machine, DEV-130)
+    assert!(!t.app.busy.is_running(&super::settings_ui::TEX_JOB));
 }
 
 // spec: TEX-024, TEX-006
@@ -418,13 +419,16 @@ mod fake {
         let mut t = T::new("job035-page", found(Ok(f.engine()), Err("not installed"), None));
         make_set(&t.dir, "mine", META, &[("pub", KIND)]);
         t.app.tex.sets.dirty = true;
+        // another listed task, as a job of the start is on a slow machine (DEV-130)
+        // the break: ask at the end whether the whole list is empty
+        let _other = t.app.busy.begin(crate::busy::Key::new("another-job"), "Another job…").expect("nothing else has this key");
         t.click("Test page");
         let task = t.app.busy.info(&super::super::settings_ui::TEX_JOB).expect("the test page is a task");
         assert_eq!((task.label.as_str(), task.cancellable), ("Compiling the test page of “Test set”…", false));
         assert!(t.shows("Compiling the test page of “Test set”…") && !t.shows("Cancel"), "{:?}", t.painted());
         std::fs::write(&gate, "").unwrap();
         t.wait_for_job();
-        assert!(t.app.busy.list().is_empty());
+        assert!(!t.app.busy.is_running(&super::super::settings_ui::TEX_JOB));
         assert!(t.app.tex.notice.clone().expect("a notice").ok);
         assert_eq!(opener.calls(1).len(), 1);
     }

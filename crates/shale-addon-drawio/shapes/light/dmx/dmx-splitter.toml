@@ -1,0 +1,58 @@
+format = 1
+name = "DMX splitter"
+description = "Copies one DMX line to several isolated lines."
+role = "other"
+picture = "splitter"
+way = "support"
+keywords = ["booster"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dmx-in"
+kind = "dmx"
+dir = "in"
+side = "left"
+label = "DMX in"
+
+[[ports]]
+id = "dmx-thru"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "Thru"
+
+[[ports]]
+id = "dmx-out-1"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "DMX out 1"
+
+[[ports]]
+id = "dmx-out-2"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "DMX out 2"
+
+[[ports]]
+id = "dmx-out-3"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "DMX out 3"
+
+[[ports]]
+id = "dmx-out-4"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "DMX out 4"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

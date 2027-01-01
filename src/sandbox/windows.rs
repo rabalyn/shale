@@ -329,7 +329,7 @@ impl Drop for Job {
 }
 
 /// Give `folder` the low label of [`LOW_LABEL`].
-fn label_low(folder: &Path) -> Result<(), String> {
+pub(super) fn label_low(folder: &Path) -> Result<(), String> {
     let name = wide(folder.as_os_str())?;
     let sddl = wide(OsStr::new(LOW_LABEL))?;
     let mut descriptor: *mut c_void = std::ptr::null_mut();
@@ -594,14 +594,45 @@ mod tests {
             let out = std::process::Command::new("icacls").arg(&file).args(args).output().unwrap();
             assert!(out.status.success(), "{out:?}");
         };
-        icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
-        icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
+        // (in one call: after the first of two the owner could not make the second change)
+        icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)", "/deny", "*S-1-1-0:(WDAC)"]);
         let exe = std::env::current_exe().unwrap();
         let name = "sandbox::windows::tests::sec_060_a_file_without_the_right_to_change_its_permissions_is_not_given_to_the_container";
         let out = std::process::Command::new(exe).args(["--exact", name, "--nocapture"]).env("SHALE_NO_WDAC_FILE", &file).output().unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
         println!("{}", text.lines().filter(|l| l.starts_with("note:")).collect::<Vec<_>>().join("\n"));
         assert!(out.status.success() && text.contains("checked=1"), "{text}{}", String::from_utf8_lossy(&out.stderr));
+    }
+
+    // spec: SEC-108
+    // Shale's program is such a file: a git that signs in may read it, and the connection broker of the next run is started from it at the low level
+    #[test]
+    fn sec_108_a_program_starts_at_the_low_level_while_a_run_in_the_container_may_read_it() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::process::Stdio;
+        if super::container::profile_status().is_err() {
+            return; // no AppContainer here (SEC-061 says why)
+        }
+        let dir = test_dir::TestDir::new("low-beside-container");
+        let system = super::system_roots()[0].join("System32");
+        let program = dir.join("shared.exe");
+        std::fs::copy(system.join("whoami.exe"), &program).unwrap();
+        let trampoline = |args: &[&std::ffi::OsStr]| {
+            let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
+            cmd.arg("--confine-exec").args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
+            cmd
+        };
+        let cmd_exe = system.join("cmd.exe");
+        // it opens the file (`<`: without a look at its folder, which it may not read), says so, and stays until its input ends
+        let script = format!("ver <{} >nul && echo ready && findstr end", program.display());
+        let mut holder = trampoline(&["--appcontainer".as_ref(), "--grant".as_ref(), "read".as_ref(), program.as_os_str(), "--".as_ref(), cmd_exe.as_os_str(), "/c".as_ref(), script.as_ref()]).stdin(Stdio::piped()).spawn().unwrap();
+        let mut said = String::new();
+        BufReader::new(holder.stdout.take().unwrap()).read_line(&mut said).unwrap();
+        let beside = trampoline(&["--".as_ref(), program.as_os_str()]).output().unwrap();
+        holder.stdin.take().unwrap().write_all(b"end\r\n").unwrap();
+        holder.wait().unwrap();
+        assert_eq!(said.trim(), "ready", "the run in the container reads the file");
+        assert!(beside.status.success(), "{}", String::from_utf8_lossy(&beside.stderr));
     }
 
     // spec: SEC-060

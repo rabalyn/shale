@@ -28,7 +28,7 @@ fn timing(idle: Duration) -> Timing {
 }
 
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -97,7 +97,7 @@ impl Source {
 }
 
 fn answer(host: &Host, params: Value) -> Result<Value, shale_source_protocol::framing::RpcError> {
-    host.request(methods::INVOKE, params).wait(Duration::from_secs(60)).expect("an answer in time")
+    host.request(methods::INVOKE, params).wait(test_dir::HANG_GUARD).expect("an answer in time")
 }
 
 fn too_big() -> Value {
@@ -111,11 +111,11 @@ fn ext_201_a_request_over_the_limit_fails_alone_with_its_reason_also_one_queued_
     let host = source.host(Duration::from_secs(600), None);
     // the first two are queued while the helper starts: the big one fails, the small one is answered
     let (big, small) = (host.request(methods::INVOKE, too_big()), host.request(methods::INVOKE, json!({})));
-    let refused = big.wait(Duration::from_secs(60)).expect("an answer in time").unwrap_err();
+    let refused = big.wait(test_dir::HANG_GUARD).expect("an answer in time").unwrap_err();
     // the break: take the `Err(LineError::TooLong { bytes }) => Err(Unsent::TooLong(bytes))` arm out of `send_request` (make it `Err(Unsent::Closed)`) and the reason is "the add-on stopped"
     assert!(refused.message.contains("invoke") && refused.message.contains(&MAX_LINE.to_string()) && refused.message.contains("bytes"), "{}", refused.message);
     assert!(!refused.message.contains("xxxx"), "no content in the reason: {}", refused.message);
-    assert_eq!(small.wait(Duration::from_secs(60)).expect("an answer in time"), Ok(json!("done")));
+    assert_eq!(small.wait(test_dir::HANG_GUARD).expect("an answer in time"), Ok(json!("done")));
     // on the running link too, and a request after it is answered
     assert!(answer(&host, too_big()).unwrap_err().message.contains("invoke"));
     assert_eq!(answer(&host, json!({})), Ok(json!("done")));

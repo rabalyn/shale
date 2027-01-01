@@ -304,7 +304,7 @@ impl BrowserLog {
     }
 
     fn wait(&self, what: &str, done: impl Fn(&BrowserLog) -> bool) {
-        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !done(self) {
             assert!(std::time::Instant::now() < deadline, "waited for {what}");
             std::thread::sleep(Duration::from_millis(5));

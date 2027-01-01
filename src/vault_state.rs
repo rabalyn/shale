@@ -258,10 +258,9 @@ fn save_as<T: Serialize>(path: &Path, value: &T, writable: bool, private: bool) 
     }
     clear_damaged(path)?;
     if let Some(dir) = path.parent() {
+        crate::fsutil::make_state_dirs(dir)?;
         if private {
             crate::fsutil::ensure_private_dir(dir)?;
-        } else {
-            std::fs::create_dir_all(dir)?;
         }
     }
     if private {
@@ -660,6 +659,11 @@ impl VaultSettings {
             }
         }
         out
+    }
+
+    /// The folder and the name of each address book, to say which book a note is in (PPL-041).
+    pub fn book_names(&self) -> Vec<(String, String)> {
+        self.books().into_iter().map(|b| (b.folder, b.name)).collect()
     }
 
     /// The folder where a new contact note is made: the first own book (a Zammad book is never
@@ -1249,13 +1253,17 @@ pub struct UndoFile {
     pub redo: Vec<crate::undo::Edit>,
     /// The note text after the last step.
     pub known: Option<String>,
+    /// The file of the note may hold a version Shale did not write that is not kept yet (DATA-047). `None`: a file of an older Shale, which
+    /// does not say.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<bool>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
 
 impl Default for UndoFile {
     fn default() -> Self {
-        UndoFile { version: Self::CURRENT, path: String::new(), undo: vec![], redo: vec![], known: None, other: Map::new() }
+        UndoFile { version: Self::CURRENT, path: String::new(), undo: vec![], redo: vec![], known: None, outside: None, other: Map::new() }
     }
 }
 
@@ -1882,7 +1890,7 @@ impl VaultData {
         let wrote = disk != Some(bytes.as_slice());
         if wrote {
             if let Some(dir) = path.parent() {
-                std::fs::create_dir_all(dir).map_err(|e| format!("Could not save the vault settings: {e}"))?;
+                crate::fsutil::make_dirs_in(&self.root, dir).map_err(|e| format!("Could not save the vault settings: {e}"))?;
             }
             let rel = path.strip_prefix(&self.root).map_err(|_| "Could not save the vault settings: the file is not in the vault.".to_string())?;
             match crate::vault::write_file_bytes(tree, &self.root, rel, disk, &bytes) {

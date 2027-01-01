@@ -276,9 +276,9 @@ fn room_view(ui: &mut Ui, st: &mut ChatState, entries: &[ChatAccountEntry], chat
     if let Some(a) = find(&st.accounts, &chat.account) {
         if let Some(r) = a.rooms.get(&chat.room) {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new(&r.name).size(18.0).strong());
+                ui.label(RichText::new(&r.name).heading().strong());
                 if r.encryption == super::Encryption::Encrypted {
-                    ui.label(RichText::new("Encrypted").size(12.0).color(theme::palette().faint)).on_hover_text("End-to-end encrypted");
+                    ui.label(RichText::new("Encrypted").color(theme::palette().faint)).on_hover_text("End-to-end encrypted");
                 }
                 if !r.topic.is_empty() {
                     ui.label(muted(&r.topic));
@@ -523,7 +523,7 @@ fn timeline(ui: &mut Ui, a: &AccountRt, id: &TimelineId, media: &MediaCache, mem
 fn history_row(ui: &mut Ui, tl: &TimelineState, cx: &mut Cx) {
     match tl.pagination {
         Pagination::Done => {
-            ui.label(RichText::new("This is the start of the conversation.").size(12.0).color(theme::palette().faint));
+            ui.label(RichText::new("This is the start of the conversation.").color(theme::palette().faint));
         }
         Pagination::Loading => {
             ui.horizontal(|ui| {

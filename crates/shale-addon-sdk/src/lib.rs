@@ -9,7 +9,9 @@
 //! * [`large`] reads a big answer the host kept (`http-read`, EXT-110) and checks it.
 //! * [`retry`] is the retry wait with its attempt count; cancellation is [`Host::cancelled`] and the registry of [`serve::Conn`].
 //! * [`manifest`] builds a manifest the host's check accepts, and [`hello`] builds the add-on's `ssp/hello`.
-//! * `testing` (feature `testing`) is the one fake host; `conformance` (the same feature) is the kit every add-on runs (EXT-252).
+//! * [`texts`] builds the texts for the person: a key with values, a common word or content (EXT-577 to EXT-582).
+//! * `testing` (feature `testing`) is the one fake host; `conformance` (the same feature) is the kit every add-on runs (EXT-252); `texts_check` (the same feature) checks an
+//!   add-on's language files against its code and manifest (EXT-583).
 //!
 //! **The boundary (EXT-250).** The SDK is compiled into each add-on's own helper, never loaded at run time. It speaks only the add-on's
 //! half of the protocol: no file, no socket, no process, no environment, only the stdio the helper was started with. It holds no secret
@@ -24,12 +26,15 @@ mod long;
 pub mod manifest;
 pub mod retry;
 pub mod serve;
+pub mod texts;
 pub mod threaded;
 
 #[cfg(any(test, feature = "testing"))]
 pub mod conformance;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
+#[cfg(any(test, feature = "testing"))]
+pub mod texts_check;
 
 pub use host::{Host, HostCalls};
 pub use serve::{serve, serve_stdio, Addon, Conn, Session, Wire};
@@ -38,6 +43,8 @@ pub use serve::{serve, serve_stdio, Addon, Conn, Session, Wire};
 mod boundary_tests;
 #[cfg(test)]
 mod example;
+#[cfg(test)]
+mod large_tests;
 #[cfg(test)]
 mod long_tests;
 #[cfg(test)]

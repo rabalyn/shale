@@ -224,6 +224,7 @@ fn detail_of(account: &str, repo: &str, kind: ItemKind, id: &str) -> Option<Deta
         created: item.updated - 86_400,
         milestone: if id == "1" { "0.9.0".into() } else { String::new() },
         message: if kind == ItemKind::Commit { format!("{}\n\nThe whole message of the commit, with a second paragraph.", item.title) } else { String::new() },
+        files: (kind == ItemKind::Commit && item.id == commit_sha(1)).then_some(3),
         checks,
         reactions: if kind == ItemKind::Issue { base_reactions(id, None) } else { vec![] },
         item,

@@ -181,6 +181,6 @@ fn list(ui: &mut egui::Ui, keymap: &Keymap, shown: &[usize], sel: &mut usize, te
             }
         }
     });
-    crate::theme::prose(ui, egui::RichText::new(ListKeys::hint(keymap)).small().color(theme::palette().muted));
+    crate::theme::prose(ui, egui::RichText::new(ListKeys::hint(keymap)).color(theme::palette().muted));
     Pick { row: pick, esc: keys.esc }
 }

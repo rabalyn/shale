@@ -104,7 +104,7 @@ fn dev_020_both_release_workflows_pack_the_guide_with_the_script_and_check_the_z
     let gh = fs::read_to_string(root().join(".github/workflows/build.yml")).unwrap();
     assert!(gh.contains("shale-userguide-${LABEL}.zip"), "the release asset is versioned");
     assert!(gh.contains("steps.files.outputs.guide }}.sha256"), "the zip's checksum is attested");
-    assert!(gh.contains("The user guide files `%s` and `%s` are checked like the Linux file") && gh.contains("the user guide zip `%s`"), "the release notes say how to check the zip (BUILD-011)");
+    assert!(gh.contains("The user guide files `%s` and `%s` are checked the same way") && gh.contains("the user guide zip `%s`"), "the release notes say how to check the zip (BUILD-011)");
     assert!(gh.contains("\"$GUIDE\" \"$GUIDE.sha256\" "), "the zip and its checksum are verified against the attestation");
 }
 

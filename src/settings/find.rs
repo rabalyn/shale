@@ -11,7 +11,8 @@ use crate::keys::Keymap;
 use crate::keys_ui::KeyDialog;
 use crate::picker::ListKeys;
 use crate::theme;
-use eframe::egui::{self, text::LayoutJob, Event, Id, Key, Modifiers, Popup, PopupCloseBehavior, RichText, TextFormat, Ui};
+use eframe::egui::text::LayoutJob;
+use eframe::egui::{self, Event, Id, Key, Modifiers, Popup, PopupCloseBehavior, RichText, TextFormat, Ui};
 
 /// How many results the list shows before it scrolls.
 const VISIBLE_ROWS: f32 = 9.0;
@@ -41,7 +42,7 @@ fn field_id() -> Id {
 /// Take Ctrl+F, and `/` when no text field has the keyboard: they mean "search" (the text of a
 /// `/` that was typed is taken with it). Returns whether one was pressed.
 pub fn take_search_keys(ui: &Ui) -> bool {
-    let typing = ui.ctx().egui_wants_keyboard_input();
+    let typing = crate::clickable::canvas_focus::typing(ui.ctx());
     ui.input_mut(|i| {
         let ctrl_f = i.consume_key(Modifiers::COMMAND, Key::F);
         let slash = !typing && i.consume_key(Modifiers::NONE, Key::Slash);

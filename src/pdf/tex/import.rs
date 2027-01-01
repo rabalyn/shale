@@ -335,10 +335,12 @@ fn place(req: &Request, out: &Path, imported: &mut Imported, handle: &Handle) ->
     }
     // a link in `templates` or `templates/tex` leads out of the vault: nothing is made or placed behind it (SEC-047)
     crate::vault::write_path(&req.vault, &root).map_err(|e| format!("{} could not be made ({e})", root.display()))?;
-    std::fs::create_dir_all(&root).map_err(|e| format!("{} could not be made ({e})", root.display()))?;
+    crate::fsutil::make_dirs_in(&req.vault, &root).map_err(|e| format!("{} could not be made ({e})", root.display()))?;
     let staging = root.join(format!(".{}.staging", imported.id));
     let target = root.join(&imported.id);
     let result = (|| -> Result<(), String> {
+        // the set's folder may itself be a drive of its own, which `templates/tex` above does not say (DATA-064)
+        crate::vault::write_path(&req.vault, &target).map_err(|e| format!("{} could not be made ({e})", target.display()))?;
         let _ = std::fs::remove_dir_all(&staging);
         std::fs::create_dir(&staging).map_err(|e| format!("{} could not be made ({e})", staging.display()))?;
         archive::copy_folder(out, &staging)?;

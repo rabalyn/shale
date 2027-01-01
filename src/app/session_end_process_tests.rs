@@ -17,7 +17,7 @@ const CASE: &str = "SHALE_SESSION_END_CASE";
 const DIR: &str = "SHALE_SESSION_END_DIR";
 const EDIT: &str = "typed before the signal";
 /// The guard against a hang: far more than any run takes.
-const GUARD: Duration = Duration::from_secs(120);
+const GUARD: Duration = test_dir::HANG_GUARD;
 
 /// The child: a window with unsaved text that waits for the system. Not a test of its own.
 #[test]

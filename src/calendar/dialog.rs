@@ -135,7 +135,7 @@ impl CalendarDialog {
 }
 
 fn muted(t: &str) -> egui::RichText {
-    egui::RichText::new(t).size(12.0).color(theme::palette().muted)
+    egui::RichText::new(t).color(theme::palette().muted)
 }
 
 /// The word after a calendar's name in the "Save to" list.
@@ -161,7 +161,7 @@ struct RowOut {
 /// One calendar of the list: colour, shown, name, what it is with its note and button when its add-on is off or not installed (EXT-187), and its buttons.
 fn row(ui: &mut Ui, i: usize, s: &mut CalendarSource, store: &CalendarStore, rec: &mut impl FnMut(String, egui::Response) -> egui::Response, out: &mut RowOut) {
     let (r, resp) = ui.allocate_exact_size(Vec2::splat(18.0), Sense::click());
-    let resp = crate::clickable::pointer(resp);
+    let resp = crate::clickable::ringed(ui, resp);
     ui.painter().circle_filled(r.center(), 7.0, crate::drawing::parse_color(&s.color).unwrap_or(theme::palette().accent));
     if rec(format!("color:{i}"), resp.on_hover_text("Click to change the colour")).clicked() {
         let pos = PALETTE.iter().position(|c| c.eq_ignore_ascii_case(&s.color)).map(|p| p + 1).unwrap_or(0);
@@ -972,7 +972,7 @@ pub(crate) fn date_picker_from(ui: &mut Ui, key: &str, text: &mut String, monday
         egui::Grid::new(id.with("grid")).spacing([2.0, 2.0]).show(ui, |ui| {
             for c in 0..7 {
                 let wd = (c + if monday_first { 0 } else { 6 }) % 7;
-                ui.label(egui::RichText::new(t::WEEKDAYS[wd]).size(11.0).color(theme::palette().muted));
+                ui.label(egui::RichText::new(t::WEEKDAYS[wd]).color(theme::palette().muted));
             }
             ui.end_row();
             for w in 0..6 {
@@ -1062,7 +1062,7 @@ fn field_width(ui: &Ui, sample: &str) -> f32 {
 
 /// The "Starts" and "Ends" rows of the event dialog's grid.
 fn time_rows(ui: &mut Ui, d: &mut EventDialog, monday_first: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response, picks: &mut Vec<(String, Rect)>) {
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     // one date of a series keeps the kind of time its series has
     let one_date = d.is_occurrence();
     let (date, time) = (field_width(ui, "0000-00-00"), field_width(ui, "00:00"));
@@ -1105,7 +1105,7 @@ pub fn show_event(ui: &mut Ui, d: &mut EventDialog, store: &mut CalendarStore) -
     if saving {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     }
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     ui.add_enabled_ui(!saving, |ui| {
         egui::Grid::new("event-dialog").num_columns(2).spacing([8.0, 6.0]).show(ui, |ui| {
             ui.label(muted("Title"));
@@ -1308,7 +1308,7 @@ pub fn event_footer(ui: &mut Ui, d: &mut EventDialog, store: &CalendarStore) -> 
     let saving = d.is_saving();
     let mut res = None;
     let mut save = false;
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     if let Some(e) = &d.error {
         ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
     }
@@ -1552,7 +1552,8 @@ mod tests {
     }
 
     fn wait_saved(h: &mut H, d: &mut EventDialog, store: &mut CalendarStore) -> Option<EventResult> {
-        for _ in 0..300 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if let Some(r) = h.frame(vec![], |ui| show_event_all(ui, d, store)) {
                 return Some(r);
             }

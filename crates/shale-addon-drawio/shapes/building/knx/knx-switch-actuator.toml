@@ -1,0 +1,45 @@
+format = 1
+name = "KNX switch actuator"
+description = "Switches loads on command from the bus."
+role = "other"
+picture = "knx"
+way = "support"
+keywords = ["actuator", "relay"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"
+
+[[ports]]
+id = "channel-1"
+kind = "relay"
+dir = "out"
+side = "right"
+label = "Channel 1"
+
+[[ports]]
+id = "channel-2"
+kind = "relay"
+dir = "out"
+side = "right"
+label = "Channel 2"
+
+[[ports]]
+id = "channel-3"
+kind = "relay"
+dir = "out"
+side = "right"
+label = "Channel 3"
+
+[[ports]]
+id = "channel-4"
+kind = "relay"
+dir = "out"
+side = "right"
+label = "Channel 4"

@@ -1,6 +1,5 @@
 use super::*;
 use std::sync::mpsc;
-use std::time::Duration;
 
 fn key(n: usize) -> Key {
     Key { addon: "shop".into(), account: "a1".into(), url: format!("https://box.example.org/p/{n}") }
@@ -26,7 +25,7 @@ fn answer(store: &Pictures, key: &Key, number: u64, result: Result<Vec<u8>, Refu
         let _ = tx.send(());
     });
     if asked {
-        rx.recv_timeout(Duration::from_secs(60)).expect("the answer is taken in");
+        rx.recv_timeout(test_dir::HANG_GUARD).expect("the answer is taken in");
     }
 }
 

@@ -147,12 +147,15 @@ impl ShaleApp {
     }
 
     /// The Import dialog wrote the notes: the spool files of its clips are done, ticked or not (an unticked clip is
-    /// the person's no, like Cancel).
-    pub(crate) fn clip_dialog_done(&mut self, items: &[crate::import::Item]) {
+    /// the person's no, like Cancel). A clip in `waiting` was ticked and became no note: its file is the only copy of the page, so it
+    /// stays, and the next look at the spool asks for it again in a dialog of its own (#1879).
+    pub(crate) fn clip_dialog_done(&mut self, items: &[crate::import::Item], waiting: &[PathBuf]) {
         let mut any = false;
         for item in items {
             if let crate::import::Source::Clip { file, .. } = &item.source {
-                let _ = std::fs::remove_file(file);
+                if !waiting.contains(file) {
+                    let _ = std::fs::remove_file(file);
+                }
                 any = true;
             }
         }

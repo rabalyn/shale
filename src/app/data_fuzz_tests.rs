@@ -338,6 +338,10 @@ impl Sim {
                     // the new note gets text the way typing does
                     let t = self.content();
                     let doc = self.app.notes.get_mut(&rel).unwrap();
+                    // (the buffer of an open note that lost its file, DATA-044: the person sees its text and types over it)
+                    if doc.dirty {
+                        allowed.extend(token(doc.text.as_bytes()));
+                    }
                     doc.text = t.into();
                     doc.dirty = true;
                     doc.last_edit = Instant::now() - Duration::from_secs(5);
@@ -487,7 +491,9 @@ impl Sim {
             let mut bases: HashMap<PathBuf, Stamp> = self.app.notes.iter().map(|(p, d)| (p.clone(), d.base)).collect();
             bases.extend(self.app.text_tabs.iter().filter_map(|(p, t)| Some((p.clone(), t.doc.as_ref()?.base))));
             let from = self.log.len();
+            let unplaced = self.unplaced();
             let allowed = self.step();
+            self.log_unplaced(i, &unplaced);
             let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.check(&before, &bases, &allowed)));
             let checked = checked.unwrap_or_else(|_| Err("the check itself failed".into()));
             if let Err(e) = checked {
@@ -519,6 +525,21 @@ impl Sim {
 }
 
 impl Sim {
+    fn unplaced(&self) -> std::collections::HashSet<PathBuf> {
+        self.app.vault.as_ref().map(|v| v.unplaced.clone()).unwrap_or_default()
+    }
+
+    /// Which buffers step `i` left without a known place, with the last message, so that a failure names the step.
+    fn log_unplaced(&mut self, i: usize, before: &std::collections::HashSet<PathBuf>) {
+        let mut new: Vec<PathBuf> = self.unplaced().difference(before).cloned().collect();
+        new.sort();
+        if !new.is_empty() {
+            let said: Vec<&String> = self.app.toasts.iter().map(|t| &t.0).collect();
+            let line = format!("  (step {i} left without a place: {new:?}; messages {said:?})");
+            self.log.push(line);
+        }
+    }
+
     /// What a failed [`Sim::settle`] says: which seed, why each buffer was not saved, how it stands to its file, and what happened last.
     fn why_unsaved(&self, dirty: &[PathBuf], flushed: &str) -> String {
         let mut out = format!("seed {}: still unsaved after the problems are gone: {dirty:?}\nflush_all: {flushed}\n", self.seed);
@@ -528,6 +549,9 @@ impl Sim {
             let folder = abs.parent().map(|p| p.is_dir());
             let unplaced = self.app.vault.as_ref().is_some_and(|v| v.unplaced.contains(rel));
             out.push_str(&format!("{}: file on disk {disk:?}, its folder there {folder:?}, unplaced {unplaced}\n", rel.display()));
+            // where a file of the same name is, wherever that may be
+            let same: Vec<PathBuf> = all_files(&self.root).into_iter().map(|f| f.0).filter(|p| p.file_name() == rel.file_name()).collect();
+            out.push_str(&format!("  files of this name: {same:?}\n"));
             if let Some(d) = self.app.notes.get(rel) {
                 out.push_str(&format!("  note: save_error {:?}, unreadable {:?}, base {:?}, text {:?}\n", d.save_error, d.unreadable, d.base, *d.text));
             }
@@ -539,6 +563,8 @@ impl Sim {
         out.push_str(&format!("move job running {}, holds the files {}; lock of the files held {}\n", job.running(), job.holds_tree(), self.app.sync.tree.is_held()));
         let said: Vec<&String> = self.app.toasts.iter().map(|t| &t.0).collect();
         out.push_str(&format!("messages: {said:?}\nlast operations:\n  {}", self.log[self.log.len().saturating_sub(40)..].join("\n  ")));
+        let marks: Vec<String> = self.log.iter().enumerate().filter(|(_, l)| l.contains("left without a place")).map(|(at, _)| self.log[at.saturating_sub(6)..=at].join("\n  ")).collect();
+        out.push_str(&format!("\nsteps that left a buffer without a place:\n  {}", marks.join("\n  ...\n  ")));
         out
     }
 }

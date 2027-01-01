@@ -137,6 +137,34 @@ fn query_045_the_tab_follows_the_file_when_it_changes_on_disk() {
     assert!(!w.painted("Task Two"), "{:?}", w.hl.text);
 }
 
+// spec: QUERY-055, QUERY-045
+#[test]
+fn query_055_a_renamed_base_keeps_the_view_chosen_in_its_tab() {
+    // the break: leave out `crate::bases::tab::moved(..)` in `after_move`
+    let mut w = W::new("renamed", "# Host\n");
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    std::fs::write(root.join("Other.base"), TASKS_BASE).unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new("Other.base"), false);
+    w.shows("Task Two");
+    let to = w.at("Hard") + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, to, PointerButton::Primary);
+    w.shows("nonsense");
+    w.app.open(Path::new("Tasks.base"), false);
+    w.shows("Task Two");
+    let to = w.at("Where") + egui::vec2(4.0, 6.0);
+    w.hl.click(&mut w.app, to, PointerButton::Primary);
+    w.shows("A map view is not supported yet");
+    // what an earlier file of the new name left behind
+    w.app.base_tabs.entry("Jobs.base".into()).or_default().view = 0;
+    w.app.rename(Path::new("Tasks.base"), "Jobs.base").unwrap();
+    assert_eq!(w.view(), View::Base("Jobs.base".into()));
+    w.shows("A map view is not supported yet");
+    assert_eq!(w.app.base_tabs[Path::new("Jobs.base")].view, 1, "the view chosen before the rename, not the stale one");
+    assert_eq!(w.app.base_tabs[Path::new("Other.base")].view, 2, "another base keeps its own");
+    assert!(!w.app.base_tabs.contains_key(Path::new("Tasks.base")));
+}
+
 // spec: QUERY-046
 #[test]
 fn query_046_an_embed_and_a_base_block_draw_a_view_in_the_note_and_the_note_keeps_its_lines() {

@@ -216,7 +216,7 @@ impl MoveGates {
     /// Let the job run to its end: it takes the lock, `while_held` runs (the test moves the files as the job would), then it lets go of the lock and
     /// ends. The window has not followed it then.
     pub(crate) fn run_to_the_end(&self, while_held: impl FnOnce()) {
-        let wait = Duration::from_secs(30);
+        let wait = test_dir::HANG_GUARD;
         self.go.send(()).unwrap();
         self.started.recv_timeout(wait).unwrap();
         while_held();
@@ -227,7 +227,7 @@ impl MoveGates {
     /// Let the job take the lock and keep it: the move runs for longer than any wait.
     pub(crate) fn hold_the_lock(&self) {
         self.go.send(()).unwrap();
-        self.started.recv_timeout(Duration::from_secs(30)).unwrap();
+        self.started.recv_timeout(test_dir::HANG_GUARD).unwrap();
     }
 }
 
@@ -441,7 +441,7 @@ impl ShaleApp {
         let repaint = self.ctx.clone();
         let job_root = root.clone();
         let spawned = std::thread::Builder::new().name("addons-move-count".into()).spawn(move || {
-            let counted = crate::vault::Vault::open(&job_root).map(|v| preview::make(&v, &inputs)).map_err(|e| format!("the vault could not be read: {e}"));
+            let counted = crate::vault::Vault::open_existing(&job_root).map(|v| preview::make(&v, &inputs)).map_err(|e| format!("the vault could not be read: {e}"));
             let _ = tx.send(counted);
             if let Some(c) = repaint {
                 c.request_repaint();

@@ -476,7 +476,7 @@ mod tests {
     }
 
     fn wait(s: &mut Scene) {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while s.app.sync.purge.earlier.running() {
             assert!(Instant::now() < end, "the job ends");
             std::thread::sleep(Duration::from_millis(10));
@@ -544,6 +544,43 @@ mod tests {
             assert!(s.app.sync.purge.status.as_deref().is_some_and(|m| m.contains("stopped") || m.contains(&error)), "{:?}", s.app.sync.purge.status);
         }
         assert!(s.app.sync.purge.earlier.question.is_none());
+    }
+
+    // spec: CHAT-586, CHAT-576
+    #[test]
+    fn chat_586_a_search_while_a_drive_is_away_does_not_count_as_finished_and_runs_again() {
+        // the break: take `drives::check` out of `earlier_disk::on_disk_except`: the search ends without the notes of the drive
+        let mut s = scene("earlier-away");
+        let far = s.root.join("Far");
+        std::fs::create_dir(&far).unwrap();
+        std::fs::write(far.join("Mine.md"), "my words\n").unwrap();
+        crate::git::drives::testing::mount(&far);
+        history::snapshot(&s.repo, &s.app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from("Far/Mine.md")]), &s.app.sync.tree, Duration::from_secs(5)).unwrap();
+        crate::git::drives::testing::unmount(&far);
+        std::fs::remove_file(far.join("Mine.md")).unwrap();
+        {
+            let _clock = crate::time::pin_now(T0);
+            tick(&mut s);
+        }
+        {
+            let _clock = crate::time::pin_now(T0 + 400);
+            tick(&mut s);
+            assert!(s.app.sync.purge.earlier.running(), "the search was started");
+            wait(&mut s);
+        }
+        assert_eq!(phase(&s), Phase::NotFinished);
+        assert!(s.app.sync.purge.earlier.question.is_none() && s.app.sync.purge.status.as_deref().is_some_and(|m| m.contains("the folder \"Far\"")), "{:?}", s.app.sync.purge.status);
+        // the drive is back: a later look of the window searches again and asks
+        std::fs::write(far.join("Mine.md"), "my words\n").unwrap();
+        crate::git::drives::testing::mount(&far);
+        {
+            let _clock = crate::time::pin_now(T0 + 100_000);
+            tick(&mut s);
+            assert!(s.app.sync.purge.earlier.running(), "it runs again by itself");
+            wait(&mut s);
+        }
+        crate::git::drives::testing::unmount(&far);
+        assert!(s.app.sync.purge.earlier.question.is_some() && phase(&s) == Phase::Waiting);
     }
 
     // spec: CHAT-576, CHAT-448
@@ -692,7 +729,7 @@ mod tests {
         assert!(e.question.is_none() && e.synced.is_none() && !e.running() && s.app.sync.purge.ask.is_none() && !s.app.sync.purge.running());
         // the job goes on and ends: its result is not taken by the new vault, and the state of the vault it ran for is as it was (still waiting: it is asked again at the next opening)
         go.send(()).unwrap();
-        let end = Instant::now() + Duration::from_secs(30);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while s.app.busy.is_running(&EARLIER) {
             assert!(Instant::now() < end, "the job ends");
             std::thread::sleep(Duration::from_millis(10));

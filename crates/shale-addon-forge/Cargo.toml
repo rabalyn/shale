@@ -35,6 +35,5 @@ base64 = "0.22"
 [dev-dependencies]
 # the SDK's conformance kit (EXT-252)
 shale-addon-sdk = { path = "../shale-addon-sdk", features = ["testing"] }
-# unique temporary folders for the tests (DEV-052); `toml` reads the manifest and the Cargo.toml files in the guards
-test-dir = { path = "../test-dir" }
+# reads the manifest and the Cargo.toml files in the guards
 toml = { version = "1", default-features = false, features = ["parse", "serde"] }

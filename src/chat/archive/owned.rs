@@ -628,7 +628,7 @@ pub(crate) mod tests {
     /// A note of one day as the archive writes it: its messages, and the line with what was written.
     fn note(msgs: &[Msg]) -> String {
         let line = msgs.iter().filter(|m| m.body != DELETED).map(|m| Entry::new(m.anchor.clone(), value(&hashed(m)))).collect();
-        transcript::render(&Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs: msgs.to_vec(), nav: None, line, foreign: None }, false)
+        transcript::render(&Doc { pre: "---\ndate: 2026-11-27\n---\n\n# Room".into(), msgs: msgs.to_vec(), own: vec![], nav: None, line, foreign: None }, false)
     }
 
     fn merge_day(text: &str, msgs: &[Msg]) -> Merged {

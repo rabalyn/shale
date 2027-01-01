@@ -171,12 +171,38 @@ impl H {
         let r = self.r.clone();
         let out = self.ctx.run_ui(raw, |ui| {
             egui::CentralPanel::default().show(ui, |ui| {
-                let mut env = view::Env { vault: None, folds: &mut self.folds, width: &mut self.tree_width };
+                let mut env = view::Env { place: view::Place::ONLY, vault: None, folds: &mut self.folds, width: &mut self.tree_width };
                 asks = view::show(ui, &mut self.st, r.as_ref(), &mut env);
             });
         });
         self.take(out);
         asks
+    }
+
+    /// One frame with the tab drawn in two panes side by side, the pane `focused` having the focus: what each of them kept the rectangles of.
+    pub fn frame_two(&mut self, focused: usize, events: Vec<Event>) -> [Vec<(String, Rect)>; 2] {
+        self.st.now = fake::NOW;
+        self.st.tick();
+        let raw = self.raw(events);
+        let mut kept: [Vec<(String, Rect)>; 2] = Default::default();
+        let r = self.r.clone();
+        let out = self.ctx.run_ui(raw, |ui| {
+            egui::CentralPanel::default().show(ui, |ui| {
+                let all = ui.available_rect_before_wrap();
+                let half = Vec2::new(all.width() / 2.0 - 4.0, all.height());
+                for (pane, rects) in kept.iter_mut().enumerate() {
+                    let rect = Rect::from_min_size(all.min + Vec2::new(pane as f32 * (half.x + 8.0), 0.0), half);
+                    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).id_salt(("pane", pane)));
+                    child.set_clip_rect(rect);
+                    let place = view::Place { pane, focused: pane == focused };
+                    let mut env = view::Env { place, vault: None, folds: &mut self.folds, width: &mut self.tree_width };
+                    view::show(&mut child, &mut self.st, r.as_ref(), &mut env);
+                    *rects = self.st.rects.clone();
+                }
+            });
+        });
+        self.take(out);
+        kept
     }
 
     /// Frames until `done`, or the test fails (the answers of the fake source come one frame later).

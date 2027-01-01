@@ -24,9 +24,9 @@ fn data_027_a_thread_that_waits_for_the_work_is_let_go_when_the_work_says_it_is_
     let state: &'static State = Box::leak(Box::new(State::new()));
     let (tx, rx) = std::sync::mpsc::channel();
     let waiter = std::thread::spawn(move || {
-        // the hang guard of a minute: the wait ends by `finish`, not by this limit
+        // the guard against a hang: the wait ends by `finish`, not by this limit
         tx.send(()).unwrap();
-        state.wait_finished(Duration::from_secs(60))
+        state.wait_finished(test_dir::HANG_GUARD)
     });
     rx.recv().unwrap();
     state.finish();

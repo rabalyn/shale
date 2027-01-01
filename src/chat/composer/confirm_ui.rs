@@ -45,23 +45,23 @@ pub fn chips(ui: &mut Ui, st: &mut ChatState, b: &BoxRef, rects: &mut Vec<(Strin
     for (i, link) in items {
         ui.horizontal_wrapped(|ui| match &link {
             Link::Attach(c) => {
-                let l = ui.label(RichText::new(format!("📎 {} · {} · {}", c.name, c.kind(), size_words(c.size))).size(12.5));
+                let l = ui.label(RichText::new(format!("📎 {} · {} · {}", c.name, c.kind(), size_words(c.size))));
                 rects.push((format!("attach-chip:{i}"), l.rect));
                 let x = crate::clickable::pointer(ui.small_button("✕")).on_hover_text("Do not attach this file (its link leaves the text)");
                 rects.push((format!("attach-chip-remove:{i}"), x.rect));
                 if x.clicked() {
                     remove = Some(i);
                 }
-                ui.label(RichText::new("is sent as its own message after the text, once you confirm it").size(12.0).color(pal.faint));
+                ui.label(RichText::new("is sent as its own message after the text, once you confirm it").color(pal.faint));
                 if c.links_out > 0 {
                     let n = c.links_out;
                     let text = format!("It links to {n} other {}; they are not sent.", if n == 1 { "file" } else { "files" });
-                    let m = ui.label(RichText::new(text).size(12.0).color(pal.warn));
+                    let m = ui.label(RichText::new(text).color(pal.warn));
                     rects.push((format!("attach-chip-links:{i}"), m.rect));
                 }
             }
             Link::Refused { target, why } => {
-                let l = ui.label(RichText::new(format!("[[{target}]]: {why}")).size(12.5).color(pal.link_missing));
+                let l = ui.label(RichText::new(format!("[[{target}]]: {why}")).color(pal.link_missing));
                 rects.push((format!("attach-chip-refused:{i}"), l.rect));
             }
         });
@@ -90,10 +90,10 @@ fn ready_lines(ui: &mut Ui, named: &mut Vec<(String, Rect)>, p: &Prepared, kind:
         put(ui, named, "file-guarded", RichText::new(format!("Check it yourself first: {why}.")).strong().color(pal.warn));
     }
     for (i, f) in p.findings.iter().take(SHOWN_FINDINGS).enumerate() {
-        put(ui, named, &format!("file-finding:{i}"), RichText::new(format!("• {}", finding_words(f))).size(12.5).color(pal.warn));
+        put(ui, named, &format!("file-finding:{i}"), RichText::new(format!("• {}", finding_words(f))).color(pal.warn));
     }
     if p.findings.len() > SHOWN_FINDINGS {
-        ui.label(RichText::new(format!("… and {} more.", p.findings.len() - SHOWN_FINDINGS)).size(12.5).color(pal.warn));
+        ui.label(RichText::new(format!("… and {} more.", p.findings.len() - SHOWN_FINDINGS)).color(pal.warn));
     }
 }
 
@@ -155,7 +155,7 @@ pub fn dialog(ctx: &egui::Context, st: &mut ChatState) -> Option<String> {
         }
         ui.add_space(6.0);
         if let Some(why) = blocked.as_ref().filter(|_| !matches!(stage, Stage::Checking | Stage::Unsendable(_))) {
-            put(ui, &mut named, "file-blocked", RichText::new(why.as_str()).size(12.5).color(pal.faint));
+            put(ui, &mut named, "file-blocked", RichText::new(why.as_str()).color(pal.faint));
         }
         ui.horizontal(|ui| {
             if needs_check {

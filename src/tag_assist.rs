@@ -452,7 +452,7 @@ impl ListAssist {
                         }
                     }
                 });
-                ui.label(egui::RichText::new("↑↓ or Ctrl+J/K to move · Enter, Tab or click to pick · Esc to close").small().color(theme::palette().faint));
+                ui.label(egui::RichText::new("↑↓ or Ctrl+J/K to move · Enter, Tab or click to pick · Esc to close").color(theme::palette().faint));
             });
         });
         clicked

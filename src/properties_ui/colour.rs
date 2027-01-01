@@ -27,10 +27,11 @@ pub(super) fn row(ui: &mut Ui, text: &str, rel: &Path, out: &mut Option<ReaderAc
         _ => None,
     };
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("colour:").color(p.muted));
+        crate::text_select::label(ui, egui::Label::new(RichText::new("colour:").color(p.muted)));
         for i in 0..palette::NAMES.len() {
             let hue = Hue::Named(i as u8);
             let (rect, r) = ui.allocate_exact_size(vec2(16.0, 16.0), Sense::click());
+            crate::clickable::focus_ring(ui, &r);
             ui.painter().rect_filled(rect, 4.0, hue.surface(&p));
             if chosen == Some(hue) {
                 ui.painter().rect_stroke(rect.expand(2.0), 5.0, Stroke::new(1.5, p.text), StrokeKind::Outside);
@@ -39,7 +40,7 @@ pub(super) fn row(ui: &mut Ui, text: &str, rel: &Path, out: &mut Option<ReaderAc
                 *out = Some(ReaderAction::SetProperty { key: KEY.to_string(), value: Value::Text(hue.name()) });
             }
         }
-        let automatic = ui.add_enabled(held.is_some(), egui::Button::new(RichText::new("Automatic").small())).on_hover_text("Take the colour key away: the colour comes from the group or the count of the last 90 days");
+        let automatic = ui.add_enabled(held.is_some(), egui::Button::new(RichText::new("Automatic"))).on_hover_text("Take the colour key away: the colour comes from the group or the count of the last 90 days");
         if let (true, Some((key, _))) = (automatic.clicked(), &held) {
             *out = Some(ReaderAction::RemoveProperty((*key).to_string()));
         }
@@ -54,9 +55,9 @@ pub(super) fn row(ui: &mut Ui, text: &str, rel: &Path, out: &mut Option<ReaderAc
         theme::problem(ui, format!("\u{201c}{v}\u{201d} is neither a colour of the palette nor #rrggbb, so it is ignored."));
     }
     ui.horizontal(|ui| {
-        ui.label(RichText::new("shown as:").color(p.muted));
+        crate::text_select::label(ui, egui::Label::new(RichText::new("shown as:").color(p.muted)));
         if colour::mode() == Mode::Off {
-            ui.label(RichText::new("person colours are off in this vault").color(p.muted));
+            crate::text_select::label(ui, egui::Label::new(RichText::new("person colours are off in this vault").color(p.muted)));
             return;
         }
         let resolved = colour::of_path(rel);
@@ -71,9 +72,10 @@ pub(super) fn row(ui: &mut Ui, text: &str, rel: &Path, out: &mut Option<ReaderAc
         let both = if resolved.group.is_some() && resolved.personal().is_some() { ", split with the colour of the group" } else { "" };
         let label = format!("{}{name}{both}", resolved.source().label());
         let text = RichText::new(label);
-        ui.label(match resolved.text(&p) {
+        let text = match resolved.text(&p) {
             Some(c) if resolved.source() != Source::None => text.color(c),
             _ => text.color(p.muted),
-        });
+        };
+        crate::text_select::label(ui, egui::Label::new(text));
     });
 }

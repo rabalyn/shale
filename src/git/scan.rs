@@ -248,11 +248,13 @@ struct Reader {
     home: Option<PathBuf>,
     seen: Vec<PathBuf>,
     out: Vec<Setting>,
+    /// the files that an `include` named
+    included: Vec<PathBuf>,
 }
 
 impl Reader {
     fn new(home: Option<PathBuf>) -> Reader {
-        Reader { home, seen: vec![], out: vec![] }
+        Reader { home, seen: vec![], out: vec![], included: vec![] }
     }
 
     /// The settings of `file`, each `include` followed where it stands. `~/` is the home, a relative path is relative to
@@ -280,6 +282,7 @@ impl Reader {
                 None => file.parent().map(|d| d.join(&value)),
             };
             if let Some(path) = path {
+                self.included.push(path.clone());
                 self.file(&path, depth + 1);
             }
         }
@@ -307,13 +310,22 @@ pub(super) fn config_dirs(git_dir: &Path) -> Vec<PathBuf> {
 /// Every setting of the repository's own configuration: `config` and `config.worktree` of the git directory and of its
 /// common directory (`commondir`), and the files they include.
 pub fn settings(git_dir: &Path) -> Vec<Setting> {
+    repository(git_dir).out
+}
+
+/// The files that the repository's own configuration includes, directly or through one of them.
+pub(super) fn included_files(git_dir: &Path) -> Vec<PathBuf> {
+    repository(git_dir).included
+}
+
+fn repository(git_dir: &Path) -> Reader {
     let mut reader = Reader::new(crate::userdirs::home_dir());
     for dir in config_dirs(git_dir) {
         for name in ["config", "config.worktree"] {
             reader.file(&dir.join(name), 0);
         }
     }
-    reader.out
+    reader
 }
 
 /// The settings of the person's own git configuration (system, `$XDG_CONFIG_HOME/git/config`, `~/.gitconfig`; in the

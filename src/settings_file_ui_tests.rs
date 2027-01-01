@@ -801,10 +801,17 @@ fn cfg_095_a_calendar_added_in_the_window_and_another_one_changed_in_the_file_ar
     assert!(w.won_told().is_empty(), "nothing was changed on both sides: {:?}", w.toasts());
 }
 
+/// The manifest of the add-on whose crate is `folder`, with its texts; none for a crate without one.
+fn bundled_manifest(folder: &Path) -> Option<shale_source_protocol::Manifest> {
+    let text = std::fs::read_to_string(folder.join("manifest.toml")).ok()?;
+    let id = folder.file_name()?.to_str()?;
+    Some(crate::extension::texts::read_manifest(&text, &crate::extension::texts::Package::downloaded(folder.to_path_buf(), id)).unwrap())
+}
+
 /// The settings sections of every bundled add-on that has settings, as the window publishes them.
 fn bundled_sections() -> crate::registry::Registry<crate::addon_settings::Section> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
-    let mut manifests: Vec<shale_source_protocol::Manifest> = std::fs::read_dir(crates).unwrap().filter_map(|e| std::fs::read_to_string(e.unwrap().path().join("manifest.toml")).ok()).map(|text| toml::from_str(&text).unwrap()).collect();
+    let mut manifests: Vec<shale_source_protocol::Manifest> = std::fs::read_dir(crates).unwrap().filter_map(|e| bundled_manifest(&e.unwrap().path())).collect();
     manifests.sort_by(|a, b| a.id.cmp(&b.id));
     let mut reg = crate::registry::Registry::new();
     for m in manifests {

@@ -15,7 +15,8 @@ use super::names;
 use super::seen;
 use super::trail_file;
 use super::*;
-use std::collections::BTreeMap;
+use crate::vault::unread_links::{self, UnreadNote};
+use std::collections::{BTreeMap, HashMap};
 
 /// Where the checked files are remembered (a synced file of the vault, SYNC-095).
 pub const CHECKED: &str = ".shale/push-checked.json";
@@ -31,8 +32,9 @@ pub enum Why {
     Found(crate::personal_data::Kind, usize),
     /// A private note links this file (ADDON-036); the file lies outside the private folders (`z_media/`, a shared file).
     Linked,
-    /// A private note (in a private folder) cannot be read, so its links are not known; this file is new in the push and no readable note links it, so it may be what that note links
-    /// (#1487). Carries the path of the (first) unreadable note.
+    /// A note cannot be read, so its links are not known, and it may link this file (which is no note): its bytes name it (whatever folder the note is in, the file new
+    /// or changed, #1823), or nothing is known of its bytes, or the note lies in a private folder and the file is new in the push and no readable note links it
+    /// (#1487). Carries the path of the (first) such note.
     LinkedUnknown(String),
     /// A note of an address book cannot be read (#1544), so its names and addresses were not looked for in this file, which has no other reason to be held; carries
     /// the path of the (first) such note. Not given to the sync's own files ([`of_the_sync`]).
@@ -52,7 +54,7 @@ impl Why {
             Why::Found(k, 0) => format!("a {} in its name or as a whole", k.label()),
             Why::Found(k, line) => format!("a {} on line {line}", k.label()),
             Why::Linked => "linked by a private note, so it counts as private".to_string(),
-            Why::LinkedUnknown(note) => format!("the private note “{note}” cannot be read, so Shale cannot tell whether it links this file"),
+            Why::LinkedUnknown(note) => format!("the note “{note}” cannot be read, so Shale cannot tell whether it links this file"),
             Why::ContactUnread(note) => format!("the contact note “{note}” cannot be read, so Shale cannot tell whether this file holds that person's name or address"),
             Why::NotATrail => "below the folder of the list of private notes and no file of that list; move it out of the folder".to_string(),
         }
@@ -208,8 +210,11 @@ pub(super) struct Links {
     private: std::collections::BTreeSet<PathBuf>,
     /// the files that any readable note links
     readable: std::collections::BTreeSet<PathBuf>,
-    /// the notes in a private folder that cannot be read, so their links are not known (sorted); one outside the private folders is not here: its type is not known either, and the note itself is held
-    unreadable: Vec<String>,
+    /// the notes in a private folder that cannot be read, so their links are not known (sorted)
+    unreadable_private: Vec<String>,
+    /// every note that cannot be read, whatever its folder (sorted by name, #1823). What it may link is **not kept here**: its file is read by each check that needs it
+    /// ([`named_by_unreadable`]), so the list of [`seen`] cannot go stale when the file changes
+    unreadable: Vec<PathBuf>,
 }
 
 impl Links {
@@ -220,12 +225,15 @@ impl Links {
 
     /// The links of `notes` `(path, is of a private type, index entry)`, conflict copies left out by the caller; no text is read.
     pub(super) fn from_notes<'a>(notes: impl Iterator<Item = (&'a Path, bool, &'a crate::vault::NoteIndex)>, folders: &[String]) -> Links {
-        let mut links = Links { private: Default::default(), readable: Default::default(), unreadable: vec![] };
+        let mut links = Links { private: Default::default(), readable: Default::default(), unreadable_private: vec![], unreadable: vec![] };
         for (src, typed, note) in notes {
             let name = crate::vault::rel_to_string(src);
             let in_folder = in_any_folder(&name, folders);
-            if note.unreadable.is_some() && in_folder {
-                links.unreadable.push(name);
+            if note.unreadable.is_some() {
+                links.unreadable.push(src.to_path_buf());
+                if in_folder {
+                    links.unreadable_private.push(name);
+                }
             }
             for to in note.resolved.iter().flatten().filter(|r| *r != src && no_note(r)) {
                 if typed || in_folder {
@@ -234,9 +242,31 @@ impl Links {
                 links.readable.insert(to.clone());
             }
         }
-        links.unreadable.sort();
+        links.unreadable_private.sort();
+        links.unreadable.sort_by_cached_key(|p| crate::vault::rel_to_string(p));
         links
     }
+}
+
+/// The files of `files` that a note which cannot be read may link (#1823): the key of the file name, with the first of these notes by name. Each note is read
+/// once and its texts are gone through once for all the names. A note that is gone meanwhile links nothing; one that cannot be read at all or is larger than
+/// the check reads may link every file, since nothing is known of its links.
+fn named_by_unreadable(vault: &Path, notes: &[PathBuf], files: &[Changed]) -> HashMap<String, String> {
+    let keys: Vec<String> = files.iter().filter(|(p, _, _)| no_note(p) && !dotted(p)).map(|(p, _, _)| unread_links::file_key(p)).collect();
+    let names: Vec<&str> = keys.iter().map(String::as_str).collect();
+    let mut named = HashMap::new();
+    for rel in notes {
+        let linked: Vec<&str> = match UnreadNote::read(&vault.join(rel), Some(MAX_SCAN)) {
+            Ok(None) => continue,
+            Ok(Some(note)) => note.may_link(&names).into_iter().collect(),
+            Err(_) => names.clone(),
+        };
+        let note = crate::vault::rel_to_string(rel);
+        for name in linked {
+            named.entry(name.to_string()).or_insert_with(|| note.clone());
+        }
+    }
+    named
 }
 
 fn no_note(p: &Path) -> bool {
@@ -403,15 +433,22 @@ pub(super) fn findings_from(source: Source, git: &Git, vault: &Path, folders: &[
     // (a media file a private note links, ADDON-036)
     let index = || known.index().map(|i| &i.links);
     let linked = |p: &Path| no_note(p) && index().is_some_and(|l| l.private.contains(p));
-    // (#1487) a private note that cannot be read may link this new file; no readable note does
+    // a note that cannot be read may link this file
+    let unread = std::cell::OnceCell::new();
     let maybe_linked = |p: &Path, new: bool| -> Option<Why> {
         // a dotted path is never in the vault's index (`walk` skips every such name), so no note can link it
-        if !new || !no_note(p) || dotted(p) {
+        if !no_note(p) || dotted(p) {
             return None;
         }
         let l = index()?;
-        let note = l.unreadable.first()?;
-        (!l.readable.contains(p)).then(|| Why::LinkedUnknown(note.clone()))
+        // (#1823) any such note, by what its file says: the file new or changed, linked by a readable note or not
+        let named = unread.get_or_init(|| named_by_unreadable(vault, &l.unreadable, files)).get(&unread_links::file_key(p));
+        // (#1487) and a private one, whose bytes may not show the name, may link any new file that no readable note links
+        let note = match named {
+            Some(note) => note,
+            None => l.unreadable_private.first().filter(|_| new && !l.readable.contains(p))?,
+        };
+        Some(Why::LinkedUnknown(note.clone()))
     };
     files
         .iter()

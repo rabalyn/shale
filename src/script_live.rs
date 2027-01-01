@@ -468,8 +468,8 @@ mod tests {
         let mut cat = crate::program::unconfined("sh", crate::program::Why::TestOnly);
         cat.arg("-c").arg(format!("head -n 1 > '{}'; cat >/dev/null", out.display()));
         children.spawn(cat, "{\"hello\":1}").unwrap();
-        let t0 = std::time::Instant::now();
-        while std::fs::read_to_string(&out).unwrap_or_default().is_empty() && t0.elapsed() < std::time::Duration::from_secs(10) {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::fs::read_to_string(&out).unwrap_or_default().is_empty() && std::time::Instant::now() < end {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert_eq!(std::fs::read_to_string(&out).unwrap().trim(), "{\"hello\":1}");

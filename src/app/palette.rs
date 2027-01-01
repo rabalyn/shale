@@ -31,12 +31,19 @@ impl ShaleApp {
     /// The keys of the palette and of the notifications, which the shortcut dispatcher reads with the Global action.
     pub(crate) fn palette_keys(&mut self, ctx: &egui::Context, action: Option<KeyAction>) {
         self.notify_keys(action);
+        // the command palette's way to the actions whose keys `interface_size_tick` takes (CFG-099)
+        if let Some(a) = action {
+            self.interface_action(ctx, a);
+        }
         if action == Some(KeyAction::CommandPalette) {
             self.open_palette(ctx);
         }
         // the capture menu (TPL-030)
         if action == Some(KeyAction::CaptureOpen) && self.modal.is_none() {
             self.capture_open();
+        }
+        if action == Some(KeyAction::TickTask) {
+            self.tick_task_start(ctx);
         }
     }
 
@@ -66,6 +73,10 @@ impl ShaleApp {
         // another dialog that holds something stays: the palette is not opened over it (#1519); the box that is open is not opened again
         if !matches!(self.modal, Some(Modal::Palette)) && self.refuse_for_dialog() {
             return;
+        }
+        // what is typed behind the key waits for the box (KEY-092); an open box has the keyboard already
+        if !matches!(self.modal, Some(Modal::Palette)) {
+            crate::typed_ahead::opened(ctx);
         }
         self.register_palette_builtins();
         let context = self.palette_context(ctx);
@@ -103,6 +114,9 @@ impl ShaleApp {
         handler(self, &flow);
         self.palette.finish_call(ctx);
         if self.palette.is_open() {
+            if !matches!(self.modal, Some(Modal::Palette)) {
+                crate::typed_ahead::opened(ctx);
+            }
             self.show_palette_box();
         }
     }
@@ -120,6 +134,7 @@ impl ShaleApp {
         if !self.palette.is_open() {
             // the flow is over, answered or cancelled: the template's questions go with it (TPL-004)
             self.palette_handlers.remove(super::templates::SOURCE);
+            self.palette_handlers.remove(super::tick_task::SOURCE);
             self.palette_handlers.remove(super::person_link::SOURCE);
             self.palette_handlers.remove(super::template_merge::SOURCE);
             self.palette_handlers.remove(super::template_event_people::SOURCE);

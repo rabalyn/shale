@@ -1644,6 +1644,7 @@ fn data_021_the_one_list_of_hidden_names_matches_every_name_the_crate_makes() {
         assert!(HIDDEN_GLOBS.iter().any(|g| name.starts_with(g.trim_end_matches('*'))), "{name}");
     }
     assert!(!is_hidden_name("note.md") && !is_hidden_name(".shale-tmpfile"));
+    assert!(is_save_leftover(".shale-tmp-1") && is_save_leftover(".shale-swap-1") && !is_save_leftover(".shale-case-1") && !is_save_leftover("note.md"));
 }
 
 // spec: DATA-004
@@ -1962,6 +1963,20 @@ fn data_003_a_file_saved_after_the_look_is_not_removed() {
     assert_eq!(names(&d), vec![TARGET]);
     assert!(remove_if_unchanged_in(&d, &p, b"theirs").unwrap());
     assert!(!remove_if_unchanged_in(&d, &p, b"theirs").unwrap(), "gone already");
+    assert_eq!(names(&d), Vec::<String>::new());
+}
+
+// spec: DATA-003, DATA-022
+#[test]
+fn data_003_a_file_that_cannot_be_looked_at_before_its_removal_is_back_where_it_was() {
+    let d = quiet_dir("remove-look");
+    let p = d.join(TARGET);
+    fs::write(&p, OLD).unwrap();
+    let err = remove_if_in(&d, &p, |_| Err(io::Error::other("no look"))).unwrap_err();
+    assert!(err.to_string().contains("no look"), "{err}");
+    assert!(!remove_if_in(&d, &p, |now| Ok(fs::read(now)? != OLD)).unwrap());
+    assert_eq!((fs::read(&p).unwrap(), names(&d)), (OLD.to_vec(), vec![TARGET.to_string()]));
+    assert!(remove_if_in(&d, &p, |now| Ok(fs::read(now)? == OLD)).unwrap());
     assert_eq!(names(&d), Vec::<String>::new());
 }
 

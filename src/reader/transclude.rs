@@ -63,7 +63,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
         ui.set_width(ui.available_width());
         let name = vault.file(&rel).map(|f| f.display_name()).unwrap_or_default();
         let caption = format!("{name}{}", part.map(|p| format!(" › {}", p.trim())).unwrap_or_default());
-        let source = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(caption).small().color(theme::palette().link)));
+        let source = crate::text_select::link(ui, egui::Label::new(egui::RichText::new(caption).color(theme::palette().link)));
         if source.on_hover_text("Open the source note").clicked() {
             *out = Some(ReaderAction::OpenLink { target: l.target.clone(), heading: l.heading.clone(), new_tab: false, at: None });
         }

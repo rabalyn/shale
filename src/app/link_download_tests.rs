@@ -321,13 +321,13 @@ fn ext_450_a_change_in_the_list_lasts_until_it_closes_and_does_not_touch_the_set
 #[test]
 fn ext_447_the_keys_line_shows_the_shortcuts_that_are_set_now() {
     let mut w = W::new("dl-keys", "dqe").consent();
-    w.app.cfg.keybindings.insert("note.link_size".into(), vec!["Alt+Shift+K".into()]);
+    w.app.cfg.keybindings.insert("note.link_size".into(), vec!["Alt+Shift+H".into()]);
     w.app.keymap = crate::keys::Keymap::from_overrides(&w.app.cfg.keybindings);
     w.hit("Photo.jpg");
     w.list("Photo.jpg");
     assert!(w.painted("Alt+Shift+L"));
     w.press(Key::L, Modifiers::ALT | Modifiers::SHIFT);
-    assert!(w.painted("Alt+Shift+K") && !w.painted("Alt+Shift+S"));
+    assert!(w.painted("Alt+Shift+H") && !w.painted("Alt+Shift+S"));
 }
 
 // spec: EXT-447, IMM-005
@@ -1094,8 +1094,10 @@ struct Arrival {
 impl Arrival {
     /// Saves it into a new vault whose note has the placeholder, open in a tab or not, with the fault that `arm` sets. Gives the vault, the files
     /// of its top folder before and the write steps.
-    fn save(&self, w: &mut W, open: bool, arm: impl FnOnce() -> fault::Armed) -> (test_dir::TestDir, Vec<String>, Vec<Step>) {
-        let vault = test_dir::TestDir::new("link-download-full-disk");
+    fn save(&self, w: &mut W, vaults: &Path, open: bool, arm: impl FnOnce() -> fault::Armed) -> (PathBuf, Vec<String>, Vec<Step>) {
+        // (below `vaults`, which outlives the window: leaving a vault writes into it once more)
+        let vault = vaults.join(format!("v{}", std::fs::read_dir(vaults).unwrap().count()));
+        std::fs::create_dir(&vault).unwrap();
         std::fs::write(vault.join("A.md"), W::placeholder("Photo.jpg")).unwrap();
         w.app.open_vault(&vault);
         if open {
@@ -1120,9 +1122,9 @@ impl Arrival {
 
     /// The disk is full at one write step: the media folder holds nothing or the whole file, the note's text on disk is the old one or the whole
     /// new one, the person is told, and no other file appears.
-    fn check(&self, w: &mut W, open: bool, step: Step, nth: usize) {
+    fn check(&self, w: &mut W, vaults: &Path, open: bool, step: Step, nth: usize) {
         let label = format!("open {open}, {step:?} {nth}");
-        let (vault, before, _) = self.save(w, open, || fault::arm(step, nth, Fault::NoSpace));
+        let (vault, before, _) = self.save(w, vaults, open, || fault::arm(step, nth, Fault::NoSpace));
         let saved = saved_in(&vault);
         assert!(saved.len() <= 1, "{label}: {saved:?}");
         for file in &saved {
@@ -1155,6 +1157,8 @@ impl Arrival {
 // spec: EXT-441, DATA-035
 #[test]
 fn ext_441_a_full_disk_at_any_write_step_leaves_no_part_of_a_file_and_an_old_or_new_note() {
+    // declared before the window, so it goes after it
+    let vaults = test_dir::TestDir::new("link-download-full-disk");
     let mut w = W::new("dl-full", "dsr").consent().setting("original", "keep");
     let rescued = test_dir::TestDir::new("link-download-full-disk-recovery");
     w.app.recovery.root = rescued.join("recovery");
@@ -1164,12 +1168,12 @@ fn ext_441_a_full_disk_at_any_write_step_leaves_no_part_of_a_file_and_an_old_or_
     let arrival = Arrival { request: r.request, server: r.server, name: fetched.name, bytes, made: fetched.made, ending: fetched.ending };
     for open in [true, false] {
         // (a fault that never fires, to learn the steps)
-        let (_vault, _, steps) = arrival.save(&mut w, open, || fault::arm(Step::MoveRemove, usize::MAX, Fault::Error));
+        let (_vault, _, steps) = arrival.save(&mut w, &vaults, open, || fault::arm(Step::MoveRemove, usize::MAX, Fault::Error));
         let writes = steps.iter().filter(|s| **s == Step::OpenTemp).count();
         assert!(writes >= 3, "the picture, the index and the note are written on this thread: {steps:?}");
         for (i, step) in steps.iter().enumerate() {
             let nth = steps[..i].iter().filter(|s| *s == step).count();
-            arrival.check(&mut w, open, *step, nth);
+            arrival.check(&mut w, &vaults, open, *step, nth);
         }
     }
     assert_eq!(w.spool.size(), 0);

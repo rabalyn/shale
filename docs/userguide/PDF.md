@@ -13,6 +13,14 @@ Two notes called the same share that path (`Work/Plan.md` and `Home/Plan.md` bot
 without asking: the first press of **Export** says so, and the second one, for the same note and file, replaces it.
 The same note can also become a Word file: see [[Import#Export to Word]].
 
+**A drawing in several pages.** The dialog of a drawing has the paper sizes A0 to A5, Letter and Legal, and a page
+that fits the drawing. With an A format, **Pages at a scale** splits a large drawing into sheets instead of making it
+smaller: choose the scale (100 % is the size on screen) and, to glue the sheets together, **Overlap 10 mm**. The
+sheets are cut between your shapes, so that a shape with its label and a group stay on one sheet as long as they fit
+on one. Sheets with nothing on them are left out, and each sheet says its place in the lower right corner, such as
+*Page B2 of A1–C4* (second row, second column). The dialog says how many pages come out, also when the notices of
+manufacturers need a page of their own. More than 100 pages are not made; choose a smaller scale or a larger paper.
+
 A **Table of contents** (a checkbox in the dialog, on by default) puts a *Contents* page after the title: the
 `#`–`###` headings, indented by level, with their numbers (see [[Notes and links]]), a dotted leader and the page
 they start on; each line is a link to that page, and the text starts on the next page (the box **Page break after the table of
@@ -88,12 +96,12 @@ fonts…"), so it opens at once; an export that needs an installed font waits fo
 A note can say how it is printed, in its properties (front matter, see [[Notes and links]]). The export dialog opens with the note's
 paper, margins, text size, title and contents already filled in, and you can still change them there; the keys that
 the dialog has no box for (the line and paragraph spacing, the alignment and the heading colour) are read from the note
-when you export. Every key is optional, and a value Shale cannot read is ignored, so the default stays. Any note can carry these keys; a Word file imported with
+when you export. `shale export pdf <note.md>` makes the PDF with what the dialog starts with. Every key is optional, and a value Shale cannot read is ignored, so the default stays. Any note can carry these keys; a Word file imported with
 [[Import]] gets them from the document's page setup and styles.
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
-| `print-paper` | `A4`, `A5`, `Letter`, `Legal`, or `<W>x<H>mm` such as `148x210mm`; a width larger than the height is landscape | `A4` | The paper size, and so its orientation. |
+| `print-paper` | `A3`, `A4`, `A5`, `Letter`, `Legal`, or `<W>x<H>mm` such as `148x210mm`; a width larger than the height is landscape | `A4` | The paper size, and so its orientation. |
 | `print-margins` | four numbers in mm: `top right bottom left` | `20 20 20 20` | The white space around the text. |
 | `print-font` | `serif`, `sans`, `mono`, the name of a font family (installed, or in the vault's `fonts/` folder), or a vault path to a font file such as `fonts/Garamond.otf` | `sans` | The body font: `serif` is Liberation Serif (metric-compatible with Times New Roman), `sans` is Ubuntu Light, `mono` is Hack. A family is set with its own bold and italic faces; a face it lacks is imitated, and the export says so. A font that is not found, cannot be read or may not be embedded (its licence) is told as a warning and the next choice is used; the PDF is made anyway. Only the characters the PDF uses are embedded. |
 | `print-font-sans` | a family name or a vault path | the body font | The font of headings, the title, the contents and the page numbers. |
@@ -280,7 +288,8 @@ the ones above.
 This guide is such a book (its thesis sample is a book of its own and is not in it): "Start here" is its folder note, and `scripts/userguide-pdf.sh` makes its PDF
 (every release has it as `shale-userguide-<version>.pdf`).
 On the command line, `shale export pdf <folder> -o <file.pdf>` writes the book of a folder without opening
-a window (A4, numbered headings, title page, contents, each note on a new page), and `shale export pdf <note.md> -o <file.pdf>`
+a window (A4, title page, contents, each note on a new page; headings numbered as your setting says, and the folder note's
+`print-toc-page-break` and `print-include-books` are followed), and `shale export pdf <note.md> -o <file.pdf>`
 writes one note; it ends with 0, or with 1 and the reason on stderr (all commands: [[Command line]]). On Windows the
 `shale.com` next to `shale.exe` makes `cmd.exe` wait for it, so the exit code is right.
 

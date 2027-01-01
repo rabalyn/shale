@@ -3,7 +3,7 @@
 
 use crate::format::{self, Cmd};
 use crate::i18n::tr;
-use crate::key_badges::Badges;
+use crate::key_badges::{Badges, Face};
 use crate::keys::Action;
 use crate::markdown::Align;
 use crate::note_entries::{self, lists, row, row::Columns, Item, Keys, What, BUTTON_KEYS};
@@ -11,7 +11,8 @@ use crate::theme;
 use eframe::egui::{self, text::LayoutJob, Color32, CornerRadius, FontId, Pos2, Rect, Response, Sense, Stroke, TextFormat, Ui, Vec2};
 use std::ops::Range;
 
-mod key_list;
+pub(crate) mod key_list;
+mod key_rows;
 
 pub use row::PaintNamed;
 
@@ -249,7 +250,7 @@ pub struct FormatBar {
     /// a popup to open in the next frame (the key of its button, KEY-015)
     open_request: Option<Menu>,
     /// the Insert or Link list opened or taken over by the keyboard (EDIT-492)
-    by_keys: Option<key_list::KeyList>,
+    by_keys: Option<key_list::KeyList<bool>>,
     custom_mark: Color32,
     custom_font: Color32,
     /// the colours last used, shown on the two colour buttons
@@ -327,8 +328,11 @@ fn tool_part(ui: &mut Ui, (s, width): (f32, f32), round: CornerRadius, on: bool,
     if on {
         ui.painter().rect_filled(r, round, theme::palette().bg_active);
         crate::clickable::hover_ring(ui, &resp);
-    } else if hovered {
-        ui.painter().rect_filled(r, round, theme::palette().bg_hover);
+    } else {
+        crate::clickable::focus_ring(ui, &resp);
+        if hovered {
+            ui.painter().rect_filled(r, round, theme::palette().bg_hover);
+        }
     }
     let c = if !enabled {
         theme::palette().faint
@@ -478,6 +482,11 @@ fn menu_tool(ui: &mut Ui, s: f32, text: &str, enabled: bool, tip: &str) -> Respo
     })
 }
 
+/// Where the word of a [`menu_tool`] ends, for its badge (KEY-016): the caret is after it.
+fn menu_face(s: f32) -> Face {
+    Face::Text { pad: 19.0 * s }
+}
+
 /// A popup below `anchor`, opened and closed by `toggle`.
 fn popup<'a>(anchor: &'a Response, id: egui::Id, toggle: bool) -> egui::Popup<'a> {
     egui::Popup::menu(anchor).id(id).open_memory(toggle.then_some(egui::SetOpenCommand::Toggle))
@@ -505,6 +514,20 @@ fn submenu(ui: &mut Ui, palettes: &Palettes, item: &Item, enabled: bool, columns
         row::dress(ui, &response, &label, item.picture().as_ref(), palettes.icon);
         crate::script::hint(ui.ctx(), &label, response.rect);
     });
+}
+
+/// The key of `action` as a further line of the hover text, so that the button keeps its name (KEY-015).
+pub(crate) fn key_hover_of(resp: Response, keys: &note_entries::Keys, action: Action) -> Response {
+    let key = note_entries::key_of(keys, Some(action));
+    if key.is_empty() {
+        resp
+    } else {
+        resp.on_hover_text(key)
+    }
+}
+
+fn key_hover(resp: Response, palettes: &Palettes, action: Action) -> Response {
+    key_hover_of(resp, palettes.keys, action)
 }
 
 /// Whether an entry of the link or insert list can be chosen: in a table cell only what keeps to its line.
@@ -545,7 +568,7 @@ fn callout_list(ui: &mut Ui, cell: bool, palettes: &Palettes) -> Option<Act> {
 
 /// The name of a heading level in a list, as big as the level is in a note.
 pub fn heading_name(name: &str, level: u8) -> egui::RichText {
-    egui::RichText::new(name).size(13.0 + (crate::editor::heading_scale(level) - 1.0) * 6.0)
+    egui::RichText::new(name).size(crate::theme::body_font().size + (crate::editor::heading_scale(level) - 1.0) * 6.0)
 }
 
 /// Normal text and H1 to H6 (EDIT-026).
@@ -622,11 +645,11 @@ impl FormatBar {
         self.open_request = Some(menu);
     }
 
-    /// The key of the Insert list: it opens with the keyboard in it, and closes again (KEY-090).
-    pub fn key_insert(&mut self) {
-        self.by_keys = match self.by_keys {
-            Some(_) => None,
-            None => Some(key_list::KeyList::new(false)),
+    /// The key of the Link list (`link`) or the Insert list: it opens with the keyboard in it, and closes again (KEY-090).
+    pub fn key_list(&mut self, link: bool) {
+        self.by_keys = match &self.by_keys {
+            Some(open) if open.menu == link => None,
+            _ => Some(key_list::KeyList::new(link)),
         };
     }
 
@@ -648,7 +671,11 @@ impl FormatBar {
 
     /// One frame of the list at `at`, while there is no row of buttons to hang it on.
     pub fn keys_at(&mut self, ui: &mut Ui, at: Pos2, cell: bool, palettes: &Palettes) -> Option<Act> {
-        let done = self.by_keys.as_mut()?.show(ui, at, cell, palettes);
+        let list = self.by_keys.as_mut()?;
+        let link = list.menu;
+        let rows = |inner| key_rows::rows(link, inner, cell, palettes);
+        let layer = egui::Id::unique(("insert-keys", palettes.text));
+        let done = list.show(ui, at, &key_list::Source { layer, rows: &rows, above: None, keys: palettes.keys, icon: palettes.icon });
         if done.close {
             self.by_keys = None;
         }
@@ -720,15 +747,19 @@ impl FormatBar {
                             }
                             heading = Some(resp);
                         }
-                        Tool::Link => link = Some(menu_tool(ui, sc, &t.label(), true, &tr("menu-link-to"))),
+                        Tool::Link => {
+                            let resp = menu_tool(ui, sc, &t.label(), true, &tr("menu-link-to"));
+                            let resp = key_hover(resp, palettes, Action::NoteLinkMenu);
+                            bar.badges.paint_on(ui, resp.rect, menu_face(sc), Action::NoteLinkMenu);
+                            link = Some(resp);
+                        }
                         Tool::Insert => {
                             let resp = menu_tool(ui, sc, &t.label(), true, &t.label());
-                            // the key below the name, so the button keeps its name
                             let key = note_entries::key_of(palettes.keys, Some(Action::NoteInsertMenu));
-                            let resp = if key.is_empty() { resp } else { resp.on_hover_text(key) };
+                            let resp = key_hover(resp, palettes, Action::NoteInsertMenu);
                             if !cell {
-                                bar.badges.paint(ui, resp.rect, Action::NoteCallout);
-                                bar.badges.paint(ui, resp.rect, Action::NoteInsertMenu);
+                                // one badge at the corner: the callout menu's only while the list has no key (KEY-016)
+                                bar.badges.paint_on(ui, resp.rect, menu_face(sc), if key.is_empty() { Action::NoteCallout } else { Action::NoteInsertMenu });
                             }
                             insert = Some(resp);
                         }
@@ -760,7 +791,7 @@ impl FormatBar {
         self.popups(&drawn.inner, row, level, cell, palettes, &mut out);
         if let Some(list) = &self.by_keys {
             let drawn = &drawn.inner;
-            let anchor = if list.link { &drawn.link } else { &drawn.insert };
+            let anchor = if list.menu { &drawn.link } else { &drawn.insert };
             let at = anchor.as_ref().unwrap_or(&drawn.more).rect.left_bottom();
             out = self.keys_at(ui, at, cell, palettes).or(out);
         }
@@ -888,7 +919,7 @@ impl FormatBar {
         // what the popup picked: a colour, or (`Some(None)`) "no colour"
         let mut pick: Option<Option<[u8; 3]>> = None;
         ui.set_min_width(190.0);
-        ui.label(egui::RichText::new(&tip).small().color(theme::palette().muted));
+        ui.label(egui::RichText::new(&tip).color(theme::palette().muted));
         let presets = if mark { palettes.highlight } else { palettes.font };
         // the digit keys pick: 1 to 8 the swatches in order, 0 the none button (EDIT-113)
         match take_digit(ui, palettes.text) {

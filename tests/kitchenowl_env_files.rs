@@ -2,6 +2,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::process::Command;
 
 fn read(path: &str) -> String {
     fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap_or_else(|e| panic!("{path}: {e}"))
@@ -41,4 +42,39 @@ fn dev_242_the_helper_takes_the_lock_and_the_time_limit_and_the_seed_stays_on_th
     for scheme in ["http://", "https://"] {
         assert!(!seed.contains(scheme), "the seed knows no address but the one passed in");
     }
+}
+
+// spec: DEV-243
+#[test]
+fn dev_243_the_suite_is_in_the_list_of_env_tests_and_named_for_its_files() {
+    let runner = read(".forgejo/scripts/env-tests.sh");
+    let list = runner.lines().find_map(|l| l.strip_prefix("all_suites=\"")).expect("the runner has an all_suites= line");
+    assert!(list.trim_end_matches('"').split_whitespace().any(|s| s == "kitchenowl_env"), "the suite is in the one list of suites");
+    assert!(runner.contains("cargo build --locked -p shale-addon-kitchenowl >"), "the real helper is built first");
+    assert!(runner.contains("'^(crates/shale-addon-kitchenowl/|src/link_env_tests/|src/extension/lists/|tests/kitchenowl-env/)'"), "a change of the add-on or the stack names the suite");
+}
+
+// spec: KOW-011, DEV-243
+#[test]
+fn kow_011_the_side_by_side_run_stays_on_loopback_and_away_from_the_persons_profile() {
+    let steps = read("tests/kitchenowl-env/side_by_side.py");
+    assert_eq!(steps.matches("HTTPConnection(").count(), steps.matches("HTTPConnection(\"127.0.0.1\", ").count(), "it asks 127.0.0.1 only");
+    assert!(steps.contains("ThreadingHTTPServer((\"127.0.0.1\", RELAY)"), "the relay listens on 127.0.0.1 only");
+    let shale = read("tests/kitchenowl-env/side-by-side-shale.sh");
+    for own in ["HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "FAKE_SECRET_DIR"] {
+        assert!(shale.contains(&format!("\"{own}=$profile/")), "{own} is a folder of the run");
+    }
+    assert!(shale.contains("-u DBUS_SESSION_BUS_ADDRESS"), "no session bus, so no real keyring");
+}
+
+// spec: KOW-011, DEV-243
+#[test]
+fn kow_011_the_side_by_side_run_finds_what_is_wrong() {
+    if !Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
+        eprintln!("skipped: python3 is not installed");
+        return;
+    }
+    let test = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/kitchenowl-env/side_by_side_test.py");
+    let out = Command::new("python3").arg("-I").arg(test).output().expect("python3 runs");
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
 }

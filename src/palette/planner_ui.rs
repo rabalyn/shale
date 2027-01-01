@@ -248,7 +248,7 @@ fn results(ui: &mut Ui, list: &EventList, found: &[usize], sel: usize) -> Option
 
 /// An answer for `show`: the row `i`, as the line of the step that stands for it.
 fn pick(i: usize) -> (Outcome, Vec<Item>) {
-    (Outcome::Pick(0), vec![Item { id: i.to_string(), label: String::new(), group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, recent: None }])
+    (Outcome::Pick(0), vec![Item { id: i.to_string(), label: String::new(), group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, also: String::new(), recent: None }])
 }
 
 /// One frame of the planner: the keys, the toolbar, the grid or the results, the search field. Returns what `ui::body` returns: a pick of a

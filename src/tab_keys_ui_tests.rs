@@ -166,3 +166,57 @@ fn key_039_the_keys_are_rebindable_and_clash_free() {
     w.press(Key::PageUp, CTRL);
     assert_eq!(w.open_in(0), "C.md", "the other action keeps its keys");
 }
+
+// spec: NAV-016, UX-002
+#[test]
+fn nav_016_the_open_tab_is_pinned_and_moved_by_actions() {
+    let mut w = W::new("actions");
+    for (action, text) in [(Action::PinTab, "F7"), (Action::MoveTabLeft, "F8"), (Action::MoveTabRight, "F9")] {
+        w.app.keymap.set(action, Binding::parse(text).unwrap()).unwrap();
+    }
+    let order = |w: &W| w.app.tabbar.tabs.iter().map(|t| t.view.path().unwrap().display().to_string()).collect::<Vec<_>>();
+    assert_eq!(order(&w), ["A.md", "B.md", "C.md"]);
+    w.press(Key::F8, Modifiers::NONE);
+    assert_eq!(order(&w), ["A.md", "C.md", "B.md"]);
+    w.press(Key::F9, Modifiers::NONE);
+    w.press(Key::F9, Modifiers::NONE);
+    assert_eq!(order(&w), ["A.md", "B.md", "C.md"], "the last tab stays the last");
+    w.press(Key::F7, Modifiers::NONE);
+    assert_eq!(order(&w), ["C.md", "A.md", "B.md"]);
+    assert!(w.app.tabbar.tabs[0].pinned);
+    w.press(Key::F9, Modifiers::NONE);
+    assert_eq!(order(&w), ["C.md", "A.md", "B.md"], "a pinned tab stays among the pinned ones");
+    w.press(Key::F7, Modifiers::NONE);
+    assert!(!w.app.tabbar.tabs[0].pinned);
+}
+
+// spec: NAV-016, UX-002
+#[test]
+fn nav_016_a_moved_tab_stays_inside_the_bar_and_its_group() {
+    let mut w = W::new("edges");
+    for (action, text) in [(Action::MoveTabLeft, "F8"), (Action::MoveTabRight, "F9")] {
+        w.app.keymap.set(action, Binding::parse(text).unwrap()).unwrap();
+    }
+    let order = |w: &W| w.app.tabbar.tabs.iter().map(|t| t.view.path().unwrap().display().to_string()).collect::<Vec<_>>();
+    w.app.tabbar.active = 0;
+    w.press(Key::F8, Modifiers::NONE);
+    assert_eq!((order(&w), w.app.tabbar.active), (vec!["A.md".to_string(), "B.md".into(), "C.md".into()], 0), "the first stays the first");
+    w.app.tabbar.active = 2;
+    w.press(Key::F9, Modifiers::NONE);
+    assert_eq!((order(&w), w.app.tabbar.active), (vec!["A.md".to_string(), "B.md".into(), "C.md".into()], 2), "the last stays the last");
+    w.app.set_tab_pinned(0, true);
+    w.app.set_tab_pinned(1, true);
+    w.app.tabbar.active = 1;
+    w.press(Key::F9, Modifiers::NONE);
+    assert_eq!(order(&w), ["A.md", "B.md", "C.md"], "the last pinned tab does not leave the pinned ones");
+    w.app.tabbar.active = 2;
+    w.press(Key::F8, Modifiers::NONE);
+    assert_eq!(order(&w), ["A.md", "B.md", "C.md"], "nor does the first other tab go among them");
+    w.app.close_tab(0);
+    w.app.close_tab(0);
+    w.hl.frames(&mut w.app, 3);
+    for k in [Key::F8, Key::F9] {
+        w.press(k, Modifiers::NONE);
+        assert_eq!((order(&w), w.app.tabbar.active), (vec!["C.md".to_string()], 0), "one single tab");
+    }
+}

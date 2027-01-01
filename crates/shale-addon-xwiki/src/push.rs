@@ -734,7 +734,7 @@ fn changed_attachments(host: &mut dyn Host, client: &mut Client, page: &PageRef,
 
 /// The words for an attachment that was sent before and that the host holds back now (XWIKI-191).
 const KEPT_HELD: &str =
-    "kept: the note still shows this file, but a private note links it too, so Shale no longer sends it. The XWiki still has the version sent earlier. Delete it there if nobody should see it there, or publish the private note too";
+    "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back or publish the private note too, or delete it there if nobody should see it there";
 
 /// Whether the attachment `name` is the one that a file of the host's held-back list of `note` has or had on a page (XWIKI-191): its own name (`attachment_name` of the file's name,
 /// as `PlanResolver::attachment` makes it), or that with six hexadecimal digits and a `-` in front (what `free_name` makes of two files of one name). A name that could be both

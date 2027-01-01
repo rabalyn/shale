@@ -77,6 +77,16 @@ pub fn held(vault: &Path, h: &Holding) -> Vec<PathBuf> {
     out
 }
 
+/// Every note of the vault, for a look that acts on what it does **not** find (CHAT-586): `unlisted` gets the folders that cannot be listed and the drives inside the vault that are away.
+pub(crate) fn notes_of_vault(root: &Path, out: &mut Vec<PathBuf>, unlisted: &mut Vec<PathBuf>) {
+    notes_below_checked(root, Path::new(""), out, unlisted);
+    for folder in super::drives::not_seen(root) {
+        if !unlisted.contains(&folder) {
+            unlisted.push(folder);
+        }
+    }
+}
+
 /// The Markdown files below `dir` (not the hidden ones), as paths below `rel`.
 pub(crate) fn notes_below(dir: &Path, rel: &Path, out: &mut Vec<PathBuf>) {
     notes_below_checked(dir, rel, out, &mut vec![]);

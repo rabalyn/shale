@@ -6,7 +6,7 @@ use crate::push_tests::{count, lines, with_picture, world, World};
 use shale_source_protocol::{LineLevel, SinkHeld, SinkOutcome};
 
 const KEPT: &str =
-    "kept: the note still shows this file, but a private note links it too, so Shale no longer sends it. The XWiki still has the version sent earlier. Delete it there if nobody should see it there, or publish the private note too";
+    "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back or publish the private note too, or delete it there if nobody should see it there";
 
 fn held(note: &str, files: &[&str]) -> Vec<SinkHeld> {
     vec![SinkHeld { note: note.into(), files: files.iter().map(|f| (*f).to_string()).collect() }]

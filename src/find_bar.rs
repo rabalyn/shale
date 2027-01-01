@@ -447,7 +447,7 @@ pub fn show(ui: &mut Ui, bar: &mut FindBar, editor: egui::Id, options: &mut Opti
             // no label while there is nothing to say: an empty label in a wrapped row is laid at the start of the row, not after the field, and the cursor
             // goes back there, so that the buttons drew over the field (#1273)
             if !status.is_empty() {
-                ui.label(RichText::new(status.clone()).size(12.0).color(colour));
+                ui.label(RichText::new(status.clone()).color(colour));
             }
             out.options |= option_toggles(ui, options);
             // “In selection”: greyed out while the text box has no selection of more than one line (EDIT-137)

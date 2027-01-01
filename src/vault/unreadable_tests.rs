@@ -160,3 +160,104 @@ fn data_008_every_entry_turns_a_nul_into_the_replacement_character() {
     assert!(items.is_empty(), "no note is made of it");
     assert_eq!(said, ["Could not read “Wide.md”: it is UTF-16, which Shale does not read as a note"]);
 }
+
+/// Keep the file `path` from being read until what is returned is dropped; none where the system does not hold it (a run as root).
+#[cfg(windows)]
+fn hold(path: &Path) -> Option<impl Sized> {
+    use std::os::windows::fs::OpenOptionsExt;
+    Some(fs::OpenOptions::new().read(true).share_mode(0).open(path).unwrap())
+}
+#[cfg(unix)]
+fn hold(path: &Path) -> Option<impl Sized> {
+    use std::os::unix::fs::PermissionsExt;
+    struct Locked(PathBuf);
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            fs::set_permissions(&self.0, fs::Permissions::from_mode(0o644)).unwrap();
+        }
+    }
+    fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+    let locked = Locked(path.to_path_buf());
+    fs::read(path).is_err().then_some(locked)
+}
+
+const CANVAS: &str = r#"{"nodes":[{"id":"a","type":"file","file":"Target.md","x":0,"y":0,"width":240,"height":70}],"edges":[]}"#;
+
+/// A vault whose note `B.md` and canvas `C.canvas`, which both link to `Target.md`, could not be read when it was opened.
+fn vault_held(tag: &str) -> Option<(Vault, test_dir::TestDir, impl Sized)> {
+    let d = test_dir::TestDir::new(&format!("unreadable-{tag}"));
+    for (name, text) in [("Target.md", "t\n"), ("Other.md", "o\n"), ("A.md", "see [[Target]]\n"), ("B.md", "see [[Target]]\n"), ("C.canvas", CANVAS)] {
+        fs::write(d.join(name), text).unwrap();
+    }
+    let held = (hold(&d.join("B.md"))?, hold(&d.join("C.canvas"))?);
+    Some((Vault::open(&d).unwrap(), d, held))
+}
+
+fn not_updated(v: &Vault) -> Vec<String> {
+    let mut names: Vec<String> = v.failed_rewrites.iter().map(|(p, _)| rel_to_string(p)).collect();
+    names.sort();
+    names
+}
+
+// spec: VAULT-081
+#[test]
+fn vault_081_a_note_and_a_drawing_that_cannot_be_read_are_named_as_not_updated_by_a_rename() {
+    let Some((mut v, d, held)) = vault_held("held") else { return };
+    let done = v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
+    assert_eq!(done.changed, [PathBuf::from("A.md")]);
+    // the break: leave the `unread_linkers` out of `plan_rewrites`: nothing is said of the two
+    assert_eq!(not_updated(&v), ["B.md", "C.canvas"]);
+    drop(held);
+    assert_eq!(fs::read_to_string(d.join("B.md")).unwrap(), "see [[Target]]\n");
+}
+
+// spec: VAULT-081
+#[test]
+fn vault_081_a_file_that_can_be_read_again_is_updated_by_the_next_rename() {
+    for journaled in [false, true] {
+        let Some((mut v, d, held)) = vault_held(if journaled { "freed-journaled" } else { "freed" }) else { return };
+        drop(held);
+        let (tree, from, to) = (crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"));
+        let base = test_dir::TestDir::new("unreadable-base");
+        // the break: leave `try_unread_again` out: both keep the old name
+        let done = if journaled { v.rename_journaled(tree, &base, &[], from, to, true) } else { v.rename(tree, from, to, true) };
+        assert_eq!(done.unwrap().changed.len(), 3, "journaled {journaled}");
+        assert!(not_updated(&v).is_empty(), "{:?}", v.failed_rewrites);
+        assert_eq!(crate::note_props::unstamped(&fs::read_to_string(d.join("B.md")).unwrap()), "see [[Goal]]\n");
+        assert!(fs::read_to_string(d.join("C.canvas")).unwrap().contains("Goal.md"));
+    }
+}
+
+// spec: VAULT-081
+#[test]
+fn vault_081_a_drawing_that_could_not_be_read_is_read_again_by_the_next_scan_and_is_no_news_until_then() {
+    let Some((mut v, _d, held)) = vault_held("scan") else { return };
+    let links = |v: &Vault| v.drawings[Path::new("C.canvas")].links.len();
+    assert_eq!(links(&v), 0);
+    // a lock or a permission that goes changes the stamp, an error of a network share does not: so none is kept
+    // the break: in `read_drawing` keep the stamp of a drawing that could not be read
+    assert!(v.drawings[Path::new("C.canvas")].mtime.is_none());
+    let scan = v.scan_input().run();
+    v.apply_scan(scan);
+    assert!(!v.scan_input().run().is_news(), "a file that stays unreadable is nothing new");
+    drop(held);
+    let scan = v.scan_input().run();
+    assert!(scan.is_news());
+    v.apply_scan(scan);
+    assert_eq!(links(&v), 1);
+}
+
+// spec: VAULT-081
+#[test]
+fn vault_081_a_note_that_is_no_text_is_named_only_when_it_holds_the_name_of_what_moves() {
+    let utf16 = Charset::encode_utf16("see [[Target]]\n", true, true);
+    let files = [("Target.md", b"t\n".to_vec()), ("Other.md", b"o\n".to_vec()), ("U16.md", utf16)];
+    let (mut v, _d) = vault_of("names", &files);
+    let scans = RESCANS.with(|c| c.get());
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new("Other.md"), Path::new("Else.md"), true).unwrap();
+    // the break: in `try_unread_again` leave `readable` out: the folder is scanned twice at every rename
+    assert_eq!(RESCANS.with(|c| c.get()) - scans, 1, "only the scan after the move");
+    assert!(not_updated(&v).is_empty(), "{:?}", v.failed_rewrites);
+    v.rename(crate::git::TreeGuard::shared_test(), Path::new("Target.md"), Path::new("Goal.md"), true).unwrap();
+    assert_eq!(not_updated(&v), ["U16.md"]);
+}

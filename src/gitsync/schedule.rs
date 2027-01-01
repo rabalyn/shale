@@ -149,6 +149,7 @@ impl ShaleApp {
         let report = match r {
             Ok(rep) => rep,
             Err(SyncFailure { error: e, report }) => {
+                self.sync.away = report.away.clone();
                 let repeated = matches!(&self.sync.last, Some((_, Err(old))) if *old == e);
                 if !repeated {
                     self.toast(format!("Git sync failed: {}", self.sync_problem(&e).map_or_else(|| super::names::said(&e), |p| p.words())));
@@ -164,6 +165,7 @@ impl ShaleApp {
             }
         };
         self.sync.last = Some((when, Ok(report.summary())));
+        self.sync.away.clear();
         if let Some(warning) = super::names::warning(&report.unportable).filter(|_| self.sync.last_report.as_ref().is_none_or(|r| r.unportable != report.unportable)) {
             self.toast(warning);
         }
@@ -243,8 +245,10 @@ impl ShaleApp {
     /// One file the sync changed: an open note or drawing with unsaved edits goes to a conflict copy first, then the buffer takes the file (SYNC-013).
     /// A buffer whose edits could not be put in a copy stays as it is, and the failure is told. Without the lock on the vault's files (`tree`: another job has
     /// it) nothing is written: a buffer with unsaved edits is left exactly as it is, still unsaved, and its next save finds the other version (DATA-003, a note's and
-    /// a drawing's save both compare with the stamp they were read with) and makes the one copy then (SYNC-146).
+    /// a drawing's save both compare with the stamp they were read with) and makes the one copy then (SYNC-146). A buffer that is the only copy of its text is held by
+    /// [`ShaleApp::hold_on_to_only_copy`] and goes the same way (DATA-044).
     fn sync_buffer(&mut self, tree: Option<&git::TreeGuard>, root: &Path, rel: &Path, copies: &mut Vec<PathBuf>, failures: &mut Vec<String>) {
+        self.hold_on_to_only_copy(rel);
         let unsaved = self.notes.get(rel).is_some_and(|d| d.dirty) || self.drawings.get(rel).is_some_and(|d| d.dirty);
         if unsaved && tree.is_none() {
             return;
@@ -257,8 +261,8 @@ impl ShaleApp {
         };
         // a drawing that gives no bytes stays in its buffer, and the person is told (#1372)
         let mut keep_buffer = false;
-        let drawing_copy = match self.drawings.get(rel) {
-            Some(d) if d.dirty => match d.file_text() {
+        let drawing_copy = match self.drawings.get_mut(rel) {
+            Some(d) if d.dirty => match d.text_to_save() {
                 Ok(text) => Some(text.into_bytes()),
                 Err(e) => {
                     failures.push(format!("Could not save your edits of “{}” as a copy ({e}), so they stay in the open drawing", rel_to_string(rel)));
@@ -296,9 +300,13 @@ impl ShaleApp {
         };
         // the edits were written to a copy above, so the buffer takes the file
         if let Some(doc) = self.notes.get_mut(rel) {
+            let was = doc.base;
             doc.reload_dropping_edits(text, None);
+            if let Some(v) = self.vault.as_ref() {
+                v.outside.taken(rel, was, doc.base);
+            }
         } else if self.drawings.contains_key(rel) {
-            self.reload_drawing_dropping_edits(rel);
+            self.reload_drawing_from_outside(rel);
         }
     }
 }

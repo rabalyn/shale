@@ -142,7 +142,7 @@ pub fn show(ui: &mut Ui, link: &Link) -> bool {
     let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(link.label()).color(theme::palette().link)));
     let r = r.on_hover_ui(|ui| {
         ui.label(RichText::new(&link.url).color(theme::palette().link));
-        ui.label(RichText::new("Opens in your browser").small().color(theme::palette().muted));
+        ui.label(RichText::new("Opens in your browser").color(theme::palette().muted));
     });
     r.clicked() || r.middle_clicked()
 }

@@ -493,7 +493,7 @@ mod tests {
         s.push(ChatUpdate::Media { key: MediaKey("mxc://demo.test/report".into()), result: Ok(b"%PDF".to_vec()) });
         s.push(ChatUpdate::Media { key: MediaKey("mxc://demo.test/graph".into()), result: Err("gone".into()) });
         st.poll();
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         let step = loop {
             let step = prepare(&mut st, &r, false);
             if !matches!(step, Step::Wait) || Instant::now() > end {

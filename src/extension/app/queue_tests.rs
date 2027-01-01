@@ -113,7 +113,7 @@ impl Rig {
     /// The add-on answers the action it keeps; when this returns the host has forgotten the request.
     fn end_action(&mut self, action: Pending) {
         self.release();
-        let answer = action.wait(Duration::from_secs(60)).expect("an answer in time");
+        let answer = action.wait(test_dir::HANG_GUARD).expect("an answer in time");
         assert!(answer.is_ok(), "{answer:?}");
     }
 
@@ -156,7 +156,7 @@ impl Rig {
 
     /// The add-on answers the request it keeps.
     fn release(&mut self) {
-        let answer = self.f.app.request(ADD_ON, RELEASE, json!({})).expect("the add-on is started").wait(Duration::from_secs(60)).expect("an answer in time");
+        let answer = self.f.app.request(ADD_ON, RELEASE, json!({})).expect("the add-on is started").wait(test_dir::HANG_GUARD).expect("an answer in time");
         assert!(answer.is_ok(), "{answer:?}");
     }
 
@@ -710,6 +710,46 @@ fn ext_412_an_action_of_the_vault_that_is_bound_makes_nothing_wait() {
     r.end_action(action);
 }
 
+// spec: EXT-412
+#[test]
+fn ext_412_what_is_asked_for_while_the_add_on_answers_for_its_caches_waits_and_is_not_refused_as_busy() {
+    let mut r = Rig::new("q-usage", &["a1", "a2"]);
+    r.retention(Some((3, PruneAction::Delete)));
+    for asked in ["sync", "usage/prune"] {
+        // the window asks the running add-on for its caches (the add-on was started, or the data usage was opened), and it has not answered yet
+        r.f.script.hold(&[methods::USAGE]);
+        r.f.app.start(ADD_ON, &r.enabled, &r.w).expect("the add-on starts");
+        let had = r.f.script.seen(methods::USAGE).len();
+        let caches = r.f.app.request(ADD_ON, methods::USAGE, json!({})).expect("the add-on is started");
+        wait_for("the add-on to be asked for its caches", || r.f.script.seen(methods::USAGE).len() > had);
+        r.f.script.hold(&[]);
+        let before = r.f.script.events().len();
+        // (break: in `request_in_the_way` (accounts.rs) take out `caches_open`: the add-on answers `busy`, the run has failed and its interval is lost)
+        if asked == "sync" {
+            r.by_hand("a1").expect("a sync that has to wait is no refusal");
+            assert!(r.row("a1").waiting && !r.row("a1").syncing);
+        } else {
+            assert_eq!(r.prune(), [("a1".to_string(), Ok(())), ("a2".to_string(), Ok(()))], "both wait, none is refused");
+        }
+        for _ in 0..3 {
+            assert!(r.frame().is_empty() && r.f.app.poll_prunes().is_empty(), "nothing starts or ends while the add-on has not answered");
+        }
+        assert!(r.f.app.has_waiting());
+        assert_eq!(r.f.script.events().len(), before, "no request left for a run: {:?}", r.f.script.events());
+        r.end_action(caches);
+        if asked == "sync" {
+            // (the frames start the second account, which is due like any other, behind the first)
+            let (done, _) = r.until(2, 0);
+            assert!(done.iter().all(|d| d.outcome == Outcome::Done), "{done:?}");
+        } else {
+            let (_, pruned) = r.until(0, 2);
+            assert!(pruned.iter().all(|p| p.result == Ok(0)), "{pruned:?}");
+        }
+    }
+    let events = r.f.script.events();
+    assert!(events.iter().all(|e| !e.starts_with("busy:")), "{events:?}");
+}
+
 // spec: EXT-412, EXT-411
 #[test]
 fn ext_412_an_add_on_that_ends_while_it_holds_the_action_ends_the_request_and_the_sync_that_waited_starts_in_the_restarted_add_on() {
@@ -721,7 +761,7 @@ fn ext_412_an_add_on_that_ends_while_it_holds_the_action_ends_the_request_and_th
     assert!(r.f.app.has_waiting());
     // the add-on ends without an answer: the host answers what was open and starts it again
     let _ = r.f.app.request(ADD_ON, CRASH, json!({}));
-    assert!(action.wait(Duration::from_secs(60)).expect("an answer in time").is_err(), "the add-on stopped");
+    assert!(action.wait(test_dir::HANG_GUARD).expect("an answer in time").is_err(), "the add-on stopped");
     let mut done = Vec::new();
     wait_for("the sync in the new vault to end", || {
         done.extend(r.frame_in(&b));

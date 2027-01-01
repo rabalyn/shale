@@ -269,8 +269,10 @@ pub fn show(ctx: &egui::Context, env: Env, now: Option<(&Path, egui::Id, &str)>)
     }
     let mut open = true;
     let mut what = None;
-    let layer = egui::LayerId::new(egui::Order::Foreground, state_id().with("popup"));
-    egui::Popup::new(layer.id, ctx.clone(), egui::PopupAnchor::Position(s.pos), layer)
+    // The layer given to the popup is the one it is opened from, not its own: egui shows no hover text in a layer with an open
+    // popup, and the reason of a greyed entry is one (EDIT-326).
+    let from = ctx.read_response(s.at.editor).map_or_else(egui::LayerId::background, |r| r.layer_id);
+    egui::Popup::new(state_id().with("popup"), ctx.clone(), egui::PopupAnchor::Position(s.pos), from)
         .kind(egui::PopupKind::Menu)
         .layout(egui::Layout::top_down_justified(egui::Align::LEFT))
         .gap(0.0)

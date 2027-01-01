@@ -987,6 +987,60 @@ mod tests {
         assert!(read(&many).unwrap_err().contains("too large to open"));
     }
 
+    // spec: SHAPE-064
+    // Files saved by other programs after moving, rewiring, duplicating, ungrouping and deleting a
+    // port (src/testdata/shapes/): the reader still sees the labels, groups and bindings.
+    #[test]
+    fn shape_064_labels_groups_and_bindings_survive_other_programs() {
+        use super::super::connect::binding_of;
+        use crate::drawing::Element;
+        let read = |name: &str, text: &str| Scene::from_file_text(std::path::Path::new(name), text).unwrap();
+        let before = read("a.excalidraw.md", include_str!("../testdata/shapes/before.excalidraw.md"));
+        let made = ["TX-1.hdmi-out>RX-1.hdmi-in", "TX-1.lan>RX-1.bus", "TX-1.lan>RX-1.bus", "->-"];
+        assert_eq!(shape_facts(&before), (vec!["RX-1:bus,hdmi-in".into(), "TX-1:hdmi-in,hdmi-out,lan".into(), "TX-1:hdmi-in,hdmi-out,lan".into()], made.map(String::from).to_vec()));
+        // after: one TX-1 ungrouped ("loose" ports), RX-1 twice copied, one LAN port deleted
+        let devices: Vec<String> = ["RX-1:bus,hdmi-in", "RX-1:bus,hdmi-in", "RX-1:bus,hdmi-in", "TX-1:hdmi-in,hdmi-out"].map(String::from).to_vec();
+        let plugin = ["TX-1.hdmi-out>loose.hdmi-in", "->RX-1.bus", "->-", "->-", "loose.hdmi-out>RX-1.hdmi-in"];
+        let editor = ["TX-1.hdmi-out>loose.hdmi-in", "->RX-1.bus", "loose.lan>RX-1.bus", "->-", "loose.hdmi-out>RX-1.hdmi-in"];
+        for (name, text, cables) in [
+            ("b.excalidraw.md", include_str!("../testdata/shapes/obsidian-plugin-2.25.3.excalidraw.md"), plugin),
+            ("b.excalidraw", include_str!("../testdata/shapes/obsidian-plugin-2.25.3.excalidraw"), plugin),
+            ("c.excalidraw", include_str!("../testdata/shapes/excalidraw-0.18.1.excalidraw"), editor),
+        ] {
+            let scene = read(name, text);
+            assert_eq!(shape_facts(&scene), (devices.clone(), cables.map(String::from).to_vec()), "{name}");
+            let body = scene.elements.iter().find(|e| e.extra.get("customData").is_some_and(|c| c["shale"]["article"] == "TX-1")).unwrap();
+            assert_eq!(body.extra["customData"]["other-tool"]["list"][2]["deep"], true, "{name}");
+            if name.ends_with(".md") {
+                assert_eq!(body.extra["link"], "https://example.com/tx-1");
+                assert!(scene.embedded.iter().any(|(id, target)| id.starts_with("f1f1") && target.contains("Pasted Image")));
+            }
+        }
+
+        /// Sorted "article:ports" per group, and every arrow as "device.port>device.port".
+        fn shape_facts(scene: &Scene) -> (Vec<String>, Vec<String>) {
+            let label = |e: &Element, key: &str| e.extra.get("customData").and_then(|c| c["shale"][key].as_str()).map(str::to_string);
+            let group = |e: &Element| e.extra.get("groupIds").and_then(|g| g[0].as_str()).map(str::to_string);
+            let article = |port: &Element| group(port).and_then(|g| scene.live().filter(|e| group(e).as_ref() == Some(&g)).find_map(|e| label(e, "article")));
+            let mut devices: Vec<String> = scene
+                .live()
+                .filter_map(|body| Some((label(body, "article")?, group(body)?)))
+                .map(|(a, g)| {
+                    let mut ports: Vec<String> = scene.live().filter(|e| group(e).as_ref() == Some(&g)).filter_map(|e| label(e, "port")).collect();
+                    ports.sort();
+                    format!("{a}:{}", ports.join(","))
+                })
+                .collect();
+            devices.sort();
+            let end = |arrow: &Element, key: &str| {
+                let port = binding_of(arrow, key).and_then(|(id, _)| scene.live().find(|e| e.id == id));
+                port.and_then(|p| Some(format!("{}.{}", article(p).unwrap_or("loose".into()), label(p, "port")?))).unwrap_or("-".into())
+            };
+            let cables = scene.live().filter(|e| e.kind == "arrow").map(|a| format!("{}>{}", end(a, "startBinding"), end(a, "endBinding"))).collect();
+            (devices, cables)
+        }
+    }
+
     /// A plugin file with one rectangle per (id, link in the drawing data) and these sections.
     fn linked_file(rects: &[(&str, Option<&str>)], sections: &str) -> String {
         let elements: Vec<Value> = rects.iter().map(|(id, link)| serde_json::json!({"id": id, "type": "rectangle", "x": 0, "y": 0, "width": 10, "height": 10, "link": link})).collect();
@@ -1074,7 +1128,7 @@ mod tests {
         app.flush_all().unwrap();
         assert_eq!(on_disk(), crlf, "a save without a change");
         let doc = app.drawings.get_mut(rel).unwrap();
-        doc.selection = vec!["AAAAaaaa".into()];
+        doc.ed.selection = vec!["AAAAaaaa".into()];
         doc.delete_selection();
         app.flush_all().unwrap();
         let edited = on_disk();

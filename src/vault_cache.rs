@@ -6,6 +6,7 @@
 //! itself, so typing in it or saving it does not make them again (PERF-012, `Vault::generation_without`).
 //! The unlinked mentions read the text of every note, so they are searched on a thread (PERF-088).
 
+use crate::properties::{external_links, ExternalLink};
 use crate::vault::{MentionSearch, Vault};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -26,6 +27,8 @@ pub struct Outgoing {
     pub missing: Vec<Missing>,
     /// (the text shown, the target)
     pub outside: Vec<(String, String)>,
+    /// the web and mail addresses of the note's text (LINK-095)
+    pub external: Vec<ExternalLink>,
 }
 
 /// A link to a note that is not there.
@@ -125,7 +128,8 @@ impl VaultCache {
                 let (linked, missing): (Vec<_>, Vec<_>) = v.outgoing(rel).into_iter().partition(|o| o.2.is_some());
                 let linked = linked.into_iter().filter_map(|(display, _, r)| r.map(|r| (display, r))).collect();
                 let missing = missing.into_iter().map(|(display, target, _)| Missing { candidates: v.fix_candidates(&target, Some(rel)), display, target }).collect();
-                let o = Arc::new(Outgoing { linked, missing, outside: v.outgoing_outside(rel) });
+                let external = v.notes.get(rel).map(|n| external_links(&n.text)).unwrap_or_default();
+                let o = Arc::new(Outgoing { linked, missing, outside: v.outgoing_outside(rel), external });
                 self.outgoing = Some((v.uid, rel.to_path_buf(), epoch, o.clone()));
                 o
             }
@@ -578,6 +582,19 @@ mod tests {
         let (v2, _dir2) = vault("switch", &[("Open.md", "- [ ] only\n")]);
         assert_eq!(c.open_tasks(&v2, Some(open), v2.generation), 1);
         assert_eq!(c.open_tasks(&v2, None, v2.generation), 1);
+    }
+
+    // spec: LINK-095, PERF-062
+    #[test]
+    fn link_095_the_addresses_are_worked_out_once_per_epoch() {
+        let (mut v, _dir) = vault("external", &[("Open.md", "https://one.example\n")]);
+        let (open, mut c) = (Path::new("Open.md"), VaultCache::default());
+        let first = c.outgoing(&v, open, 1);
+        v.set_note_text(open, "https://one.example https://two.example\n");
+        // the break: in `outgoing` leave the `epoch` out of the key check (the second is never made), or work the addresses out on every call
+        assert!(Arc::ptr_eq(&first, &c.outgoing(&v, open, 1)));
+        assert_eq!(first.external.len(), 1);
+        assert_eq!(c.outgoing(&v, open, 2).external.len(), 2);
     }
 
     // spec: PERF-062

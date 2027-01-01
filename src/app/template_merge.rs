@@ -127,7 +127,7 @@ impl ShaleApp {
         if front.is_empty() {
             return self.put_template(at, made.text, made.cursor, None);
         }
-        let plan = merge::plan(&at.seen, front, &self.merge_owned());
+        let plan = merge::plan(&at.seen, front, &self.merge_owned()).held_lists_are_same();
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let (questions, summary) = (plan.questions(), plan.summary());
         let title = tr_args("tpl-merge-title", &[("template", name)]);

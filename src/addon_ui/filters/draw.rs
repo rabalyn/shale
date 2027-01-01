@@ -8,16 +8,21 @@ use super::storage;
 use crate::addon_ui::tree::draw::elided;
 use crate::addon_ui::tree::item::Item;
 use crate::theme;
-use eframe::egui::{self, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
+use eframe::egui::{self, CornerRadius, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// The height of a row of a list of values.
 const ROW_H: f32 = 24.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+fn row_h() -> f32 {
+    crate::fonts::px(ROW_H)
+}
 /// The width of the menu.
 const MENU_W: f32 = 360.0;
 /// The most height of a list of values.
-const LIST_H: f32 = 11.0 * ROW_H;
+const LIST_ROWS: f32 = 11.0;
 /// The widest a chip is drawn.
 const CHIP_MAX_W: f32 = 260.0;
 /// The height of a chip.
@@ -257,13 +262,13 @@ fn apply(chips: &mut Chips, edits: Vec<Edit>) -> bool {
 /// A chip: the text and a cross; true when it was clicked (it is removed alone).
 fn chip(ui: &mut Ui, text: &str) -> bool {
     let pal = theme::palette();
-    let font = FontId::proportional(12.5);
+    let font = theme::body_font();
     let cross = 14.0;
     let galley_w = (CHIP_MAX_W - cross - 14.0).min(ui.available_width().max(120.0) - cross - 14.0);
     let Some(g) = elided(ui.painter(), text, font, pal.text, galley_w) else { return false };
     let size = Vec2::new(g.size().x + cross + 14.0, CHIP_H);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-    let resp = crate::clickable::pointer(resp).on_hover_text(format!("{text}. Click to remove."));
+    let resp = crate::clickable::ringed(ui, resp).on_hover_text(format!("{text}. Click to remove."));
     let fill = if resp.hovered() { pal.bg_hover } else { pal.bg_active };
     ui.painter().rect(rect, CornerRadius::same(11), fill, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
     ui.painter().galley(Pos2::new(rect.min.x + 8.0, rect.center().y - g.size().y / 2.0), g, pal.text);
@@ -320,13 +325,13 @@ fn menu_page(ui: &mut Ui, st: &mut FilterUi, h: &Header) {
     let go = |ui: &mut Ui, name: &str, slot: Slot, page: Page, st: &mut FilterUi| {
         let n = count_of(&st.chips, slot);
         let text = if n == 0 { name.to_string() } else { format!("{name} ({n})") };
-        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-        let resp = crate::clickable::pointer(resp);
+        let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::click());
+        let resp = crate::clickable::ringed(ui, resp);
         let pal = theme::palette();
         if resp.hovered() {
             ui.painter().rect_filled(rect, CornerRadius::same(4), pal.bg_hover);
         }
-        if let Some(g) = elided(ui.painter(), &text, FontId::proportional(13.5), pal.text, rect.width() - 36.0) {
+        if let Some(g) = elided(ui.painter(), &text, theme::body_font(), pal.text, rect.width() - 36.0) {
             ui.painter().galley(Pos2::new(rect.min.x + 8.0, rect.center().y - g.size().y / 2.0), g, pal.text);
         }
         let c = Pos2::new(rect.max.x - 12.0, rect.center().y);
@@ -354,8 +359,8 @@ fn menu_page(ui: &mut Ui, st: &mut FilterUi, h: &Header) {
 }
 
 fn toggle_row(ui: &mut Ui, on: bool, text: &str, count: Option<usize>) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-    let resp = crate::clickable::pointer(resp);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::click());
+    let resp = crate::clickable::ringed(ui, resp);
     paint_row(ui, rect, &resp, on, text, count);
     resp.widget_info(|| WidgetInfo::selected(egui::Role::CheckBox, true, on, text));
     resp.clicked()
@@ -388,12 +393,12 @@ fn paint_row(ui: &Ui, rect: egui::Rect, resp: &egui::Response, on: bool, text: &
     }
     let mut right = rect.max.x - 8.0;
     if let Some(n) = count {
-        let g = ui.painter().layout_no_wrap(n.to_string(), FontId::proportional(12.0), pal.muted);
+        let g = ui.painter().layout_no_wrap(n.to_string(), theme::body_font(), pal.muted);
         right -= g.size().x;
         ui.painter().galley(Pos2::new(right, rect.center().y - g.size().y / 2.0), g, pal.muted);
         right -= 8.0;
     }
-    if let Some(g) = elided(ui.painter(), text, FontId::proportional(13.5), pal.text, right - (rect.min.x + 26.0)) {
+    if let Some(g) = elided(ui.painter(), text, theme::body_font(), pal.text, right - (rect.min.x + 26.0)) {
         ui.painter().galley(Pos2::new(rect.min.x + 26.0, rect.center().y - g.size().y / 2.0), g, pal.text);
     }
 }
@@ -530,13 +535,13 @@ fn values<K>(ui: &mut Ui, st: &mut FilterUi, list: &List<K>, edits: &mut Vec<Edi
         return;
     }
     // about eleven rows, fewer when the window is low or the list is short; the menu is as high as that on every page
-    let room = (ui.ctx().content_rect().bottom() - ui.next_widget_position().y - 24.0).max(4.0 * ROW_H);
-    let height = LIST_H.min(room).min(found.len() as f32 * ROW_H);
+    let room = (ui.ctx().content_rect().bottom() - ui.next_widget_position().y - 24.0).max(4.0 * row_h());
+    let height = (LIST_ROWS * row_h()).min(room).min(found.len() as f32 * row_h());
     // the rows lie one under the other with no gap, and `show_rows` counts a row as its height plus the gap: the gap is none before it is
     // asked (as in the tree), not inside, where the positions it worked out would not fit the rows
     ui.scope(|ui| {
         ui.spacing_mut().item_spacing.y = 0.0;
-        egui::ScrollArea::vertical().id_salt((page_id(list.page), "values")).min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show_rows(ui, ROW_H, found.len(), |ui, range| {
+        egui::ScrollArea::vertical().id_salt((page_id(list.page), "values")).min_scrolled_height(height).max_height(height).auto_shrink([false, false]).show_rows(ui, row_h(), found.len(), |ui, range| {
             #[cfg(test)]
             {
                 st.drawn = range.len();

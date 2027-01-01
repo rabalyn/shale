@@ -69,11 +69,11 @@ impl W {
     /// Frames until no job is left (several frames in a row: an answer can start the next question, and on a loaded
     /// machine a job asked for in a frame is not running yet at the next, #808), then a few more.
     fn settle(&mut self) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         self.frames(2);
         let mut quiet = 0;
         while quiet < 5 {
-            assert!(start.elapsed().as_secs() < 60, "the history did not settle");
+            assert!(Instant::now() < end, "the history did not settle");
             quiet = if self.t.app.history_quiet() { quiet + 1 } else { 0 };
             std::thread::sleep(Duration::from_millis(5));
             self.frame(vec![]);
@@ -211,6 +211,78 @@ fn hist_007_the_list_is_read_in_the_background_and_again_after_a_new_version() {
     w.settle();
     assert_eq!(w.t.app.history.panel.versions.len(), 4);
     assert!(w.has_text("+0") || w.has_text("\u{2212}"), "{:?}", w.hl.text);
+}
+
+/// The window's git fails at `log --follow` (the read of the versions of a note, and nothing else) as long as the file
+/// this returns is there.
+#[cfg(unix)]
+fn failing_reads(w: &mut W) -> PathBuf {
+    let broken = w.t.root.join("broken");
+    let script = w.t.root.join("failing-git");
+    let git = &mut w.t.app.sync.git;
+    let fails = format!("[ -e '{}' ] && {{ echo 'fatal: the store is damaged' >&2; exit 128; }}", broken.display());
+    crate::test_exec::write_script(&script, &format!("#!/bin/sh\ncase \" $* \" in\n  *\" --follow \"*) {fails};;\nesac\nexec '{}' \"$@\"\n", git.program.display()));
+    git.program = script;
+    std::fs::write(&broken, "").unwrap();
+    broken
+}
+
+// spec: HIST-007
+// Breaks it: `Panel::failed` does not keep the note (then every frame that finds no read running starts one: the window never settles).
+#[cfg(unix)]
+#[test]
+fn hist_007_a_read_that_fails_is_asked_for_once_and_again_only_when_something_changed() {
+    let mut w = W::new("read-fails", WIDE);
+    let broken = failing_reads(&mut w);
+    // the history as a window finds it that opens the note now
+    w.t.app.history.panel = Default::default();
+    w.t.app.history.version_reads = 0;
+    w.settle();
+    w.frames(60);
+    assert_eq!(w.t.app.history.version_reads, 1, "sixty more frames start nothing");
+    assert!(w.has_text("Could not read the history") && w.has_text("the store is damaged"), "the panel says it: {:?}", w.hl.text);
+    assert!(!w.t.toasted("Could not read the history"), "and no message beside it");
+    assert!(!w.has_text("No versions yet"), "a list that was not read is not an empty one");
+
+    // the person asks
+    let again = w.panel_rect("again");
+    w.click(again.center());
+    w.frames(60);
+    assert_eq!(w.t.app.history.version_reads, 2, "one read for one press");
+
+    // a new version
+    w.t.at(9_000);
+    w.t.type_into("Trip.md", "# Trip plan\n\nNothing.\n");
+    w.settle();
+    w.frames(60);
+    assert_eq!(w.t.app.history.version_reads, 3, "one read for one new version");
+
+    // the panel is closed and opened again
+    w.t.app.cfg.history.show_panel = false;
+    w.t.app.cfg.show_right = false;
+    w.settle();
+    w.frames(60);
+    assert_eq!(w.t.app.history.version_reads, 3, "nothing is read for a panel that is not shown");
+    w.t.app.cfg.history.show_panel = true;
+    w.settle();
+    w.frames(60);
+    assert_eq!(w.t.app.history.version_reads, 4, "one read when it is back");
+
+    // another note, and back
+    write(&w.t.vault, "Fresh.md", "new\n");
+    w.t.app.vault.as_mut().unwrap().rescan();
+    w.t.app.open(Path::new("Fresh.md"), false);
+    w.settle();
+    w.frames(60);
+    assert_eq!(w.t.app.history.version_reads, 5, "one read for another note");
+
+    // the store is whole again: the next read is shown
+    std::fs::remove_file(&broken).unwrap();
+    w.t.app.open(Path::new("Trip.md"), false);
+    w.settle();
+    assert_eq!(w.t.app.history.version_reads, 6);
+    assert_eq!(w.t.app.history.panel.versions.len(), 4, "a later success is shown");
+    assert!(!w.has_text("Could not read the history") && w.has_text("edited here"), "{:?}", w.hl.text);
 }
 
 // spec: HIST-007
@@ -522,4 +594,21 @@ fn job_025_the_panel_shows_the_read_that_runs_as_a_task_with_a_spinner() {
     w.settle();
     assert_eq!(w.t.app.history.panel.versions.len(), 3);
     assert!(w.t.app.busy.list().is_empty() && !w.t.app.busy.is_running(&HISTORY_QUERY));
+}
+
+// spec: UX-003, HIST-004
+#[test]
+fn ux_002_the_text_of_a_version_is_copied_from_the_menu_of_its_row_by_keyboard() {
+    let mut w = W::new("menu-key-copy", WIDE);
+    let row = w.panel_rect("row-1").center();
+    w.click(row);
+    let key = |key: egui::Key, modifiers: egui::Modifiers| [true, false].map(|pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers });
+    for (k, m) in [(egui::Key::F10, egui::Modifiers::SHIFT), (egui::Key::ArrowDown, egui::Modifiers::NONE), (egui::Key::Enter, egui::Modifiers::NONE)] {
+        for event in key(k, m) {
+            w.frame(vec![event]);
+        }
+        w.frames(4);
+    }
+    w.settle();
+    assert!(w.copied.iter().any(|c| c.contains("Saturday") && !c.contains("Trip plan")), "the second version is on the clipboard: {:?}", w.copied);
 }

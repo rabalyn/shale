@@ -31,6 +31,9 @@ pub struct PrintLook {
 fn standard_mm(p: Paper) -> Option<[f32; 2]> {
     Some(match p {
         Paper::A3 => [297.0, 420.0],
+        Paper::A2 => [420.0, 594.0],
+        Paper::A1 => [594.0, 841.0],
+        Paper::A0 => [841.0, 1189.0],
         Paper::A4 => [210.0, 297.0],
         Paper::A5 => [148.0, 210.0],
         Paper::Letter => [215.9, 279.4],

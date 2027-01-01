@@ -101,7 +101,7 @@ fn sync_079_each_case_is_told_from_the_text_of_git_and_the_facts_of_the_checks()
         ("remote: Support for password authentication was removed on August 13, 2021.\nremote: Please see https://docs.github.com/get-started/git-basics/about-remote-repositories#cloning-with-https-urls for information on currently recommended modes of authentication.\nfatal: Authentication failed for 'https://github.com/ada/notes.git/'", none, Problem::TokenNeeded),
         ("remote: HTTP Basic: Access denied. The provided password or token is incorrect or your account has 2FA enabled and you must use a personal access token instead of a password. See https://gitlab.example.org/help/topics/git/troubleshooting_git#error-on-git-fetch-http-basic-access-denied\nfatal: Authentication failed for 'https://gitlab.example.org/ada/notes.git/'", none, Problem::TokenNeeded),
         ("remote: Credentials are incorrect or have expired. Retry your command or see https://codeberg.org/forgejo/forgejo/issues/2809 for more information\nfatal: Authentication failed for 'http://127.0.0.1:13000/shale/exp1.git/'", none, Problem::Sign),
-        ("fatal: could not read Password for 'https://ada@git.example.org': terminal prompts disabled", none, Problem::Sign),
+        ("fatal: could not read Password for 'https://ada@git.example.org': terminal prompts disabled", none, Problem::NoLogin),
         // a login page of a proxy where git was expected
         ("fatal: unable to update url base from redirection:\n  asked for: http://127.0.0.1:13555/a/b.git/info/refs?service=git-upload-pack\n   redirect: http://127.0.0.1:13555/login", none, Problem::LoginPage),
         ("error: Cannot access URL http://127.0.0.1:13555/a/b.git/, return code 22\nfatal: git-http-push failed\nerror: failed to push some refs to 'http://127.0.0.1:13555/a/b.git'", none, Problem::LoginPage),
@@ -349,4 +349,14 @@ fn sync_079_a_login_page_instead_of_git_is_told_from_the_real_output_of_git() {
     let pushed = git.run(&v, &[OsStr::new("push"), OsStr::new("origin"), OsStr::new("HEAD:refs/heads/main")]).unwrap();
     assert!(!pushed.ok);
     assert_eq!(diagnose::diagnose(&pushed.stderr, &Facts::default()), Problem::LoginPage, "{}", pushed.stderr);
+}
+
+// spec: SEC-122, SYNC-058
+#[test]
+fn sec_122_a_login_that_could_not_be_handed_over_is_not_told_as_refused() {
+    use super::test_sync::classify;
+    let asked = "error: unable to read askpass response from 'shale'\nfatal: could not read Password for 'http://ada@git.test': terminal prompts disabled";
+    assert_eq!(classify(asked), Problem::NoLogin);
+    let why = format!("{asked}\nShale could not hand over the password for http://git.test: git could not be started");
+    assert!(matches!(classify(&why), Problem::Other(words) if words.contains("could not be started")));
 }

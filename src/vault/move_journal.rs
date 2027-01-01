@@ -232,7 +232,14 @@ impl Vault {
         tree.covers(&self.root)?;
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        // before a journal is written or a waiting file followed (DATA-064)
+        crate::git::drives::refuse_move(&self.root, &self.abs(from))?;
+        crate::git::drives::refuse_move(&self.root, &self.abs(to))?;
         self.settle_waiting(tree, base);
+        if update_links {
+            // (before the journal: the links of a note that can be read now are in it)
+            self.try_unread_again();
+        }
         let (old, new) = (self.abs(from), self.abs(to));
         // the rename refuses anyway
         let case_only = fsutil::is_case_only_rename(&old, &new);
@@ -414,10 +421,10 @@ impl Vault {
     }
 
     /// Whether the path `p` of a journal names a file of the vault: relative, no `..`, not the vault itself, not of git or Shale, and
-    /// through no link (SEC-047).
+    /// through no link (SEC-047). A drive that is away makes no journal wrong: what is written is asked again then (DATA-064).
     fn stays_inside(&self, p: &str) -> bool {
         let p = Path::new(p);
-        VaultPath::new(p).is_ok_and(|v| v.as_path() == p) && reserved_part(p).is_none() && self.abs_checked(p).is_ok()
+        VaultPath::new(p).is_ok_and(|v| v.as_path() == p) && reserved_part(p).is_none() && !p.as_os_str().is_empty() && fsutil::ensure_no_links(&self.root, self.abs(p).parent().unwrap_or(&self.root)).is_ok()
     }
 
     fn at(&self, was: &str, now: &str) -> At {

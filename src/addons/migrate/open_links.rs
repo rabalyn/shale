@@ -165,7 +165,7 @@ pub fn write(root: &Path, list: &[Open]) -> io::Result<()> {
     let text: String = list.iter().map(|o| format!("{}\t{}\t{}\t{}\t{}\t{}\n", escape(&rel(&o.note)), escape(&rel(&o.old)), escape(&rel(&o.new)), escape(&rel(&o.was)), if o.cross { "cross" } else { "plain" }, escape(&o.why))).collect();
     if let Some(dir) = file.parent() {
         crate::device_local::write_path(root, dir)?;
-        fs::create_dir_all(dir)?;
+        crate::fsutil::make_dirs_for(root, dir)?;
     }
     crate::device_local::write_path(root, &file)?;
     crate::fsutil::write_atomic(&file, text.as_bytes())

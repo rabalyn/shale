@@ -21,7 +21,6 @@ import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers", "transfer-encoding", "upgrade", "content-length", "accept-encoding"}
-CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 KEY_SECONDS = 3600
 
 
@@ -76,42 +75,6 @@ class Store:
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(value, f, indent=1, sort_keys=True)
         os.replace(tmp, path)
-
-
-def ulid_millis(ulid):
-    n = 0
-    for c in ulid[:10].upper():
-        n = n * 32 + CROCKFORD.index(c)
-    return n
-
-
-class IdMap:
-    """Notification ids as numbers (gap notification-ids): the milliseconds of the ULID times 16, the next free one if taken."""
-
-    def __init__(self, store):
-        self.store = store
-
-    def number(self, ulid):
-        with self.store.lock:
-            m = self.store.read("ids.json", {})
-            if ulid not in m:
-                try:
-                    n = ulid_millis(ulid) * 16
-                except ValueError:
-                    return ulid
-                taken = set(m.values())
-                while n in taken:
-                    n += 1
-                m[ulid] = n
-                self.store.write("ids.json", m)
-            return str(m[ulid])
-
-    def ulid(self, number):
-        m = self.store.read("ids.json", {})
-        for k, v in m.items():
-            if str(v) == str(number):
-                return k
-        return number
 
 
 # ---------------------------------------------------------------- one request through the front
@@ -229,36 +192,6 @@ class Handler:
         pass
 
 
-class NotificationIds(Handler):
-    def before(self, ctx, req):
-        ids = ctx.front.ids
-        if req.method == "GET" and req.path == "/api/v1/notifications":
-            req.query = [(k, ids.ulid(v)) if k in ("max_id", "min_id", "since_id") else (k, v) for k, v in req.query]
-        if req.method == "POST" and req.path == "/api/v1/markers":
-            body = req.json_body()
-            if isinstance(body, dict) and isinstance(body.get("notifications"), dict) and body["notifications"].get("last_read_id"):
-                body["notifications"]["last_read_id"] = ids.ulid(body["notifications"]["last_read_id"])
-                req.set_json_body(body)
-        return None
-
-    def after(self, ctx, req, resp):
-        ids = ctx.front.ids
-        if resp.status != 200:
-            return
-        if req.method == "GET" and req.path == "/api/v1/notifications":
-            data = resp.json()
-            if isinstance(data, list):
-                for n in data:
-                    if isinstance(n, dict) and n.get("id"):
-                        n["id"] = ids.number(n["id"])
-                resp.set_json(data)
-        if req.path == "/api/v1/markers":
-            data = resp.json()
-            if isinstance(data, dict) and isinstance(data.get("notifications"), dict) and data["notifications"].get("last_read_id"):
-                data["notifications"]["last_read_id"] = ids.number(data["notifications"]["last_read_id"])
-                resp.set_json(data)
-
-
 class QuotePostsRead(Handler):
     def after(self, ctx, req, resp):
         quotes = overlay(ctx.front).get("quotes", {})
@@ -369,7 +302,6 @@ class LinkCards(Handler):
 HANDLERS = {
     "quote-posts-write": QuotePostsWrite,
     "quote-posts-read": QuotePostsRead,
-    "notification-ids": NotificationIds,
     "quote-notifications": QuoteNotifications,
     "instance-api-versions": InstanceApiVersions,
     "retry-key": RetryKey,
@@ -388,7 +320,6 @@ class Front:
         # an answer is made only through an entry: the handlers in use are the ones the file names
         self.active = [(gid, handlers[gid]()) for gid in handlers if gid in gaps]
         self.store = Store(state_dir)
-        self.ids = IdMap(self.store)
 
     def forward(self, req):
         conn = http.client.HTTPConnection(self.upstream[0], self.upstream[1], timeout=120)

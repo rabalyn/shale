@@ -182,7 +182,8 @@ fn ext_115_an_own_note_that_changes_while_the_matching_runs_is_matched_when_it_e
     release.send(()).unwrap();
     // when it ended, the change is matched without another change
     let t = r.settle(&here);
-    for _ in 0..200 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if r.contact().contains(LINKED) {
             break;
         }
@@ -325,7 +326,8 @@ fn ext_410_a_matching_that_was_started_in_one_vault_and_ends_after_another_was_o
     let not_idle = [candidate(true, false)];
     a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
     drop(held);
-    for _ in 0..6000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         a.matching.tick(Some(&b.vault), &b.settings, &a.busy, &waker, &not_idle);
         if !a.matching.running("zammad") {
             break;
@@ -335,4 +337,25 @@ fn ext_410_a_matching_that_was_started_in_one_vault_and_ends_after_another_was_o
     assert!(!a.matching.running("zammad"), "the matching ended");
     assert!(a.contact().contains(LINKED), "the contact of the vault it was started in has the keys: {}", a.contact());
     assert_eq!(b.contact(), CONTACT, "the contact of the vault that was opened meanwhile is not touched");
+}
+
+// spec: DATA-034, EXT-115, ZAM-065
+#[test]
+fn data_034_the_service_hands_the_failed_texts_of_the_vault_to_the_matching() {
+    let mut r = Rig::new("contacts-service-read-failed");
+    r.own("Max M.md", "---\ntype: person\nemail: max@kunde.example\n---\n\n# Max\n");
+    r.own("Anna.md", "---\ntype: person\nemail: anna@kunde.example\n---\n\n# Anna\n");
+    let bad = format!("{CONTACT}{}\n", crate::vault::PANIC_MARKER);
+    std::fs::write(r.dir.join(BOOK).join("Max Mustermann.md"), &bad).unwrap();
+    let other = CONTACT.replace("Max Mustermann", "Anna").replace("max@kunde.example", "anna@kunde.example").replace("zammad-user-id: 77", "zammad-user-id: 78").replace("org-user-id: P-4711\n", "");
+    std::fs::write(r.dir.join(BOOK).join("Anna.md"), other).unwrap();
+    r.vault.rescan();
+    assert!(r.vault.read_failed(&PathBuf::from(BOOK).join("Max Mustermann.md")));
+    r.matching.runs_ended(&[ended(Outcome::Done)]);
+    // the break: in `tick` hand `FailedTexts::default()` to `work` instead of `vault.failed_texts()`: the note is written and no message is told
+    let t = r.settle(&[candidate(true, true)]);
+    assert_eq!(r.contact(), bad, "byte for byte");
+    assert!(t.changed, "the other note was written");
+    assert!(std::fs::read_to_string(r.dir.join(BOOK).join("Anna.md")).unwrap().contains("own-contact: \"[[People/Anna|Anna]]\""));
+    assert!(t.toasts.len() == 1 && t.toasts[0].contains("Max Mustermann.md") && t.toasts[0].contains("error in Shale"), "{t:?}");
 }

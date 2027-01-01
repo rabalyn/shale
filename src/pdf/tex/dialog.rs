@@ -348,7 +348,7 @@ impl TexExport {
     fn inherited_line(&self, ui: &mut Ui, key: &str, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
         if let Some(book) = self.inherited_from(key) {
             ui.label("");
-            rec(&format!("from-book:{key}"), ui.label(egui::RichText::new(format!("from the book “{book}”")).size(12.0).color(theme::palette().muted)));
+            rec(&format!("from-book:{key}"), ui.label(egui::RichText::new(format!("from the book “{book}”")).color(theme::palette().muted)));
             ui.end_row();
         }
     }
@@ -537,7 +537,7 @@ impl TexExport {
             });
         });
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Citation style").size(12.0).color(theme::palette().muted));
+            ui.label(egui::RichText::new("Citation style").color(theme::palette().muted));
             let shown = choices.style.map_or("from the note or the set", |s| s.name());
             let combo = egui::ComboBox::from_id_salt("export-tex-style").selected_text(shown).show_pointer(ui, |ui| {
                 rec("style:default", crate::clickable::pointer(ui.selectable_value(&mut choices.style, None, "from the note or the set")));
@@ -561,7 +561,7 @@ impl TexExport {
 
     /// Show the choices: set, kind, fields, contents, the state of TeX and of the export.
     pub fn show(&mut self, ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
-        let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+        let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
         self.notes(ui, rec);
         if let Some(w) = &self.template_warning {
             rec("template-warning", crate::theme::problem(ui, w));
@@ -634,7 +634,7 @@ impl TexExport {
                     let on = toc && opts.toc;
                     crate::pdf::export_dialog::toc_break_box(ui, opts, on, rec);
                     crate::pdf::export_dialog::break_before_box(ui, opts, toc, rec);
-                    rec("embeds", crate::clickable::pointer(ui.checkbox(&mut opts.embeds, "Embedded pictures, drawings and PDFs")));
+                    crate::pdf::export_dialog::embed_boxes(ui, opts, "Embedded pictures, drawings and PDFs", rec);
                     rec("web-images", crate::clickable::pointer(ui.checkbox(&mut opts.web_images, "Include images from the web")))
                         .on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
                     self.thesis_boxes(ui, opts, rec);
@@ -707,11 +707,11 @@ impl TexExport {
                 rec("missing-pointer", crate::theme::problem(ui, format!("{} of Shale's package list {} not in the managed TeX Live: press Install above.", f.missing.join(", "), if f.missing.len() == 1 { "is" } else { "are" })));
             }
             for p in f.problems.iter().take(6) {
-                rec("problem", ui.label(egui::RichText::new(p).monospace().size(12.0)));
+                rec("problem", ui.label(egui::RichText::new(p).monospace()));
             }
             if !f.log_tail.is_empty() {
                 egui::CollapsingHeader::new("The end of the log").show_pointer(ui, |ui| {
-                    ui.label(egui::RichText::new(&f.log_tail).monospace().size(11.0));
+                    ui.label(egui::RichText::new(&f.log_tail).monospace());
                 });
             }
             if !f.document.tex.is_empty() && rec("save-tex", ui.button("Save the .tex")).on_hover_text("Write main.tex and its pictures into a folder next to the PDF, to debug it with your own TeX").clicked() {
@@ -722,7 +722,7 @@ impl TexExport {
 }
 
 fn muted_text(t: &str) -> egui::RichText {
-    egui::RichText::new(t).size(12.0).color(theme::palette().muted)
+    egui::RichText::new(t).color(theme::palette().muted)
 }
 
 /// Compile a written document against a set as a job (TEX-004); the export dialog and the test
@@ -791,11 +791,11 @@ pub(crate) fn readme_text(tex_dir: &str, windows: bool) -> String {
 /// "Save the .tex": `main.tex` and its pictures in a folder next to the PDF (`name-tex`), and a
 /// note on how to compile it with the template set. Returns the folder.
 /// A place in the vault is written under the lock on its files that the caller holds (`place`, SYNC-149).
-pub fn save_tex(failure: &Failure, place: crate::vault::ExportPlace) -> Result<PathBuf, String> {
+pub fn save_tex(failure: &Failure, vault: &Path, place: crate::vault::ExportPlace) -> Result<PathBuf, String> {
     let pdf_path = place.file();
     let stem = pdf_path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "export".into());
     let dir = pdf_path.with_file_name(format!("{stem}-tex"));
-    std::fs::create_dir_all(&dir).map_err(|e| format!("The folder {} could not be made: {e}", dir.display()))?;
+    crate::git::drives::refuse_write(vault, &dir).and_then(|()| crate::fsutil::make_dirs_for(vault, &dir)).map_err(|e| format!("The folder {} could not be made: {e}", dir.display()))?;
     let write = |name: &str, bytes: &[u8]| crate::fsutil::write_atomic(&dir.join(name), bytes).map_err(|e| format!("{name} could not be written: {e}"));
     write("main.tex", failure.document.tex.as_bytes())?;
     for (name, bytes) in &failure.document.files {

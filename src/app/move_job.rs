@@ -29,6 +29,45 @@ const REREADS: u8 = 3;
 #[path = "move_job_tests.rs"]
 mod tests;
 
+/// Why the files did not move, for the person. Windows refuses to move a file, or a folder with a file in it, that another program has open:
+/// with "sharing violation" (32), "lock violation" (33) or, for a folder, only with "access denied" (5) (#1809).
+/// The files that are open are looked for and named.
+#[cfg(windows)]
+fn why_not_moved(e: &std::io::Error, root: &Path, rel: &Path) -> String {
+    if !matches!(e.raw_os_error(), Some(5 | 32 | 33)) {
+        return e.to_string();
+    }
+    let held: Vec<String> = held_below(&root.join(rel)).iter().map(|p| format!("“{}”", rel_to_string(p.strip_prefix(root).unwrap_or(p)))).collect();
+    match held.is_empty() {
+        true => tr_args("move-job-maybe-held", &[("why", e.to_string().as_str())]),
+        false => tr_args("move-job-held", &[("files", held.join(", ").as_str())]),
+    }
+}
+
+/// Linux and macOS move what another program has open, so their own words are the reason.
+#[cfg(not(windows))]
+fn why_not_moved(e: &std::io::Error, _: &Path, _: &Path) -> String {
+    e.to_string()
+}
+
+/// The first files and folders at or below `top` that are open in a program, three at most; a very big folder is not looked through to its end.
+#[cfg(windows)]
+fn held_below(top: &Path) -> Vec<PathBuf> {
+    const NAMED: usize = 3;
+    const LOOKED_AT: usize = 20_000;
+    let (mut held, mut todo, mut seen) = (Vec::new(), vec![top.to_path_buf()], 0);
+    while let Some(path) = todo.pop().filter(|_| held.len() < NAMED && seen < LOOKED_AT) {
+        seen += 1;
+        if path.symlink_metadata().is_ok_and(|m| m.is_dir()) {
+            todo.extend(std::fs::read_dir(&path).into_iter().flatten().flatten().map(|e| e.path()));
+        }
+        if crate::fsutil::is_open_elsewhere(&path) {
+            held.push(path);
+        }
+    }
+    held
+}
+
 /// What was asked for.
 pub(crate) enum Ask {
     Rename {
@@ -443,7 +482,7 @@ impl ShaleApp {
                     Work::Trash(trash) => trash.run(&mut vault, &tree, &rel).map(|()| LinkUpdate::default()),
                     Work::Restore => vault.restore_to(&tree, &rel, &to).map(|_| LinkUpdate::default()),
                 }
-                .map_err(|e| e.to_string())
+                .map_err(|e| why_not_moved(&e, &vault.root, &rel))
             }));
             let result = run.unwrap_or_else(|_| Err(tr("move-job-panicked")));
             #[cfg(test)]

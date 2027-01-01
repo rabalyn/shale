@@ -453,8 +453,8 @@ mod tests {
         shared.set_playing(true);
         let mut peak = 0.0f32;
         let mut buf = vec![0.0; 1024 * channels];
-        let start = std::time::Instant::now();
-        while !shared.is_finished() && !thread.is_finished() && start.elapsed() < Duration::from_secs(20) {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while !shared.is_finished() && !thread.is_finished() && std::time::Instant::now() < end {
             mixer.render(&mut buf);
             peak = buf.iter().fold(peak, |p, x| p.max(x.abs()));
             std::thread::sleep(Duration::from_millis(1));
@@ -610,13 +610,13 @@ mod tests {
         let mut mixer = Mixer::new(shared.clone());
         shared.set_playing(true);
         let mut buf = vec![0.0; 2048];
-        let start = std::time::Instant::now();
-        while shared.position_secs() < 0.1 && start.elapsed() < Duration::from_secs(10) {
+        let wait_end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while shared.position_secs() < 0.1 && std::time::Instant::now() < wait_end {
             mixer.render(&mut buf);
             std::thread::sleep(Duration::from_millis(1));
         }
         shared.seek(0.7);
-        while !shared.is_finished() && start.elapsed() < Duration::from_secs(10) {
+        while !shared.is_finished() && std::time::Instant::now() < wait_end {
             mixer.render(&mut buf);
             std::thread::sleep(Duration::from_millis(1));
         }

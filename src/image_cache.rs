@@ -179,7 +179,8 @@ mod tests {
         assert_eq!(sniff(b"<html>"), None);
         // an address that is not allowed fails by itself (no network needed) and is asked only once
         assert_eq!(c.get("http://example.invalid/x.png"), None);
-        for _ in 0..100 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if c.failed("http://example.invalid/x.png") {
                 break;
             }
@@ -223,7 +224,8 @@ mod tests {
         assert_eq!(c.get(&url), None, "the window never waits: the first ask only queues it");
         assert_eq!(c.get(&url), None);
         let mut got = None;
-        for _ in 0..500 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             got = c.get(&url);
             if got.is_some() {
                 break;

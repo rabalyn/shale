@@ -7,10 +7,13 @@
 //! known text". Vim-lite checkpoints before every command of normal and visual mode, so an insert
 //! session (and any change from outside vim-lite) becomes one step.
 
+#[cfg(test)]
+mod away_tests;
 mod disk;
 
 pub use disk::{clear_files, prune_files, stats_of_files};
 
+use crate::vault::outside::OutsideVersions;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -102,6 +105,9 @@ pub struct History {
     redo: Vec<Edit>,
     /// the text at the last checkpoint (or after the last undo / redo)
     known: Option<String>,
+    /// the stamp of `known` as it was read from the file, and whether the file of the history did not say that the note's version of then
+    /// is kept, until the first save asks for both (DATA-047)
+    started_from: Option<(crate::vault::Stamp, bool)>,
     /// the time of the frame (unix seconds), set by `Histories::of`; stamps new steps
     now: u64,
     /// since when the history differs from its file (EDIT-022); `None`: nothing to write
@@ -110,6 +116,8 @@ pub struct History {
     locked: bool,
     /// the last write failed (and was reported)
     failed: bool,
+    /// asked for while the folder of the vault was not there: nothing of its file was read, so it is read before anything is written (DATA-050)
+    unread: bool,
 }
 
 impl History {
@@ -134,6 +142,26 @@ impl History {
     #[cfg(test)]
     pub(crate) fn steps(&self) -> (usize, usize) {
         (self.undo.len(), self.redo.len())
+    }
+
+    /// The stamp of the text the history ended with when it was read from its file, and whether that file left it open whether the note
+    /// holds a version that is kept: both once. A note that is saved with another base was changed while the history was not looking (by
+    /// another program while Shale was closed), and so is one whose version was not known to be kept when Shale was left. The file of the
+    /// history can lag behind Shale's own last save, when Shale was closed in the middle of typing: the file history then holds those bytes
+    /// already, and with the history off one copy more goes to the trash. That is accepted (DATA-047).
+    pub(crate) fn take_start(&mut self) -> Option<(crate::vault::Stamp, bool)> {
+        self.started_from.take()
+    }
+
+    /// Before the first save asked: the file of the history has to go on saying that the version is not known to be kept. So it does too
+    /// when the history has meanwhile taken another text than it ended with when read, which is a change made while Shale was closed.
+    fn start_unkept(&self) -> bool {
+        self.started_from.is_some_and(|(stamp, unkept)| unkept || self.known.as_deref().map(crate::vault::Stamp::of) != Some(stamp))
+    }
+
+    /// The version of the note's file was kept: the file of the history may still say that it is not, so it is written again (DATA-047).
+    pub(crate) fn outside_kept(&mut self) {
+        self.touch();
     }
 
     /// Record what changed since the last checkpoint as one step.
@@ -258,11 +286,13 @@ pub struct Histories {
     keep_days: Option<u32>,
     by_note: HashMap<PathBuf, History>,
     problems: Vec<String>,
+    /// the marks of the vault, which the files of the histories keep over a restart (DATA-047)
+    outside: OutsideVersions,
 }
 
 impl Default for Histories {
     fn default() -> Self {
-        Histories { root: PathBuf::new(), now: 0, keep_days: crate::config::CacheRetention::default().undo_days, by_note: HashMap::new(), problems: vec![] }
+        Histories { root: PathBuf::new(), now: 0, keep_days: crate::config::CacheRetention::default().undo_days, by_note: HashMap::new(), problems: vec![], outside: OutsideVersions::default() }
     }
 }
 
@@ -274,6 +304,12 @@ impl Histories {
         self.root = root.to_path_buf();
         self.now = now;
         self.by_note.clear();
+        self.outside = OutsideVersions::default();
+    }
+
+    /// The marks of the vault opened with [`Histories::open_vault`].
+    pub(crate) fn set_outside(&mut self, outside: OutsideVersions) {
+        self.outside = outside;
     }
 
     /// The vault is closed (VAULT-036): the histories are written, then none is loaded and nothing
@@ -282,6 +318,7 @@ impl Histories {
         self.flush_all();
         self.root = PathBuf::new();
         self.by_note.clear();
+        self.outside = OutsideVersions::default();
     }
 
     /// How many histories are loaded (tests).
@@ -351,6 +388,10 @@ impl Histories {
             h
         });
         h.now = now;
+        // (not while the last look refused the vault: a frame asks for histories, and only the scan looks at the disk then)
+        if h.unread && !crate::vault::place::was_refused(root) {
+            problems.extend(disk::read_again(root, rel, h, now, keep));
+        }
         h
     }
 
@@ -392,14 +433,24 @@ impl Histories {
             if h.locked {
                 h.dirty = None;
             } else if force || now >= since + DEBOUNCE {
-                match disk::write(&self.root, rel, h, now, keep, force) {
+                if h.unread {
+                    self.problems.extend(disk::read_again(&self.root, rel, h, now, keep));
+                    // (the folder is still away, or the file that is there now is not to be written: looked at again later)
+                    if h.unread || h.locked {
+                        h.dirty = Some(now);
+                        continue;
+                    }
+                }
+                let outside = self.outside.is_marked(rel) || h.start_unkept();
+                match disk::write(&self.root, rel, h, outside, (now, keep), force) {
                     Ok(true) => (h.dirty, h.failed) = (None, false),
                     // a cleanup job holds the folder: stays dirty, tried again next frame
                     Ok(false) => {}
                     Err(e) => {
                         // kept in memory and tried again later; said once
                         h.dirty = Some(now);
-                        if !std::mem::replace(&mut h.failed, true) {
+                        // (a vault that is gone is told by the window, once for everything, DATA-050)
+                        if !std::mem::replace(&mut h.failed, true) && !crate::vault::place::is_gone(&e) {
                             self.problems.push(format!("The undo history of “{}” could not be saved: {e}", rel.display()));
                         }
                     }
@@ -416,7 +467,13 @@ impl Histories {
         for (from, to) in moving {
             if let Some(mut h) = self.by_note.remove(&from) {
                 if has_root {
-                    disk::remove(&self.root, &from);
+                    // its file is taken away below: one that was never read is read first (DATA-050)
+                    if h.unread {
+                        self.problems.extend(disk::read_again(&self.root, &from, &mut h, self.now, self.keep_days));
+                    }
+                    if !h.unread {
+                        disk::remove(&self.root, &from);
+                    }
                 }
                 h.dirty = Some(self.now);
                 self.by_note.insert(to, h);
@@ -431,6 +488,8 @@ impl Histories {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vault::Stamp;
+    use crate::vault_state::{self, UndoFile};
 
     /// A history that has seen `first`, then the later texts, one checkpoint each.
     fn after(texts: &[&str]) -> (History, String) {
@@ -589,6 +648,48 @@ mod tests {
         for t in texts {
             all.of(Path::new(rel)).checkpoint(t);
         }
+    }
+
+    /// What the file of the history of `rel` says about a version that is not kept.
+    fn flag(root: &Path, rel: &str) -> Option<bool> {
+        vault_state::load::<UndoFile>(&disk::file_of(root, Path::new(rel))).value.outside
+    }
+
+    // spec: DATA-047, EDIT-022
+    // the break: src/undo/disk.rs, write: replace `outside: Some(outside)` by `outside: None` (no file says anything)
+    #[test]
+    fn data_047_the_entry_goes_through_write_read_move_and_prune() {
+        let root = vault("outside-entry");
+        let (day, start) = (24 * 3600, 1_800_000_000);
+        let marks = OutsideVersions::default();
+        let mut a = session(&root, start);
+        a.set_outside(marks.clone());
+        a.set_keep_days(None);
+        typed(&mut a, "a.md", &["x", "xy"]);
+        a.tick(start + 40 * day);
+        typed(&mut a, "a.md", &["xyz"]);
+        a.flush_all();
+        assert_eq!(flag(&root, "a.md"), Some(false));
+        marks.mark(Path::new("a.md"));
+        a.rewrite_loaded();
+        a.flush_all();
+        assert_eq!(flag(&root, "a.md"), Some(true));
+        // read, and moved while nobody has loaded it
+        let mut b = session(&root, start + 40 * day);
+        b.moved(|p| (p == Path::new("a.md")).then(|| PathBuf::from("b.md")));
+        assert_eq!(flag(&root, "b.md"), Some(true));
+        disk::prune_files(&root, start + 40 * day, Some(30)).unwrap();
+        assert_eq!(flag(&root, "b.md"), Some(true));
+        // loaded, moved and written before anything asked
+        b.set_keep_days(None);
+        b.of(Path::new("b.md"));
+        b.moved(|p| (p == Path::new("b.md")).then(|| PathBuf::from("c.md")));
+        b.flush_all();
+        assert_eq!(flag(&root, "c.md"), Some(true));
+        assert_eq!(b.of(Path::new("c.md")).take_start(), Some((Stamp::of("xyz"), true)));
+        b.of(Path::new("c.md")).outside_kept();
+        b.flush_all();
+        assert_eq!(flag(&root, "c.md"), Some(false));
     }
 
     fn files_in(root: &Path) -> Vec<String> {

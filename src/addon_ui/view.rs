@@ -97,7 +97,7 @@ fn list_row(ui: &mut Ui, item: &ItemRef, row: &Row, selected: bool, acts: &mut V
 
 fn detail_pane(ui: &mut Ui, key: &Key, kind: panels::ViewKind, item: &ItemRef, shown: &shale_source_protocol::Item, offered: &[Action], acts: &mut Vec<Act>) {
     let title = if shown.envelope.title.trim().is_empty() { item.id.as_str() } else { shown.envelope.title.as_str() };
-    ui.label(egui::RichText::new(title).size(16.0).strong());
+    ui.label(egui::RichText::new(title).size(theme::subheading_size()).strong());
     egui::Grid::new(("addon-detail", key.as_str())).num_columns(2).striped(true).show(ui, |ui| {
         for (k, v) in panels::lines(kind, shown) {
             ui.label(muted(k));

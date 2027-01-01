@@ -2,9 +2,10 @@
 //! proposals, the names, the properties, the references and the report. What the host does with the proposals (the archive, the write,
 //! the links) is tested in the host's `importers` and `addon_dokuwiki` suites. All data is made up for these tests.
 
-use super::import::{convert, note_paths_of, Run, MAX_INLINE_TEXT};
+use super::import::{convert, convert_within, note_paths_of, Run, MAX_INLINE_TEXT};
 use super::names::{file_name, is_start, note_paths, resolve_id, FnEncode, Names};
 use super::report::{report_note, Report, REPORT_PATH};
+use super::source::{load_within, LeftOut, Limits};
 use shale_source_protocol::{PropertyValue, Proposal};
 use std::collections::HashMap;
 use std::path::Path;
@@ -172,7 +173,7 @@ fn imp_108_a_link_in_what_is_read_is_left_out_said_in_the_report_and_never_follo
     std::fs::remove_file(d.join("src/conf/interwiki.conf")).unwrap();
     link("outside/conf.txt", "conf/interwiki.conf");
     let got = run(&d, "src").expect("a link inside what is read is left out, the rest imports");
-    assert_eq!(got.summary.headline, "4 pages (2 of them folder notes) and 2 media files");
+    assert_eq!(got.summary.headline, "4 pages (2 of them folder notes) and 2 media files; NOT complete: 3 links were left out, listed in the report");
     for left in ["pages/leak.txt", "media/leak.png", "media/loop", "meta/leak.changes", "conf/interwiki.conf"] {
         assert!(got.summary.notes.iter().any(|n| n.starts_with(&format!("{left}: a link or a special file, left out"))), "{left}: {:?}", got.summary.notes);
     }
@@ -198,6 +199,12 @@ fn imp_108_the_links_the_host_left_out_of_an_archive_are_said_in_the_report() {
     assert_eq!(got.summary.notes, ["data/pages/it/old.txt: a link or a special file, left out (it is never followed)"]);
     let (report, _) = note(&got.entries, "DokuWiki import report.md");
     assert!(report.contains("- data/pages/it/old.txt: a link or a special file, left out"), "{report}");
+    // the break: in `Loaded::archive_links` only push the note
+    assert!(got.summary.headline.ends_with("NOT complete: 1 link was left out, listed in the report"), "{:?}", got.summary);
+    assert!(report.contains("because links and special files are never followed: 1 link.\n\n- `data/pages/it/old.txt`\n"), "{report}");
+    let elsewhere = vec!["data/meta/it/old.changes".to_string(), "conf/local.php".to_string()];
+    let got = convert(&d.join("src"), &d.join("out2"), "Office", "wiki.tar", &elsewhere, &mut Quiet::default()).unwrap();
+    assert_eq!(got.summary.headline, "4 pages (2 of them folder notes) and 2 media files", "history and settings are no pages");
 }
 
 // spec: IMP-089
@@ -210,9 +217,9 @@ fn imp_089_a_page_that_is_too_big_and_a_name_that_makes_no_id_are_left_out_and_s
     files.push(("data/pages/notes.txt~".into(), b"a backup file".to_vec()));
     write_tree(&d.join("src"), &files);
     let got = run(&d, "src").unwrap();
-    assert!(got.summary.headline.starts_with("4 pages"), "{:?}", got.summary);
-    assert!(got.summary.notes.iter().any(|n| n.contains("page huge") && n.contains("left out")), "{:?}", got.summary.notes);
-    assert!(got.summary.notes.iter().any(|n| n.contains("makes no page id")), "{:?}", got.summary.notes);
+    assert!(got.summary.headline.starts_with("4 pages") && got.summary.headline.ends_with("NOT complete: 2 pages were left out, listed in the report"), "{:?}", got.summary);
+    let (report, _) = note(&got.entries, REPORT_PATH);
+    assert!(report.contains("- `huge`\n") && report.contains("- `pages/a%3ab.txt`\n"), "{report}");
 }
 
 // spec: EXT-146
@@ -284,7 +291,7 @@ fn imp_108_a_linked_pages_folder_is_left_out_said_and_not_followed() {
     write_tree(&d.join("outside"), &[("pages/x.txt".to_string(), b"====== X ======\nSECRET-TEXT\n".to_vec())]);
     std::os::unix::fs::symlink(d.join("outside/pages"), d.join("src/data/pages")).unwrap();
     let got = run(&d, "src").expect("a linked pages folder is left out, the media still import");
-    assert!(got.summary.headline.starts_with("0 pages") && got.summary.headline.ends_with("2 media files"), "{:?}", got.summary);
+    assert!(got.summary.headline.starts_with("0 pages") && got.summary.headline.ends_with("2 media files; NOT complete: 1 link was left out, listed in the report"), "{:?}", got.summary);
     assert!(got.summary.notes.iter().any(|n| n.starts_with("data/pages: a link or a special file, left out")), "{:?}", got.summary.notes);
     for e in &got.entries {
         if let Proposal::Note { text, .. } = e {
@@ -439,4 +446,124 @@ fn imp_109_a_long_report_note_travels_as_a_file_of_the_output_folder() {
     let written = std::fs::metadata(d.join("out-wiki").join(&blob.as_ref().unwrap().path)).unwrap().len();
     assert!(written > MAX_INLINE_TEXT as u64 && written < 8 << 20, "{written}");
     fits_the_protocol(got.summary);
+}
+
+// spec: IMP-112
+#[test]
+fn imp_112_pages_are_kept_up_to_the_limit_in_bytes_and_the_rest_is_said_and_not_read() {
+    // the break: in `source::read_pages` take out `if cost > limit - held { .. }` and the `len <= room` guard: every page is kept
+    let d = TestDir::new("doku-import-held");
+    let root = d.join("wiki");
+    let f = |p: &str, b: &[u8]| (p.to_string(), b.to_vec());
+    write_tree(&root, &[f("data/pages/a.txt", b"12345"), f("data/pages/b.txt", b"123"), f("data/pages/c.txt", b"1"), f("data/media/big.png", &[b'x'; 500])]);
+    // ids and texts: a = 6, b = 4, c = 2 bytes; the media file is only a path and counts nothing
+    let all = load_within(&root, Limits { held: 12, ..Limits::DEFAULT }).unwrap();
+    assert_eq!(all.pages.len(), 3);
+    assert_eq!(all.media.len(), 1);
+    assert!(!all.notes.iter().any(|n| n.contains("MB in all")), "{:?}", all.notes);
+    let one_less = load_within(&root, Limits { held: 11, ..Limits::DEFAULT }).unwrap();
+    assert_eq!(one_less.pages.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+    assert_eq!(one_less.notes[0], "the pages are more than 0 MB in all: 1 page was left out");
+    // the first page that does not fit ends the taking: c is small and left out too
+    let early = load_within(&root, Limits { held: 9, ..Limits::DEFAULT }).unwrap();
+    assert_eq!(early.pages.len(), 1);
+    assert_eq!(early.notes[0], "the pages are more than 0 MB in all: 2 pages were left out");
+}
+
+// spec: IMP-112
+#[test]
+fn imp_112_the_limit_counts_the_decoded_text_and_the_author_of_the_change_record() {
+    // the break: in `source::read_pages` count `bytes.len()` in `cost`, or leave `author` out of it
+    let d = TestDir::new("doku-import-held-decoded");
+    let root = d.join("wiki");
+    let f = |p: &str, b: &[u8]| (p.to_string(), b.to_vec());
+    // one byte that is no UTF-8 is three bytes of text
+    write_tree(&root, &[f("data/pages/a.txt", &[0xff]), f("data/meta/a.changes", b"1700000000\t127.0.0.1\tC\ta\tanna\t\t\n")]);
+    assert_eq!(load_within(&root, Limits { held: 8, ..Limits::DEFAULT }).unwrap().pages.len(), 1);
+    let less = load_within(&root, Limits { held: 7, ..Limits::DEFAULT }).unwrap();
+    assert!(less.pages.is_empty() && less.changes.is_empty(), "{:?}", less.notes);
+}
+
+/// Pages `a` (6 bytes with its id), `b` (4) and `c` (2), and two media files.
+fn small_wiki(d: &TestDir) {
+    let f = |p: &str, t: &str| (p.to_string(), t.as_bytes().to_vec());
+    write_tree(&d.join("wiki"), &[f("data/pages/a.txt", "12345"), f("data/pages/b.txt", "123"), f("data/pages/c.txt", "1"), f("data/media/x.png", "X"), f("data/media/y.png", "Y")]);
+}
+
+fn run_within(d: &TestDir, out: &str, limits: Limits) -> super::import::Proposals {
+    convert_within(&d.join("wiki"), &d.join(out), "Office", "wiki.tar.gz", &[], &mut Quiet::default(), limits).unwrap()
+}
+
+// spec: IMP-112
+#[test]
+fn imp_112_an_import_that_is_not_complete_says_so_first_and_names_every_left_out_page() {
+    // the break: in `report::report_note` take out `left_out_section`, or in `Report::headline` the `if total > 0` block
+    let d = TestDir::new("doku-import-partial");
+    small_wiki(&d);
+    let got = run_within(&d, "out", Limits { held: 6, ..Limits::DEFAULT });
+    assert_eq!(got.summary.headline, "1 page (0 of them folder notes) and 2 media files; NOT complete: 2 pages were left out, listed in the report");
+    // the break: in `Report::findings` take out the left-out part
+    assert_eq!(got.summary.findings, 1);
+    let (report, _) = note(&got.entries, REPORT_PATH);
+    let section = "## This import is not complete\n\nLeft out because the pages are more than 0 MB in all: 2 pages.\n\n- `b`\n- `c`\n";
+    assert_eq!(report.find("## "), report.find(section), "the first section: {report}");
+    assert!(report.contains(section), "{report}");
+}
+
+// spec: IMP-112
+#[test]
+fn imp_112_the_limits_of_pages_and_media_files_name_what_they_leave_out_and_a_complete_import_says_nothing() {
+    // the break: in `source::read_tree` or `source::read_pages` `break` at the count limit in the place of collecting the ids
+    let d = TestDir::new("doku-import-counts");
+    small_wiki(&d);
+    let got = run_within(&d, "out", Limits { pages: 1, media: 1, ..Limits::DEFAULT });
+    assert_eq!(got.summary.headline, "1 page (0 of them folder notes) and 1 media file; NOT complete: 2 pages and 1 media file were left out, listed in the report");
+    let (report, _) = note(&got.entries, REPORT_PATH);
+    assert!(report.contains("Left out because there are more than 1 pages: 2 pages.\n\n- `b`\n- `c`\n"), "{report}");
+    assert!(report.contains("Left out because there are more than 1 media files: 1 media file.\n\n- `y.png`\n"), "{report}");
+    // exactly at both limits the import is complete
+    let all = run_within(&d, "out-all", Limits { pages: 3, media: 2, ..Limits::DEFAULT });
+    assert_eq!(all.summary.headline, "3 pages (0 of them folder notes) and 2 media files");
+    assert_eq!(all.summary.findings, 0);
+    assert!(!note(&all.entries, REPORT_PATH).0.contains("not complete"));
+}
+
+// spec: IMP-112, IMP-109
+#[test]
+fn imp_112_the_list_of_left_out_ids_stops_at_the_size_of_the_report_and_says_how_many_more() {
+    // the break: in `report::left_out_section` take out `if t.len() > REPORT_BYTES { .. }`
+    let ids: Vec<String> = (0..3000).map(|i| format!("{i:05}{}", "x".repeat(1990))).collect();
+    let report = Report { left_out: vec![LeftOut { what: "page", why: "of a test".into(), ids }], ..Report::default() };
+    let text = report_note(&report, &HashMap::new(), "wiki");
+    assert!(text.len() < 5 << 20, "{} bytes", text.len());
+    let listed = text.lines().filter(|l| l.starts_with("- `")).count();
+    assert!(text.contains(&format!("- and {} more\n", 3000 - listed)), "{listed} listed");
+}
+
+// spec: IMP-112, IMP-089
+#[test]
+fn imp_112_a_file_left_out_on_its_own_makes_the_import_not_complete_and_is_named_once() {
+    // the break: in `source::read_pages` or `source::read_tree` push a note in the place of one of the `leave_out` calls
+    let d = TestDir::new("doku-import-own");
+    let f = |p: &str, t: &str| (p.to_string(), t.as_bytes().to_vec());
+    let long = "x".repeat(11);
+    write_tree(&d.join("wiki"), &[f("data/pages/a.txt", "ok"), f("data/pages/huge.txt", &long), f("data/pages/a%3ab.txt", "ok"), f("data/media/big.png", &long), f("data/media/x.png", "X")]);
+    let got = run_within(&d, "out", Limits { page_bytes: 10, media_bytes: 10, ..Limits::DEFAULT });
+    assert_eq!(got.summary.headline, "1 page (0 of them folder notes) and 1 media file; NOT complete: 2 pages and 1 media file were left out, listed in the report");
+    let (report, _) = note(&got.entries, REPORT_PATH);
+    for named in ["huge", "big.png", "a%3ab"] {
+        assert_eq!(report.matches(named).count(), 1, "{named}: {report}");
+    }
+}
+
+// spec: IMP-112
+#[test]
+fn imp_112_notes_about_settings_and_history_leave_the_import_complete() {
+    // the break: in `source::read_settings` add what the `safe` note says to `left_out`, or in `Report::findings` count the notes
+    let d = TestDir::new("doku-import-settings-only");
+    let f = |p: &str, t: &str| (p.to_string(), t.as_bytes().to_vec());
+    write_tree(&d.join("wiki"), &[f("conf/local.php", "<?php\n$conf['fnencode'] = 'safe';\n"), f("conf/plugins.local.php", "<?php\n$plugins['fancy'] = 1;\n"), f("data/meta/a.changes", "no record"), f("data/pages/a.txt", "ok")]);
+    let got = run(&d, "wiki").unwrap();
+    assert!(!got.summary.notes.is_empty());
+    assert_eq!((got.summary.headline.as_str(), got.summary.findings), ("1 page (0 of them folder notes) and 0 media files", 0));
 }

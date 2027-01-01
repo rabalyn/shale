@@ -14,6 +14,7 @@ does the same. Back to [[Start here]].
 - The checkboxes of template notes (the notes in `templates/notes/` and `templates/tex/`) are not listed or counted: they hold placeholders, no real to-dos.
 - A due date is written `📅 2026-12-01` or `due:2026-12-01`.
 - Lists continue on Enter, also to-dos, see [[Editor]].
+- **Tick a to-do from anywhere**: the command "Tick a to-do…" of the [[Command palette]] lists the open to-dos, those with a due date first. Type to filter by text, tag or note name; the done ones then appear under "Done". Enter ticks the one selected (a done one is unticked) without leaving the note you are in, and the message has "Undo" to take it back. If the to-do was changed in the meantime so that it cannot be told apart, nothing is written and Shale says so. It has no key of its own; you can give it one ([[Keyboard shortcuts]]).
 
 # Try it
 

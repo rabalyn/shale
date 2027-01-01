@@ -411,3 +411,161 @@ fn vault_078_save_as_refuses_text_that_the_character_set_cannot_hold() {
     assert!(toasted(&app, &crate::i18n::tr("text-save-utf8-button")), "{:?}", app.toasts);
     assert_eq!(app.dirty_buffers(), [PathBuf::from("T.txt")]);
 }
+
+const MINE: &str = "the only copy\n";
+const THEIRS: &str = "another text\n";
+
+/// The open note `N.md` with [`MINE`], unedited, whose file is gone after a failed move.
+fn only_copy(tag: &str) -> (ShaleApp, test_dir::TestDir, PathBuf) {
+    let (mut app, d) = app_in(tag, &[("N.md", MINE.as_bytes())]);
+    app.cfg.date_prefix_new_notes = false;
+    let rel = PathBuf::from("N.md");
+    app.open(&rel, false);
+    lose(&mut app, &d, "N.md");
+    assert!(!app.notes[&rel].dirty);
+    (app, d, rel)
+}
+
+/// Another program puts [`THEIRS`] at `rel` and the index knows it, but no scan was taken in yet.
+fn came(app: &mut ShaleApp, d: &Path, rel: &Path) {
+    std::fs::write(d.join(rel), THEIRS).unwrap();
+    app.vault.as_mut().unwrap().rescan();
+}
+
+/// The bytes of the conflict copies in the folder `d`.
+fn conflict_copies(d: &Path) -> Vec<String> {
+    let files = std::fs::read_dir(d).unwrap().map(|e| e.unwrap().path());
+    files.filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().contains("(conflict "))).map(|p| std::fs::read_to_string(p).unwrap()).collect()
+}
+
+/// The next save writes [`MINE`] into one conflict copy, and the file at `rel` keeps the bytes `theirs`.
+fn both_are_kept(app: &mut ShaleApp, d: &Path, rel: &Path, theirs: &str) {
+    app.flush_all().unwrap();
+    assert_eq!(std::fs::read_to_string(d.join(rel)).unwrap(), theirs, "the file stays as it came");
+    let copies = conflict_copies(d);
+    assert!(copies.len() == 1 && copies[0].contains(MINE), "{copies:?}; {:?}", app.toasts);
+}
+
+/// What may put the text of the file over the buffer of an open note.
+type Replaces = fn(&mut ShaleApp, &Path);
+
+const REPLACES: [(&str, Replaces); 4] = [
+    ("open", |app, rel| app.open(rel, false)),
+    ("reload", |app, rel| app.reload_buffer(rel)),
+    ("sync", |app, rel| {
+        let root = app.vault.as_ref().unwrap().root.clone();
+        app.after_sync(&root, Ok(crate::gitsync::Report { changed: vec![rel.to_path_buf()], ..Default::default() }));
+    }),
+    ("groups", |app, rel| {
+        let done = crate::people::groups::update::Done { read: 1, written: vec![(rel.to_path_buf(), THEIRS.to_string())], failed: Vec::new() };
+        assert!(app.groups_apply(done).is_empty());
+    }),
+];
+
+// spec: DATA-044, DATA-003
+#[test]
+fn data_044_nothing_that_takes_a_file_in_replaces_the_only_copy_of_a_text() {
+    let mut lost = Vec::new();
+    for (name, replaces) in REPLACES {
+        let (mut app, d, rel) = only_copy(&format!("only-copy-{name}"));
+        came(&mut app, &d, &rel);
+        // break: `hold_on_to_only_copy` in `ensure_buffer`, `reload_buffer`, `sync_buffer`, `groups_apply`
+        replaces(&mut app, &rel);
+        let _ = app.flush_all();
+        if conflict_copies(&d).iter().any(|t| t.contains(MINE)) {
+            both_are_kept(&mut app, &d, &rel, THEIRS);
+        } else {
+            lost.push(name);
+        }
+    }
+    assert!(lost.is_empty(), "the text was lost by {lost:?}");
+}
+
+// spec: DATA-044, DATA-003
+#[test]
+fn data_044_a_new_note_at_the_path_of_an_only_copy_keeps_both() {
+    let (mut app, d, rel) = only_copy("only-copy-new");
+    assert_eq!(app.create_note(Path::new(""), "N", false).as_deref(), Some(&*rel));
+    let new = std::fs::read_to_string(d.join(&rel)).unwrap();
+    both_are_kept(&mut app, &d, &rel, &new);
+}
+
+// spec: DATA-044, SYNC-146
+#[test]
+fn data_044_an_only_copy_waits_in_its_buffer_while_the_files_are_in_use_and_a_close_rescues_it() {
+    for (name, replaces) in REPLACES {
+        for close in [false, true] {
+            let (mut app, d, rel) = only_copy(&format!("only-copy-busy-{name}-{close}"));
+            let recovery = test_dir::TestDir::new("only-copy-recovery");
+            app.recovery.root = recovery.to_path_buf();
+            came(&mut app, &d, &rel);
+            let busy = app.sync.tree.try_hold().expect("the lock is free");
+            replaces(&mut app, &rel);
+            assert!(app.notes[&rel].dirty && app.notes[&rel].text.as_str() == MINE, "{name}");
+            assert!(conflict_copies(&d).is_empty(), "{name}: nothing is written while the files are in use");
+            if close {
+                app.keep_texts(Duration::ZERO);
+                assert!(!crate::recovery::unseen(&recovery).is_empty(), "{name}: the text is in the recovery folder");
+                assert_eq!(std::fs::read_to_string(d.join(&rel)).unwrap(), THEIRS, "{name}");
+            } else {
+                drop(busy);
+                both_are_kept(&mut app, &d, &rel, THEIRS);
+            }
+        }
+    }
+}
+
+// spec: DATA-044, DATA-008
+#[test]
+fn data_044_a_file_that_cannot_be_read_does_not_replace_the_only_copy_of_a_text() {
+    for (name, replaces) in REPLACES {
+        let (mut app, d, rel) = only_copy(&format!("only-copy-unreadable-{name}"));
+        came(&mut app, &d, &rel);
+        // a folder at the path: it is there and cannot be read, on every system and for every user
+        std::fs::remove_file(d.join(&rel)).unwrap();
+        std::fs::create_dir(d.join(&rel)).unwrap();
+        // break: `Err(_) => None` in `hold_on_to_only_copy` as `Err(_) => return`
+        replaces(&mut app, &rel);
+        let held = app.notes[&rel].dirty && app.notes[&rel].text.as_str() == MINE;
+        assert!(held || conflict_copies(&d).iter().any(|t| t.contains(MINE)), "{name}: {:?}", app.toasts);
+    }
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_only_the_file_of_an_unedited_only_copy_is_read_and_only_once() {
+    let reads = || super::buffers::ONLY_COPY_READS.with(std::cell::Cell::get);
+    let (mut app, d) = app_in("only-copy-reads", &[("N.md", MINE.as_bytes()), ("M.md", MINE.as_bytes()), ("O.md", MINE.as_bytes())]);
+    for name in ["N.md", "M.md", "O.md"] {
+        app.open(Path::new(name), true);
+    }
+    lose(&mut app, &d, "N.md");
+    lose(&mut app, &d, "M.md");
+    came(&mut app, &d, Path::new("N.md"));
+    let before = reads();
+    app.open(Path::new("O.md"), false);
+    assert_eq!(reads() - before, 0, "a note like any other");
+    app.open(Path::new("N.md"), false);
+    assert_eq!(reads() - before, 1, "its own file, not that of the other one");
+    app.open(Path::new("N.md"), false);
+    assert_eq!(reads() - before, 1, "it counts as edited now");
+}
+
+// spec: DATA-044, SYNC-013
+#[test]
+fn data_044_a_drawing_that_a_sync_brings_does_not_replace_the_only_copy_of_one() {
+    let (mut app, d) = app_in("only-copy-drawing", &[("D.excalidraw", crate::drawing::SAMPLE_SCENE.as_bytes())]);
+    let rel = Path::new("D.excalidraw");
+    app.open(rel, true);
+    let mine = app.drawings[rel].file_text().unwrap();
+    lose(&mut app, &d, "D.excalidraw");
+    let mut theirs = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
+    theirs.elements.truncate(1);
+    let theirs = theirs.to_json();
+    std::fs::write(d.join(rel), &theirs).unwrap();
+    let root = app.vault.as_ref().unwrap().root.clone();
+    app.after_sync(&root, Ok(crate::gitsync::Report { changed: vec![rel.to_path_buf()], ..Default::default() }));
+    assert_eq!(conflict_copies(&d), [mine]);
+    assert_eq!(std::fs::read_to_string(d.join(rel)).unwrap(), theirs);
+    assert_eq!(app.drawings[rel].scene.elements.len(), 1, "the drawing shows the synced file");
+}

@@ -17,7 +17,8 @@ use std::path::PathBuf;
 /// Files that use a `TextEditState`, with the text box they use it for. None of them is the note editor.
 const STATE: &[(&str, &str)] = &[
     ("src/chat/composer/ui.rs", "the message composer of the chat"),
-    ("src/drawing.rs", "the text of a drawing being edited"),
+    ("src/clickable.rs", "only asks whether the focused thing in an open list box is a text field (UX-004); never the note editor"),
+    ("src/draw_editor/text.rs", "the text of a drawing being edited"),
     ("src/field_select.rs", "selects all the text of a one-line field: the palette, the search box, a lane rename, the find bar; never the note editor"),
     ("src/file_drag/ui.rs", "the body of a mail being composed"),
     ("src/formula_builder/dialog.rs", "the field of the formula builder"),
@@ -35,6 +36,7 @@ const GALLEY_TEXT: &[(&str, &str)] = &[
     ("src/reader.rs", "the reading view's own galleys"),
     ("src/reader_find.rs", "the matches of the find bar in the reading view's galley"),
     ("src/table.rs", "the galleys of the cells of a table"),
+    ("src/text_select.rs", "text to read (reading view, chat, mail) that can be selected: where its links and formulas start"),
     ("src/task_box.rs", "paints the boxes in any galley (the note's, a search hit's): the editor passes the view's galley"),
 ];
 

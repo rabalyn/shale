@@ -204,7 +204,7 @@ pub fn run(tree: &TreeGuard, root: &Path, inputs: &Inputs, skip: &HashSet<PathBu
     // the list of open links first: one that cannot be read stops the run before anything is opened or changed (ADDON-042)
     let loaded = open_links::load(root)?;
     let (mut journal, left) = Journal::open(root).map_err(|e| format!("The journal of the move could not be written: {e}"))?;
-    let mut vault = Vault::open(root).map_err(|e| format!("The vault could not be read: {e}"))?;
+    let mut vault = Vault::open_existing(root).map_err(|e| format!("The vault could not be read: {e}"))?;
     let mut report = Report { resumed: !left.done.is_empty() || !left.copies.is_empty() || left.removed > 0, open_broken: loaded.broken.clone(), ..Default::default() };
     let before = loaded.entries.clone();
     let mut open = loaded.entries;
@@ -389,7 +389,7 @@ fn remove_originals(tree: &TreeGuard, vault: &mut Vault, candidates: &[(PathBuf,
     let mut removed = false;
     for (from, to) in candidates {
         let (a, b) = (vault.root.join(from), vault.root.join(to));
-        if from == to || !a.is_file() || !b.is_file() || open.iter().any(|o| o.old == *from) || is_named(vault, from) || !same_bytes(&a, &b).unwrap_or(false) {
+        if from == to || !a.is_file() || !b.is_file() || crate::git::drives::refuse_write(&vault.root, &a).is_err() || open.iter().any(|o| o.old == *from) || is_named(vault, from) || !same_bytes(&a, &b).unwrap_or(false) {
             continue;
         }
         match fs::remove_file(&a) {
@@ -541,7 +541,10 @@ fn remove_empty_folders(root: &Path, folder: &Path) {
             }
         }
     }
-    let _ = fs::remove_dir(&abs);
+    // an empty folder may be the place of a drive that is away: it stays (DATA-064)
+    if crate::git::drives::refuse_move(root, &abs).is_ok() {
+        let _ = fs::remove_dir(&abs);
+    }
 }
 
 /// Take the folders a note left away, from its folder up, while they are empty (never the vault itself).
@@ -639,7 +642,7 @@ pub(in crate::addons) fn move_file(tree: &TreeGuard, vault: &mut Vault, journal:
     let abs = vault.abs_checked(&target)?;
     if let Some(dir) = abs.parent() {
         crate::vault::write_path(&root, dir)?;
-        fs::create_dir_all(dir)?;
+        crate::fsutil::make_dirs_in(&root, dir)?;
     }
     let tmp_rel = PathBuf::from(format!("{}{}", rel_to_string(&target), journal::TMP_SUFFIX));
     journal.copying(&tmp_rel)?;

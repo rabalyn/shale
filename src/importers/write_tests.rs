@@ -117,6 +117,50 @@ fn ext_147_a_failed_write_leaves_the_vault_as_it_was_and_the_stage_is_removed() 
     assert_eq!(Kit::tree(&kit.vault), [".shale".to_string(), top]);
 }
 
+// spec: EXT-147, DATA-003
+#[test]
+fn ext_147_an_import_that_fails_late_takes_back_only_what_nobody_changed_and_names_the_rest() {
+    use shale_fsio::fault::{also, arm, Fault, Step};
+    let kit = Kit::new("rollback-changed");
+    let out = kit.dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let mut c = collected(&[("A.md", "one"), ("sub/B.md", "two")]);
+    for name in ["a.png", "b.png", "c.png"] {
+        std::fs::write(out.join(name), name).unwrap();
+        c.files.push(super::run::File { media_id: name.into(), path: out.join(name), size: name.len() as u64, sha256: crate::digest::sha256_hex(name.as_bytes()) });
+    }
+    let plan = plan(&c, &kit.vault, Path::new("Wiki"), &Reuse::Never).unwrap();
+    // once two media files are in place, another program saves a note and a picture of the import, adds a note of its own and takes the name of the
+    // third picture, so that this one cannot be placed
+    let (wiki, media) = (kit.vault.join("Wiki"), kit.vault.join(today_media_dir(&kit.vault)));
+    let their = std::rc::Rc::new({
+        let (wiki, media) = (wiki.clone(), media.clone());
+        move || {
+            if media.join("b.png").exists() && !media.join("c.png").exists() {
+                std::fs::write(wiki.join("A.md"), "one, and the words of a person").unwrap();
+                std::fs::write(wiki.join("Mine.md"), "mine").unwrap();
+                std::fs::write(media.join("a.png"), "drawn on").unwrap();
+                std::fs::write(media.join("c.png"), "their picture").unwrap();
+            }
+        }
+    });
+    let armed = arm(Step::Rename, 0, Fault::Run(Box::new(|| {})));
+    for k in 1..100 {
+        let their = their.clone();
+        also(Step::Rename, k, Fault::Run(Box::new(move || their())));
+    }
+    // the break: `remove_file` of every placed file and `remove_dir_all` of the folder
+    let why = super::write::write(&plan, &kit.vault).unwrap_err();
+    drop(armed);
+    assert_eq!(read(wiki.join("A.md")), "one, and the words of a person");
+    assert_eq!(read(wiki.join("Mine.md")), "mine");
+    assert_eq!(read(media.join("a.png")), "drawn on");
+    assert_eq!(read(media.join("c.png")), "their picture");
+    assert!(!wiki.join("sub").exists() && !media.join("b.png").exists(), "what nobody touched is taken back: {:?}", Kit::tree(&kit.vault));
+    assert!(["Wiki/A.md", "Wiki/Mine.md", "a.png"].iter().all(|n| why.contains(n)) && !why.contains("B.md") && !why.contains("nothing was imported"), "{why}");
+    assert!(!kit.vault.join(".shale/import-stage").exists(), "the stage is removed");
+}
+
 // spec: SEC-047, SEC-056, SEC-079, EXT-147
 #[test]
 fn sec_056_a_linked_media_folder_gets_no_file_and_the_import_is_rolled_back() {
@@ -312,4 +356,30 @@ fn ext_480_a_full_disk_while_the_media_are_staged_ends_the_import_with_a_message
     drop(full);
     assert!(why.contains("nothing was imported"), "{why}");
     assert_eq!(Kit::tree(&kit.vault), [".shale"]);
+}
+
+// spec: DATA-050
+#[test]
+fn data_050_an_import_whose_vault_goes_during_the_run_puts_nothing_in_place() {
+    // the break: `write_path` without `place::check_noted` (the notes are renamed into the empty folder)
+    fn take_away(root: &Path) {
+        std::fs::rename(root, root.with_extension("away")).unwrap();
+        std::fs::create_dir(root).unwrap();
+    }
+    let kit = Kit::new("vault-goes");
+    crate::vault::place::note(&kit.vault);
+    let away = kit.vault.with_extension("away");
+    let plan = plan(&collected(&[("A.md", "one")]), &kit.vault, Path::new("Wiki"), &Reuse::Never).unwrap();
+
+    super::write::BEFORE_PLACE.set(Some(take_away));
+    let why = super::write::write(&plan, &kit.vault).unwrap_err();
+    assert!(why.contains("nothing was imported"), "{why}");
+    assert!(Kit::tree(&kit.vault).is_empty(), "nothing is made in the empty folder");
+    assert!(!away.join("Wiki").exists(), "nothing was put in place");
+
+    // away before the run starts: nothing is staged either
+    let why = super::write::write(&plan, &kit.vault).unwrap_err();
+    assert!(why.contains("nothing was imported"), "{why}");
+    assert!(Kit::tree(&kit.vault).is_empty());
+    crate::vault::place::forget(&kit.vault);
 }

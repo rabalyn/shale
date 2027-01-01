@@ -610,6 +610,171 @@ fn edit_084_the_raw_lines_open_by_editing_and_fold_again_whoever_opened_them_and
     assert!(w.lines_shown().contains(&3), "typing opens it: {:?}", w.lines_shown());
 }
 
+// spec: EDIT-084
+#[test]
+fn edit_084_after_the_click_in_vim_normal_mode_the_front_matter_stays_open_in_every_frame() {
+    for card in [true, false] {
+        let mut w = W::new_with(&format!("vim-front-frames-{card}"), CARD_MAIL, true, move |app| {
+            app.cfg.vim_mode = true;
+            if card {
+                card_on(app);
+            }
+        });
+        w.cursor_in("Hello");
+        let row = w.row_of("---");
+        let p = Pos2::new(w.text_x() + if card { 300.0 } else { 40.0 }, if card { row.min.y + 3.0 } else { row.center().y });
+        w.hl.frame(&mut w.app, vec![Event::PointerMoved(p)]);
+        for pressed in [true, false] {
+            w.hl.frame(&mut w.app, vec![Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE }]);
+        }
+        // the window draws no further frame by itself once nothing asks for one: none of these may show the card again
+        for frame in 0..5 {
+            w.hl.frames(&mut w.app, 1);
+            assert!(w.editor().last_layout().unwrap().0.rows[1].row.size.y >= 1.0, "card {card}: folded again in frame {frame} after the click");
+        }
+    }
+}
+
+// spec: EDIT-084
+#[test]
+fn edit_084_a_click_on_the_plain_text_of_the_card_opens_the_front_matter_with_and_without_vim() {
+    for vim in [false, true] {
+        let mut w = W::new_with(&format!("card-text-{vim}"), CARD_MAIL, true, move |app| {
+            app.cfg.vim_mode = vim;
+            card_on(app);
+        });
+        let subject = at(&w, "Hi there");
+        w.click(subject + egui::vec2(10.0, 6.0));
+        w.hl.frames(&mut w.app, 3);
+        assert!(w.lines_shown().contains(&2), "vim {vim}: open: {:?}", w.lines_shown());
+    }
+}
+
+// spec: EDIT-084, TXT-001
+#[test]
+fn edit_084_a_drag_over_the_text_of_the_card_selects_it_for_ctrl_c_and_leaves_it_folded() {
+    for vim in [false, true] {
+        let mut w = W::new_with(&format!("card-drag-{vim}"), CARD_MAIL, true, move |app| {
+            app.cfg.vim_mode = vim;
+            card_on(app);
+        });
+        w.cursor_in("Hello");
+        let subject = at(&w, "Hi there");
+        let (from, to) = (subject + egui::vec2(0.5, 6.0), subject + egui::vec2(200.0, 6.0));
+        let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        for step in [Event::PointerMoved(from), button(from, true), Event::PointerMoved(from.lerp(to, 0.5)), Event::PointerMoved(to), button(to, false)] {
+            w.hl.frame(&mut w.app, vec![step]);
+        }
+        w.hl.frames(&mut w.app, 3);
+        assert!(!w.lines_shown().contains(&2), "vim {vim}: stays folded: {:?}", w.lines_shown());
+        assert_eq!(w.copied_by(vec![vec![Event::Copy], vec![]]), vec!["Hi there".to_string()], "vim {vim}");
+        assert_eq!(w.text(), CARD_MAIL);
+    }
+}
+
+/// What the person does before the click on the card or the summary line.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Before {
+    Normal,
+    Visual,
+    VisualLine,
+    NoKeyboard,
+}
+
+/// With Vim mode on: a click on what stands for the front matter opens it with the cursor on the first property, in normal mode; a click on
+/// a property moves the cursor there; leaving folds it again.
+fn vim_click_opens_the_front_matter(tag: &str, note: &str, card: bool, before: Before) {
+    let what = format!("card {card}, {before:?}");
+    let mut w = W::new_with(tag, note, true, move |app| {
+        app.cfg.vim_mode = true;
+        if card {
+            card_on(app);
+        }
+    });
+    w.cursor_in("Hello");
+    let typed = |w: &mut W, t: &str| {
+        w.hl.frame(&mut w.app, vec![Event::Text(t.into())]);
+        w.hl.frames(&mut w.app, 3);
+    };
+    match before {
+        Before::Normal => {}
+        Before::Visual => typed(&mut w, "vl"),
+        Before::VisualLine => typed(&mut w, "V"),
+        Before::NoKeyboard => {
+            let id = w.editor().id;
+            w.hl.ctx().memory_mut(|m| m.surrender_focus(id));
+            w.hl.frames(&mut w.app, 2);
+        }
+    }
+    assert!(!w.lines_shown().contains(&2), "{what}: folded before the click: {:?}", w.lines_shown().len());
+    let row = w.row_of("---");
+    let x = w.text_x() + if card { 300.0 } else { 40.0 };
+    w.click(Pos2::new(x, if card { row.min.y + 3.0 } else { row.center().y }));
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.lines_shown().contains(&2), "{what}: the front matter is open");
+    assert_eq!(w.cursor_line(), 1, "{what}: the cursor is on the first property");
+    assert_eq!(w.editor().vim.mode, crate::vim::Mode::Normal, "{what}");
+    assert!(w.hl.ctx().memory(|m| m.has_focus(w.editor().id)), "{what}: the note has the keyboard");
+    // the cursor is vim's too: `j` goes on from there
+    typed(&mut w, "j");
+    assert_eq!(w.cursor_line(), 2, "{what}: j goes down from the first property");
+    // a click on a line of the open front matter moves the cursor there
+    let row = w.row_of("subject");
+    w.click(Pos2::new(w.text_x() + 10.0, row.center().y));
+    let subject = w.text().lines().position(|l| l.starts_with("subject")).unwrap();
+    assert_eq!(w.cursor_line(), subject, "{what}: the clicked property");
+    // leaving it brings the card back
+    typed(&mut w, "G");
+    assert!(!w.lines_shown().contains(&2), "{what}: folded again");
+    assert_eq!(w.text(), note, "{what}: the text is as it was");
+}
+
+// spec: EDIT-081, EDIT-084
+#[test]
+fn edit_084_in_vim_normal_mode_a_click_on_the_card_or_the_summary_line_opens_the_front_matter() {
+    for card in [true, false] {
+        vim_click_opens_the_front_matter(&format!("vim-front-{card}"), CARD_MAIL, card, Before::Normal);
+    }
+}
+
+// spec: EDIT-081, EDIT-084
+#[test]
+fn edit_084_from_vim_visual_modes_and_without_the_keyboard_a_click_opens_the_front_matter_too() {
+    for card in [true, false] {
+        for before in [Before::Visual, Before::VisualLine, Before::NoKeyboard] {
+            vim_click_opens_the_front_matter(&format!("vim-front-{card}-{before:?}"), CARD_MAIL, card, before);
+        }
+    }
+}
+
+// spec: EDIT-081, EDIT-084, EDIT-245
+#[test]
+fn edit_084_in_a_large_note_with_vim_mode_a_click_opens_the_front_matter() {
+    let note = format!("{CARD_MAIL}\n{}", (0..1500).map(|n| format!("paragraph number {n}\n\n")).collect::<String>());
+    for card in [true, false] {
+        vim_click_opens_the_front_matter_in_a_large_note(&note, card);
+    }
+}
+
+fn vim_click_opens_the_front_matter_in_a_large_note(note: &str, card: bool) {
+    let mut w = W::new_with(&format!("vim-front-large-{card}"), note, true, move |app| {
+        app.cfg.vim_mode = true;
+        if card {
+            card_on(app);
+        }
+    });
+    let row = w.row_of("---");
+    let x = w.text_x() + if card { 300.0 } else { 40.0 };
+    w.click(Pos2::new(x, if card { row.min.y + 3.0 } else { row.center().y }));
+    w.hl.frames(&mut w.app, 3);
+    let row = w.row_of("from");
+    assert!(row.height() >= 1.0, "card {card}: the front matter is open");
+    assert_eq!(w.editor().vim.mode, crate::vim::Mode::Normal, "card {card}");
+    w.hl.frame(&mut w.app, vec![Event::Text("x".into())]);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.text(), note.replacen("type: email", "ype: email", 1), "card {card}: vim's cursor is on the first property");
+}
+
 /// A note with a front matter of many generic rows, so that its card is taller than the line limit.
 fn tall_card() -> String {
     let rows: String = (1..=14).map(|i| format!("key{i}: value {i}\n")).collect();
@@ -1339,8 +1504,8 @@ fn edit_105_a_block_the_syntax_worker_colours_in_another_note_does_not_lay_this_
     let before = crate::syntax::generation();
     let code: String = (0..40).map(|n| format!("let unique_714_{n} = {n};\n")).collect();
     crate::syntax::highlight_shown("rust", &code);
-    let start = std::time::Instant::now();
-    while crate::syntax::generation() == before && start.elapsed() < std::time::Duration::from_secs(20) {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while crate::syntax::generation() == before && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     assert!(crate::syntax::generation() > before, "the worker coloured the block");
@@ -1977,4 +2142,34 @@ fn key_089_every_typed_list_of_the_note_keeps_ctrl_k() {
         assert_eq!((w.waiting(), w.hidden()), (None, 1), "{tag}");
     }
     crate::link_prefix::unregister("fold-ui-all");
+}
+
+// spec: EDIT-011
+#[test]
+fn edit_011_home_and_end_as_real_keys_in_vim_normal_mode_of_a_short_and_a_large_note() {
+    for paragraphs in [2, 1500] {
+        let long = "word ".repeat(80);
+        let note = format!("first\n  {long}\n{}last line", "paragraph\n\n".repeat(paragraphs));
+        let mut w = W::new_with(&format!("vim-home-end-{paragraphs}"), &note, false, |app| app.cfg.vim_mode = true);
+        w.cursor_in("  word");
+        let line = |w: &W| w.text().chars().position(|c| c == '\n').unwrap() + 1;
+        let start = line(&w);
+        let end = start + 2 + long.len() - 1;
+        w.press(Key::End, Modifiers::NONE);
+        assert_eq!(w.cursor(), end, "{paragraphs}: the end of the line, not of the wrapped row");
+        w.press(Key::Home, Modifiers::NONE);
+        assert_eq!(w.cursor(), start, "{paragraphs}");
+        w.hl.frame(&mut w.app, vec![Event::Text("3".into())]);
+        w.press(Key::Home, Modifiers::NONE);
+        w.hl.frame(&mut w.app, vec![Event::Text("l".into())]);
+        w.hl.frames(&mut w.app, 3);
+        assert_eq!(w.cursor(), start + 1, "{paragraphs}: Home after a count is no digit");
+        w.press(Key::End, Modifiers::COMMAND);
+        // vim's cursor: the box of a large note holds a slice, whose own places are not the note's
+        assert_eq!(w.editor().vim.cursor, w.text().chars().count() - 1, "{paragraphs}: Ctrl+End");
+        w.press(Key::Home, Modifiers::COMMAND);
+        assert_eq!(w.editor().vim.cursor, 0, "{paragraphs}: Ctrl+Home");
+        assert_eq!(w.editor().vim.mode, crate::vim::Mode::Normal);
+        assert_eq!(w.text(), note, "{paragraphs}: nothing is typed");
+    }
 }

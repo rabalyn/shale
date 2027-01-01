@@ -1,0 +1,17 @@
+format = 1
+name = "KNX presence detector"
+description = "Reports people in a room to the bus."
+role = "other"
+picture = "sensor"
+way = "support"
+keywords = ["sensor", "motion"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"

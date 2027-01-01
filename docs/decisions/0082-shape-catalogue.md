@@ -2,7 +2,7 @@
 
 - **Status**: Accepted (2026-12-15, the owner, on #1354 / #1427), with the points decided while writing: that Shale loads the sets (decision 1), the lists of port kinds and roles and the fit rule (decision 4), the limits (decision 9)
 - **Date**: 2026-12-15
-- **Amended**: 2026-12-24 (#1427, #1642), see "Amendment 2026-12-24" at the end; where it differs from the decisions below, it holds
+- **Amended**: 2026-12-24 (#1427, #1642) and 2026-12-28 (#1743), see the amendments at the end; where they differ from the decisions below, they hold
 - **Specs**: SHAPE-001 to SHAPE-064 ([`docs/spec/shapes.md`](../spec/shapes.md)); EXT-127 ([`docs/spec/addon-api.md`](../spec/addon-api.md)) is the precedent; DRAW-001, DRAW-003, DRAW-009 ([`docs/spec/features.md`](../spec/features.md))
 - **Issues**: #1427 (this decision), #1354 (the epic), #1426 (groups in the Excalidraw editor), #1356 (the format-neutral drawing canvas), #1118 (size goal)
 - **Builds on**: [ADR-0001](0001-spec-driven-development.md), [ADR-0068](0068-note-templates-and-capture.md) (templates shipped by an add-on), [ADR-0077](0077-addon-sdk-and-two-classes.md)
@@ -212,6 +212,10 @@ Issues: #1427, #1642. The editor itself (one drawing editor for both file types)
 - An own shape can be edited again after saving; a file that changed on disk meanwhile is not overwritten (SHAPE-023).
 - "Update shapes" treats the cables of ports that are gone as a replacement does (SHAPE-017).
 
+### Boards in the slots of a frame, confirmed by the owner on 2026-12-27 (#1721)
+
+A frame is drawn with its slots; a board is chosen per slot, the fitting ones first and the others greyed but usable; its ports come onto the frame, named with the slot. Changing a board is a replacement for the cables of that slot only. The drawing keeps the board per slot (SHAPE-066 to SHAPE-072).
+
 ### Round-trip tests
 
 Part of done (SHAPE-064). Proposed way, to be settled in its issue:
@@ -219,3 +223,25 @@ Part of done (SHAPE-064). Proposed way, to be settled in its issue:
 - **In the normal tests:** fixtures that each of draw.io, Excalidraw and the Obsidian plugin has saved after a change (made once by hand, with the program version recorded), read by Shale and checked for devices, ports and cables. No program is needed to run them; they prove the past version only.
 - **For new versions:** a separate job with pinned copies that opens, changes and saves a drawing: Excalidraw's and draw.io's web code in a headless browser. The Obsidian plugin needs Obsidian itself and may stay a manual step with a saved fixture. Whether each can be scripted is not yet checked.
 
+## Amendment 2026-12-28: the board model is independent of the file format (#1743)
+
+The owner's rule: the data design of shapes, ports, cables and device details "MUST be independant of the view/editor". The catalogue was so from
+the start; what is found on a board was not, because its types stood beside the code that reads Excalidraw. It becomes three layers (SHAPE-097 to SHAPE-101):
+
+- **The model and all rules** in `src/shapes/`: devices, ports, slots, cables and labels as plain data, without a format, a window or JSON.
+- **A format** reads its file into the model and carries out steps of requests in the terms of the model. It alone knows groups, parents, bindings and where a label is stored.
+- **The editor and the panels** use the model and that interface.
+
+A step is plain data and promises no result at once, because draw.io files are edited by an add-on in another process that answers later. The alternative, that the
+editor calls the format item by item, would have been simpler for Excalidraw and would not work for draw.io.
+
+Because the answer can come later, a step carries the state it was planned on, and a file that has changed since refuses it. Checking only whether its items still exist was
+not enough: an item can exist and mean something else by then.
+
+A board holds all pages of a file, not one board per page: a replacement on all pages is one step and one undo.
+
+A handle is what a format calls an item. Other programs give new ids on a copy, so a handle is never kept: the vault and inventories know devices by the id of their details or their
+address, ports by slot and port id, cables by their two ends.
+
+A made-up board in memory is the second implementation from the first day. It keeps the rules honest before draw.io arrives, and a common set of tests that every
+format passes replaces trust by a check.

@@ -91,6 +91,8 @@ const MAX_TEXT_CHARS: usize = 2_500;
 const MAX_PARAGRAPHS: usize = 8;
 /// Points a `j` / `k` scrolls.
 const LINE: f32 = 48.0;
+/// how far one press moves an edge of the frame, or the frame
+const STEP: f32 = 20.0;
 
 // ---------------------------------------------------------------------------------------------
 // The link under the cursor
@@ -659,6 +661,10 @@ pub struct Open {
     pub pad: Vec2,
     /// how far dragging the left edge moved the frame sideways
     pub shift_x: f32,
+    /// how far Alt+↑ / ↓ moved the frame
+    pub shift_y: f32,
+    /// a key changed the size: it is kept like a dragged one
+    pub resized_by_key: bool,
     /// the frame is being dragged by an edge: it is as big as `size`, not as the content
     pub resizing: bool,
     /// the height of the content drawn last frame: the frame is as tall (at most `size`)
@@ -686,6 +692,8 @@ impl Open {
             size,
             pad: Vec2::splat(14.0),
             shift_x: 0.0,
+            shift_y: 0.0,
+            resized_by_key: false,
             resizing: false,
             height: 24.0,
             max_scroll: f32::MAX,
@@ -704,6 +712,24 @@ impl Open {
         self.size = new;
     }
 
+    /// Shift+arrows: the right or bottom edge moves; Alt+arrows: the whole frame does.
+    fn arrow_step(&mut self, key: Key, resizes: bool, screen: Vec2) {
+        let (x, y) = match key {
+            Key::ArrowLeft => (-1.0, 0.0),
+            Key::ArrowRight => (1.0, 0.0),
+            Key::ArrowUp => (0.0, -1.0),
+            _ => (0.0, 1.0),
+        };
+        let by = Vec2::new(x, y) * STEP;
+        if resizes {
+            self.resize(Grip { x: 1, y: 1 }, by, screen);
+            self.resized_by_key = true;
+        } else {
+            self.shift_x += by.x;
+            self.shift_y += by.y;
+        }
+    }
+
     fn scroll_by(&mut self, d: f32) {
         self.scroll = (self.scroll + d).clamp(0.0, self.max_scroll);
     }
@@ -714,6 +740,7 @@ impl Open {
         let mut out = Outcome::Stay;
         let focused = self.focused;
         let mut moves = Vec::new();
+        let mut steps = Vec::new();
         input.events.retain(|e| match e {
             Event::Key { key, pressed, modifiers, .. } if focused || *key == Key::Escape => {
                 // (a layer above has the Esc: it stays in the input)
@@ -721,6 +748,13 @@ impl Open {
                     return true;
                 }
                 let ctrl = modifiers.command || modifiers.ctrl;
+                let arrow = matches!(key, Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown);
+                if focused && arrow && !ctrl && (modifiers.shift != modifiers.alt) {
+                    if *pressed {
+                        steps.push((*key, modifiers.shift));
+                    }
+                    return false;
+                }
                 if ctrl && !modifiers.alt && matches!(key, Key::D | Key::U) {
                     if *pressed {
                         moves.push(if *key == Key::D { self.page } else { -self.page });
@@ -754,6 +788,10 @@ impl Open {
         });
         for d in moves {
             self.scroll_by(d);
+        }
+        let screen = input.content_rect().size();
+        for (key, resizes) in steps {
+            self.arrow_step(key, resizes, screen);
         }
         out
     }
@@ -859,13 +897,13 @@ impl LinkPreview {
                     Some(Err(why)) => {
                         ui.label(egui::RichText::new("The page could not be loaded").strong().color(theme::palette().link_missing));
                         ui.label(egui::RichText::new(why.as_str()).color(theme::palette().text));
-                        ui.label(egui::RichText::new(url.as_str()).small().color(theme::palette().muted));
+                        ui.label(egui::RichText::new(url.as_str()).color(theme::palette().muted));
                     }
                     Some(Ok(p)) => {
                         if !p.title.is_empty() {
                             ui.label(egui::RichText::new(p.title.as_str()).strong().size(base * 1.15).color(theme::palette().heading));
                         }
-                        ui.label(egui::RichText::new(url.as_str()).small().color(theme::palette().link));
+                        ui.label(egui::RichText::new(url.as_str()).color(theme::palette().link));
                         if !p.description.is_empty() {
                             ui.add_space(4.0);
                             ui.label(egui::RichText::new(p.description.as_str()).italics().color(theme::palette().text));

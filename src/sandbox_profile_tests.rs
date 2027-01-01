@@ -333,14 +333,14 @@ mod macos_run {
         let mut child = crate::program::spawn(&mut cmd).unwrap_or_else(|e| panic!("{} did not start: {e}", program.display()));
         let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
         let (out, err) = (std::thread::spawn(move || drain(&mut out)), std::thread::spawn(move || drain(&mut err)));
-        let limit = Instant::now() + Duration::from_secs(60);
+        let limit = Instant::now() + test_dir::HANG_GUARD;
         let status = loop {
             if let Some(status) = child.try_wait().unwrap() {
                 break status;
             }
             if Instant::now() > limit {
                 let _ = child.kill();
-                panic!("{} did not end within a minute", program.display());
+                panic!("{} did not end within the hang guard", program.display());
             }
             std::thread::sleep(Duration::from_millis(20));
         };

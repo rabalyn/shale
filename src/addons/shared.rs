@@ -7,8 +7,8 @@
 //!
 //! The move is **per file** and in this order, so a crash loses nothing and a rerun finishes the job (ADDON-022,
 //! ADR-0003): a copy under a temporary name, a check of size and SHA-256, the copy given its name, the links
-//! rewritten ([`Vault::redirect_links`]), a last look that no note still links to the original, and only then the
-//! removal of the original. **This module is the second exception to ADDON-024** (a source never moves, deletes or
+//! rewritten ([`Vault::redirect_links`]), a last look that no note still links to the original and that it still has the
+//! bytes of the copy, and only then the original goes to the vault's trash (a file saved meanwhile stays where it is, #1877). **This module is the second exception to ADDON-024** (a source never moves, deletes or
 //! trashes a file; ADDON-034): the one place besides `addons/migrate.rs`, `addons/retire.rs` (the `vault/retire` of an add-on,
 //! EXT-102) and `zammad/retention.rs` (until the app switches to the add-on).
 //!
@@ -87,7 +87,7 @@ pub fn move_to_shared(tree: &TreeGuard, vault: &mut Vault, rel: &Path, addons: &
     let target_abs = vault.abs_checked(&target).map_err(|e| format!("{}: {e}", target.display()))?;
     if let Some(dir) = target_abs.parent() {
         crate::vault::write_path(&root, dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-        fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+        crate::fsutil::make_dirs_in(&root, dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
     }
     if target_abs.exists() {
         // an earlier run got this far (or the same bytes were shared before): the name is the hash, so it must still be it
@@ -110,6 +110,11 @@ pub fn move_to_shared(tree: &TreeGuard, vault: &mut Vault, rel: &Path, addons: &
         }
         crate::fsutil::rename_noreplace(&tmp_abs, &target_abs).map_err(|e| format!("could not name the copy of {name}: {e}"))?;
     }
+    // the copy is of the bytes hashed above: a file saved since then keeps its place and its links (#1877)
+    let same = |p: &Path| size_and_hash(p).map(|(s, h)| (s, h.as_str()) == (size, hash.as_str()));
+    if !same(&abs).map_err(|e| format!("could not read {name}: {e}"))? {
+        return Err(format!("{name} was changed while it was copied, so it stays"));
+    }
     vault.redirect_links(tree, rel, &target).map_err(|e| format!("could not rewrite the links to {name}: {e}"))?;
     if let Some((note, why)) = vault.failed_rewrites.first() {
         return Err(format!("the link in {} to {name} could not be rewritten ({why}), so {name} stays", note.display()));
@@ -117,7 +122,16 @@ pub fn move_to_shared(tree: &TreeGuard, vault: &mut Vault, rel: &Path, addons: &
     if let Some((note, _)) = vault.backlinks(rel).first() {
         return Err(format!("{} still links to {name}, so it stays", note.display()));
     }
-    fs::remove_file(&abs).map_err(|e| format!("could not remove {name} after the copy: {e}"))?;
+    // the last look, right before the original goes: into the trash, so that a save in this very moment is kept too
+    let changed = || format!("{name} was changed while it was moved, so it stays with its new content; the links lead to {}, which has the content of before", target.display());
+    if !same(&abs).map_err(|e| format!("could not read {name}: {e}"))? {
+        return Err(changed());
+    }
+    // no way into the trash (the folder is a mount of its own): put aside, compared once more, and only then removed
+    let gone = crate::vault::move_to_trash(tree, &root, rel).is_ok() || crate::fsutil::remove_if_in(&root, &abs, same).map_err(|e| format!("could not remove {name} after the copy: {e}"))?;
+    if !gone {
+        return Err(changed());
+    }
     vault.rescan();
     // the file Shale wrote is in the hash index at once (IMP-100); the entry of the removed original is dropped by the
     // next scan's `observe`, and until then `lookup` finds the file gone and drops it too (IMP-101)

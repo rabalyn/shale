@@ -3,7 +3,7 @@
 //! pretend server of `ui_tests::Script`.
 
 use super::actions::{Reaction, Sent};
-use super::notifications::{entries, newest, Kind, Raw, NOTIFICATIONS, OWN};
+use super::notifications::{entries, newest, Kind, Marker, Rank, Raw, NOTIFICATIONS, OWN};
 use super::state::{post_key, Timeline};
 use super::tests::post;
 use super::ui_tests::{home, W};
@@ -17,7 +17,12 @@ fn person(id: &str) -> Author {
 }
 
 fn raw(id: i64, kind: Kind, who: &str, post: Option<Post>, unread: bool) -> Raw {
-    Raw { id: id.to_string(), mark: id.to_string(), rank: id, kind, who: person(who), at: 1_000_000 + id, unread, post }
+    Raw { at: 1_000_000 + id, ..raw_id(&id.to_string(), kind, who, post, unread) }
+}
+
+/// A notification with the id as the server writes it.
+fn raw_id(id: &str, kind: Kind, who: &str, post: Option<Post>, unread: bool) -> Raw {
+    Raw { id: id.into(), mark: id.into(), rank: Rank::of_id(id), kind, who: person(who), at: 1_000_000, unread, post }
 }
 
 // ---------------------------------------------------------------- Mastodon
@@ -49,7 +54,7 @@ fn mastodon_items() -> Value {
 // spec: SOC-069, SOC-078
 #[test]
 fn soc_069_mastodon_notifications_become_entries_with_their_kind_unread_state_and_grouped_likes() {
-    let posts = super::notifications::mastodon_entries(mastodon_items().as_array().unwrap(), "https://m.test", 905);
+    let posts = super::notifications::mastodon_entries(mastodon_items().as_array().unwrap(), "https://m.test", &Marker::UpTo(Rank::of_id("905")));
     let shape: Vec<(Kind, String, bool, String)> = posts.iter().map(|p| p.notice.as_ref().map(|n| (n.kind, n.who_text(), n.unread, p.id.clone())).unwrap()).collect();
     assert_eq!(
         shape,
@@ -64,14 +69,14 @@ fn soc_069_mastodon_notifications_become_entries_with_their_kind_unread_state_an
         "likes of one post are one entry, a mention that answers a post is a reply, what is about the server is left out"
     );
     let like = posts[0].notice.as_ref().unwrap();
-    assert_eq!((like.id.as_str(), like.mark.as_str(), like.rank, like.ids.clone()), ("910", "910", 910, vec!["910".to_string(), "909".to_string()]));
+    assert_eq!((like.id.as_str(), like.mark.as_str(), like.rank.clone(), like.ids.clone()), ("910", "910", Rank::of_id("910"), vec!["910".to_string(), "909".to_string()]));
     assert_eq!(like.line(Network::Mastodon), "BOB and CY favourited your post");
     assert_eq!(posts[3].author.handle, "eve@m.test", "a follow is the person");
     assert_eq!(posts[3].url, "https://m.test/@eve");
     assert_eq!(newest(&posts).unwrap().mark, "910");
     // every notification is its own entry in the list, also for the same post
     assert_ne!(post_key(&posts[0]), post_key(&Post { notice: None, ..posts[0].clone() }));
-    let again = super::notifications::mastodon_entries(&mastodon_items().as_array().unwrap()[1..2], "https://m.test", 0);
+    let again = super::notifications::mastodon_entries(&mastodon_items().as_array().unwrap()[1..2], "https://m.test", &Marker::Never);
     assert_eq!(again.len(), 1);
     assert_ne!(post_key(&again[0]), post_key(&posts[0]), "another notification about the post is another entry");
 }
@@ -141,6 +146,83 @@ fn soc_079_a_mark_that_is_no_notification_id_is_refused_before_a_request_is_made
     assert!(super::notifications::mastodon_mark("https://m.test", "tok", "12/../x").is_err());
     let mut api = super::bluesky::Api::new("https://bsky.test", "ada.test", "pw");
     assert!(super::notifications::bluesky_mark(&mut api, "").is_err());
+}
+
+// ---------------------------------------------------------------- ids that are text (GoToSocial)
+
+const ULID_OLD: &str = "01FC0SKA48HNSVR6YKZCQGS2V8";
+const ULID_MID: &str = "01FC0SKA48HNSVR6YKZCQGS2V9";
+const ULID_NEW: &str = "01FC0T0000000000000000000A";
+
+// spec: SOC-069
+#[test]
+fn soc_069_ids_order_as_numbers_by_value_and_as_ulids_by_character() {
+    // the break: in `id_order` compare by character only (`a.cmp(b)`), so that "10" is older than "9"
+    let ids = |list: &[&str]| list.iter().map(|id| Rank::of_id(id)).collect::<Vec<_>>();
+    for order in [ids(&["", "9", "10", "905", "1000"]), ids(&["", ULID_OLD, ULID_MID, ULID_NEW])] {
+        assert!(order.windows(2).all(|w| w[0] < w[1]), "{order:?}");
+    }
+    assert!(Rank::of_time(9) < Rank::of_time(10));
+    assert_eq!((Rank::of_time(0), Rank::of_time(-5)), (Rank::default(), Rank::default()));
+}
+
+// spec: SOC-069, SOC-079
+#[test]
+fn soc_079_ulid_notifications_have_dots_by_each_kind_of_marker_and_the_id_goes_back_unchanged_against_a_mock_server() {
+    // the break: in `mastodon_marker` take the marker only when it parses as a number, or in `mastodon_mark`
+    // accept digits only
+    if !crate::test_net::curl_usable() {
+        return;
+    }
+    let items = json!([note(ULID_NEW, "follow", "bob", None), note(ULID_MID, "follow", "cy", None), note(ULID_OLD, "follow", "dee", None)]);
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let (base, handle) = mock_http(9, move |method, path, _, body| {
+        let ok = |v: Value| (200, v.to_string());
+        match (method, path) {
+            ("GET", "/api/v1/notifications?limit=20") => ok(items.clone()),
+            ("GET", "/api/v1/markers?timeline%5B%5D=notifications") => match asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) {
+                0 => ok(json!({"notifications": {"last_read_id": ULID_OLD}})),
+                1 => ok(json!({})),
+                2 => ok(json!({"notifications": {"last_read_id": ""}})),
+                _ => (500, json!({"error": "no"}).to_string()),
+            },
+            ("POST", "/api/v1/markers") => {
+                assert_eq!(serde_json::from_str::<Value>(body).unwrap(), json!({"notifications": {"last_read_id": ULID_NEW}}));
+                ok(json!({}))
+            }
+            _ => (404, json!({"error": "not found"}).to_string()),
+        }
+    });
+    let mut c = Client::new(Account::new(Network::Mastodon, &base, "anna@m.test", "Anna"), "tok-1");
+    let feed = Feed { id: NOTIFICATIONS.into(), title: "Notifications".into() };
+    // up to the oldest, never read (no marker, an empty one), not said
+    for unread in [[true, true, false], [true; 3], [true; 3], [false; 3]] {
+        let page = c.timeline(&feed, None).unwrap();
+        assert_eq!(page.posts.iter().map(|p| p.notice.as_ref().unwrap().unread).collect::<Vec<_>>(), unread);
+        assert_eq!(page.top.as_deref(), Some(ULID_NEW));
+        assert_eq!(newest(&page.posts).unwrap().mark, ULID_NEW);
+    }
+    c.mark_notifications(ULID_NEW).unwrap();
+    assert_eq!(handle.join().unwrap().len(), 9);
+}
+
+// spec: SOC-079
+#[test]
+fn soc_079_the_server_is_told_once_per_newest_entry_when_the_ids_are_ulids() {
+    // the break: `Rank::of_id` keeps only an id that parses as a number (else the empty rank)
+    let first = entries(Network::Mastodon, vec![raw_id(ULID_MID, Kind::Follow, "bob", None, true), raw_id(ULID_OLD, Kind::Follow, "cy", None, true)]);
+    let mut w = on_page("notif-ulid", Page { posts: first, top: Some(ULID_MID.into()), ..Default::default() }, None);
+    w.wait_for("the marker was not sent", |w| !w.script.marks.lock().unwrap().is_empty());
+    w.frames(5);
+    assert_eq!(*w.script.marks.lock().unwrap(), [ULID_MID]);
+    let newer = entries(Network::Mastodon, vec![Raw { at: 1_000_100, ..raw_id(ULID_NEW, Kind::Follow, "dee", None, true) }]);
+    w.script.newer.lock().unwrap().push((NOTIFICATIONS.into(), super::Fresh { posts: newer, top: Some(ULID_NEW.into()), gap: None }));
+    w.click("check-now");
+    w.until_waiting(&notifications_ref(), 1);
+    w.click("new-posts");
+    w.wait_for("the second marker was not sent", |w| w.script.marks.lock().unwrap().len() == 2);
+    w.frames(5);
+    assert_eq!(*w.script.marks.lock().unwrap(), [ULID_MID, ULID_NEW]);
 }
 
 // ---------------------------------------------------------------- Bluesky
@@ -349,7 +431,7 @@ fn soc_078_the_notifications_feed_shows_a_row_and_the_post_as_a_card_and_reads_w
     w.frames(5);
     assert_eq!(*w.script.marks.lock().unwrap(), ["30"]);
     let key = (notifications_ref().account, NOTIFICATIONS.to_string());
-    assert_eq!(w.app.social.timelines[&key].marked, 30);
+    assert_eq!(w.app.social.timelines[&key].marked, Rank::of_id("30"));
     assert!(w.rects_has("unread:0"), "the dots stay while the list is on screen");
     // a card's buttons work as everywhere: a like goes to the post the notification is about
     w.click("like:1");
@@ -376,7 +458,7 @@ fn soc_079_new_notifications_wait_behind_the_button_count_in_the_title_and_are_r
     assert!(w.rects_has("new-posts"));
     // nothing is read while it waits
     w.frames(5);
-    assert_eq!((w.script.marks.lock().unwrap().len(), w.app.social.timelines[&(notifications_ref().account, NOTIFICATIONS.to_string())].marked), (1, 30));
+    assert_eq!((w.script.marks.lock().unwrap().len(), w.app.social.timelines[&(notifications_ref().account, NOTIFICATIONS.to_string())].marked.clone()), (1, Rank::of_id("30")));
     // shown: the server is told about the newest one
     w.click("new-posts");
     w.wait_for("the marker was not sent", |w| w.script.marks.lock().unwrap().len() == 2);
@@ -498,7 +580,7 @@ fn soc_078_a_group_that_a_page_boundary_cut_is_one_entry_again() {
     let posts = &w.app.social.timelines[&key].posts;
     assert_eq!(posts.len(), 1, "one entry");
     let n = posts[0].notice.as_ref().unwrap();
-    assert_eq!((n.who_text().as_str(), n.ids.len(), n.rank, n.id.as_str()), ("CY and BOB", 2, 20, "20"));
+    assert_eq!((n.who_text().as_str(), n.ids.len(), n.rank.clone(), n.id.as_str()), ("CY and BOB", 2, Rank::of_id("20"), "20"));
 }
 
 // spec: SOC-078
@@ -523,6 +605,6 @@ fn soc_078_a_group_that_a_check_cut_is_one_entry_again_while_it_waits_and_when_i
     let t = &w.app.social.timelines[&key];
     assert_eq!(t.posts.len(), 2, "the follow and one entry for the three likes");
     let n = t.posts[0].notice.as_ref().unwrap();
-    assert_eq!((n.who_text().as_str(), n.ids.len(), n.rank), ("FAY, EVE and 1 other", 3, 27));
+    assert_eq!((n.who_text().as_str(), n.ids.len(), n.rank.clone()), ("FAY, EVE and 1 other", 3, Rank::of_id("27")));
     assert_eq!(super::notifications::newest(&t.posts).unwrap().mark, "27", "the server is told the newest");
 }

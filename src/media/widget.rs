@@ -120,7 +120,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
     painter.rect(rect, CornerRadius::same(8), theme::palette().bg_secondary, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
     let card = ui.interact(rect, id, Sense::click_and_drag());
-    let card = crate::clickable::pointer(card);
+    let card = crate::clickable::ringed(ui, card);
 
     // --- artwork and the round button
     let geo = geometry(abs, rect.width());
@@ -131,13 +131,13 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     if v.external {
         // no ffmpeg: the whole tile opens the video in the system's player (MEDIA-010)
         let tile = ui.interact(art, id.with("tile"), Sense::click_and_drag());
-        let tile = crate::clickable::pointer(tile);
+        let tile = crate::clickable::ringed(ui, tile);
         if tile.clicked() {
             media.toggle(&ctx, abs, owner);
         }
     }
     let button = ui.interact(Rect::from_center_size(art.center(), Vec2::splat(BUTTON_RADIUS * 2.0)), id.with("play"), Sense::click_and_drag());
-    let button = crate::clickable::pointer(button);
+    let button = crate::clickable::ringed(ui, button);
     let mut alpha = button_alpha(v.opacity, button.hovered());
     if v.unplayable {
         alpha /= 2;
@@ -151,7 +151,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     let x0 = rect.left() + geo.text_x;
     let x1 = rect.right() - 12.0;
     let width = (x1 - x0).max(40.0);
-    let mut name = egui::text::LayoutJob::simple(v.file_name.clone(), egui::FontId::proportional(14.0), theme::palette().text_strong, width);
+    let mut name = egui::text::LayoutJob::simple(v.file_name.clone(), theme::body_font(), theme::palette().text_strong, width);
     name.wrap.max_rows = 1;
     name.wrap.break_anywhere = true;
     painter.galley(Pos2::new(x0, top + 10.0), painter.layout_job(name), theme::palette().text_strong);
@@ -159,7 +159,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     if let Some(m) = &v.message {
         let failed = v.download.as_ref().is_some_and(|d| d.error.is_some());
         let colour = if v.unplayable || failed { theme::palette().link_missing } else { theme::palette().muted };
-        let mut job = egui::text::LayoutJob::simple(m.clone(), egui::FontId::proportional(12.0), colour, width);
+        let mut job = egui::text::LayoutJob::simple(m.clone(), theme::body_font(), colour, width);
         job.wrap.max_rows = 1;
         let galley = painter.layout_job(job);
         let end = x0 + galley.size().x;
@@ -178,7 +178,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     // progress bar
     let bar_hit = Rect::from_min_size(Pos2::new(x0, top + 48.0), Vec2::new(width, 16.0));
     let bar = ui.interact(bar_hit, id.with("seek"), Sense::click_and_drag());
-    let bar = crate::clickable::pointer(bar);
+    let bar = crate::clickable::ringed(ui, bar);
     // a click before the length is known waits for it (MEDIA-005, #258)
     let seekable = !v.unplayable && !v.external && v.download.is_none();
     bar.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Slider, seekable, "Position"));
@@ -223,7 +223,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     if seekable && (bar.hovered() || share.is_some()) {
         painter.circle_filled(Pos2::new(filled.right(), track.center().y), 5.0, theme::palette().text_strong);
     }
-    let times = egui::FontId::proportional(11.0);
+    let times = theme::body_font();
     painter.text(Pos2::new(x0, top + 66.0), egui::Align2::LEFT_TOP, clock(shown), times.clone(), theme::palette().muted);
     let total = v.duration.map(clock).unwrap_or_else(|| "–:––".into());
     painter.text(Pos2::new(x1, top + 66.0), egui::Align2::RIGHT_TOP, total, times.clone(), theme::palette().muted);
@@ -231,7 +231,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     // volume: mute toggle and slider
     let mute_rect = Rect::from_min_size(Pos2::new(x0, top + 82.0), Vec2::splat(20.0));
     let mute = ui.interact(mute_rect, id.with("mute"), Sense::click_and_drag());
-    let mute = crate::clickable::pointer(mute);
+    let mute = crate::clickable::ringed(ui, mute);
     let mute_label = if v.muted { "Unmute" } else { "Mute" };
     mute.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, mute_label));
     if mute.clicked() {
@@ -241,7 +241,7 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
     paint_speaker(&painter, mute_rect.shrink(1.0), v.muted || v.volume <= 0.0, icon_colour);
     let vol_hit = Rect::from_min_size(Pos2::new(mute_rect.right() + 6.0, top + 82.0), Vec2::new((width * 0.4).clamp(60.0, 120.0), 20.0));
     let vol = ui.interact(vol_hit, id.with("volume"), Sense::click_and_drag());
-    let vol = crate::clickable::pointer(vol);
+    let vol = crate::clickable::ringed(ui, vol);
     vol.widget_info(|| egui::WidgetInfo::slider(true, v.volume as f64, "Volume"));
     if vol.dragged() || vol.clicked() {
         if let Some(p) = vol.interact_pointer_pos() {
@@ -280,10 +280,10 @@ pub fn paint_titled(ui: &Ui, rect: Rect, media: &MediaPlayer, abs: &Path, card_o
 
 /// "— Download" after the "Not downloaded (12 MB)" text (SYNC-020); the link's response.
 fn paint_download_link(ui: &Ui, painter: &Painter, at: Pos2, right: f32, id: Id) -> Response {
-    let galley = painter.layout_no_wrap("— Download".into(), egui::FontId::proportional(12.0), theme::palette().accent);
+    let galley = painter.layout_no_wrap("— Download".into(), theme::body_font(), theme::palette().accent);
     let rect = Rect::from_min_size(at, galley.size()).intersect(Rect::everything_left_of(right.max(at.x + 1.0)));
     let link = ui.interact(rect, id.with("download"), Sense::click_and_drag());
-    let link = crate::clickable::pointer(link);
+    let link = crate::clickable::ringed(ui, link);
     link.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Download"));
     painter.galley(at, galley, theme::palette().accent);
     if link.hovered() {
@@ -341,7 +341,7 @@ fn paint_art(painter: &Painter, art: Rect, v: &View) {
         }
         None => {
             // no cover: a neutral tile with the file name
-            let mut job = egui::text::LayoutJob::simple(v.file_name.clone(), egui::FontId::proportional(11.0), theme::palette().faint, ART - 12.0);
+            let mut job = egui::text::LayoutJob::simple(v.file_name.clone(), theme::body_font(), theme::palette().faint, ART - 12.0);
             job.wrap.max_rows = 4;
             job.wrap.break_anywhere = true;
             job.halign = egui::Align::Center;

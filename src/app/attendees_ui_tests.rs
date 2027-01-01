@@ -538,6 +538,21 @@ fn edit_481_a_group_picked_on_a_line_in_the_middle_of_the_box_takes_its_place_in
     assert_eq!(plain(&w.text()), note.replacen("> - [ ] \r\n", "> - [ ] Team A\r\n", 1), "one step of undo");
 }
 
+// spec: EDIT-481, PPL-041
+#[test]
+fn ppl_041_the_list_at_a_tick_line_names_the_book_of_two_groups_of_one_name() {
+    // the break: in `fill_names` take the file stem of `rel` as `name`
+    let ours = format!("{}/Team A.md", crate::import::people::DEFAULT_DIR);
+    let theirs = "---\ntype: group\nmembers:\n  - \"[[Dana]]\"\n---\n";
+    let mut w = W::new("group-same", "# M\n\n> [!attendees]\n> - [ ] \n", &[(ours.as_str(), "---\ntype: group\nmembers:\n  - \"[[Ada Roe]]\"\n---\n"), ("Work/Dana.md", "---\ntype: person\n---\n"), ("Work/Team A.md", theirs)]);
+    let book = |name: &str, folder: &str| crate::vault_state::AddressBook { name: name.into(), folder: folder.into(), ..Default::default() };
+    w.app.vdata.settings.address_books = vec![book("Home", crate::import::people::DEFAULT_DIR), book("Work", "Work")];
+    w.hl.frames(&mut w.app, 3);
+    w.cursor_after("- [ ] ");
+    w.type_text("Team A");
+    assert!(w.shows("Team A (Home) (group, 1 person)") && w.shows("Team A (Work) (group, 1 person)"), "{:?}", w.hl.text);
+}
+
 // spec: EDIT-481
 #[test]
 fn edit_481_add_person_puts_a_group_at_the_end_without_those_in_the_list_and_says_so() {

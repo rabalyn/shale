@@ -41,8 +41,8 @@ impl W {
         app.vault_load.with_opener(move |p| {
             c.fetch_add(1, Ordering::SeqCst);
             *t.lock().unwrap() = Some(std::thread::current().id());
-            let start = Instant::now();
-            while !g.load(Ordering::SeqCst) && start.elapsed() < Duration::from_secs(20) {
+            let end = Instant::now() + test_dir::HANG_GUARD;
+            while !g.load(Ordering::SeqCst) && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(5));
             }
             let result = Vault::open(p).map_err(|e| e.to_string());
@@ -76,7 +76,7 @@ impl W {
     /// Cancel gives the window back at once. The opener can still be reading or creating the folder.
     fn finish_cancelled_load(&mut self) {
         self.release();
-        let opened = self.opened.recv_timeout(Duration::from_secs(60)).expect("the cancelled read finished");
+        let opened = self.opened.recv_timeout(test_dir::HANG_GUARD).expect("the cancelled read finished");
         assert!(opened, "the worker read the vault successfully after cancellation");
         self.settle();
         assert!(self.app.vault.is_none(), "a cancelled load does not open the vault");
@@ -96,10 +96,10 @@ impl W {
 
     /// Frames until the opener has started.
     fn until_started(&mut self) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while self.thread.lock().unwrap().is_none() {
             self.hl.frames(&mut self.app, 1);
-            assert!(start.elapsed() < Duration::from_secs(20), "the load never started");
+            assert!(Instant::now() < end, "the load never started");
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -442,4 +442,38 @@ fn cli_013_the_window_holds_the_vault_lock_while_the_vault_is_open_and_waits_for
     assert_eq!(w.root(), Some(w.stored("two")));
     assert!(crate::fsutil::eventually(|| VaultLock::acquire(&data, &one, false, None).unwrap().is_some()), "the lock of the vault that was left is given back");
     assert!(VaultLock::acquire(&data, &two, false, None).unwrap().is_none());
+}
+
+/// A load of a folder that is no known vault is in its opener; the folder is then removed on another thread (DEV-055).
+fn removed_while_it_loads(tag: &str, cancel: bool) {
+    let mut w = W::new(tag);
+    let other = test_dir::TestDir::new("vault-load-removed-other");
+    let path = other.path().to_path_buf();
+    w.hold();
+    w.app.open_vault_in_background(&path, After::Nothing);
+    w.until_started();
+    if cancel {
+        w.app.vault_load.cancel();
+        assert!(!w.app.vault_load.is_loading());
+    }
+    let removal = std::thread::spawn(move || drop(other));
+    poll_until("the removal waits or is over", || removal.is_finished() || test_dir::removal_waits_for(&path));
+    w.release();
+    w.opened.recv().expect("the opener ends");
+    removal.join().expect("the folder is removed");
+    // the break: take the two `in_use` lines out of `VaultLoad::start`: the removal then ends while the opener waits at its gate,
+    // and the opener makes the folder again afterwards (`Vault::open`), every time and not only on a busy machine
+    assert!(!path.exists(), "{} was made again", path.display());
+}
+
+// spec: DEV-055
+#[test]
+fn dev_055_a_test_folder_is_removed_only_after_the_load_in_it_ended() {
+    removed_while_it_loads("removed-loading", false);
+}
+
+// spec: DEV-055
+#[test]
+fn dev_055_a_test_folder_is_removed_only_after_the_cancelled_load_in_it_ended() {
+    removed_while_it_loads("removed-cancelled", true);
 }

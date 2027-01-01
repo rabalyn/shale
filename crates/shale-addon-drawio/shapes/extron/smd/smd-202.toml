@@ -1,0 +1,88 @@
+format = 1
+name = "SMD 202"
+title = "H.264 streaming media decoder and player"
+description = "Plays network streams and stored media over HDMI."
+role = "decoder"
+keywords = ["streaming", "h.264", "player"]
+source = "Specifications SMD 202, 5804-D10; SMD 202 / SMD 101 brochure rev. B1 (article number, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-1306-01"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "usb-storage"
+kind = "usb"
+dir = "out"
+side = "left"
+label = "USB storage"
+
+[[ports]]
+id = "sd-card"
+kind = "other"
+dir = "both"
+side = "left"
+label = "SD card"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "ir-in"
+kind = "ir"
+dir = "in"
+side = "bottom"
+label = "IR in"
+
+[[ports]]
+id = "rs232"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

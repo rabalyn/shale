@@ -89,7 +89,7 @@ fn forgejo_env_a_wrong_token_a_missing_repository_and_no_server_are_told_in_plai
     // no token at all (a user the keyring knows nothing about)
     let v2 = st.vault("none");
     let err = connect_and_inspect(&st.git, &v2, &s.https_remote("nobody", "shale", &name), super::Ssh::default(), &st.root.join("history"), &TreeLock::default(), &crate::busy::Cancel::default()).unwrap_err();
-    assert_eq!(err, Problem::Sign.words(), "{err}");
+    assert_eq!(err, Problem::NoLogin.words(), "{err}");
 
     // the right token, a repository that is not there
     st.keep("shale", token.expose());

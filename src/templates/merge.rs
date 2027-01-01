@@ -90,12 +90,17 @@ impl Val {
     fn union(&self, other: &Val) -> Value {
         let mut items = self.items.clone();
         for n in &other.items {
-            if !items.iter().any(|i| i.trim().to_lowercase() == n.trim().to_lowercase()) {
+            if !holds(&items, n) {
                 items.push(n.clone());
             }
         }
         Value::List(items)
     }
+}
+
+/// Is `entry` one of `items`, compared trimmed and without case?
+fn holds(items: &[String], entry: &str) -> bool {
+    items.iter().any(|i| i.trim().to_lowercase() == entry.trim().to_lowercase())
 }
 
 /// A key of a front matter as it is written.
@@ -168,6 +173,17 @@ pub struct Question {
 }
 
 impl Plan {
+    /// A list whose every entry the note's list holds already is no question: the key counts as the same (TPL-114). For a
+    /// template that is merged into a note, not for "Update from event" (TPL-086), where a shorter list is a change.
+    #[must_use]
+    pub fn held_lists_are_same(mut self) -> Plan {
+        let held = |a: &Ask| a.old.list && a.new.list && a.new.items.iter().all(|n| holds(&a.old.items, n));
+        let (same, asks): (Vec<Ask>, Vec<Ask>) = std::mem::take(&mut self.asks).into_iter().partition(held);
+        self.same.extend(same.into_iter().map(|a| a.key));
+        self.asks = asks;
+        self
+    }
+
     /// The questions of [`Plan::asks`].
     pub fn questions(&self) -> Vec<Question> {
         self.asks.iter().map(|a| Question { key: a.key.clone(), old: a.old.shown(), new: a.new.shown(), is_list: a.old.list || a.new.list }).collect()
@@ -253,7 +269,7 @@ pub fn decide(n: usize, answers: &[Choice]) -> Vec<Decision> {
 
 /// What the merge of `template_front` (the template's front matter as expanded, `---` lines and all) into `note` does (TPL-076, TPL-077):
 /// a key the note lacks is added; the same value is left; `created:` and the keys of `owned` are kept; any other key with a different
-/// value is to be asked.
+/// value is to be asked (a template merge then takes [`Plan::held_lists_are_same`]).
 pub fn plan(note: &str, template_front: &str, owned: &Owned) -> Plan {
     let mine = entries(note);
     let mut plan = Plan::default();

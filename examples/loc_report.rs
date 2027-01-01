@@ -10,9 +10,13 @@
 //! same report.
 //!
 //! The report starts with a chart of the lines of code per `v*` tag (DEV-046, #669): each tag's
-//! `src/` and `tests/` are extracted with `git archive` and counted by the same rules. The counts
-//! are kept in `loc-history.tsv` next to the report (tags never move), the chart is written as
-//! `loc-history.svg`.
+//! `src/`, `tests/` and `crates/` are extracted with `git archive` and counted by the same rules. The
+//! counts are kept in `loc-history.tsv` next to the report (tags never move), the chart is written as
+//! `loc-history.svg` over a true time axis (`loc_report_parts/timeline.rs`). Commits listed in `tools/loc-report/points.toml` are points of the chart like
+//! tags (DEV-244); the lines per feature between them (DEV-245) are kept in `loc-features.tsv`; the
+//! add-on crates are counted as well (DEV-246). The code of these three is in `loc_report_parts/`.
+//! `tools/loc-report/repeats.toml`, kept by hand, names commits that hold work a second time: they
+//! are left out of the lines per feature.
 //!
 //! `tools/loc-report/milestones.toml`, kept by hand, names the big features that came with a tag
 //! (DEV-129, #1129): the chart marks those tags with numbers and a legend, the table has a column
@@ -29,6 +33,23 @@ use std::process::{Command, ExitCode, Stdio};
 #[path = "report_common/mod.rs"]
 mod report_common;
 use report_common::{nice_scale, spaced, write_if_changed, xml_escape};
+// the add-on crates, the points without a tag and the lines per feature (DEV-244 to DEV-246)
+#[path = "loc_report_parts/crates.rs"]
+mod crates;
+#[path = "loc_report_parts/features.rs"]
+mod features;
+#[cfg(test)]
+#[path = "loc_report_parts/tests.rs"]
+mod part_tests;
+#[path = "loc_report_parts/points.rs"]
+mod points;
+// where the things of the chart go (DEV-046, DEV-129)
+#[path = "loc_report_parts/timeline.rs"]
+mod timeline;
+use crates::scan_crates;
+use features::{count_missing, features_section, features_tsv, load_feature_list, load_repeats, parse_features_tsv};
+use points::{commit_times, load_points, sort_rows, PointDef};
+use timeline::{columns, iso_offset, labelled, marker_centres, moment_text, row_seconds, ticks, x_of, Point};
 
 /// The pseudo-feature of the test modules that belong to no feature (`ui_test_support`).
 const SHARED: &str = "Shared test support";
@@ -38,9 +59,10 @@ const USAGE: &str = "usage: cargo run --example loc_report -- [--root DIR] [--co
 /// The version of the counting rules. `loc-history.tsv` names the version it was counted with; when
 /// the rules change (a new kind of line, another way to classify code), raise it, and every tag is
 /// counted again.
-const RULES_VERSION: &str = "1";
+const RULES_VERSION: &str = "2";
 const SVG_NAME: &str = "loc-history.svg";
 const TSV_NAME: &str = "loc-history.tsv";
+const FEATURES_NAME: &str = "loc-features.tsv";
 
 // ---- the lexer: which lines hold code, which only comments ----
 
@@ -648,6 +670,8 @@ struct Source {
     /// Its top-level module (`main` for `main.rs`).
     module: String,
     counts: Counts,
+    /// The whole file is test code (its module is declared under `#[cfg(test)]`).
+    test: bool,
 }
 
 /// Reads `rel` and every file below it, in module order.
@@ -656,7 +680,7 @@ fn walk(root: &Path, rel: &str, mod_rs: bool, feature: &str, module: &str, test:
         return Ok(());
     }
     let (counts, decls) = analyze(&read(root, rel)?, test);
-    out.push(Source { rel: rel.to_string(), feature: feature.to_string(), module: module.to_string(), counts });
+    out.push(Source { rel: rel.to_string(), feature: feature.to_string(), module: module.to_string(), counts, test });
     for decl in decls {
         let (child, child_mod_rs) = find_module(root, rel, mod_rs, &decl)?;
         walk(root, &child, child_mod_rs, feature, module, test || decl.cfg_test, out)?;
@@ -691,14 +715,20 @@ struct SrcScan {
     unreached: Vec<String>,
 }
 
-fn scan_src(root: &Path) -> Result<SrcScan, String> {
+/// The files of `src/` that the module tree reaches.
+fn src_sources(root: &Path) -> Result<Vec<Source>, String> {
     let mut files = Vec::new();
     let (counts, top) = analyze(&read(root, "src/main.rs")?, false);
-    files.push(Source { rel: "src/main.rs".into(), feature: "main".into(), module: "main".into(), counts });
+    files.push(Source { rel: "src/main.rs".into(), feature: "main".into(), module: "main".into(), counts, test: false });
     for decl in &top {
         let (child, mod_rs) = find_module(root, "src/main.rs", true, decl)?;
         walk(root, &child, mod_rs, &owner(decl, &top), &decl.name, decl.cfg_test, &mut files)?;
     }
+    Ok(files)
+}
+
+fn scan_src(root: &Path) -> Result<SrcScan, String> {
+    let files = src_sources(root)?;
     let mut scan = SrcScan::default();
     for f in &files {
         let map = if f.feature == SHARED { &mut scan.shared } else { &mut scan.features };
@@ -774,6 +804,8 @@ struct Report {
     integration: Vec<(String, Stats)>,
     tooling: Vec<(String, Stats)>,
     unreached: Vec<String>,
+    /// The add-on crates (DEV-246), biggest first.
+    crates: Vec<(String, Stats)>,
     /// The rendered section "Lines of code per tag" (DEV-046), none with `--no-history`.
     history: Option<String>,
 }
@@ -804,7 +836,7 @@ fn build_report(scan: SrcScan, integration: BTreeMap<String, Stats>, tooling: BT
     }
     sets.sort_by(|a, b| b.total.code().cmp(&a.total.code()).then_with(|| a.name.cmp(&b.name)));
     let other = scan.features.iter().filter(|(name, _)| !listed.contains_key(name.as_str())).map(|(n, s)| (n.clone(), *s));
-    Ok(Report { commit, sets, other: by_size(other), shared: by_size(scan.shared), integration: by_size(integration), tooling: by_size(tooling), unreached: scan.unreached, history: None })
+    Ok(Report { commit, sets, other: by_size(other), shared: by_size(scan.shared), integration: by_size(integration), tooling: by_size(tooling), unreached: scan.unreached, crates: Vec::new(), history: None })
 }
 
 // ---- rendering ----
@@ -900,6 +932,9 @@ fn render(r: &Report) -> String {
         let names: Vec<String> = r.other.iter().map(|(n, _)| format!("`{n}`")).collect();
         let _ = write!(out, "\n## Other\n\nThese features are in no set of `tools/loc-report/featuresets.toml`: add {} to a `[[set]]`.\n\n{}", names.join(", "), table("Feature", &r.other, Some("Total")));
     }
+    if !r.crates.is_empty() {
+        let _ = write!(out, "\n## Add-on crates\n\nThe crates below `crates/`, one row each, their tests included (DEV-246); they are in none of the numbers above.\n\n{}", table("Crate", &r.crates, Some("Total")));
+    }
     let _ = write!(out, "\n## Integration tests\n\n`tests/x.rs` and `tests/x/` are one row, `x`. All of it is test code.\n\n{}", plain_table("Test", &r.integration, true));
     let _ = write!(out, "\n## Tooling\n\nShell scripts of `scripts/`, `.forgejo/scripts/`, `tests/` and `tools/`, by folder; `#` lines are comments.\n\n{}", plain_table("Folder", &r.tooling, false));
     if !r.unreached.is_empty() {
@@ -919,18 +954,24 @@ struct TagCount {
     tag: String,
     /// `YYYY-MM-DD`: the tagger's date of an annotated tag, else the commit's.
     date: String,
+    /// The strict ISO time with its offset: that of `date`, or of a point's commit; empty when
+    /// git does not have the commit and none was kept.
+    time: String,
     /// Production code of `src/`.
     code: usize,
     /// Unit test code in `src/` plus all code of `tests/`.
     test: usize,
+    /// Production code and test code of `crates/` (DEV-246).
+    crate_code: usize,
+    crate_test: usize,
     /// The big features that came with this tag (`milestones.toml`, DEV-129); not kept in the TSV.
     added: Vec<String>,
 }
 
 impl TagCount {
-    /// `vX.Y.Z` is a release, `vX.Y.Z-rc.N` a check tag.
+    /// `vX.Y.Z` is a release, `vX.Y.Z-rc.N` a check tag, anything else a point (DEV-244).
     fn is_release(&self) -> bool {
-        !self.tag.contains('-')
+        self.tag.starts_with('v') && !self.tag.contains('-')
     }
 }
 
@@ -956,10 +997,10 @@ fn is_git_root(root: &Path) -> bool {
     git(root, &["rev-parse", "--show-prefix"]).is_ok_and(|prefix| prefix.trim().is_empty())
 }
 
-/// The `v*` tags with their dates, oldest first.
-fn list_tags(root: &Path) -> Result<Vec<(String, String)>, String> {
-    let out = git(root, &["for-each-ref", "--sort=refname", "--sort=creatordate", "--format=%(refname:strip=2)\t%(creatordate:short)", "refs/tags/v*"])?;
-    Ok(out.lines().filter_map(|l| l.split_once('\t')).map(|(tag, date)| (tag.to_string(), date.to_string())).collect())
+/// The `v*` tags with their dates and times, oldest first.
+fn list_tags(root: &Path) -> Result<Vec<(String, String, String)>, String> {
+    let out = git(root, &["for-each-ref", "--sort=refname", "--sort=creatordate", "--format=%(refname:strip=2)\t%(creatordate:short)\t%(creatordate:iso-strict)", "refs/tags/v*"])?;
+    Ok(out.lines().filter_map(|l| l.split_once('\t')).filter_map(|(tag, rest)| rest.split_once('\t').map(|(date, time)| (tag.to_string(), date.to_string(), time.to_string()))).collect())
 }
 
 /// A temporary folder, removed when dropped.
@@ -981,18 +1022,18 @@ impl Drop for TempDir {
     }
 }
 
-/// Extracts `src/` and `tests/` of a tag into `dest` (`git archive | tar -x`, no checkout).
-fn extract_tag(root: &Path, tag: &str, dest: &Path) -> Result<(), String> {
-    let reference = format!("refs/tags/{tag}");
-    let listing = git(root, &["ls-tree", "--name-only", &reference])?;
-    let dirs: Vec<&str> = ["src", "tests"].into_iter().filter(|d| listing.lines().any(|l| l == *d)).collect();
+/// Extracts `src/`, `tests/` and `crates/` of a tag or commit into `dest` (`git archive | tar -x`, no
+/// checkout).
+fn extract_tree(root: &Path, reference: &str, dest: &Path) -> Result<(), String> {
+    let listing = git(root, &["ls-tree", "--name-only", reference])?;
+    let dirs: Vec<&str> = ["src", "tests", "crates"].into_iter().filter(|d| listing.lines().any(|l| l == *d)).collect();
     if !dirs.contains(&"src") {
         return Err("it has no src/ folder".to_string());
     }
     let mut archive = Command::new("git")
         .arg("-C")
         .arg(root)
-        .args(["archive", "--format=tar", &reference])
+        .args(["archive", "--format=tar", reference])
         .args(&dirs)
         .env_remove("GIT_DIR")
         .env_remove("GIT_WORK_TREE")
@@ -1010,25 +1051,46 @@ fn extract_tag(root: &Path, tag: &str, dest: &Path) -> Result<(), String> {
     }
 }
 
-/// The code and test code of the tree below `dir` (`src/` and `tests/`), by the rules of DEV-044.
-fn count_tree(dir: &Path) -> Result<(usize, usize), String> {
+/// The lines of one tree.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct TreeCount {
+    code: usize,
+    test: usize,
+    crate_code: usize,
+    crate_test: usize,
+}
+
+/// The code and test code of the tree below `dir` (`src/` and `tests/`, and apart from them
+/// `crates/`), by the rules of DEV-044.
+fn count_tree(dir: &Path) -> Result<TreeCount, String> {
     let scan = scan_src(dir)?;
     let src = sum(scan.features.values().chain(scan.shared.values()));
     let integration = sum(scan_integration(dir)?.values());
-    Ok((src.prod, src.test + integration.test))
+    let add_ons = sum(scan_crates(dir)?.values());
+    Ok(TreeCount { code: src.prod, test: src.test + integration.test, crate_code: add_ons.prod, crate_test: add_ons.test })
 }
 
-fn count_tag(root: &Path, tag: &str) -> Result<(usize, usize), String> {
+fn count_ref(root: &Path, reference: &str) -> Result<TreeCount, String> {
     let dir = TempDir::new()?;
-    extract_tag(root, tag, &dir.0)?;
+    extract_tree(root, reference, &dir.0)?;
     count_tree(&dir.0)
 }
 
-/// The text of `loc-history.tsv`: the rules version, a header and a line per tag.
+impl TagCount {
+    fn counted(tag: String, date: String, time: String, n: TreeCount) -> TagCount {
+        TagCount { tag, date, time, code: n.code, test: n.test, crate_code: n.crate_code, crate_test: n.crate_test, added: Vec::new() }
+    }
+}
+
+const TSV_HEAD: &str = "tag\tdate\ttime\tcode\ttest\tcrates_code\tcrates_test";
+/// The header of before the times were kept; such a file is still read.
+const TSV_HEAD_UNTIMED: &str = "tag\tdate\tcode\ttest\tcrates_code\tcrates_test";
+
+/// The text of `loc-history.tsv`: the rules version, a header and a line per tag or point.
 fn tsv_text(rows: &[TagCount]) -> String {
-    let mut out = format!("# loc-history rules={RULES_VERSION}\ntag\tdate\tcode\ttest\n");
+    let mut out = format!("# loc-history rules={RULES_VERSION}\n{TSV_HEAD}\n");
     for r in rows {
-        let _ = writeln!(out, "{}\t{}\t{}\t{}", r.tag, r.date, r.code, r.test);
+        let _ = writeln!(out, "{}\t{}\t{}\t{}\t{}\t{}\t{}", r.tag, r.date, r.time, r.code, r.test, r.crate_code, r.crate_test);
     }
     out
 }
@@ -1036,30 +1098,54 @@ fn tsv_text(rows: &[TagCount]) -> String {
 /// The rows of a `loc-history.tsv`; none when it was counted by other rules or is malformed.
 fn parse_tsv(text: &str) -> Option<Vec<TagCount>> {
     let mut lines = text.lines();
-    if lines.next()? != format!("# loc-history rules={RULES_VERSION}") || lines.next()? != "tag\tdate\tcode\ttest" {
+    if lines.next()? != format!("# loc-history rules={RULES_VERSION}") {
         return None;
     }
+    let timed = match lines.next()? {
+        TSV_HEAD => true,
+        TSV_HEAD_UNTIMED => false,
+        _ => return None,
+    };
     let mut rows = Vec::new();
     for line in lines {
-        let [tag, date, code, test] = line.split('\t').collect::<Vec<_>>()[..] else { return None };
-        rows.push(TagCount { tag: tag.into(), date: date.into(), code: code.parse().ok()?, test: test.parse().ok()?, added: Vec::new() });
+        let mut cells: Vec<&str> = line.split('\t').collect();
+        let time = if timed && cells.len() > 2 { cells.remove(2) } else { "" };
+        let [tag, date, code, test, crate_code, crate_test] = cells[..] else { return None };
+        let n = TreeCount { code: code.parse().ok()?, test: test.parse().ok()?, crate_code: crate_code.parse().ok()?, crate_test: crate_test.parse().ok()? };
+        rows.push(TagCount::counted(tag.into(), date.into(), time.into(), n));
     }
     Some(rows)
 }
 
-/// Counts every tag that `cache` does not hold; a tag that cannot be counted is skipped.
-fn collect_history(root: &Path, cache: &[TagCount]) -> Result<History, String> {
+/// Counts every tag and point that `cache` does not hold; one that cannot be counted is skipped.
+/// The times are those of git, also for a cached row.
+fn collect_history(root: &Path, cache: &[TagCount], points: &[PointDef]) -> Result<History, String> {
     let mut history = History::default();
-    for (tag, date) in list_tags(root)? {
-        if let Some(cached) = cache.iter().find(|c| c.tag == tag) {
-            history.rows.push(cached.clone());
+    let cached = |name: &str| cache.iter().find(|c| c.tag == name).cloned();
+    for (tag, date, time) in list_tags(root)? {
+        if let Some(row) = cached(&tag) {
+            history.rows.push(TagCount { time, ..row });
             continue;
         }
-        match count_tag(root, &tag) {
-            Ok((code, test)) => history.rows.push(TagCount { tag, date, code, test, added: Vec::new() }),
+        match count_ref(root, &format!("refs/tags/{tag}")) {
+            Ok(n) => history.rows.push(TagCount::counted(tag, date, time, n)),
             Err(why) => history.skipped.push((tag, why)),
         }
     }
+    let times = commit_times(root, points)?;
+    for point in points {
+        let name = point.name();
+        let time = times.get(&name).cloned();
+        if let Some(row) = cached(&name) {
+            history.rows.push(TagCount { date: point.date.clone(), time: time.unwrap_or_else(|| row.time.clone()), ..row });
+            continue;
+        }
+        match count_ref(root, &point.id) {
+            Ok(n) => history.rows.push(TagCount::counted(name, point.date.clone(), time.unwrap_or_default(), n)),
+            Err(why) => history.skipped.push((name, why)),
+        }
+    }
+    sort_rows(&mut history.rows);
     Ok(history)
 }
 
@@ -1176,40 +1262,22 @@ fn tick_label(n: usize) -> String {
 }
 
 const SVG_W: f64 = 960.0;
-const SVG_H: f64 = 420.0;
+/// The height without the legend of the markers: the plot, the dates and the release names.
+const SVG_H: f64 = 440.0;
 const PLOT_LEFT: f64 = 64.0;
 const PLOT_RIGHT: f64 = SVG_W - 24.0;
 const PLOT_TOP: f64 = 56.0;
-const PLOT_BOTTOM: f64 = SVG_H - 72.0;
-const TIP_W: f64 = 190.0;
+const PLOT_BOTTOM: f64 = SVG_H - 92.0;
+const TIP_W: f64 = 220.0;
 const CODE_COLOR: &str = "#2563eb";
 const TEST_COLOR: &str = "#ea580c";
+const CRATE_COLOR: &str = "#16a34a";
 /// The radius of a numbered marker (DEV-129).
 const MARK_R: f64 = 8.0;
 /// The legend of the markers has this many columns at most, each as wide as the plot allows.
 const LEGEND_COLS: usize = 3;
 const LEGEND_LEFT: f64 = 24.0;
 const LEGEND_LINE: f64 = 14.0;
-
-/// Where the numbered markers go: above the point of the code line it belongs to, moved up and down
-/// by a marker's height at a time until it touches no marker placed before it and lies between the
-/// top of the chart and the axis (DEV-129).
-fn marker_centres(points: &[(f64, f64)]) -> Vec<(f64, f64)> {
-    let mut placed: Vec<(f64, f64)> = Vec::new();
-    for &(px, py) in points {
-        let step = 2.0 * MARK_R + 2.0;
-        let free = |c: (f64, f64)| placed.iter().all(|p| ((p.0 - c.0).powi(2) + (p.1 - c.1).powi(2)).sqrt() >= 2.0 * MARK_R + 1.0);
-        let pick = (0..24)
-            .map(|k| {
-                let d = MARK_R + 6.0 + step * (k / 2) as f64;
-                (px, if k % 2 == 0 { py - d } else { py + d })
-            })
-            .find(|&c| c.1 - MARK_R >= 34.0 && c.1 + MARK_R <= PLOT_BOTTOM && free(c))
-            .unwrap_or((px, py - MARK_R - 6.0));
-        placed.push(pick);
-    }
-    placed
-}
 
 /// The legend below the plot: the entries (number and row) in the columns they are drawn in, and
 /// the height it needs. Each entry has a line for the tag and one per name.
@@ -1221,27 +1289,44 @@ fn legend_columns<'a>(entries: &[(usize, &'a TagCount)]) -> (Vec<Vec<(usize, &'a
     (columns, tallest)
 }
 
-/// The chart of the tags as a self-contained SVG: two lines, a legend, a column per tag whose
-/// `:hover` shows a popup with the tag, its date and both counts (a `<title>` says the same where
-/// CSS does not work).
-fn svg(rows: &[TagCount]) -> String {
-    let n = rows.len();
-    // the tags with big features (DEV-129): numbered 1, 2, … in the order of the chart
-    let marked: Vec<(usize, &TagCount)> = rows.iter().enumerate().filter(|(_, r)| !r.added.is_empty()).map(|(i, _)| (i, &rows[i])).collect();
-    let numbered: Vec<(usize, &TagCount)> = marked.iter().enumerate().map(|(k, (_, r))| (k + 1, *r)).collect();
-    let (legend_cols, legend_tall) = legend_columns(&numbered);
-    let legend_h = if numbered.is_empty() { 0.0 } else { 30.0 + legend_tall };
-    let svg_h = SVG_H + legend_h;
-    let peak = rows.iter().map(|r| r.code.max(r.test)).max().unwrap_or(0);
-    let (step, top) = nice_scale(peak);
-    let (first, last) = (PLOT_LEFT + 16.0, PLOT_RIGHT - 16.0);
-    let x = |i: usize| if n < 2 { (first + last) / 2.0 } else { first + (last - first) * i as f64 / (n - 1) as f64 };
-    let y = |v: usize| PLOT_BOTTOM - (PLOT_BOTTOM - PLOT_TOP) * v as f64 / top as f64;
-    let col_w = if n < 2 { PLOT_RIGHT - PLOT_LEFT } else { (last - first) / (n - 1) as f64 };
+/// One line of the chart: its name, colour, dash pattern and value.
+type Series = (&'static str, &'static str, &'static str, fn(&TagCount) -> usize);
 
+/// The lines of the chart; the add-on crates have one only when there are any.
+fn series(rows: &[TagCount]) -> Vec<Series> {
+    let mut series: Vec<Series> = vec![("Code", CODE_COLOR, "", |r| r.code), ("Test code", TEST_COLOR, " stroke-dasharray=\"6 3\"", |r| r.test)];
+    if rows.iter().any(|r| r.crate_code > 0) {
+        series.push(("Add-on crates", CRATE_COLOR, " stroke-dasharray=\"2 3\"", |r| r.crate_code));
+    }
+    series
+}
+
+/// The legend at the top and the lines with their points.
+fn series_svg(rows: &[TagCount], xs: &[f64], y: impl Fn(usize) -> f64) -> String {
+    let series = series(rows);
+    let mut out = String::new();
+    // the other lines are dashed, for readers who do not tell the colours apart
+    for (k, (label, color, dash, _)) in series.iter().enumerate() {
+        let lx = PLOT_LEFT + 150.0 * k as f64;
+        let _ = writeln!(out, "<line x1=\"{lx}\" y1=\"26\" x2=\"{}\" y2=\"26\" stroke=\"{color}\" stroke-width=\"2.5\"{dash}/>", lx + 28.0);
+        let _ = writeln!(out, "<text x=\"{}\" y=\"30\">{label}</text>", lx + 34.0);
+    }
+    for (_, color, dash, value) in &series {
+        let points: Vec<String> = rows.iter().zip(xs).map(|(r, x)| format!("{x:.1},{:.1}", y(value(r)))).collect();
+        let _ = writeln!(out, "<polyline fill=\"none\" stroke=\"{color}\" stroke-width=\"2\"{dash} points=\"{}\"/>", points.join(" "));
+        for (r, x) in rows.iter().zip(xs) {
+            let radius = if r.is_release() { 3.5 } else { 2.0 };
+            let _ = writeln!(out, "<circle cx=\"{x:.1}\" cy=\"{:.1}\" r=\"{radius}\" fill=\"{color}\"/>", y(value(r)));
+        }
+    }
+    out
+}
+
+/// The size, the styles, the background, the grid of the values and the axes.
+fn frame_svg(svg_h: f64, numbered: bool, step: usize, top: usize, y: impl Fn(usize) -> f64) -> String {
     let mut out = format!("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {SVG_W} {svg_h}\" width=\"{SVG_W}\" height=\"{svg_h}\" role=\"img\" aria-label=\"Lines of code per tag\">\n<title>Lines of code per tag</title>\n");
     out += "<style>\ntext{font-family:sans-serif;font-size:12px;fill:#374151}.lbl{font-size:11px}.tip,.guide{visibility:hidden}.col:hover .tip,.col:hover .guide{visibility:visible}.tipbg{fill:#ffffff;stroke:#9ca3af}.tiphead{font-weight:bold;fill:#111827}\n</style>\n";
-    if !numbered.is_empty() {
+    if numbered {
         out += "<style>\n.mk{font-size:10px;font-weight:bold;text-anchor:middle;fill:#111827}.mkbg{fill:#ffffff;stroke:#111827;stroke-width:1.2}.mkline{stroke:#111827;stroke-width:1}\n</style>\n";
     }
     let _ = writeln!(out, "<rect width=\"{SVG_W}\" height=\"{svg_h}\" fill=\"#ffffff\"/>");
@@ -1252,45 +1337,74 @@ fn svg(rows: &[TagCount]) -> String {
     }
     let _ = writeln!(out, "<line x1=\"{PLOT_LEFT}\" y1=\"{PLOT_BOTTOM}\" x2=\"{PLOT_RIGHT}\" y2=\"{PLOT_BOTTOM}\" stroke=\"#6b7280\"/>");
     let _ = writeln!(out, "<line x1=\"{PLOT_LEFT}\" y1=\"{PLOT_TOP}\" x2=\"{PLOT_LEFT}\" y2=\"{PLOT_BOTTOM}\" stroke=\"#6b7280\"/>");
+    out
+}
 
-    // the legend; the test line is dashed too, for readers who do not tell the colours apart
-    for (k, (label, color, dash)) in [("Code", CODE_COLOR, ""), ("Test code", TEST_COLOR, " stroke-dasharray=\"6 3\"")].into_iter().enumerate() {
-        let lx = PLOT_LEFT + 150.0 * k as f64;
-        let _ = writeln!(out, "<line x1=\"{lx}\" y1=\"26\" x2=\"{}\" y2=\"26\" stroke=\"{color}\" stroke-width=\"2.5\"{dash}/>", lx + 28.0);
-        let _ = writeln!(out, "<text x=\"{}\" y=\"30\">{label}</text>", lx + 34.0);
-    }
-
-    for (color, dash, value) in [(CODE_COLOR, "", (|r: &TagCount| r.code) as fn(&TagCount) -> usize), (TEST_COLOR, " stroke-dasharray=\"6 3\"", |r: &TagCount| r.test)] {
-        let points: Vec<String> = rows.iter().enumerate().map(|(i, r)| format!("{:.1},{:.1}", x(i), y(value(r)))).collect();
-        let _ = writeln!(out, "<polyline fill=\"none\" stroke=\"{color}\" stroke-width=\"2\"{dash} points=\"{}\"/>", points.join(" "));
-        for (i, r) in rows.iter().enumerate() {
-            let radius = if r.is_release() { 4.5 } else { 2.5 };
-            let _ = writeln!(out, "<circle cx=\"{:.1}\" cy=\"{:.1}\" r=\"{radius}\" fill=\"{color}\"/>", x(i), y(value(r)));
+/// The dates below the axis, with a line through the plot at each midnight.
+fn date_axis_svg(times: &[i64], offset: i64, first: f64, last: f64) -> String {
+    let (Some(&t0), Some(&t1)) = (times.iter().min(), times.iter().max()) else { return String::new() };
+    let mut out = String::new();
+    for tick in ticks(t0, t1, offset, first, last) {
+        if tick.grid {
+            let _ = writeln!(out, "<line class=\"day\" x1=\"{0:.1}\" y1=\"{PLOT_TOP}\" x2=\"{0:.1}\" y2=\"{PLOT_BOTTOM}\" stroke=\"#e5e7eb\"/>", tick.x);
         }
+        let _ = writeln!(out, "<text class=\"date\" font-size=\"11\" x=\"{:.1}\" y=\"{}\" text-anchor=\"middle\">{}</text>", tick.x, PLOT_BOTTOM + 15.0, tick.label);
     }
-    let points: Vec<(f64, f64)> = marked.iter().map(|&(i, r)| (x(i), y(r.code))).collect();
-    for (((number, r), &(px, py)), (cx, cy)) in numbered.iter().zip(&points).zip(marker_centres(&points)) {
-        let edge = if cy < py { cy + MARK_R } else { cy - MARK_R };
-        let _ = writeln!(out, "<g class=\"marker\">\n<title>{}</title>", xml_escape(&format!("{number}: {} · {}", r.tag, r.added.join(", "))));
-        let _ = writeln!(out, "<line class=\"mkline\" x1=\"{px:.1}\" y1=\"{py:.1}\" x2=\"{cx:.1}\" y2=\"{edge:.1}\"/>");
-        let _ = writeln!(out, "<circle class=\"mkbg\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{MARK_R}\"/>");
-        let _ = writeln!(out, "<text class=\"mk\" x=\"{cx:.1}\" y=\"{:.1}\">{number}</text>\n</g>", cy + 3.5);
-    }
-    for (i, r) in rows.iter().enumerate().filter(|(_, r)| r.is_release()) {
-        let _ = writeln!(out, "<line x1=\"{0:.1}\" y1=\"{PLOT_BOTTOM}\" x2=\"{0:.1}\" y2=\"{1}\" stroke=\"#6b7280\"/>", x(i), PLOT_BOTTOM + 4.0);
-        let _ = writeln!(out, "<text class=\"lbl\" transform=\"translate({:.1},{}) rotate(-45)\" text-anchor=\"end\">{}</text>", x(i) + 4.0, PLOT_BOTTOM + 16.0, xml_escape(&r.tag));
-    }
+    out
+}
 
-    for (i, r) in rows.iter().enumerate() {
-        let cx = x(i);
-        let (x0, x1) = ((cx - col_w / 2.0).max(PLOT_LEFT), (cx + col_w / 2.0).min(PLOT_RIGHT));
+/// The names of the releases that have room, below the dates.
+fn release_labels_svg(rows: &[TagCount], xs: &[f64]) -> String {
+    let releases: Vec<(&TagCount, f64)> = rows.iter().zip(xs).filter(|(r, _)| r.is_release()).map(|(r, &x)| (r, x)).collect();
+    let major: Vec<(f64, bool)> = releases.iter().map(|(r, x)| (*x, version_key(&r.tag).is_some_and(|(_, _, patch, _)| patch == 0))).collect();
+    let mut out = String::new();
+    for ((r, x), _) in releases.into_iter().zip(labelled(&major)).filter(|(_, chosen)| *chosen) {
+        let _ = writeln!(out, "<line x1=\"{x:.1}\" y1=\"{PLOT_BOTTOM}\" x2=\"{x:.1}\" y2=\"{}\" stroke=\"#6b7280\"/>", PLOT_BOTTOM + 4.0);
+        let _ = writeln!(out, "<text class=\"lbl\" transform=\"translate({:.1},{}) rotate(-45)\" text-anchor=\"end\">{}</text>", x + 4.0, PLOT_BOTTOM + 32.0, xml_escape(&r.tag));
+    }
+    out
+}
+
+/// The numbered markers above the code line; all their lines first, so that none crosses a number.
+fn markers_svg(rows: &[TagCount], xs: &[f64], y: impl Fn(usize) -> f64) -> String {
+    let marked: Vec<(&TagCount, Point)> = rows.iter().zip(xs).filter(|(r, _)| !r.added.is_empty()).map(|(r, &x)| (r, (x, y(r.code)))).collect();
+    let lines: Vec<(Point, Point)> = series(rows)
+        .iter()
+        .flat_map(|(_, _, _, value)| {
+            let line: Vec<Point> = rows.iter().zip(xs).map(|(r, &x)| (x, y(value(r)))).collect();
+            // each point for itself too, for a chart of one row
+            line.iter().enumerate().map(|(i, &p)| (p, line.get(i + 1).copied().unwrap_or(p))).collect::<Vec<_>>()
+        })
+        .collect();
+    let points: Vec<Point> = marked.iter().map(|(_, p)| *p).collect();
+    let centres = marker_centres(&points, &lines);
+    let (mut stems, mut discs) = (String::new(), String::new());
+    for (number, (&(px, py), &(cx, cy))) in (1..).zip(points.iter().zip(&centres)) {
+        let length = (cx - px).hypot(cy - py).max(MARK_R);
+        let (ex, ey) = (cx - (cx - px) / length * MARK_R, cy - (cy - py) / length * MARK_R);
+        let _ = writeln!(stems, "<line class=\"mkline\" x1=\"{px:.1}\" y1=\"{py:.1}\" x2=\"{ex:.1}\" y2=\"{ey:.1}\"/>");
+        let r = marked[number - 1].0;
+        let _ = writeln!(discs, "<g class=\"marker\">\n<title>{}</title>", xml_escape(&format!("{number}: {} · {}", r.tag, r.added.join(", "))));
+        let _ = writeln!(discs, "<circle class=\"mkbg\" cx=\"{cx:.1}\" cy=\"{cy:.1}\" r=\"{MARK_R}\"/>");
+        let _ = writeln!(discs, "<text class=\"mk\" x=\"{cx:.1}\" y=\"{:.1}\">{number}</text>\n</g>", cy + 3.5);
+    }
+    stems + &discs
+}
+
+/// A column per row with its popup, shown while the pointer is over it.
+fn columns_svg(rows: &[TagCount], xs: &[f64]) -> String {
+    let mut out = String::new();
+    for ((r, &cx), (x0, x1)) in rows.iter().zip(xs).zip(columns(xs, PLOT_LEFT, PLOT_RIGHT)) {
         let tip_x = if cx > SVG_W / 2.0 { cx - 10.0 - TIP_W } else { cx + 10.0 };
         let tip_y = PLOT_TOP + 4.0;
-        let mut lines = vec![format!("{} · {}", r.tag, r.date), format!("Code: {}", spaced(r.code)), format!("Test code: {}", spaced(r.test))];
+        let mut lines = vec![format!("{} · {}", r.tag, moment_text(&r.time, &r.date)), format!("Code: {}", spaced(r.code)), format!("Test code: {}", spaced(r.test))];
+        if r.crate_code + r.crate_test > 0 {
+            lines.extend([format!("Crates code: {}", spaced(r.crate_code)), format!("Crates test code: {}", spaced(r.crate_test))]);
+        }
         lines.extend(r.added.iter().map(|a| format!("+ {a}")));
         let tip_h = 14.0 + 16.0 * lines.len() as f64;
         let _ = writeln!(out, "<g class=\"col\">\n<title>{}</title>", xml_escape(&lines.join("\n")));
-        let _ = writeln!(out, "<rect x=\"{x0:.1}\" y=\"{PLOT_TOP}\" width=\"{:.1}\" height=\"{}\" fill=\"transparent\" pointer-events=\"all\"/>", x1 - x0, SVG_H - PLOT_TOP);
+        let _ = writeln!(out, "<rect class=\"hit\" x=\"{x0:.2}\" y=\"{PLOT_TOP}\" width=\"{:.2}\" height=\"{}\" fill=\"transparent\" pointer-events=\"all\"/>", x1 - x0, SVG_H - PLOT_TOP);
         let _ = writeln!(out, "<line class=\"guide\" x1=\"{cx:.1}\" y1=\"{PLOT_TOP}\" x2=\"{cx:.1}\" y2=\"{PLOT_BOTTOM}\" stroke=\"#6b7280\" stroke-dasharray=\"2 2\"/>");
         let _ = writeln!(out, "<g class=\"tip\">");
         let _ = writeln!(out, "<rect class=\"tipbg\" x=\"{tip_x:.1}\" y=\"{tip_y}\" width=\"{TIP_W}\" height=\"{tip_h}\" rx=\"6\"/>");
@@ -1300,23 +1414,57 @@ fn svg(rows: &[TagCount]) -> String {
         }
         let _ = writeln!(out, "</g>\n</g>");
     }
-    if !numbered.is_empty() {
-        let _ = writeln!(out, "<text class=\"tiphead\" x=\"{LEGEND_LEFT}\" y=\"{}\">Added with a tag (the numbers are the markers on the code line)</text>", SVG_H + 6.0);
-        let col_w = (SVG_W - 2.0 * LEGEND_LEFT) / LEGEND_COLS as f64;
-        for (c, column) in legend_cols.iter().enumerate() {
-            let left = LEGEND_LEFT + col_w * c as f64;
-            let mut top = SVG_H + 18.0;
-            for (number, r) in column {
-                let base = top + LEGEND_LINE - 2.0;
-                let _ = writeln!(out, "<circle class=\"mkbg\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"{MARK_R}\"/>", left + MARK_R, base - 4.0);
-                let _ = writeln!(out, "<text class=\"mk\" x=\"{:.1}\" y=\"{:.1}\">{number}</text>", left + MARK_R, base - 0.5);
-                let _ = writeln!(out, "<text class=\"tiphead\" x=\"{:.1}\" y=\"{base:.1}\">{}</text>", left + 2.0 * MARK_R + 6.0, xml_escape(&r.tag));
-                for (k, name) in r.added.iter().enumerate() {
-                    let _ = writeln!(out, "<text class=\"lbl\" x=\"{:.1}\" y=\"{:.1}\">{}</text>", left + 2.0 * MARK_R + 6.0, base + LEGEND_LINE * (k + 1) as f64, xml_escape(name));
-                }
-                top += LEGEND_LINE * (1 + r.added.len()) as f64 + 8.0;
+    out
+}
+
+/// The list of the numbered markers below the plot.
+fn legend_svg(columns: &[Vec<(usize, &TagCount)>]) -> String {
+    let mut out = String::new();
+    let _ = writeln!(out, "<text class=\"tiphead\" x=\"{LEGEND_LEFT}\" y=\"{}\">Added with a tag (the numbers are the markers on the code line)</text>", SVG_H + 6.0);
+    let col_w = (SVG_W - 2.0 * LEGEND_LEFT) / LEGEND_COLS as f64;
+    for (c, column) in columns.iter().enumerate() {
+        let left = LEGEND_LEFT + col_w * c as f64;
+        let mut top = SVG_H + 18.0;
+        for (number, r) in column {
+            let base = top + LEGEND_LINE - 2.0;
+            let _ = writeln!(out, "<circle class=\"mkbg\" cx=\"{:.1}\" cy=\"{:.1}\" r=\"{MARK_R}\"/>", left + MARK_R, base - 4.0);
+            let _ = writeln!(out, "<text class=\"mk\" x=\"{:.1}\" y=\"{:.1}\">{number}</text>", left + MARK_R, base - 0.5);
+            let _ = writeln!(out, "<text class=\"tiphead\" x=\"{:.1}\" y=\"{base:.1}\">{}</text>", left + 2.0 * MARK_R + 6.0, xml_escape(&r.tag));
+            for (k, name) in r.added.iter().enumerate() {
+                let _ = writeln!(out, "<text class=\"lbl\" x=\"{:.1}\" y=\"{:.1}\">{}</text>", left + 2.0 * MARK_R + 6.0, base + LEGEND_LINE * (k + 1) as f64, xml_escape(name));
             }
+            top += LEGEND_LINE * (1 + r.added.len()) as f64 + 8.0;
         }
+    }
+    out
+}
+
+/// The chart of the tags as a self-contained SVG over a time axis: the distance between two points
+/// is the time between them. Lines, a legend, a column per tag whose `:hover` shows a popup with
+/// the tag, its time and its counts (a `<title>` says the same where CSS does not work).
+fn svg(rows: &[TagCount]) -> String {
+    // the tags with big features (DEV-129): numbered 1, 2, … in the order of the chart
+    let numbered: Vec<(usize, &TagCount)> = (1..).zip(rows.iter().filter(|r| !r.added.is_empty())).collect();
+    let (legend_cols, legend_tall) = legend_columns(&numbered);
+    let svg_h = SVG_H + if numbered.is_empty() { 0.0 } else { 30.0 + legend_tall };
+    let peak = rows.iter().map(|r| r.code.max(r.test).max(r.crate_code)).max().unwrap_or(0);
+    let (step, top) = nice_scale(peak);
+    let y = |v: usize| PLOT_BOTTOM - (PLOT_BOTTOM - PLOT_TOP) * v as f64 / top as f64;
+    let (first, last) = (PLOT_LEFT + 16.0, PLOT_RIGHT - 16.0);
+    let times: Vec<i64> = rows.iter().map(|r| row_seconds(&r.time, &r.date)).collect();
+    let (t0, t1) = (times.iter().copied().min().unwrap_or(0), times.iter().copied().max().unwrap_or(0));
+    let xs: Vec<f64> = times.iter().map(|&t| x_of(t, t0, t1, first, last)).collect();
+    // the dates are those of the zone of the newest row
+    let offset = times.iter().zip(rows).max_by_key(|(t, _)| **t).map_or(0, |(_, r)| iso_offset(&r.time));
+
+    let mut out = frame_svg(svg_h, !numbered.is_empty(), step, top, y);
+    out += &date_axis_svg(&times, offset, first, last);
+    out += &series_svg(rows, &xs, y);
+    out += &markers_svg(rows, &xs, y);
+    out += &release_labels_svg(rows, &xs);
+    out += &columns_svg(rows, &xs);
+    if !numbered.is_empty() {
+        out += &legend_svg(&legend_cols);
     }
     out + "</svg>\n"
 }
@@ -1333,11 +1481,11 @@ fn history_section(h: &History, chart: bool) -> String {
         } else {
             let _ = write!(out, "The chart `{SVG_NAME}` and the counts `{TSV_NAME}` are written only with `--out`, next to the report. ");
         }
-        out += "Code is the production code of `src/`, test code the unit tests in `src/` plus `tests/`, counted on the tree of each tag (releases `vX.Y.Z` and check tags `vX.Y.Z-rc.N`).";
+        out += "Code is the production code of `src/`, test code the unit tests in `src/` plus `tests/`, counted on the tree of each tag (releases `vX.Y.Z` and check tags `vX.Y.Z-rc.N`) and of each commit of `tools/loc-report/points.toml`; the add-on crates have a line of their own.";
         if h.rows.iter().any(|r| !r.added.is_empty()) {
             out += " The numbered markers on the code line, listed below the chart, name the big features that came with a tag (`tools/loc-report/milestones.toml`, DEV-129); the table has them in its last column.";
         }
-        out += "\n\n";
+        out += " The distance between two points of the chart is the time between them.\n\n";
         let missing = releases_without_milestones(&h.rows);
         if !missing.is_empty() {
             let named: Vec<String> = missing.iter().map(|(tag, percent)| format!("`{tag}` (+{percent} %)")).collect();
@@ -1350,7 +1498,7 @@ fn history_section(h: &History, chart: bool) -> String {
         out += "\n</details>\n";
     }
     if !h.skipped.is_empty() {
-        out += "\nThese tags could not be counted and are left out:\n\n";
+        out += "\nThese tags and commits could not be counted and are left out:\n\n";
         for (tag, why) in &h.skipped {
             let _ = writeln!(out, "- `{tag}`: {why}");
         }
@@ -1370,16 +1518,25 @@ fn history_for(args: &Args) -> Result<(Option<String>, Files), String> {
     }
     let dir = args.out.as_ref().map_or_else(|| args.root.join("docs"), |out| out.parent().unwrap_or(Path::new("")).to_path_buf());
     let cache = fs::read_to_string(dir.join(TSV_NAME)).ok().and_then(|text| parse_tsv(&text)).unwrap_or_default();
-    let mut history = collect_history(&args.root, &cache)?;
+    let points = load_points(&args.root)?;
+    let mut history = collect_history(&args.root, &cache, &points)?;
     apply_milestones(&mut history, load_milestones(&args.root)?)?;
+    let repeats = load_repeats(&args.root)?;
+    let mut kept = fs::read_to_string(dir.join(FEATURES_NAME)).ok().and_then(|text| parse_features_tsv(&text, &repeats)).unwrap_or_default();
+    let (_, not_counted) = count_missing(&args.root, &history.rows, &points, &repeats, &mut kept)?;
+    let list = load_feature_list(&args.root)?;
+    let section = history_section(&history, args.out.is_some()) + &features_section(&history.rows, &kept, &list, &repeats, &not_counted);
     let mut files = Vec::new();
     if args.out.is_some() {
         files.push((TSV_NAME, tsv_text(&history.rows)));
         if !history.rows.is_empty() {
             files.push((SVG_NAME, svg(&history.rows)));
         }
+        if !kept.is_empty() {
+            files.push((FEATURES_NAME, features_tsv(&kept, &repeats)));
+        }
     }
-    Ok((Some(history_section(&history, args.out.is_some())), files))
+    Ok((Some(section), files))
 }
 
 // ---- the program ----
@@ -1429,6 +1586,7 @@ fn generate(args: &Args) -> Result<Generated, String> {
     let mut report = build_report(scan_src(&args.root)?, scan_integration(&args.root)?, scan_tooling(&args.root)?, &config, git_commit(&args.root))?;
     let (history, files) = history_for(args)?;
     report.history = history;
+    report.crates = by_size(scan_crates(&args.root)?);
     Ok(Generated { report: render(&report), files })
 }
 
@@ -1467,10 +1625,10 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     /// A temporary folder with files, removed when dropped.
-    struct Tmp(PathBuf);
+    pub(super) struct Tmp(pub(super) PathBuf);
 
     impl Tmp {
-        fn new(files: &[(&str, &str)]) -> Tmp {
+        pub(super) fn new(files: &[(&str, &str)]) -> Tmp {
             static N: AtomicUsize = AtomicUsize::new(0);
             let dir = std::env::temp_dir().join(format!("loc_report_{}_{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
             let tmp = Tmp(dir);
@@ -1807,6 +1965,7 @@ enum E {
             integration: vec![("cli_start".into(), stats(1, 0, 40, 4, 6))],
             tooling: vec![("scripts".into(), stats(2, 25, 0, 5, 5))],
             unreached: vec!["src/stray.rs".into()],
+            crates: vec![],
             history: None,
         }
     }
@@ -1952,7 +2111,7 @@ enum E {
     // ---- DEV-046: the lines of code per tag ----
 
     /// Runs git in `dir` with a fixed identity and date, whatever the machine's configuration.
-    fn git_at(dir: &Path, date: &str, args: &[&str]) {
+    pub(super) fn git_at(dir: &Path, date: &str, args: &[&str]) {
         let out = Command::new("git")
             .args(["-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "init.defaultBranch=main"])
             .args(args)
@@ -2004,7 +2163,12 @@ enum E {
     }
 
     fn row(tag: &str, date: &str, code: usize, test: usize) -> TagCount {
-        TagCount { tag: tag.into(), date: date.into(), code, test, added: Vec::new() }
+        TagCount { tag: tag.into(), date: date.into(), time: String::new(), code, test, crate_code: 0, crate_test: 0, added: Vec::new() }
+    }
+
+    /// A row of `tagged_repo` as git gives it: its time is noon UTC of its date.
+    fn timed(tag: &str, date: &str, code: usize, test: usize) -> TagCount {
+        TagCount { time: format!("{date}T12:00:00Z"), ..row(tag, date, code, test) }
     }
 
     // spec: DEV-046
@@ -2014,13 +2178,13 @@ enum E {
         assert!(is_git_root(&repo.0));
         assert!(!is_git_root(&repo.0.join("src")), "a subfolder is not the root");
         assert_eq!(
-            list_tags(&repo.0).unwrap(),
+            list_tags(&repo.0).unwrap().into_iter().map(|(t, d, _)| (t, d)).collect::<Vec<_>>(),
             [("v0.0.1", "2025-12-01"), ("v0.1.0-rc.1", "2026-01-01"), ("v0.1.0", "2026-02-01"), ("v0.2.0-rc.1", "2026-03-01")].map(|(t, d)| (t.to_string(), d.to_string())),
             "the tagger date of an annotated tag, the commit date of a lightweight one, no tag that is not v*"
         );
-        let h = collect_history(&repo.0, &[]).unwrap();
+        let h = collect_history(&repo.0, &[], &[]).unwrap();
         // v0.1.0: main.rs 2 + a.rs 1 = 3 code; a.rs 5 + tests/t.rs 2 = 7 test code
-        assert_eq!(h.rows, [row("v0.1.0-rc.1", "2026-01-01", 1, 0), row("v0.1.0", "2026-02-01", 3, 7), row("v0.2.0-rc.1", "2026-03-01", 4, 7)]);
+        assert_eq!(h.rows, [timed("v0.1.0-rc.1", "2026-01-01", 1, 0), timed("v0.1.0", "2026-02-01", 3, 7), timed("v0.2.0-rc.1", "2026-03-01", 4, 7)]);
         assert_eq!(h.skipped.len(), 1);
         assert!(h.skipped[0].0 == "v0.0.1" && h.skipped[0].1.contains("no src/"), "{:?}", h.skipped);
         let gone = {
@@ -2040,7 +2204,7 @@ enum E {
         git_at(d, "2026-01-01T12:00:00Z", &["init", "-q"]);
         commit(d, "2026-01-01T12:00:00Z", &[("src/main.rs", "mod gone;\n")]);
         git_at(d, "2026-01-01T12:00:00Z", &["tag", "v1.0.0"]);
-        let h = collect_history(d, &[]).unwrap();
+        let h = collect_history(d, &[], &[]).unwrap();
         assert!(h.rows.is_empty());
         assert!(h.skipped[0].1.contains("mod gone;"), "{:?}", h.skipped);
     }
@@ -2050,17 +2214,79 @@ enum E {
     fn dev_046_the_counts_are_kept_in_a_tsv_and_a_cached_tag_is_not_counted_again() {
         let rows = [row("v0.1.0", "2026-02-01", 3, 7), row("v0.2.0-rc.1", "2026-03-01", 4, 7)];
         let text = tsv_text(&rows);
-        assert_eq!(text, "# loc-history rules=1\ntag\tdate\tcode\ttest\nv0.1.0\t2026-02-01\t3\t7\nv0.2.0-rc.1\t2026-03-01\t4\t7\n");
+        assert_eq!(text, "# loc-history rules=2\ntag\tdate\ttime\tcode\ttest\tcrates_code\tcrates_test\nv0.1.0\t2026-02-01\t\t3\t7\t0\t0\nv0.2.0-rc.1\t2026-03-01\t\t4\t7\t0\t0\n");
         assert_eq!(parse_tsv(&text).unwrap(), rows);
-        assert_eq!(parse_tsv(&text.replace("rules=1", "rules=0")), None, "other rules: all is counted again");
-        assert_eq!(parse_tsv("tag\tdate\tcode\ttest\n"), None);
-        assert_eq!(parse_tsv("# loc-history rules=1\ntag\tdate\tcode\ttest\nv1\t2026-01-01\tx\t1\n"), None);
-        assert_eq!(parse_tsv("# loc-history rules=1\ntag\tdate\tcode\ttest\nv1\t2026-01-01\t1\n"), None);
+        assert_eq!(parse_tsv(&text.replace("rules=2", "rules=1")), None, "other rules: all is counted again");
+        assert_eq!(parse_tsv("tag\tdate\tcode\ttest\tcrates_code\tcrates_test\n"), None);
+        assert_eq!(parse_tsv("# loc-history rules=2\ntag\tdate\tcode\ttest\tcrates_code\tcrates_test\nv1\t2026-01-01\tx\t1\t0\t0\n"), None);
+        assert_eq!(parse_tsv("# loc-history rules=2\ntag\tdate\tcode\ttest\tcrates_code\tcrates_test\nv1\t2026-01-01\t1\n"), None);
         let repo = tagged_repo();
         let wrong = [row("v0.1.0", "2026-02-01", 999, 888)];
-        let h = collect_history(&repo.0, &wrong).unwrap();
-        assert_eq!(h.rows[1], wrong[0], "a cached tag keeps its numbers");
-        assert_eq!(h.rows[2], row("v0.2.0-rc.1", "2026-03-01", 4, 7), "a tag that is not cached is counted");
+        let h = collect_history(&repo.0, &wrong, &[]).unwrap();
+        assert_eq!(h.rows[1], timed("v0.1.0", "2026-02-01", 999, 888), "a cached tag keeps its numbers and gets its time");
+        assert_eq!(h.rows[2], timed("v0.2.0-rc.1", "2026-03-01", 4, 7), "a tag that is not cached is counted");
+    }
+
+    // spec: DEV-046
+    #[test]
+    fn dev_046_the_distances_are_proportional_to_the_time_between() {
+        // the break: in svg, place the rows by their number: `first + (last - first) * i as f64 / 2.0` for x_of
+        let at = |time: &str, tag: &str| TagCount { time: time.into(), ..row(tag, "2026-12-08", 10, 5) };
+        let rows = [at("2026-12-08T20:00:00+01:00", "v1.0.0"), at("2026-12-08T21:00:00+01:00", "v1.0.1"), at("2026-12-09T06:00:00+01:00", "v1.0.2")];
+        let x = attr_values(&svg(&rows), "class=\"guide\"", "x1");
+        assert_eq!((x[0], x[2]), (80.0, 920.0));
+        assert!(((x[2] - x[1]) - 9.0 * (x[1] - x[0])).abs() < 1.0, "{x:?}");
+    }
+
+    // spec: DEV-046
+    #[test]
+    fn dev_046_a_tags_own_time_places_it_not_the_time_of_its_commit() {
+        // the break: take `%(committerdate:iso-strict)%(*committerdate:iso-strict)` for `%(creatordate:iso-strict)` in list_tags
+        let repo = tagged_repo();
+        let d = &repo.0;
+        // an annotated tag made before the commit it names, between v0.1.0-rc.1 and v0.1.0
+        git_at(d, "2026-01-20T08:00:00+02:00", &["tag", "-a", "-m", "early", "v0.1.1", "v0.2.0-rc.1"]);
+        let h = collect_history(d, &[], &[]).unwrap();
+        assert_eq!(h.rows.iter().map(|r| r.tag.as_str()).collect::<Vec<_>>(), ["v0.1.0-rc.1", "v0.1.1", "v0.1.0", "v0.2.0-rc.1"]);
+        assert_eq!(h.rows[1].time, "2026-01-20T08:00:00+02:00");
+        let guides = attr_values(&svg(&h.rows), "class=\"guide\"", "x1");
+        assert!(guides.windows(2).all(|w| w[0] <= w[1]), "never backwards: {guides:?}");
+    }
+
+    // spec: DEV-046
+    #[test]
+    fn dev_046_an_old_counts_file_without_times_is_read_and_nothing_is_counted_again() {
+        // the break: return None for TSV_HEAD_UNTIMED in parse_tsv
+        let old = "# loc-history rules=2\ntag\tdate\tcode\ttest\tcrates_code\tcrates_test\nv0.1.0\t2026-02-01\t999\t888\t0\t0\n111111111\t2026-01-20\t7\t8\t0\t0\n";
+        let cache = parse_tsv(old).unwrap();
+        assert!(cache.iter().all(|r| r.time.is_empty()));
+        let repo = tagged_repo();
+        let points = [PointDef { date: "2026-01-20".into(), id: "1".repeat(40) }];
+        let h = collect_history(&repo.0, &cache, &points).unwrap();
+        assert_eq!(h.rows.iter().find(|r| r.tag == "v0.1.0").unwrap(), &timed("v0.1.0", "2026-02-01", 999, 888), "the count is kept, the time is filled in");
+        assert_eq!(h.rows.iter().find(|r| r.tag == "111111111").unwrap(), &row("111111111", "2026-01-20", 7, 8), "not in git: no time");
+        // a kept time of a commit that is gone stays
+        let mut kept = cache.clone();
+        kept[1].time = "2026-01-20T23:00:00+01:00".into();
+        let h = collect_history(&repo.0, &parse_tsv(&tsv_text(&kept)).unwrap(), &points).unwrap();
+        assert_eq!(h.rows.iter().find(|r| r.tag == "111111111").unwrap().time, "2026-01-20T23:00:00+01:00");
+    }
+
+    // spec: DEV-046
+    #[test]
+    fn dev_046_one_row_and_rows_of_one_moment_or_minute_stay_inside_the_picture() {
+        // the break: leave out the `t1 <= t0` branch of x_of
+        let at = |time: &str, tag: &str| TagCount { time: time.into(), ..row(tag, "2026-01-01", 10, 5) };
+        let one = vec![at("2026-01-01T10:00:00Z", "v1.0.0")];
+        let same = vec![at("2026-01-01T10:00:00Z", "v1.0.0"), at("2026-01-01T10:00:00Z", "v1.0.1")];
+        let minute = vec![at("2026-01-01T10:00:00Z", "v1.0.0"), at("2026-01-01T10:00:30Z", "v1.0.1")];
+        for rows in [one, same, minute] {
+            let s = svg(&rows);
+            assert!(!s.contains("NaN") && !s.contains("inf"), "{s}");
+            for (class, attr) in [("class=\"guide\"", "x1"), ("class=\"hit\"", "x"), ("class=\"date\"", "x"), ("class=\"tipbg\"", "x")] {
+                assert!(attr_values(&s, class, attr).iter().all(|x| (0.0..=960.0).contains(x)), "{class}: {s}");
+            }
+        }
     }
 
     // spec: DEV-046
@@ -2079,24 +2305,24 @@ enum E {
         run(&[]).unwrap();
         let tsv_path = repo.0.join("docs/loc-history.tsv");
         let tsv = fs::read_to_string(&tsv_path).unwrap();
-        assert!(tsv.contains("\nv0.1.0\t2026-02-01\t3\t7\n") && !tsv.contains("v0.0.1"), "{tsv}");
+        assert!(tsv.contains("\nv0.1.0\t2026-02-01\t2026-02-01T12:00:00Z\t3\t7\t0\t0\n") && !tsv.contains("v0.0.1"), "{tsv}");
         let svg_text = fs::read_to_string(repo.0.join("docs/loc-history.svg")).unwrap();
         assert!(svg_text.starts_with("<svg") && svg_text.contains("v0.1.0"));
         let report = fs::read_to_string(&out).unwrap();
         assert!(report.contains("[![Code and test code per tag](loc-history.svg)](loc-history.svg)") && report.contains("- `v0.0.1`: it has no src/ folder"), "{report}");
 
         // a deliberately wrong number is kept: the tag is not counted again, and the file is not rewritten
-        fs::write(&tsv_path, tsv.replace("v0.1.0\t2026-02-01\t3\t7", "v0.1.0\t2026-02-01\t30\t70")).unwrap();
+        fs::write(&tsv_path, tsv.replace("Z\t3\t7\t", "Z\t30\t70\t")).unwrap();
         let before = fs::metadata(&tsv_path).unwrap().modified().unwrap();
         run(&[]).unwrap();
         assert!(fs::read_to_string(&out).unwrap().contains("| v0.1.0 | 2026-02-01 | 30 | 70 |  |"));
         assert_eq!(fs::metadata(&tsv_path).unwrap().modified().unwrap(), before);
 
         // other rules: everything is counted again
-        fs::write(&tsv_path, fs::read_to_string(&tsv_path).unwrap().replace("rules=1", "rules=0")).unwrap();
+        fs::write(&tsv_path, fs::read_to_string(&tsv_path).unwrap().replace("rules=2", "rules=1")).unwrap();
         run(&[]).unwrap();
         assert!(fs::read_to_string(&out).unwrap().contains("| v0.1.0 | 2026-02-01 | 3 | 7 |  |"));
-        assert!(fs::read_to_string(&tsv_path).unwrap().starts_with("# loc-history rules=1\n"));
+        assert!(fs::read_to_string(&tsv_path).unwrap().starts_with("# loc-history rules=2\n"));
 
         // --no-history: no section, no files
         fs::remove_file(&tsv_path).unwrap();
@@ -2145,7 +2371,7 @@ enum E {
         let rows = [row("v0.1.0-rc.1", "2026-01-01", 1_000, 200), row("v0.1.0", "2026-02-01", 98_754, 96_288), row("v0.2.0-rc.1", "2026-03-01", 99_000, 97_000), row("v0.2.0", "2026-03-02", 100_000, 98_000)];
         let s = svg(&rows);
         assert!(s.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\"") && s.trim_end().ends_with("</svg>"));
-        assert!(!s.contains("<script") && !s.contains("href") && !s.contains("http://www.w3.org/1999/xlink") && s.contains("<rect width=\"960\" height=\"420\" fill=\"#ffffff\"/>"), "self-contained, white");
+        assert!(!s.contains("<script") && !s.contains("href") && !s.contains("http://www.w3.org/1999/xlink") && s.contains("<rect width=\"960\" height=\"440\" fill=\"#ffffff\"/>"), "self-contained, white");
         assert!(s.contains(".tip,.guide{visibility:hidden}") && s.contains(".col:hover .tip,.col:hover .guide{visibility:visible}"));
         let lines: Vec<&str> = s.lines().filter(|l| l.starts_with("<polyline")).collect();
         assert_eq!(lines.len(), 2);
@@ -2155,8 +2381,8 @@ enum E {
         assert_eq!(s.matches("<g class=\"tip\">").count(), 4);
         assert_eq!(s.matches("class=\"lbl\"").count(), 2, "only the releases are labelled");
         assert!(s.contains(">v0.1.0</text>") && s.contains(">v0.2.0</text>") && !s.contains("rotate(-45)\" text-anchor=\"end\">v0.1.0-rc"));
-        assert_eq!(s.matches("r=\"4.5\"").count(), 4, "two releases, two lines");
-        assert_eq!(s.matches("r=\"2.5\"").count(), 4);
+        assert_eq!(s.matches("r=\"3.5\"").count(), 4, "two releases, two lines");
+        assert_eq!(s.matches("r=\"2\"").count(), 4);
         assert!(s.contains(">v0.1.0 · 2026-02-01</text>") && s.contains(">Code: 98 754</text>") && s.contains(">Test code: 96 288</text>"));
         assert!(s.contains("<title>v0.1.0 · 2026-02-01\nCode: 98 754\nTest code: 96 288</title>"), "the fallback");
         assert!(s.contains(">100k</text>") && s.contains(">0</text>") && s.contains(">20k</text>"));
@@ -2164,8 +2390,8 @@ enum E {
         let guides = attr_values(&s, "class=\"guide\"", "x1");
         let tips = attr_values(&s, "class=\"tipbg\"", "x");
         assert_eq!(guides.len(), 4);
-        assert!(tips[0] > guides[0] && tips[3] + 190.0 < guides[3]);
-        assert!(tips.iter().all(|&x| x >= 0.0 && x + 190.0 <= 960.0));
+        assert!(tips[0] > guides[0] && tips[3] + TIP_W < guides[3]);
+        assert!(tips.iter().all(|&x| x >= 0.0 && x + TIP_W <= 960.0));
     }
 
     // spec: DEV-046
@@ -2287,7 +2513,7 @@ enum E {
     fn dev_129_the_chart_has_numbered_markers_and_a_legend_below_the_plot() {
         let s = svg(&milestone_rows());
         // two tags are marked; the image is as tall as the legend needs: two columns of one entry, the taller has a line for the tag and two names
-        let expected_h = 420 + 30 + 14 * 3 + 8;
+        let expected_h = 440 + 30 + 14 * 3 + 8;
         assert!(s.contains(&format!("viewBox=\"0 0 960 {expected_h}\" width=\"960\" height=\"{expected_h}\"")) && s.contains(&format!("<rect width=\"960\" height=\"{expected_h}\" fill=\"#ffffff\"/>")), "{s}");
         assert!(!s.contains("<script") && !s.contains("href"));
         assert_eq!(s.matches("<g class=\"marker\">").count(), 2);
@@ -2297,11 +2523,11 @@ enum E {
         for (class, text) in [("tiphead", "v0.1.0"), ("lbl", "Mail"), ("lbl", "Calendar (CalDAV)"), ("tiphead", "v0.2.0-rc.1"), ("lbl", "Matrix chat")] {
             let line = s.lines().find(|l| l.starts_with(&format!("<text class=\"{class}\" x=")) && l.ends_with(&format!(">{text}</text>"))).unwrap_or_else(|| panic!("{text} in the legend of\n{s}"));
             let y = attr_values(line, "<text", "y")[0];
-            assert!(y > 420.0 && y < expected_h as f64, "{text}: y {y}");
+            assert!(y > 440.0 && y < expected_h as f64, "{text}: y {y}");
         }
         assert!(s.contains("Added with a tag"));
         // the legend columns: the second entry is right of the first, both in the picture
-        let tags_x: Vec<f64> = s.lines().filter(|l| l.starts_with("<text class=\"tiphead\"") && attr_values(l, "<text", "y")[0] > 420.0 && l.contains(">v0.")).map(|l| attr_values(l, "<text", "x")[0]).collect();
+        let tags_x: Vec<f64> = s.lines().filter(|l| l.starts_with("<text class=\"tiphead\"") && attr_values(l, "<text", "y")[0] > 440.0 && l.contains(">v0.")).map(|l| attr_values(l, "<text", "x")[0]).collect();
         assert_eq!(tags_x.len(), 2);
         assert!(tags_x[0] < tags_x[1] && tags_x[1] < 960.0);
         // a marker is above (or below) the point of its tag and joined to it by a line; the rest of DEV-046 stays
@@ -2309,27 +2535,14 @@ enum E {
         assert_eq!(s.matches("class=\"mkline\"").count(), 2);
         assert!(s.contains(".mk{font-size:10px"));
         for (cx, cy) in marker_discs(&s) {
-            assert!((0.0..=960.0).contains(&cx) && (34.0..=420.0).contains(&cy), "{cx} {cy}");
+            assert!((0.0..=960.0).contains(&cx) && (34.0..=PLOT_BOTTOM).contains(&cy), "{cx} {cy}");
         }
     }
 
     // spec: DEV-129
     #[test]
     fn dev_129_markers_never_cover_each_other() {
-        // 47 tags close together on one line, and tags at one and the same place
-        let line: Vec<(f64, f64)> = (0..47).map(|i| (80.0 + 18.3 * i as f64, 200.0)).collect();
-        let same: Vec<(f64, f64)> = vec![(500.0, 100.0); 6];
-        for points in [line, same] {
-            let centres = marker_centres(&points);
-            assert_eq!(centres.len(), points.len());
-            for (i, a) in centres.iter().enumerate() {
-                assert!(a.1 - MARK_R >= 34.0 && a.1 + MARK_R <= PLOT_BOTTOM, "{a:?} is inside the plot");
-                for b in &centres[i + 1..] {
-                    assert!(((a.0 - b.0).powi(2) + (a.1 - b.1).powi(2)).sqrt() >= 2.0 * MARK_R, "{a:?} and {b:?} touch");
-                }
-            }
-        }
-        // the same in the picture, with a tag after the other all marked, as the numbers of a real history rise
+        // a tag after the other, all marked and all at one moment, as dense as it gets
         let rows: Vec<TagCount> = (0..47).map(|i| marked(&format!("v0.{i}.0"), "2026-01-01", 1_000 + 100 * i, &["A feature"])).collect();
         let s = svg(&rows);
         let discs = marker_discs(&s);
@@ -2341,7 +2554,7 @@ enum E {
         }
         assert!(!s.contains("NaN") && !s.contains("inf"));
         // 47 entries in three columns of 16: the picture is as tall as the legend (16 entries of 2 lines)
-        assert!(s.contains(&format!("height=\"{}\"", 420 + 30 + 16 * (14 * 2 + 8))), "{}", s.lines().next().unwrap());
+        assert!(s.contains(&format!("height=\"{}\"", 440 + 30 + 16 * (14 * 2 + 8))), "{}", s.lines().next().unwrap());
     }
 
     // spec: DEV-129
@@ -2355,7 +2568,7 @@ enum E {
         assert!(s.contains(">A&lt;b&gt; &amp; &quot;C&quot;</text>") && s.contains(">v1.0.0&lt;&amp;&gt;</text>") && s.contains("<title>1: v1.0.0&lt;&amp;&gt; · A&lt;b&gt; &amp; &quot;C&quot;, x&apos;y</title>"));
         assert!(!s.contains("A<b>") && !s.contains("v1.0.0<") && !s.contains("x'y"), "{s}");
         // the popup stays inside the picture
-        assert!(attr_values(&s, "class=\"tipbg\"", "y").iter().zip([62.0, 94.0]).all(|(y, h)| y + h <= 420.0));
+        assert!(attr_values(&s, "class=\"tipbg\"", "y").iter().zip([62.0, 94.0]).all(|(y, h)| y + h <= PLOT_BOTTOM));
     }
 
     // spec: DEV-129
@@ -2363,7 +2576,7 @@ enum E {
     fn dev_129_without_milestones_the_chart_is_the_one_of_dev_046() {
         let rows = [row("v0.1.0-rc.1", "2026-01-01", 1_000, 200), row("v0.1.0", "2026-02-01", 98_754, 96_288)];
         let s = svg(&rows);
-        assert!(s.contains("viewBox=\"0 0 960 420\" width=\"960\" height=\"420\"") && s.contains("<rect width=\"960\" height=\"420\" fill=\"#ffffff\"/>"));
+        assert!(s.contains("viewBox=\"0 0 960 440\" width=\"960\" height=\"440\"") && s.contains("<rect width=\"960\" height=\"440\" fill=\"#ffffff\"/>"));
         assert!(!s.contains("marker") && !s.contains("mkbg") && !s.contains("class=\"mk\"") && !s.contains("Added with a tag"));
         assert_eq!(s.matches("<style>").count(), 1);
         assert_eq!(attr_values(&s, "class=\"tipbg\"", "height"), [62.0, 62.0]);
@@ -2453,7 +2666,7 @@ enum E {
         fs::remove_file(&milestones).unwrap();
         run().unwrap();
         let plain = fs::read_to_string(repo.0.join("docs/loc-history.svg")).unwrap();
-        assert!(!plain.contains("marker") && plain.contains("height=\"420\""), "{plain}");
+        assert!(!plain.contains("marker") && plain.contains("height=\"440\""), "{plain}");
     }
 
     /// Validate against the tags available in this checkout, using the report's rules for the
@@ -2505,7 +2718,7 @@ enum E {
         let keys: Vec<_> = defs.iter().map(|d| version_key(&d.name)).collect();
         assert!(keys.windows(2).all(|w| w[0] < w[1]), "the entries are in the order of the tags");
         if is_git_root(root) {
-            validate_repository_milestone_tags(list_tags(root).unwrap(), defs).unwrap();
+            validate_repository_milestone_tags(list_tags(root).unwrap().into_iter().map(|(tag, date, _)| (tag, date)).collect(), defs).unwrap();
         }
     }
 }

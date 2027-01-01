@@ -14,7 +14,7 @@ use crate::chat::Waker;
 use crate::extension::app::page::name_of;
 use crate::extension::app::scheduler::{Done, Outcome};
 use crate::git::TreeLock;
-use crate::vault::Vault;
+use crate::vault::{FailedTexts, Vault};
 use crate::vault_state::VaultSettings;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -93,16 +93,20 @@ pub fn own_print(v: &Vault, folders: &[String]) -> u64 {
     sum
 }
 
-/// The matching of every family of one add-on with the own books, on disk: what the task does.
-fn work(tree: &crate::git::TreeGuard, root: &Path, books: &[OwnBook], families: &[Family]) -> Report {
+/// The matching of every family of one add-on with the own books, on disk: what the task does. A note whose text is among the `failed` texts of the
+/// vault is not written (DATA-034).
+fn work(tree: &crate::git::TreeGuard, root: &Path, books: &[OwnBook], families: &[Family], failed: &FailedTexts) -> Report {
     let own = engine::read_own(root, books);
     let mut report = Report::default();
     for f in families {
         match &f.folder {
             Err(why) => report.errors.push(why.clone()),
-            Ok(folder) => match engine::run(tree, root, &own, &engine::family_notes(root, folder, &f.identity)) {
+            Ok(folder) => match engine::run(tree, root, &own, &engine::family_notes(root, folder, &f.identity), failed) {
                 Ok(n) => report.changed += n,
-                Err(why) => report.errors.push(why),
+                Err((n, why)) => {
+                    report.changed += n;
+                    report.errors.push(why);
+                }
             },
         }
     }
@@ -204,7 +208,7 @@ impl Matching {
                 self.due.insert(c.addon.clone());
                 continue;
             }
-            let (root, books, families, w, tree) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone(), self.tree.clone());
+            let (root, books, families, w, tree, failed) = (vault.root.clone(), books.clone(), c.families.clone(), waker.clone(), self.tree.clone(), vault.failed_texts());
             let label = format!("Matching the {} contacts with your address book…", name_of(&c.addon));
             if let Some(job) = busy.spawn_quiet(
                 MATCH.with(&c.addon),
@@ -212,7 +216,7 @@ impl Matching {
                 move || {
                     // (the matching writes notes: it waits for a sync or a save to end and holds the lock while it works)
                     let tree = tree.hold();
-                    work(&tree, &root, &books, &families)
+                    work(&tree, &root, &books, &families, &failed)
                 },
                 move || w(),
             ) {

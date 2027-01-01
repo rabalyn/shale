@@ -16,7 +16,7 @@ the settings themselves in [[Settings reference]].
 |---|---|---|---|
 | Alternate view | Swap with the view this tab showed just before, and back ([[Tabs]]) | `Ctrl+Tab`; macOS `Cmd+Opt+6`; in vim normal mode `Space Tab` `Ctrl+6` | Everywhere; Vim-style editing, normal mode |
 | Add-ons | Separate programs that come with Shale: switch them on or off, see what they may do, start, stop, retry, and what a vault needs ([[Add-ons]]) | none | none |
-| Alt keys | Hold Alt to see the key of each button of the toolbar, tab bar and ribbon ([[Keyboard shortcuts]]); macOS has none by default | `Alt` | Note view, Mail view, Everywhere |
+| Alt keys | Hold Alt to see the key of each button of the toolbar, tab bar, ribbon and open mail ([[Keyboard shortcuts]]); macOS has none by default | `Alt` | Note view, Mail view, Everywhere |
 
 # B
 
@@ -36,11 +36,12 @@ the settings themselves in [[Settings reference]].
 | Calendar | Local and CalDAV calendars, events as notes ([[Calendar]]) | none | none |
 | Diagram | A fenced code block with the language `mermaid`, drawn as a flowchart, state, pie, sequence, class or ER diagram in the reading view; one that cannot be drawn stays code with a line that says why ([[Diagrams]]) | none | none |
 | Insert menu | The list of the toolbar's **Insert** button, opened with the keyboard in it: arrows and Enter pick, typing narrows ([[Editor]]) | `Alt+Shift+I` | Note view |
+| Link menu | The list of the toolbar's **Link** button, opened with the keyboard in it, as the Insert menu is ([[Editor]]) | `Alt+Shift+K` | Note view |
 | Callout | A highlighted box made of a quote that starts with `[!type]` (**Insert** → **Callout** in the toolbar writes one, no key until you give it one); 13 types, a fold mark `-` or `+` makes it foldable, and folding writes that one character into the note ([[Callouts]], [[Editor]], [[Reading view]]) | none | none |
 | Capture menu | The one-key menu of the drop-ins and captures ([[Templates]]) | `Ctrl+Shift+N` | Everywhere |
 | Chat | Read Matrix rooms, threads and files, read-only ([[Chat]]) | none | none |
 | Chat input box | Formatting bar (Markdown only), emoji picker and `:shortcode:` completion in the chat's input box ([[Chat]]); `chat.bold`, `chat.italic`, `chat.code`, `chat.link` | `Ctrl+B`, `Ctrl+I`, `Ctrl+E`, `Ctrl+K` | Chat input box (text box has the keyboard) |
-| Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `note.cite`, `note.reference`: none at first | Note view |
+| Citations and references | `[@key]` for a source, `@fig:id` for a figure, table, equation or section; numbers are worked out, never typed ([[Writing a thesis]], [[Editor]]) | `Alt+Shift+B`, `Alt+Shift+R`; `note.cite`, `note.reference`; none on macOS | Note view |
 | Clear formatting | The button that removes the formatting of the selection ([[Editor]]) | `Alt+X` | Note view |
 | Close a pane | Close the pane with all its tabs ([[Window layout]]) | `Ctrl+Shift+W` | Everywhere |
 | Close a tab | Close the tab ([[Tabs]]) | `Ctrl+W` | Everywhere |
@@ -71,6 +72,7 @@ the settings themselves in [[Settings reference]].
 | Focus timer | A timer for work and breaks in the right sidebar: presets of phases, a sound and a break overlay ([[Focus timer]]) | `Ctrl+Alt+P` `Ctrl+Shift+S` | Everywhere |
 | Feeds | Read Mastodon and Bluesky, save posts to the vault ([[Feeds]]) | none | none |
 | File history | Earlier versions of a note, and a deleted note back ([[File history]]) | none | none |
+| Follow link | Follow the link under the cursor, as a click does, also without vim-style editing ([[Editor]]) | `Alt+Enter`; in vim normal mode `g t` | Editor (text box has the keyboard); Vim-style editing, normal mode |
 | Forges | Read the issues, pull requests, commits and CI of your GitHub, Gitea, Forgejo, Codeberg and GitLab accounts, read only ([[Forges]]); in the tree `↓` `↑` `Home` `End` `Enter` walk it and `S` makes the chosen repository a favourite, or takes it off | `S` | Forge tree (it has the keyboard: arrows, Home, End and Enter walk it, Tab goes on to the list) |
 | File list | The files of the vault, with the keyboard in it ([[Window layout]]): `j` `k` or `↓` `↑` next and previous file, `Shift+J` `Shift+K` next and previous folder, `l` into a folder and `h` out of it, `Enter` opens, `Shift+I` inserts a link to the file into the open note, `Esc` back | `Ctrl+Shift+E`; `j` `↓` `k` `↑` `Shift+J` `Shift+K` `l` `→` `h` `←` `Space` `Shift+I` | Everywhere; File list (Ctrl+Shift+E) |
 | Find a file | Find a file by name in every main view ([[Search and pickers]]) | `Space f f` | Main views (search and find) |
@@ -111,6 +113,7 @@ the settings themselves in [[Settings reference]].
 
 | Feature | What it does | Keys | Section |
 |---|---|---|---|
+| Interface size | The whole window larger or smaller, 80 to 200 % ([[Fonts]]); back to 100 %: the command palette | `Ctrl++` / `Ctrl+=` / `Ctrl+Shift++` larger, `Ctrl+−` smaller | Everywhere |
 | Jump list | Go back and forward through the places that `gg` `G` `:12` `/` `n` `N` jumped from, in vim normal mode ([[Editor]]) | `Ctrl+O` `Ctrl+I` (`normal.jump_back`, `normal.jump_forward`) | Vim-style editing, normal mode |
 
 # K
@@ -155,7 +158,7 @@ the settings themselves in [[Settings reference]].
 | NetBox | Link to the devices, addresses and networks of your NetBox and see what a link stands for; it only reads ([[NetBox]]) | none | none |
 | New note | A new note: name, then folder, asked in the command palette box ([[Command palette]]) | `Ctrl+N` | Everywhere |
 | New tab | A new tab ([[Tabs]]) | `Alt+N` | Note view |
-| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |
+| Notifications | The bell in the status bar, the banner and the list of what happened (tasks due today so far), per source on/off and how often ([[Notifications]]) | `Ctrl+Shift+H` `Ctrl+Shift+X` `Ctrl+Shift+R` `Ctrl+Shift+A` | Everywhere |
 | Notes and links | A vault is a folder of markdown files that link with `[[wiki links]]` ([[Notes and links]]) | none | none |
 
 # P
@@ -196,6 +199,7 @@ the settings themselves in [[Settings reference]].
 | Search | Search notes, mail and posts, sources and the filter form ([[Search and pickers]], [[Search syntax]]) | `Ctrl+Shift+F`; in the results `j` `↓` `k` `↑` `Shift+J` `Ctrl+J` `Shift+K` `Ctrl+K` `Shift+Tab` `Tab` `Ctrl+Shift+G` | Everywhere; Search results |
 | Search everything | Search the text of notes, mail and posts from every main view ([[Search and pickers]]) | `Space f g` | Main views (search and find) |
 | Settings | The settings window ([[Settings reference]]) | `Ctrl+,` | Everywhere |
+| Shared lists | The shopping lists of a household and other lists of an add-on such as [[KitchenOwl]]; tick off, add and change amounts ([[Shared lists]]); *Show the shared lists* (`global.shared_lists`) has no key until you give it one | `↑` `↓` `Home` `End` `PageUp` `PageDown` `←` `→` `Ctrl+↑` `Ctrl+↓` `Enter` `/` `Tab` `Shift+Tab` `Esc` `F5` `o` `Shift+A` `l` `Space` `e` `a` `Ctrl+Z` `w` | Shared lists (the view or the panel has the keyboard); Everywhere |
 | Sidebars | Show or hide the left and the right sidebar ([[Window layout]]); the right one has no key on macOS | `Ctrl+B` `Alt+,` `Alt+.`; macOS `Cmd+B` | Everywhere |
 | Sounds and videos | Players for audio and video in your notes ([[Sounds and videos]]) | none | none |
 
@@ -211,6 +215,8 @@ the settings themselves in [[Settings reference]].
 | Themes | Light and dark colour themes ([[Themes]]) | none | none |
 | Text file | A text or source code file opens in a tab you can edit (saved as typed) with line numbers and the colours of its language; `![[tool.rs#L10-L40]]` embeds lines of it, `[[tool.rs#L120]]` scrolls to a line ([[Text and code files]]) | none | none |
 | Thesis bar | A second row of buttons for citations, labels, markers and parts; off at first ([[Writing a thesis]], [[Editor]]) | none at first (`note.thesis_bar`) | Note view |
+| Thesis bar menus | The Insert, Part and Captions menus as lists with the keyboard in them ([[Editor]]); `note.thesis_insert`, `note.thesis_part`, `note.thesis_captions`; none on macOS | `Alt+Shift+T`, `Alt+Shift+P`, `Alt+Shift+C` | Note view |
+| Thesis bar label and formula | Label what the cursor is on; open the formula builder ([[Editor]]); `note.label`, `note.formula`; none on macOS | `Alt+Shift+N`, `Alt+Shift+E` | Note view |
 | Thesis sample | A complete small thesis as a folder of notes, to read, export and copy ([[Writing a thesis]]) | none | none |
 | Thread view | The mails of one conversation: previous and next message, and the overview, which has no default key ([[Thread view]]) | `Ctrl+Shift+PageUp` `Ctrl+Shift+PageDown` | Everywhere |
 

@@ -231,7 +231,7 @@ impl ShaleApp {
 
     /// Ctrl+Z in the view takes the answers given last back (PPL-068).
     pub(crate) fn waiting_keys(&mut self, ui: &egui::Ui) {
-        if self.unlinked.mode == Mode::ToApprove && !self.history.waiting.done.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Pressed::Z)) {
+        if self.unlinked.mode == Mode::ToApprove && !self.history.waiting.done.is_empty() && self.pane_has_keys() && !ui.ctx().text_edit_focused() && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Pressed::Z)) {
             self.actions.push(Action::Waiting(Box::new(Act::Undo)));
         }
     }

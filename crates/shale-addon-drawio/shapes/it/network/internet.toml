@@ -1,0 +1,16 @@
+format = 1
+name = "Internet or cloud"
+description = "The outside network."
+role = "cloud"
+way = "support"
+keywords = ["wan", "cloud"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "net"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Connection"
+cables = "several"

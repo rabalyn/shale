@@ -301,6 +301,7 @@ fn board(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) {
                         let on = layer.has(m);
                         paint.cap(rect, legend, Look { on, modifier: true, fill: t.mod_cap, alpha: 1.0 });
                         let r = ui.interact(rect, ui.make_persistent_id(("mod", tag)), Sense::click());
+                        crate::clickable::focus_ring(ui, &r);
                         st.rects.push((format!("mod:{m:?}"), rect));
                         if r.on_hover_text(format!("Hold {} in the layer", st.system.name_of(m))).clicked() {
                             toggled = Some(m);
@@ -420,6 +421,7 @@ impl Paint<'_> {
             p.rect_stroke(rect.expand(1.0), CornerRadius::same((0.1 * u) as u8), Stroke::new(2.5, t.text), StrokeKind::Outside);
         }
         let r = ui.interact(rect, ui.make_persistent_id(("cap", cap.tag)), Sense::click());
+        crate::clickable::focus_ring(ui, &r);
         if cap.chips {
             st.rects.push((format!("key:{}", key.name()), rect));
         }
@@ -451,14 +453,14 @@ fn detail(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) 
         ui.label(RichText::new("Click a key to see what is on it, on this layer and on every other.").color(t.muted));
         return None;
     };
-    ui.label(RichText::new(chord_text_at(st.system, st.layout, layer, key)).monospace().size(18.0).strong());
+    ui.label(RichText::new(chord_text_at(st.system, st.layout, layer, key)).monospace().heading().strong());
     let on = model.at(layer, key);
     if let Some(label) = model.reserved(layer, key) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(label).color(t.sys));
             ui.label(RichText::new("system").small().color(t.sys));
         });
-        ui.label(RichText::new("The system or the desktop takes this key; Shale must not bind it.").small().color(t.muted));
+        ui.label(RichText::new("The system or the desktop takes this key; Shale must not bind it.").color(t.muted));
     }
     if on.is_empty() && model.reserved(layer, key).is_none() {
         ui.label(RichText::new("Free: nothing in Shale uses this key on this layer.").color(t.muted));
@@ -483,10 +485,10 @@ fn detail(ui: &mut Ui, st: &mut State, model: &Model, layer: Layer, t: &Tokens) 
             }
         });
         let note = if e.note.is_empty() { String::new() } else { format!(" · {}", e.note) };
-        ui.label(RichText::new(format!("{} · {} · {}{note}", e.cat.name(), e.scope.label(), e.text)).small().color(t.muted));
+        ui.label(RichText::new(format!("{} · {} · {}{note}", e.cat.name(), e.scope.label(), e.text)).color(t.muted));
         // where the layout does not type the key plainly: how to reach it, or that it cannot be (KEY-065)
         if let Some(how) = e.how_to_type(st.system, st.layout) {
-            ui.label(RichText::new(how).small().color(if e.unusable(st.system) { t.sys } else { t.accent }));
+            ui.label(RichText::new(how).color(if e.unusable(st.system) { t.sys } else { t.accent }));
         }
     }
     ui.add_space(4.0);

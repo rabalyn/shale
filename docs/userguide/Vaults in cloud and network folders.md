@@ -23,6 +23,16 @@ iCloud or Syncthing syncs. Back to [[Start here]].
   exists, the copy is left out of search, links, the graph, tasks and tags. Copies that
   OneDrive, iCloud and Google Drive make (`Note 2.md`, `Note (1).md`) look like real notes by
   name, so Shale cannot tell and shows them as ordinary notes.
+- **A vault folder that goes away while it is open** (a USB stick pulled out, a share that drops, a folder
+  you rename or move). Shale writes nothing and does not make the folder again. It says that the folder is
+  gone, keeps your unsaved texts open and saves them when the folder is back. If you quit before that, they
+  are in the recovery folder, and the next start tells you. To move a vault, close it first, move the folder
+  and use **Locate…** in the vault list. A folder that is not there is never made just by opening it.
+- **Another folder where the vault was** (an empty mount point, a folder that was replaced). Shale writes
+  nothing into it either and says so. **Open this folder again** takes the folder as your vault, after it
+  has asked; your unsaved texts are then saved into it. This can also happen with your own vault: a USB
+  disk that is taken out and put back, or connected again after sleep, may look new to the system, and
+  Shale cannot always tell that it is the same folder. Check the folder, then use the button.
 - **Changes from other computers** show up within a second or two on a local folder that a sync
   app keeps current: Shale asks the system to tell it when a file in the vault changes (inotify, FSEvents,
   ReadDirectoryChangesW) and looks at the folder then. It also looks every 30 seconds, in case the system missed

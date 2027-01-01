@@ -27,6 +27,14 @@ fn run_esc(text: &str, cursor: usize, keys: &str, esc: EscCursor) -> (Vim, Strin
             (VimKey::JumpForward, rest.len() - r.len())
         } else if let Some(r) = rest.strip_prefix("<bs>") {
             (VimKey::Backspace, rest.len() - r.len())
+        } else if let Some(r) = rest.strip_prefix("<home>") {
+            (VimKey::Home, rest.len() - r.len())
+        } else if let Some(r) = rest.strip_prefix("<end>") {
+            (VimKey::End, rest.len() - r.len())
+        } else if let Some(r) = rest.strip_prefix("<c-home>") {
+            (VimKey::NoteStart, rest.len() - r.len())
+        } else if let Some(r) = rest.strip_prefix("<c-end>") {
+            (VimKey::NoteEnd, rest.len() - r.len())
         } else {
             let ch = rest.chars().next().unwrap();
             (VimKey::Char(ch), ch.len_utf8())
@@ -807,4 +815,62 @@ fn edit_304_last_command_is_none_while_a_command_is_pending() {
     assert_eq!(run("a b c", 0, "d<esc>").0.last_command(), None, "a cancelled command");
     assert_eq!(run("a b c", 0, ":2<esc>").0.last_command(), None);
     assert_eq!(run("a b c", 0, "ci\"").0.last_command(), None, "no such object: nothing was done");
+}
+
+// spec: EDIT-011
+#[test]
+fn edit_011_home_and_end_move_like_0_and_dollar_and_home_is_no_digit_of_a_count() {
+    let t = "alpha beta\n  gamma\n\ndelta";
+    assert_eq!(at(t, 7, "<home>"), 0);
+    assert_eq!(at(t, 2, "<end>"), 9, "the last character, not the break");
+    assert_eq!(at(t, 2, "3<home>"), 0, "a count is not 30");
+    assert_eq!(run(t, 2, "3<home>l").0.cursor, 1, "nor does it stay for the next key");
+    assert_eq!(at(t, 2, "2<end>"), 17);
+    assert_eq!(at(t, 2, "3<end>"), 19, "the end of the second line below, an empty one");
+    assert_eq!(at(t, 19, "<home>"), 19, "an empty line");
+    assert_eq!(at(t, 19, "<end>"), 19);
+}
+
+// spec: EDIT-011
+#[test]
+fn edit_011_after_end_and_dollar_j_and_k_stay_at_the_line_ends() {
+    let t = "ab\nlong line\nxy";
+    for key in ["<end>", "$"] {
+        assert_eq!(at(t, 0, &format!("{key}j")), 11, "{key}");
+        assert_eq!(at(t, 0, &format!("{key}jj")), 14, "{key}");
+        assert_eq!(at(t, 0, &format!("{key}jjk")), 11, "{key}");
+        assert_eq!(at(t, 0, &format!("{key}hj")), 3, "{key}: another motion ends it");
+    }
+}
+
+// spec: EDIT-011, EDIT-301
+#[test]
+fn edit_011_home_and_end_work_with_operators_and_in_the_visual_modes() {
+    assert_eq!(run("alpha beta\nx", 6, "d<end>").1, "alpha \nx");
+    assert_eq!(run("alpha beta\nx", 6, "d<home>").1, "beta\nx");
+    assert_eq!(run("alpha beta\nx", 6, "v<home>d").1, "eta\nx");
+    assert_eq!(run("alpha beta\nx", 6, "v<end>d").1, "alpha \nx");
+    assert_eq!(run("a\nb\nc", 2, "d<c-home>").1, "c", "linewise, as dgg");
+    assert_eq!(run("one\ntwo\nsix", 5, "d<c-end>").1, "one\nt", "up to and with the last character");
+    assert_eq!(run("one\ntwo\nsix", 5, "v<c-end>d").1, "one\nt");
+}
+
+// spec: EDIT-011, EDIT-303
+#[test]
+fn edit_011_ctrl_home_and_ctrl_end_go_to_the_ends_of_the_note_and_are_jumps() {
+    let t = "  one\ntwo\nsix";
+    assert_eq!(at(t, 8, "<c-home>"), 0, "the first character");
+    assert_eq!(at(t, 0, "<c-end>"), 12, "the last one");
+    assert_eq!(at(t, 0, "2<c-end>"), 8, "the last character of the line with that number");
+    assert_eq!(at(t, 8, "<c-home><c-o>"), 8);
+    assert_eq!(at("", 0, "<c-end>"), 0);
+    assert_eq!(run("", 0, "d<c-end>").1, "");
+}
+
+// spec: EDIT-011
+#[test]
+fn edit_011_in_a_command_line_home_and_end_change_neither_the_note_nor_what_is_typed() {
+    let (v, text, _) = run("one\ntwo", 5, "/o<home><end><c-home><c-end>n");
+    assert_eq!(text, "one\ntwo");
+    assert_eq!(v.cursor, 5, "still being typed");
 }

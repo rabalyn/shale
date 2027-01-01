@@ -109,7 +109,8 @@ is on, its own page below Settings → Add-ons has:
   narrows them by title, and a click opens the note in a tab of its own while the list stays open. The list is right after a sync and after
   you open the vault again, because it is made from the notes Shale already knows.
 - **Show panel**, when the add-on has a panel: text, lists, buttons and boxes in the right sidebar, with its own icon. A button sends its action to the
-  add-on, together with what you typed into the boxes; a click on a list entry tells the add-on which one you chose.
+  add-on, together with what you typed into the boxes; a click on a list entry tells the add-on which one you chose. Where you put its icon is kept
+  over restarts and while the add-on is off.
 - **Actions** on an opened thing: the buttons under its details. An action that asks for something opens a form under the details; it says what is
   missing or wrong and sends nothing until it is right. An action that deletes asks "… 1 item? You can undo this." (or "This cannot be undone.")
   and does nothing before you say **Yes**. After an action that can be undone, **Undo …** appears above the list. An add-on that can write new

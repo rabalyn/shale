@@ -6,6 +6,7 @@ pub(crate) mod colours;
 mod dates;
 mod filter_ui;
 mod follow;
+mod keyboard;
 pub(crate) mod left_out;
 mod menu;
 mod people;
@@ -104,6 +105,8 @@ pub struct GraphView {
     pub offset: Vec2,
     pub zoom: f32,
     dragging: Option<usize>,
+    /// the ring of the keyboard (LINK-089)
+    cursor: keyboard::Cursor,
     pub show_missing: bool,
     pub show_orphans: bool,
     /// Show every note, not only the 500 most linked (LINK-029).
@@ -224,6 +227,8 @@ impl<'a> Prefs<'a> {
 /// What the window lends a graph view for a frame besides its preferences: the state of the vault's names and links the graph is made again for, and the worker of
 /// the search, which the search of the view asks (LINK-083).
 pub struct Env<'a> {
+    /// the keys as they are set, for the line below a picture that has the keyboard
+    pub keys: &'a crate::keys::Keymap,
     /// the state of the vault's names and links (`Vault::index_epoch`) the graph is made again for: the graph of a view gives the vault's own, the local graph beside a
     /// note the one that settled (`Settle::index_epoch`, PERF-062), so that a link typed does not move it at every key
     pub epoch: u64,
@@ -266,6 +271,7 @@ impl GraphView {
             offset: Vec2::ZERO,
             zoom: if local { 0.8 } else { 1.0 },
             dragging: None,
+            cursor: keyboard::Cursor::default(),
             show_missing: true,
             show_orphans: true,
             show_all: false,
@@ -804,7 +810,7 @@ impl GraphView {
     /// `prefs.left_out` is the list of the vault's settings (LINK-030). `env` says the state of the vault's names and links the graph is made again for, and lends the
     /// worker of the search (LINK-083).
     pub fn ui(&mut self, ui: &mut Ui, vault: &Vault, current: Option<&Path>, compact: bool, prefs: Prefs, env: Env) -> Option<GraphClick> {
-        let Env { epoch, worker } = env;
+        let Env { epoch, worker, keys } = env;
         // the search: the letters of the prefixes first, then the typing that settled, the question and the answer (LINK-083)
         self.set_prefixes(prefs.prefixes);
         self.search_tick(vault, worker, ui.ctx());
@@ -843,6 +849,8 @@ impl GraphView {
             ui.ctx().request_repaint_after(at.saturating_duration_since(crate::scheduler::now()));
         }
         self.wheel(ui, &resp, rect);
+        let current_key = current.map(crate::vault::rel_to_string);
+        let typed = self.keyboard(ui, &resp, rect, current_key.as_deref());
         let cam = Cam { center: rect.center() + self.offset, zoom: self.zoom };
         self.refresh_labels(rect);
         let hover_pos = ui.input(|i| i.pointer.hover_pos()).filter(|p| rect.contains(*p));
@@ -853,7 +861,6 @@ impl GraphView {
         let over_plate = hover_pos.is_some_and(|p| self.year_labels.iter().any(|(r, _)| r.contains(p)));
         let hovered = self.node_at(cam, hover_pos.filter(|_| !over_plate));
         let highlight = self.dragging.or(hovered);
-        let current_key = current.map(crate::vault::rel_to_string);
         // the ages are counted from the open note in the side panel's graph (LINK-052); the graph tab has the note that was clicked
         if compact {
             self.select(current_key.clone());
@@ -871,29 +878,37 @@ impl GraphView {
         self.draw_nodes(&painter, cam, highlight, current_key.as_deref(), compact);
         self.draw_legend(&painter, rect, compact);
         rings_draw::draw_years(&painter, &plates, lit.map(|(y, _)| y));
+        if resp.has_focus() {
+            self.draw_keyboard(&painter, cam, rect, keys);
+            crate::clickable::focus_ring(ui, &resp);
+        }
         if let Some(text) = &self.labels.sticky {
             rings_draw::draw_sticky(&painter, rect, text);
         }
         let unlinked = self.draw_hint(&painter, rect);
         let sign = compact_sign(self.hidden(), filter_ui::off_count(&self.filter, &self.facts), filter_ui::focus_text(&self.filter).as_deref(), self.layout == Layout::Rings);
         if compact && !sign.is_empty() {
-            painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, FontId::proportional(10.5), theme::palette().muted);
+            painter.text(rect.left_bottom() + Vec2::new(6.0, -4.0), Align2::LEFT_BOTTOM, sign, theme::mark_font(), theme::palette().muted);
         }
         // one hint at a time: without any link the line about the dates stays away (LINK-037)
         if !unlinked && self.no_dates() {
-            let galley = painter.layout(NO_DATES.to_string(), FontId::proportional(if compact { 10.5 } else { 12.0 }), theme::palette().muted, (rect.width() - 16.0).max(40.0));
+            let galley = painter.layout(NO_DATES.to_string(), theme::body_font(), theme::palette().muted, (rect.width() - 16.0).max(40.0));
             painter.galley(rect.left_top() + Vec2::new(8.0, 6.0), galley, theme::palette().muted);
         }
         // the menu lists the years and types of the whole vault (PERF-091)
-        if resp.secondary_clicked() || resp.context_menu_opened() {
+        let by_key = resp.has_focus() && crate::clickable::menu_key::pressed(ui.ctx());
+        if by_key {
+            self.menu_target = self.ringed().map(|i| self.nodes[i].key.clone());
+        }
+        if by_key || resp.secondary_clicked() || resp.context_menu_opened() {
             self.complete_facts(vault);
         }
-        let menu = self.context_menu(&resp, hovered, compact, prefs.roster);
+        let menu = self.node_menu(&resp, hovered, compact, prefs.roster);
         let click = self.interact(ui, &resp, hovered, cam);
-        if !compact && resp.clicked() && self.select(hovered.map(|i| self.nodes[i].key.clone())) {
+        if !compact && resp.clicked_by(egui::PointerButton::Primary) && self.select(hovered.map(|i| self.nodes[i].key.clone())) {
             ui.ctx().request_repaint();
         }
-        tool.or(menu).or(click).or_else(|| self.escape(ui, &resp))
+        tool.or(menu).or(click).or(typed).or_else(|| self.escape(ui, &resp))
     }
 
     /// The line in the middle of the graph, or at its top: what the search found, else that nothing is linked; whether it is the
@@ -901,7 +916,7 @@ impl GraphView {
     fn draw_hint(&self, painter: &egui::Painter, rect: egui::Rect) -> bool {
         // with a term, a graph of hits has no links at depth 0: it says what the search found instead (LINK-078)
         if let Some(text) = self.search_message() {
-            painter.text(rect.center(), Align2::CENTER_CENTER, text, FontId::proportional(13.0), theme::palette().muted);
+            painter.text(rect.center(), Align2::CENTER_CENTER, text, theme::body_font(), theme::palette().muted);
             return false;
         }
         if !self.edges.is_empty() || self.search.active {
@@ -912,7 +927,7 @@ impl GraphView {
             true => (rect.center(), Align2::CENTER_CENTER),
             false => (rect.center_top() + Vec2::new(0.0, 6.0), Align2::CENTER_TOP),
         };
-        painter.text(at, side, "No linked notes yet", FontId::proportional(13.0), theme::palette().muted);
+        painter.text(at, side, "No linked notes yet", theme::body_font(), theme::palette().muted);
         true
     }
 
@@ -964,7 +979,7 @@ impl GraphView {
     }
 
     /// The right-click menu of a node and of the empty area, with the **Filter** submenu (LINK-030, LINK-048).
-    fn context_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool, roster: Roster) -> Option<GraphClick> {
+    fn node_menu(&mut self, resp: &Response, hovered: Option<usize>, compact: bool, roster: Roster) -> Option<GraphClick> {
         if resp.secondary_clicked() {
             self.menu_target = hovered.map(|i| self.nodes[i].key.clone());
         }
@@ -976,7 +991,7 @@ impl GraphView {
         // the compact graph has no line above it: its menu is where the layout is switched (LINK-031); every menu has the Filter submenu (LINK-048)
         let shown = compact.then_some(menu::Compact { layout: self.layout, colours: self.colouring.mode, dates: self.dates, left_out: &self.left_out, own: sync_ui::Own { id: &self.id, history: self.save.history(), roster } });
         let filtering = menu::Filtering { filter: &self.filter, facts: &self.facts, history: &self.history, swatches: self.type_swatches() };
-        resp.context_menu(|ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
+        crate::clickable::menu_key::context_menu(resp, false, |ui| out = menu::items(ui, node, focus_key.as_deref(), list, &filtering, shown.as_ref()));
         out
     }
 
@@ -1158,6 +1173,7 @@ impl GraphView {
         if !resp.contains_pointer() {
             return;
         }
+        crate::interface_size::claim_wheel(ui.ctx());
         let (scroll, zd, hover) = ui.input(|i| (i.smooth_scroll_delta().y, i.zoom_delta(), i.pointer.hover_pos()));
         let factor = if zd != 1.0 { zd } else { (scroll * 0.002).exp() };
         let Some(h) = hover.filter(|_| factor != 1.0) else { return };
@@ -1322,6 +1338,8 @@ impl GraphView {
         if resp.drag_stopped() {
             self.dragging = None;
         }
+        // (`clicked()` is also Enter on the focused picture, which is the ring's)
+        let clicked = resp.clicked_by(egui::PointerButton::Primary);
         // a label written on the rings (a year, a month, a week or a day): a click zooms into it (LINK-075); a note under a week or a day wins
         let label = ui.input(|i| i.pointer.hover_pos()).filter(|p| resp.rect.contains(*p)).and_then(|p| self.label_at(cam, p)).filter(|t| hovered.is_none() || matches!(t, rings_labels::Target::Year(_)));
         if hovered.is_some() || label.is_some() {
@@ -1330,7 +1348,7 @@ impl GraphView {
         if let Some(target) = label {
             resp.clone().on_hover_text(self.label_hint(target));
         }
-        if let Some(target) = label.filter(|_| resp.clicked()) {
+        if let Some(target) = label.filter(|_| clicked) {
             return self.label_click(ui.ctx(), target);
         }
         // empty ground of a ring or outside the rings (LINK-039)
@@ -1340,20 +1358,11 @@ impl GraphView {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 resp.clone().on_hover_text(month);
             }
-            if let Some(c) = resp.clicked().then(|| resp.interact_pointer_pos().and_then(|p| self.ring_click(cam, p))).flatten() {
+            if let Some(c) = clicked.then(|| resp.interact_pointer_pos().and_then(|p| self.ring_click(cam, p))).flatten() {
                 return Some(c);
             }
         }
-        let i = hovered.filter(|_| resp.clicked()).filter(|i| !tags::is_tag(&self.nodes[*i]))?;
-        let n = &self.nodes[i];
-        Some(match &n.rel {
-            // a hit opens at its first match (LINK-082)
-            Some(r) => match self.first_match(i) {
-                Some((line, col)) => GraphClick::OpenAt { rel: r.clone(), line, col },
-                None => GraphClick::Open(r.clone()),
-            },
-            None => GraphClick::Create(n.label.clone()),
-        })
+        self.open_node(hovered.filter(|_| clicked)?)
     }
 }
 
@@ -1570,6 +1579,7 @@ mod tests {
         registry: Registry,
         /// the worker of the search the view asks (LINK-083)
         worker: SearchWorker,
+        keys: crate::keys::Keymap,
         /// the circles painted without a fill, by their middle and their radius: the rings of the hits (LINK-081)
         rings: Vec<(Pos2, f32)>,
         /// the note that is open in the window, by its path (the vault graph marks it, LINK-033)
@@ -1649,6 +1659,7 @@ mod tests {
                 type_colours: vec![],
                 registry: Registry::new(&[]),
                 worker: SearchWorker::default(),
+                keys: crate::keys::Keymap::default(),
                 rings: vec![],
             };
             f.frame(vec![]);
@@ -1674,7 +1685,7 @@ mod tests {
             g.set_follow(self.follow);
             g.set_colours(self.colour_mode);
             let (type_colours, registry) = (self.type_colours.clone(), self.registry.clone());
-            let worker = &mut self.worker;
+            let (worker, keys) = (&mut self.worker, &self.keys);
             let mut out = self.ctx.run_ui(raw, |ui| {
                 click = g.ui(
                     ui,
@@ -1682,7 +1693,7 @@ mod tests {
                     current.as_deref(),
                     compact,
                     Prefs { left_out: &left_out, week_monday: self.week_monday, numbers: &filter, roster: Roster { live: &live, saved: &saved }, types: &registry, type_colours: &type_colours, prefixes: Prefixes::default() },
-                    Env { epoch: vault.index_epoch(), worker },
+                    Env { epoch: vault.index_epoch(), worker, keys },
                 )
             });
             out.textures_delta.clear();
@@ -1766,6 +1777,89 @@ mod tests {
             f.g.pos[i] = p;
         }
         f.frame(vec![]);
+    }
+
+    fn press(f: &mut Frames, key: egui::Key, modifiers: egui::Modifiers) {
+        let ev = |pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers };
+        f.frame(vec![ev(true)]);
+        f.frame(vec![ev(false)]);
+    }
+
+    fn ringed(f: &mut Frames) -> Option<String> {
+        f.g.ringed().map(|i| f.g.nodes[i].label.clone())
+    }
+
+    // spec: LINK-089
+    #[test]
+    fn link_089_the_ring_moves_opens_and_leaves_by_keyboard_without_searching_each_frame() {
+        use egui::{Key, Modifiers};
+        let mut f = Frames::new("keys", LINKED);
+        place(&mut f);
+        f.g.take_keyboard();
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert_eq!(ringed(&mut f), None, "no ring until a key asks for one");
+        press(&mut f, Key::ArrowRight, Modifiers::NONE);
+        let first = ringed(&mut f).expect("a ring");
+        for _ in 0..3 {
+            press(&mut f, Key::ArrowLeft, Modifiers::NONE);
+        }
+        assert_eq!(ringed(&mut f).as_deref(), Some("A"), "from {first}: nothing left of A, the ring stays");
+        press(&mut f, Key::ArrowRight, Modifiers::NONE);
+        assert_ne!(ringed(&mut f).as_deref(), Some("A"));
+        press(&mut f, Key::ArrowLeft, Modifiers::NONE);
+        // egui itself asks for a repaint after a frame with input, and every such request is two passes: these two let
+        // that pass, and a repaint that the graph asks for in every frame still shows
+        f.frame(vec![]);
+        f.frame(vec![]);
+        assert!(!f.repaint, "no repaint of its own while nothing moves");
+        // Tab reaches every node and comes round
+        let mut seen = vec![ringed(&mut f).unwrap()];
+        for _ in 0..3 {
+            press(&mut f, Key::Tab, Modifiers::NONE);
+            seen.push(ringed(&mut f).unwrap());
+        }
+        assert_eq!(seen[3], seen[0]);
+        seen.truncate(3);
+        seen.sort();
+        assert_eq!(seen, ["A", "B", "Missing"]);
+        press(&mut f, Key::Tab, Modifiers::SHIFT);
+        // the ring stays with its node while the layout moves it
+        let before = ringed(&mut f);
+        let searches = f.g.cursor.searches;
+        f.g.pos.iter_mut().for_each(|p| *p += Vec2::new(3.0, 5.0));
+        f.frame(vec![]);
+        assert_eq!(ringed(&mut f), before);
+        assert_eq!(f.g.cursor.searches, searches, "no search over the nodes in a frame");
+        // Enter opens it, or creates the note of a missing one
+        assert_eq!(ringed(&mut f).as_deref(), Some("Missing"));
+        press(&mut f, Key::Enter, Modifiers::NONE);
+        assert!(matches!(f.click.take(), Some(GraphClick::Create(name)) if name == "Missing"));
+        // (up to A or B, which are as far from it, then left to A)
+        press(&mut f, Key::ArrowUp, Modifiers::NONE);
+        press(&mut f, Key::ArrowLeft, Modifiers::NONE);
+        press(&mut f, Key::Enter, Modifiers::NONE);
+        assert!(matches!(f.click.take(), Some(GraphClick::Open(p)) if p == Path::new("A.md")));
+        // the view pans and zooms
+        let (offset, zoom) = (f.g.offset, f.g.zoom);
+        press(&mut f, Key::ArrowRight, Modifiers::SHIFT);
+        assert_eq!(f.g.offset, offset - Vec2::new(40.0, 0.0));
+        press(&mut f, Key::Plus, Modifiers::NONE);
+        assert!(f.g.zoom > zoom);
+        press(&mut f, Key::Minus, Modifiers::NONE);
+        assert!((f.g.zoom - zoom).abs() < 1e-3);
+        press(&mut f, Key::Num0, Modifiers::NONE);
+        assert!(f.g.auto_fit);
+        press(&mut f, Key::Plus, Modifiers::NONE);
+        assert!(!f.g.auto_fit);
+        press(&mut f, Key::F, Modifiers::NONE);
+        assert!(f.g.auto_fit, "F fits too, as in a drawing");
+        // the line names the keys as they are set
+        f.keys.set(crate::keys::Action::MAIL_MENU, crate::keys::Binding::parse("F9").unwrap()).unwrap();
+        f.frame(vec![]);
+        assert!(f.text.iter().any(|t| t.contains("F9")), "{:?}", f.text);
+        press(&mut f, Key::Escape, Modifiers::NONE);
+        assert_eq!(ringed(&mut f), None);
     }
 
     // spec: LINK-017

@@ -367,6 +367,13 @@ impl Page {
         self.ops.len()
     }
 
+    /// What `draw` draws shows only inside the rect.
+    pub fn clip(&mut self, x: f32, y: f32, w: f32, h: f32, draw: impl FnOnce(&mut Page)) {
+        let _ = writeln!(self.ops, "q {:.2} {:.2} {:.2} {:.2} re W n", x, self.y(y + h), w, h);
+        draw(self);
+        self.ops.push_str("Q\n");
+    }
+
     /// What `draw` draws goes behind what was drawn after `at` (a [`Page::mark`]): the tint of a box is drawn when its end is known (PDF-044).
     pub fn behind(&mut self, at: usize, draw: impl FnOnce(&mut Page)) {
         let end = self.ops.len();

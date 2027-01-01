@@ -61,8 +61,10 @@ pub(super) use three_kinds;
 
 mod boards;
 mod drawings;
+mod drive;
 mod edits;
 mod fuzz;
+mod gone;
 mod leave;
 mod settings;
 mod templates;

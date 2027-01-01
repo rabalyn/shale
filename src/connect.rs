@@ -24,6 +24,7 @@ pub(crate) mod stream_log;
 pub(crate) mod stream_tests;
 #[cfg(test)]
 mod tests;
+pub mod write_pass;
 
 use std::sync::Arc;
 use zeroize::Zeroizing;

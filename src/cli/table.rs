@@ -84,6 +84,9 @@ const OUT: Opt = Opt { long: "out", short: Some('o'), value: Some("file"), help:
 /// `--web-images` (EDIT-186, CLI-036): the exports' box "Include images from the web", off by default.
 const WEB_IMAGES: Opt = Opt { long: "web-images", short: None, value: None, help: "download the images that notes link from the web and include them (off: they stay links)", required: false };
 
+/// `--no-notices` (SHAPE-113): the exports' switch "Notices of manufacturers", on unless this says otherwise.
+const NO_NOTICES: Opt = Opt { long: "no-notices", short: None, value: None, help: "without the line below a drawing that names the manufacturers of its shapes", required: false };
+
 /// `--replace` (DATA-016, #1387): an export does not replace a file that is there, unless this says it may.
 const REPLACE: Opt = Opt { long: "replace", short: None, value: None, help: "replace the file if it is there (without it the command ends with exit 1 and writes nothing)", required: false };
 
@@ -97,7 +100,7 @@ pub const COMMANDS: &[Command] = &[
         words: &["export", "site"],
         help: "write the site of the vault (Hugo) to a folder, without pushing it",
         args: &[Arg { name: "out", required: true, many: false }],
-        options: &[WEB_IMAGES],
+        options: &[WEB_IMAGES, NO_NOTICES],
         dry_run: true,
         placement: Placement::Cli,
         tool: Tool::Confirm,
@@ -145,7 +148,7 @@ pub const COMMANDS: &[Command] = &[
         words: &["export", "pdf"],
         help: "write a note, or a folder as one book, as a PDF",
         args: &[Arg { name: "source", required: true, many: false }],
-        options: &[OUT, WEB_IMAGES, ENGINE, TEMPLATE, REPLACE],
+        options: &[OUT, WEB_IMAGES, ENGINE, TEMPLATE, REPLACE, NO_NOTICES],
         dry_run: false,
         placement: Placement::Cli,
         tool: Tool::Confirm,
@@ -167,8 +170,10 @@ pub const COMMANDS: &[Command] = &[
         args: &[],
         options: &[
             Opt { long: "take-over", short: None, value: None, help: "take over a target that another vault published to", required: false },
+            Opt { long: "without-notes", short: None, value: None, help: "publish although the site has no note and an earlier site is there", required: false },
             Opt { long: "confirm-target", short: None, value: None, help: "confirm on this computer that the vault publishes to the address of its settings", required: false },
             Opt { long: "personal-data-checked", short: None, value: None, help: "publish although the notes hold what looks like personal data; you have checked it", required: false },
+            NO_NOTICES,
         ],
         dry_run: true,
         placement: Placement::App,
@@ -241,6 +246,16 @@ pub const COMMANDS: &[Command] = &[
     Command { id: "update.check", words: &["update", "check"], help: "ask whether a newer Shale was released", args: &[], options: &[], dry_run: false, placement: Placement::Cli, tool: Tool::Read },
     Command { id: "update.install", words: &["update", "install"], help: "download, verify and install the newest Shale over this one", args: &[], options: &[], dry_run: true, placement: Placement::App, tool: Tool::Confirm },
     Command { id: "sync.now", words: &["sync", "now"], help: "sync the vault with git now: commit, fetch, merge and push", args: &[], options: &[], dry_run: false, placement: Placement::Vault, tool: Tool::Confirm },
+    Command {
+        id: "sync.drop-folder",
+        words: &["sync", "drop-folder"],
+        help: "say that a drive or share inside the vault that is away or empty is meant to go: the next sync takes the files that are not in it for deleted",
+        args: &[Arg { name: "folder", required: true, many: false }],
+        options: &[],
+        dry_run: false,
+        placement: Placement::Cli,
+        tool: Tool::Confirm,
+    },
     Command { id: "sync.status", words: &["sync", "status"], help: "say whether the vault is a git repository, its remote and what a sync would do", args: &[], options: &[], dry_run: false, placement: Placement::Cli, tool: Tool::Read },
     Command {
         id: "mcp",
@@ -375,8 +390,8 @@ mod tests {
     #[test]
     fn cli_002_usage_and_help_are_made_from_the_table() {
         let c = find(&["export", "pdf"]).unwrap();
-        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images] [--engine <engine>] [--template <template>] [--replace]");
-        assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--web-images] [--dry-run]");
+        assert_eq!(c.usage(), "shale export pdf <source> -o <file> [--web-images] [--engine <engine>] [--template <template>] [--replace] [--no-notices]");
+        assert_eq!(find(&["export", "site"]).unwrap().usage(), "shale export site <out> [--web-images] [--no-notices] [--dry-run]");
         let help = c.long_help();
         assert!(help.contains("a PDF") && help.contains("-o, --out <file>") && help.contains("--json"), "{help}");
         assert!(!help.contains("--dry-run"), "a command without a dry run does not offer one: {help}");
@@ -387,7 +402,7 @@ mod tests {
     #[test]
     fn cli_010_the_placement_of_every_command_is_the_one_of_the_spec() {
         let of = |id: &str| COMMANDS.iter().find(|c| c.id == id).unwrap().placement;
-        for id in ["export.site", "export.pdf", "export.docx", "export.addon", "publish.addon", "push", "vault.check", "update.check", "sync.status"] {
+        for id in ["export.site", "export.pdf", "export.docx", "export.addon", "publish.addon", "push", "vault.check", "update.check", "sync.status", "sync.drop-folder"] {
             assert_eq!(of(id), Placement::Cli, "{id} runs in the CLI process");
         }
         for id in ["sync.now", "import.files", "import.addon"] {
@@ -399,7 +414,7 @@ mod tests {
         for id in ["status", "completions", "mcp"] {
             assert_eq!(of(id), Placement::Local, "{id} is never sent");
         }
-        assert_eq!(COMMANDS.len(), 20, "a new command names its placement here");
+        assert_eq!(COMMANDS.len(), 21, "a new command names its placement here");
         // the catalogue over the socket says it too
         assert_eq!(find(&["sync", "now"]).unwrap().catalogue()["placement"], "vault");
     }

@@ -1,0 +1,40 @@
+format = 1
+name = "XTP CP 4o SA"
+title = "XTP matrix output board"
+description = "Four analog stereo audio outputs."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "audio"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-output-board"
+
+[[variants]]
+article = "70-944-01"
+
+[[ports]]
+id = "audio-out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 1"
+
+[[ports]]
+id = "audio-out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 2"
+
+[[ports]]
+id = "audio-out-3"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 3"
+
+[[ports]]
+id = "audio-out-4"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 4"

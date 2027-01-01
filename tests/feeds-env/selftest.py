@@ -158,13 +158,12 @@ def part_fills():
     tl = json.loads(out)
     check(tl[1]["card"]["title"] == "A page" and "card" not in tl[0], "a card is added to the named post only")
     ok("link-cards")
-    # notification-ids and quote-notifications
+    # quote-notifications
     n1 = {"id": ULID_A, "type": "favourite", "created_at": "2026-11-01T10:00:00.000Z", "account": {"id": "B"}, "status": status("S2", ME)}
     n2 = {"id": ULID_B, "type": "status", "created_at": "2026-11-01T11:00:00.000Z", "account": {"id": "OTHER"}, "status": status("S9", "OTHER")}
     stand.json("GET", "/api/v1/notifications", [n2, n1])
     _, _, out = call(srv, "GET", "/api/v1/notifications?limit=20", headers=auth)
     ns = json.loads(out)
-    check(ns[0]["id"].isdigit() and ns[1]["id"].isdigit() and int(ns[0]["id"]) > int(ns[1]["id"]), "notification ids are numbers and keep their order")
     # S9 quotes S1 of OTHER (not me): stays "status"; make S9 quote one of mine
     check(ns[0]["type"] == "status", "a post that quotes someone else's post stays a status notification")
     ov = f.store.read("overlay.json", {})
@@ -174,17 +173,6 @@ def part_fills():
     ns = json.loads(out)
     check(ns[0]["type"] == "quote" and ns[1]["type"] == "favourite", "a post that quotes my post turns its notification into a quote")
     ok("quote-notifications")
-    call(srv, "GET", "/api/v1/notifications?limit=40&min_id=" + ns[1]["id"] + "&max_id=" + ns[0]["id"], headers=auth)
-    seen_path = last(stand, "GET", "/api/v1/notifications")[1]
-    check("min_id=" + ULID_A in seen_path and "max_id=" + ULID_B in seen_path, "numbers in max_id and min_id go back to GoToSocial's ids")
-    stand.json("POST", "/api/v1/markers", {"notifications": {"last_read_id": ULID_B, "version": 1, "updated_at": "x"}})
-    stand.json("GET", "/api/v1/markers", {"notifications": {"last_read_id": ULID_B, "version": 1, "updated_at": "x"}})
-    _, _, out = call(srv, "POST", "/api/v1/markers", {"notifications": {"last_read_id": ns[0]["id"]}}, auth)
-    check(json.loads(last(stand, "POST", "/api/v1/markers")[3])["notifications"]["last_read_id"] == ULID_B, "the marker goes on with GoToSocial's id")
-    check(json.loads(out)["notifications"]["last_read_id"] == ns[0]["id"], "and comes back as a number")
-    _, _, out = call(srv, "GET", "/api/v1/markers?timeline%5B%5D=notifications", headers=auth)
-    check(json.loads(out)["notifications"]["last_read_id"] == ns[0]["id"], "the marker is read as a number")
-    ok("notification-ids")
     # retry-key
     count = len([s for s in stand.seen if s[0] == "POST" and s[1] == "/api/v1/statuses"])
     first = call(srv, "POST", "/api/v1/statuses", {"status": "once"}, {**auth, "Idempotency-Key": "k1"})
@@ -228,7 +216,7 @@ def part_gaps():
     ok("an entry that is not listed does not act")
     srv.shutdown()
     r = subprocess.run([sys.executable, "-I", os.path.join(HERE, "front.py"), "--check"], capture_output=True, text=True)
-    check(r.returncode == 0 and "ok: 7 gaps" in r.stdout, "the real gaps.json and the handlers agree")
+    check(r.returncode == 0 and "ok: 6 gaps" in r.stdout, "the real gaps.json and the handlers agree")
     ok("gaps.json and the handlers agree")
 
 
@@ -354,4 +342,7 @@ if __name__ == "__main__":
     if part not in parts:
         sys.stderr.write("usage: selftest.py front|fills|gaps|bsky|seed\n")
         sys.exit(2)
-    parts[part]()
+    # every folder a part makes is below this one, which goes with it, also after a failed check
+    with tempfile.TemporaryDirectory(prefix="shale-feeds-selftest-") as base:
+        tempfile.tempdir = base
+        parts[part]()

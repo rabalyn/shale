@@ -10,25 +10,33 @@ use crate::busy::Cancel;
 use crate::drawing::{self, Element, Scene, View};
 use crate::i18n::tr;
 use crate::markdown;
+use crate::paper::{Format, Sheet};
+use crate::pdf::credits;
 use crate::pdf::diagram;
 use crate::pdf::export_fonts::{FontsAsk, Made};
 use crate::pdf::write::{restyle, Bookmark, Dest, Doc, FontKind, Image, Page, Rgba, TextStyle};
 use crate::property_doc::{Holds, Property};
+use crate::shapes::makers::Drawn;
 use crate::theme;
 use crate::vault::{FileKind, Vault};
-use eframe::egui::{self, Color32, Pos2, Shape, Vec2};
+use eframe::egui::{self, Color32, Pos2, Rect, Shape, Vec2};
 use std::collections::HashMap;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 mod callout;
+pub(super) mod pages;
 mod thesis;
+pub use pages::DrawingFacts;
 pub(super) use thesis::{landing_key, namespaced, Thesis};
 
 pub(super) const MM: f32 = 72.0 / 25.4;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Paper {
+    A0,
+    A1,
+    A2,
     A3,
     A4,
     A5,
@@ -40,9 +48,12 @@ pub enum Paper {
 
 impl Paper {
     pub const NOTE: [Paper; 5] = [Paper::A4, Paper::A5, Paper::A3, Paper::Letter, Paper::Legal];
-    pub const DRAWING: [Paper; 6] = [Paper::FitDrawing, Paper::A4, Paper::A5, Paper::A3, Paper::Letter, Paper::Legal];
+    pub const DRAWING: [Paper; 9] = [Paper::FitDrawing, Paper::A4, Paper::A5, Paper::A3, Paper::A2, Paper::A1, Paper::A0, Paper::Letter, Paper::Legal];
     pub fn label(self) -> &'static str {
         match self {
+            Paper::A0 => "A0 (841 × 1189 mm)",
+            Paper::A1 => "A1 (594 × 841 mm)",
+            Paper::A2 => "A2 (420 × 594 mm)",
             Paper::A3 => "A3 (297 × 420 mm)",
             Paper::A4 => "A4 (210 × 297 mm)",
             Paper::A5 => "A5 (148 × 210 mm)",
@@ -54,6 +65,9 @@ impl Paper {
     /// Portrait size in points.
     pub fn size(self) -> Option<[f32; 2]> {
         Some(match self {
+            Paper::A0 => [2384.0, 3370.0],
+            Paper::A1 => [1684.0, 2384.0],
+            Paper::A2 => [1191.0, 1684.0],
             Paper::A3 => [842.0, 1191.0],
             Paper::A4 => [595.0, 842.0],
             Paper::A5 => [420.0, 595.0],
@@ -69,6 +83,17 @@ pub enum Background {
     White,
     Dark,
     None,
+}
+
+/// A drawing split into the pages of a DIN sheet at a print scale (DRAW-064). The margins are those of the paper (10 mm).
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Tiles {
+    /// the print scale in percent: 100 is one unit of the drawing as 1/96 inch
+    pub percent: f64,
+    /// the content corner of one page, in units of the drawing; none: the pages lie evenly around it
+    pub anchor: Option<[f64; 2]>,
+    /// neighbouring pages share 10 mm, to be glued
+    pub overlap: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -156,17 +181,39 @@ pub struct ExportOptions {
     pub background: Background,
     /// drawings: scale to fill the page (otherwise 100%, shrunk only if it doesn't fit)
     pub fill_page: bool,
+    /// drawings on a DIN sheet: pages at a print scale in place of one page; none: one page
+    pub tiles: Option<Tiles>,
     /// LaTeX export: the choices for citations, bibliography and lists of figures and tables (TEX-047)
     pub thesis: crate::pdf::tex::thesis::Choices,
+    /// drawings: the line of the makers below each (SHAPE-113); on every time, being off is not remembered
+    pub notices: bool,
+    /// drawings: what the installed libraries say for a device without the keys of its maker; may be empty
+    pub shape_makers: std::sync::Arc<crate::shapes::makers::Lookup>,
 }
 
 /// Whether the top folder note's text says `print-include-books: true` (BOOK-026, #773).
 pub fn include_books_property(text: &str) -> bool {
-    ExportOptions::for_note().with_include_books_property(text).include_books
+    print_properties(text).get("print-include-books").and_then(|v| parse_bool(v)).unwrap_or(false)
+}
+
+#[cfg(test)]
+fn no_libraries() -> std::sync::Arc<crate::shapes::makers::Lookup> {
+    std::sync::Arc::new(crate::shapes::makers::Lookup::seeded(Default::default(), Vec::new(), Default::default()))
 }
 
 impl ExportOptions {
+    /// The options of a test, with no library anywhere.
+    #[cfg(test)]
     pub fn for_note() -> Self {
+        ExportOptions::note(no_libraries())
+    }
+
+    #[cfg(test)]
+    pub fn for_drawing(scene: &Scene) -> Self {
+        ExportOptions::drawing(scene, no_libraries())
+    }
+
+    pub fn note(shape_makers: std::sync::Arc<crate::shapes::makers::Lookup>) -> Self {
         ExportOptions {
             paper: Paper::A4,
             landscape: false,
@@ -206,10 +253,13 @@ impl ExportOptions {
             new_page_each: true,
             background: Background::White,
             fill_page: true,
+            tiles: None,
             thesis: Default::default(),
+            notices: true,
+            shape_makers,
         }
     }
-    pub fn for_drawing(scene: &Scene) -> Self {
+    pub fn drawing(scene: &Scene, shape_makers: std::sync::Arc<crate::shapes::makers::Lookup>) -> Self {
         let wide = scene.bounds().map(|b| b.width() > b.height()).unwrap_or(true);
         ExportOptions {
             paper: Paper::FitDrawing,
@@ -250,7 +300,10 @@ impl ExportOptions {
             new_page_each: false,
             background: Background::White,
             fill_page: true,
+            tiles: None,
             thesis: Default::default(),
+            notices: true,
+            shape_makers,
         }
     }
     /// The font of headings, the title, the contents and the page numbers: `print-font-sans`, else the text's.
@@ -275,6 +328,31 @@ impl ExportOptions {
 }
 
 impl ExportOptions {
+    /// The sheet of a DIN paper, which pages at a print scale need (DRAW-064); none for the others.
+    pub(super) fn sheet(&self) -> Option<Sheet> {
+        let format = match self.paper {
+            Paper::A0 => Format::A0,
+            Paper::A1 => Format::A1,
+            Paper::A2 => Format::A2,
+            Paper::A3 => Format::A3,
+            Paper::A4 => Format::A4,
+            Paper::A5 => Format::A5,
+            Paper::Letter | Paper::Legal | Paper::FitDrawing => return None,
+        };
+        Some(Sheet { format, landscape: self.landscape })
+    }
+    /// The sheet and the print scale when the drawing is split into pages.
+    pub(super) fn tiled(&self) -> Option<(Sheet, Tiles)> {
+        self.sheet().zip(self.tiles)
+    }
+    /// The line of the makers for `drawn`, laid out in `width`; nothing when the export is without it.
+    pub(super) fn credits(&self, drawn: Drawn, width: f32) -> credits::Lines {
+        if self.notices {
+            credits::wrap(&drawn.line(&self.shape_makers), width)
+        } else {
+            Default::default()
+        }
+    }
     /// The margins in points: top, right, bottom, left.
     pub(super) fn margins(&self) -> [f32; 4] {
         self.margins_mm.map(|m| m * MM)
@@ -1968,13 +2046,29 @@ impl<'a> Writer<'a> {
             let Some(b) = scene.bounds() else { return true };
             let b = b.expand(20.0);
             let size = self.page_size(crate::embed_size::drawing(Vec2::new(b.width(), b.height()), ref_w));
-            self.need(size.y + 6.0 + self.caption_room(caption) + self.float_room());
+            let mut rest = self.opts.credits(drawn_of(&scene), size.x.max(240.0).min(self.cw()));
+            // picture, line and caption stay on one page: the line has a third of it at most, and the picture gets smaller
+            // for it, never below two thirds (SHAPE-113)
+            let page = self.h - self.top - self.bottom;
+            let other = 6.0 + self.caption_room(caption) + self.float_room();
+            let below = rest.take((page - other - size.y.min(page * 2.0 / 3.0)).min(page / 3.0));
+            let size = lowered(size, page, other + below.height());
+            self.need(size.y + below.height() + other);
             self.begin_float();
             let (x, y) = (self.left, self.y);
             let pics = add_pictures(&mut self.doc, &crate::drawing::pictures::images(&scene, vault, t));
-            draw_scene(self.p(), &scene, [x, y, size.x, size.y], false, None, &pics);
+            let _named_below = draw_scene(self.p(), &scene, [x, y, size.x, size.y], false, None, &pics);
             self.y += size.y;
+            let at = self.y;
+            below.draw(self.p(), x, at, false);
+            self.y += below.height();
             self.picture_end(caption);
+            while !rest.is_empty() {
+                self.new_page();
+                let (part, x, y) = (rest.take(page), self.left, self.y);
+                part.draw(self.p(), x, y, false);
+                self.y += part.height();
+            }
             return true;
         }
         let ask = link.embed_ask();
@@ -2042,6 +2136,12 @@ impl<'a> Writer<'a> {
         }
         self.y += 8.0;
     }
+}
+
+/// `size` made lower, in proportion, so that it has room on a page of height `page` beside `other` things (its caption, the
+/// line of the makers): never below a third of the page, however much room those ask for (SHAPE-113).
+pub(super) fn lowered(size: Vec2, page: f32, other: f32) -> Vec2 {
+    size * (size.y.min((page - other).max(page / 3.0)) / size.y)
 }
 
 /// The length and the cover (the first frame, with ffmpeg) of a sound or video.
@@ -2334,34 +2434,59 @@ pub(super) fn add_pictures(doc: &mut Doc, pictures: &HashMap<String, image::Rgba
 
 /// Draw a scene into `area` = [x, y, width, height] (points, from the page's top-left).
 /// `pictures`: the scene's pictures already added to the document (fileId → image index).
-pub fn draw_scene(page: &mut Page, scene: &Scene, area: [f32; 4], dark: bool, bg: Option<Rgba>, pictures: &HashMap<String, usize>) {
-    let Some(b) = scene.bounds() else { return };
-    let b = b.expand(20.0);
-    let zoom = (area[2] / b.width()).min(area[3] / b.height());
-    let origin = Pos2::new(area[0] + (area[2] - b.width() * zoom) / 2.0, area[1] + (area[3] - b.height() * zoom) / 2.0);
-    let view = View { origin, offset: -b.min.to_vec2(), zoom };
+pub fn draw_scene(page: &mut Page, scene: &Scene, area: [f32; 4], dark: bool, bg: Option<Rgba>, pictures: &HashMap<String, usize>) -> Drawn {
+    let Some(b) = scene.shown_box() else { return Drawn::default() };
+    let view = view_into(b, area);
     if let Some(bg) = bg {
         page.rect(area[0], area[1], area[2], area[3], Some(bg), None);
     }
+    draw_elements(page, scene, &view, None, dark, pictures);
+    drawn_of(scene)
+}
+
+/// The view that puts the box `b` of a drawing into the middle of `area`, as large as it goes.
+fn view_into(b: Rect, area: [f32; 4]) -> View {
+    let zoom = (area[2] / b.width()).min(area[3] / b.height());
+    let origin = Pos2::new(area[0] + (area[2] - b.width() * zoom) / 2.0, area[1] + (area[3] - b.height() * zoom) / 2.0);
+    View { origin, offset: -b.min.to_vec2(), zoom }
+}
+
+/// Whether something of an element that is painted within `painted` (`pages::facts::painted_box`) can show inside `page`, a box
+/// of the drawing drawn at `zoom`. Generous.
+fn reaches(painted: Rect, page: Rect, zoom: f32) -> bool {
+    painted.expand(40.0 + drawing::LEAST_REACH_PT / zoom).intersects(page)
+}
+
+/// Draw the elements of a scene as `view` shows them; `only` leaves out what cannot show inside that box of the drawing, by
+/// the box of each shown element.
+fn draw_elements(page: &mut Page, scene: &Scene, view: &View, only: Option<(Rect, &[Rect])>, dark: bool, pictures: &HashMap<String, usize>) {
     let ctx = egui::Context::default();
     let painter = egui::Painter::new(ctx, egui::LayerId::background(), egui::Rect::EVERYTHING);
     let no_textures = crate::drawing::pictures::Pictures::new();
-    for e in scene.shown() {
+    for (i, e) in scene.shown().enumerate() {
+        if only.is_some_and(|(only, painted)| !reaches(painted[i], only, view.zoom)) {
+            continue;
+        }
         let picture = if e.kind == "image" { e.extra.get("fileId").and_then(|v| v.as_str()).and_then(|id| pictures.get(id)) } else { None };
         if let Some(&idx) = picture {
             let b = e.bounds();
             let (p, q) = (view.to_screen(b.min), view.to_screen(b.max));
             page.image(idx, p.x, p.y, q.x - p.x, q.y - p.y);
         } else if e.kind == "text" {
-            draw_text_element(page, e, &view, dark);
+            draw_text_element(page, e, view, dark);
         } else {
             let mut shapes = Vec::new();
-            drawing::paint_element(&painter, e, &view, dark, &no_textures, &mut shapes);
+            drawing::paint_element(&painter, e, view, dark, &no_textures, scene.cable_colours.get(&e.id).copied(), &mut shapes);
             for s in &shapes {
                 emit_shape(page, s);
             }
         }
     }
+}
+
+/// Whose shapes `scene` shows, for a page that needs it before the picture is drawn.
+pub(super) fn drawn_of(scene: &Scene) -> Drawn {
+    Drawn(crate::drawing::board::maker_marks(scene))
 }
 
 fn emit_shape(page: &mut Page, s: &Shape) {
@@ -2391,91 +2516,129 @@ fn emit_shape(page: &mut Page, s: &Shape) {
     }
 }
 
-fn draw_text_element(page: &mut Page, e: &Element, view: &View, dark: bool) {
-    let text = e.text.clone().unwrap_or_default();
+/// A text element as the PDF sets it at `zoom`: what is painted and how far it reaches (DRAW-075) both come from here.
+struct TextBlock {
+    kind: FontKind,
+    size: f32,
+    line_height: f32,
+    box_width: f32,
+    /// of each line: its distance from the left of the box, its width and its words
+    lines: Vec<(f32, f32, String)>,
+}
+
+/// Nothing for a text without words, which paints nothing.
+fn text_block(e: &Element, zoom: f32) -> Option<TextBlock> {
+    let text = e.text.as_deref().unwrap_or_default();
     if text.trim().is_empty() {
-        return;
+        return None;
     }
     let kind = match crate::drawing::font_family_of_pub(e) {
         2 | 6 => FontKind::Sans,
         3 | 8 => FontKind::Mono,
         _ => FontKind::Hand,
     };
-    let size = e.letter_size() * view.zoom;
+    let size = e.letter_size() * zoom;
+    let box_width = e.width as f32 * zoom;
+    let wrap = crate::drawing::is_label_pub(e).then_some(box_width + 2.0 * zoom);
+    let align = crate::drawing::text_align_pub(e);
+    let placed = |line: String| {
+        let line = line.trim_end().to_string();
+        let width = crate::pdf::write::text_width(kind, size, &line);
+        let x = match align {
+            1 => (box_width - width) / 2.0,
+            2 => box_width - width,
+            _ => 0.0,
+        };
+        (x, width, line)
+    };
+    let lines = broken(text, kind, size, wrap).into_iter().map(placed).collect();
+    Some(TextBlock { kind, size, line_height: size * 1.25, box_width, lines })
+}
+
+/// The lines of `text`; a label is wrapped at `wrap` like on screen.
+fn broken(text: &str, kind: FontKind, size: f32, wrap: Option<f32>) -> Vec<String> {
+    let mut lines = Vec::new();
+    for para in text.split('\n') {
+        let Some(max) = wrap else {
+            lines.push(para.to_string());
+            continue;
+        };
+        let mut cur = String::new();
+        // the width of `cur`, carried along so that a long text is measured once
+        let mut used = 0.0;
+        let add = |from: f32, s: &str| s.chars().fold(from, |w, c| w + crate::pdf::write::char_width(kind, size, c));
+        for word in para.split_inclusive(' ') {
+            if !cur.is_empty() && add(used, word.trim_end()) > max {
+                lines.push(std::mem::take(&mut cur));
+                used = 0.0;
+            }
+            cur.push_str(word);
+            used = add(used, word);
+        }
+        lines.push(cur);
+    }
+    lines
+}
+
+fn draw_text_element(page: &mut Page, e: &Element, view: &View, dark: bool) {
+    let Some(block) = text_block(e, view.zoom) else { return };
+    let TextBlock { kind, size, line_height, box_width, lines } = block;
     let mut color = drawing::parse_color(&e.stroke_color).unwrap_or(Color32::BLACK);
     if dark {
         color = drawing::dark_variant(color);
     }
     let color = Rgba(color.r(), color.g(), color.b(), (e.opacity / 100.0 * 255.0) as u8);
     let left = view.to_screen(Pos2::new(e.x as f32, e.y as f32));
-    let box_w = e.width as f32 * view.zoom;
-    let wrap = crate::drawing::is_label_pub(e).then_some(box_w + 2.0 * view.zoom);
-    // break into lines (and wrap labels like on screen)
-    let mut lines: Vec<String> = Vec::new();
-    for para in text.split('\n') {
-        match wrap {
-            Some(max) => {
-                let mut cur = String::new();
-                for word in para.split_inclusive(' ') {
-                    if !cur.is_empty() && crate::pdf::write::text_width(kind, size, &(cur.clone() + word.trim_end())) > max {
-                        lines.push(std::mem::take(&mut cur));
-                    }
-                    cur.push_str(word);
-                }
-                lines.push(cur);
-            }
-            None => lines.push(para.to_string()),
-        }
-    }
-    let lh = size * 1.25;
     if let Some(bg) = drawing::parse_color(&e.background_color) {
         let bg = if dark { drawing::dark_variant(bg) } else { bg };
-        page.rect(left.x - 4.0 * view.zoom, left.y - 4.0 * view.zoom, box_w + 8.0 * view.zoom, lh * lines.len() as f32 + 8.0 * view.zoom, Some(rgba(bg)), None);
+        page.rect(left.x - 4.0 * view.zoom, left.y - 4.0 * view.zoom, box_width + 8.0 * view.zoom, line_height * lines.len() as f32 + 8.0 * view.zoom, Some(rgba(bg)), None);
     }
-    let align = crate::drawing::text_align_pub(e);
-    for (i, l) in lines.iter().enumerate() {
-        let l = l.trim_end();
-        let tw = crate::pdf::write::text_width(kind, size, l);
-        let x = match align {
-            1 => left.x + (box_w - tw) / 2.0,
-            2 => left.x + box_w - tw,
-            _ => left.x,
-        };
-        let base = left.y + i as f32 * lh + size * (0.25 * 0.5) + size * crate::pdf::write::ascent(kind).min(1.0);
-        page.text(TextStyle::plain(kind, size, color), x, base, l);
+    for (i, (x, _, line)) in lines.iter().enumerate() {
+        let base = left.y + i as f32 * line_height + size * (0.25 * 0.5) + size * crate::pdf::write::ascent(kind).min(1.0);
+        page.text(TextStyle::plain(kind, size, color), left.x + x, base, line);
     }
 }
 
 /// Export a drawing to PDF bytes. `pictures`: its pictures by fileId (`drawing::pictures::images`).
 pub fn export_drawing(scene: &Scene, title: &str, opts: &ExportOptions, pictures: &HashMap<String, image::RgbaImage>) -> Result<Vec<u8>, String> {
-    let b = scene.bounds().ok_or("The drawing is empty")?.expand(20.0);
-    let [top, right, bottom, left] = opts.margins();
-    let natural = Vec2::new(b.width(), b.height()) * 0.75; // 100% = screen pixels at 96 dpi
-    let [pw, ph] = match opts.paper {
-        Paper::FitDrawing => [natural.x + left + right, natural.y + top + bottom],
-        _ => opts.page_size(),
-    };
-    let (aw, ah) = (pw - left - right, ph - top - bottom);
-    let k = if opts.paper == Paper::FitDrawing {
-        1.0
-    } else if opts.fill_page {
-        (aw / natural.x).min(ah / natural.y)
-    } else {
-        (aw / natural.x).min(ah / natural.y).min(1.0)
-    };
-    let (dw, dh) = (natural.x * k, natural.y * k);
+    // the pages are laid out by the same function that the dialog counts them with
+    let layout = pages::lay_out(&DrawingFacts::of(scene), opts)?;
+    let [pw, ph] = layout.size;
     let mut doc = Doc::new(title);
-    let p = doc.add_page(pw, ph);
     let (dark, page_bg) = match opts.background {
         Background::White => (false, Some(Rgba(255, 255, 255, 255))),
         Background::Dark => (true, Some(Rgba(18, 18, 18, 255))),
         Background::None => (false, None),
     };
-    if let Some(bg) = page_bg {
-        doc.page(p).rect(0.0, 0.0, pw, ph, Some(bg), None);
-    }
+    let paint = |page: &mut Page| {
+        if let Some(bg) = page_bg {
+            page.rect(0.0, 0.0, pw, ph, Some(bg), None);
+        }
+    };
     let pics = add_pictures(&mut doc, pictures);
-    draw_scene(doc.page(p), scene, [left + (aw - dw) / 2.0, top + (ah - dh) / 2.0, dw, dh], dark, None, &pics);
+    // once for all pages
+    let painted: Vec<Rect> = scene.shown().map(pages::facts::painted_box).collect();
+    for (n, picture) in layout.pictures.iter().enumerate() {
+        let p = doc.add_page(pw, ph);
+        let page = doc.page(p);
+        paint(page);
+        let draw = |page: &mut Page| draw_elements(page, scene, &picture.view, picture.only.map(|only| (only, painted.as_slice())), dark, &pics);
+        match picture.clip {
+            Some([x, y, w, h]) => page.clip(x, y, w, h, draw),
+            None => draw(page),
+        }
+        if let Some(name) = &picture.name {
+            pages::draw_name(page, layout.size, name);
+        }
+        if n + 1 == layout.pictures.len() {
+            layout.below.draw(page, layout.below_at[0], layout.below_at[1], dark);
+        }
+    }
+    for rows in &layout.after {
+        let p = doc.add_page(pw, ph);
+        paint(doc.page(p));
+        rows.draw(doc.page(p), layout.after_at[0], layout.after_at[1], dark);
+    }
     finish(doc, &ExportOptions { page_numbers: false, ..opts.clone() }, Vec::new()).map(|m| m.bytes)
 }
 

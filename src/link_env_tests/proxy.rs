@@ -122,7 +122,7 @@ fn head(stream: &mut TcpStream) -> io::Result<(String, Vec<u8>)> {
 }
 
 /// The head without the headers `without`, with `Connection: close`.
-fn closing(head: &str, without: &[&str]) -> String {
+pub(super) fn closing(head: &str, without: &[&str]) -> String {
     let drop = |line: &str| {
         let name = line.split(':').next().unwrap_or_default().to_ascii_lowercase();
         name == "connection" || without.contains(&name.as_str())
@@ -132,18 +132,44 @@ fn closing(head: &str, without: &[&str]) -> String {
     format!("{}\r\n\r\n", lines.join("\r\n"))
 }
 
-fn pass(mut client: TcpStream, upstream: &str, cut: Option<Length>, state: &State) -> io::Result<()> {
-    let (request, mut body) = head(&mut client)?;
+/// The head and the whole body of the request that `client` sends.
+pub(super) fn request_of(client: &mut TcpStream) -> io::Result<(String, Vec<u8>)> {
+    let (request, mut body) = head(client)?;
     let said = request.lines().filter_map(|l| l.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
     let size: usize = said.and_then(|(_, n)| n.trim().parse().ok()).unwrap_or(0);
     let had = body.len();
     body.resize(size.max(had), 0);
     client.read_exact(&mut body[had..])?;
+    Ok((request, body))
+}
+
+/// How long the body of this answer is, when its head says so. (KitchenOwl keeps the connection open though it is asked to close it.)
+fn length_of(request: &str, answer: &str) -> Option<usize> {
+    let status = answer.split(' ').nth(1).unwrap_or_default();
+    if request.starts_with("HEAD ") || status == "204" || status == "304" {
+        return Some(0);
+    }
+    let said = answer.lines().filter_map(|l| l.split_once(':')).find(|(name, _)| name.eq_ignore_ascii_case("content-length"));
+    said.and_then(|(_, n)| n.trim().parse().ok())
+}
+
+/// The head and the whole body of what the server at `upstream` answers to this request: as long as the answer says, else up to the end of
+/// the connection.
+pub(super) fn answer_of(upstream: &str, request: &str, body: &[u8]) -> io::Result<(String, Vec<u8>)> {
     let mut server = TcpStream::connect(upstream)?;
-    server.write_all(closing(&request, &[]).as_bytes())?;
-    server.write_all(&body)?;
+    server.write_all(closing(request, &[]).as_bytes())?;
+    server.write_all(body)?;
     let (answer, mut rest) = head(&mut server)?;
-    server.read_to_end(&mut rest)?;
+    match length_of(request, &answer) {
+        Some(size) => server.take(size.saturating_sub(rest.len()) as u64).read_to_end(&mut rest)?,
+        None => server.read_to_end(&mut rest)?,
+    };
+    Ok((answer, rest))
+}
+
+fn pass(mut client: TcpStream, upstream: &str, cut: Option<Length>, state: &State) -> io::Result<()> {
+    let (request, body) = request_of(&mut client)?;
+    let (answer, mut rest) = answer_of(upstream, &request, &body)?;
     let line = request.lines().next().unwrap_or_default();
     let original = line.starts_with("GET ") && line.contains("/original") && answer.starts_with("HTTP/1.1 200");
     let cut = cut.filter(|_| original);
@@ -157,4 +183,27 @@ fn pass(mut client: TcpStream, upstream: &str, cut: Option<Length>, state: &Stat
     }
     client.write_all(closing(&answer, without).as_bytes())?;
     client.write_all(&rest)
+}
+
+// spec: DEV-243
+#[test]
+fn dev_243_an_answer_ends_at_its_length_though_the_server_keeps_the_connection() {
+    use std::sync::mpsc::channel;
+    let get = "GET /list HTTP/1.1\r\nHost: 127.0.0.1";
+    for (answer, body) in [("HTTP/1.1 200 OK\r\ncontent-length: 5", "Bread"), ("HTTP/1.1 204 NO CONTENT", "")] {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = listener.local_addr().expect("its address").to_string();
+        let (done, was_done) = channel();
+        let server = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("the request");
+            request_of(&mut stream).expect("the whole request");
+            stream.write_all(format!("{answer}\r\n\r\n{body}").as_bytes()).expect("the answer is sent");
+            // the connection stays open until the answer was taken; the time only ends a test that waits for ever
+            was_done.recv_timeout(test_dir::HANG_GUARD).is_ok()
+        });
+        let (head, rest) = answer_of(&address, get, b"").expect("an answer");
+        done.send(()).expect("the server waits for it");
+        assert!(server.join().expect("the server"), "the answer was taken while the connection was open");
+        assert_eq!((head.as_str(), rest.as_slice()), (answer, body.as_bytes()));
+    }
 }

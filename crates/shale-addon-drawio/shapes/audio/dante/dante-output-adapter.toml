@@ -1,0 +1,31 @@
+format = 1
+name = "Dante output adapter"
+description = "Takes two channels from a Dante network as analog audio."
+role = "other"
+picture = "adapter"
+way = "between"
+keywords = ["dante", "adapter"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dante"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante (PoE in)"
+protocol = "Dante"
+
+[[ports]]
+id = "out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 1"
+
+[[ports]]
+id = "out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 2"

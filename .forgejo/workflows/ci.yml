@@ -1,17 +1,15 @@
-# CI on the homelab Forgejo (git remote `origin`): every `v*` tag is formatted, linted, built,
-# tested and packaged here (the dependencies are audited by security.yml, which also turns
-# advisories into GitHub issues, BUILD-021). Changes are landed locally by scripts/land.sh, which
-# runs the checks before it pushes `main` (FORGE-011, ADR-0016); a push to `main` runs nothing
-# here (ADR-0018). The tags are made by script: scripts/make-tag.sh makes a pre-release check tag
-# `vX.Y.Z-rc.N` when the owner is done for now (FORGE-013), scripts/make-release.sh a release
-# `vX.Y.Z` (FORGE-014). A red run is fixed in a branch and a new tag is made; a pushed tag is
-# never moved.
+# CI on the homelab Forgejo (git remote `origin`). The machine of the runner is shared with other services, and one compiler of
+# `shale` with its tests takes more memory than a job here may have (BUILD-084), so the heavy work runs elsewhere (ADR-0094): a `v*`
+# tag is checked in full on the owner's computer before the release script makes it, and here only light checks run (`checks`,
+# `tested-here`, `unused-deps`); then `mirror` pushes it to GitHub, where main-check.yml and, for a release, build.yml test it again.
+# The dependencies are audited by security.yml (BUILD-021). Changes are landed locally by scripts/land.sh (FORGE-011, ADR-0016); a
+# push to `main` runs nothing here (ADR-0018). The tags are made by script: scripts/make-tag.sh makes a pre-release check tag
+# `vX.Y.Z-rc.N` (FORGE-013), scripts/make-release.sh a release `vX.Y.Z` (FORGE-014). A red run is fixed in a branch and a new tag is
+# made; a pushed tag is never moved.
 # Nothing is published from here. Releases are built and published by GitHub from release tags
 # (.github/workflows/build.yml; Forgejo ignores .github/workflows because this folder exists).
-# The commit of a tag that passes the build is pushed to GitHub's `main` (the `mirror` job), so
-# the public repository has the code its issues talk about; that push starts GitHub's main-check
-# (macOS and Windows tests, which also keep the Rust cache warm, BUILD-039, ADR-0025). A release tag is
-# pushed there too (before main), which starts the release build (BUILD-016, BUILD-017).
+# The jobs `build`, `coverage` and `env-tests` run only when started by hand: they can come back to the tags when the crate split
+# (#1633) makes their compilers fit.
 #
 # The runner starts the job in a container (Docker or Podman). Steps are plain shell: JavaScript
 # actions (checkout, cache, upload-artifact) need Node, which the Rust image does not have, and
@@ -23,40 +21,33 @@ on:
   # ADR-0018); only tags run CI
   push:
     tags: ['v*']
-  # a run by hand builds and tests like a tag; with `env_suites` it runs only those real-server suites
-  # (env-tests) and skips the build and unused-deps jobs, to trial a suite on this runner (#855)
+  # a run by hand runs the light checks and the heavy jobs (`build`, `coverage`, `env-tests`); with `env_suites` it runs only those
+  # real-server suites (env-tests), to trial a suite on this runner (#855)
   workflow_dispatch:
     inputs:
       env_suites:
-        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env forge_env); empty keeps the normal run'
+        description: 'The env suites to run on a manual run, space-separated (e.g. zammad::env_tests extension_env forge_env); empty runs everything'
         type: string
         required: false
         default: ''
-  # weekly, so the real-server suites notice changed test images (only env-tests runs then)
-  schedule:
-    - cron: '17 5 * * 1'
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build:
-    # the scheduled run is only for env-tests, and so is a run by hand that names env suites
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == '')
+  # the light checks of a tag (ADR-0094): the release check, formatting, the AI notice, the rules of the workflows and release
+  # scripts and the shell tests of the scripts. Nothing of `shale` is built
+  checks:
+    # not for a run by hand that names env suites
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == ''
     runs-on: ubuntu-latest
-    # same compiler as rust-toolchain.toml (rustup in the image reads it and agrees)
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
-      # kept between runs on the runner's host (allowed in its config.yaml `valid_volumes`):
-      # the crates, git dependencies and build folder, so a run compiles only what changed
+      options: --memory=4g
       volumes:
-        - /srv/data/deployments/forgejo-runner/cache/shale/registry-build:/usr/local/cargo/registry
-        - /srv/data/deployments/forgejo-runner/cache/shale/git-build:/usr/local/cargo/git
-        - /srv/data/deployments/forgejo-runner/cache/shale/target:/cache/target
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-checks:/usr/local/cargo/registry
     env:
-      # always strict: any warning (also in vendored crates) fails the build
-      RUSTFLAGS: -D warnings
-      CARGO_TARGET_DIR: /cache/target
+      CARGO_BUILD_JOBS: '2'
     steps:
       # A self-hosted runner may mount an extra CA certificate (the private CA in front of
       # Forgejo) at this path; add it so git trusts it without losing the public CAs.
@@ -133,8 +124,165 @@ jobs:
           echo "last published release: ${SHALE_PREV_PUBLISHED:-none}"
           sh .github/check-release.sh "${GITHUB_REF_NAME#v}"
 
+      # jq: the release script tests (scripts/test-release.sh) filter JSON with it (#522); git-lfs, ffmpeg, zip, unzip: other script tests
+      - name: Tools for the script tests
+        run: |
+          apt-get update -qq
+          apt-get install -y -qq --no-install-recommends jq git-lfs curl ffmpeg zip unzip >/dev/null
+
+      - name: Toolchain
+        run: |
+          rustup show active-toolchain
+          rustup component add rustfmt
+
+      - name: Format
+        run: |
+          cargo fmt --check
+          cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml
+
+      # BUILD-015: the README and every release page start with the AI-development notice
+      - name: Check the AI notice
+        run: |
+          sh .github/check-ai-notice.sh
+          sh .github/test-check-ai-notice.sh
+
+      # the two script tests the rule tests below do not run
+      - name: Test the commit and coverage checks
+        run: |
+          sh .forgejo/scripts/test-check-commit-issues.sh
+          sh .forgejo/scripts/test-check-coverage.sh
+
+      # the rule tests about the workflows and release scripts, and the other shell tests of the scripts (tests/release_scripts.rs),
+      # each compiled on its own: no build of `shale`
+      - name: Rules of the workflows and the script tests
+        run: bash scripts/workflow-rules.sh
+
+  # ADR-0094, FORGE-042: the tag names the commit that passed the full check on the owner's computer (every test, every env suite, the
+  # coverage), that commit is in its history, and since then only the files the release script writes changed
+  tested-here:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    container:
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      options: --memory=4g
+    steps:
+      # A self-hosted runner may mount an extra CA certificate (the private CA in front of
+      # Forgejo) at this path; add it so git trusts it without losing the public CAs.
+      - name: Trust the runner's extra CA, if any
+        run: |
+          if [ -f /usr/local/share/ca-certificates/runner-extra-ca.crt ]; then
+            update-ca-certificates >/dev/null 2>&1
+            echo "Added the runner's extra CA."
+          fi
+
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "Workspace already populated (local act_runner exec)."
+          else
+            git init -q .
+            git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+            # the token goes in git's environment, never on its command line (argv shows in the process list)
+            git_auth() {
+              if [ -n "$TOKEN" ]; then
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                  GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" git "$@"
+              else
+                git "$@"
+              fi
+            }
+            git_auth fetch -q --depth=1 origin "${{ github.sha }}"
+            git checkout -q FETCH_HEAD
+          fi
+          git log -1 --oneline 2>/dev/null || true
+
+      # The checkout above is shallow and has no tags; the release check and the commit check
+      # need the history and the tags (the token is only needed when the repository is private).
+      - name: Fetch the history and the tags (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          # the token goes in git's environment, never on its command line (argv shows in the process list)
+          git_auth() {
+            if [ -n "$TOKEN" ]; then
+              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" git "$@"
+            else
+              git "$@"
+            fi
+          }
+          git_auth fetch -q --tags --force origin
+          if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
+            git_auth fetch -q --unshallow origin
+          fi
+
+      - name: The full check of what this tag holds
+        run: bash scripts/tested-here.sh check "$GITHUB_REF_NAME"
+
+  build:
+    # by hand only (ADR-0094), and not when the run names env suites
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.env_suites == ''
+    runs-on: ubuntu-latest
+    # same compiler as rust-toolchain.toml (rustup in the image reads it and agrees)
+    container:
+      image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      # BUILD-084: the runner shares its machine with the services of the house. Without a cap the compiler of run 508 took all of
+      # the memory and the machine answered nothing for minutes; with it only this job fails. The runner holds every job to 12 GB
+      # with no swap and refuses a workflow that asks for more, so no job here may name more than 12g
+      options: --memory=12g
+      # kept between runs on the runner's host (allowed in its config.yaml `valid_volumes`):
+      # the crates, git dependencies and build folder, so a run compiles only what changed
+      volumes:
+        - /srv/data/deployments/forgejo-runner/cache/shale/registry-build:/usr/local/cargo/registry
+        - /srv/data/deployments/forgejo-runner/cache/shale/git-build:/usr/local/cargo/git
+        - /srv/data/deployments/forgejo-runner/cache/shale/target:/cache/target
+    env:
+      # always strict: any warning (also in vendored crates) fails the build
+      RUSTFLAGS: -D warnings
+      CARGO_TARGET_DIR: /cache/target
+      # BUILD-084: half of the machine's cores
+      CARGO_BUILD_JOBS: '4'
+    steps:
+      # A self-hosted runner may mount an extra CA certificate (the private CA in front of
+      # Forgejo) at this path; add it so git trusts it without losing the public CAs.
+      - name: Trust the runner's extra CA, if any
+        run: |
+          if [ -f /usr/local/share/ca-certificates/runner-extra-ca.crt ]; then
+            update-ca-certificates >/dev/null 2>&1
+            echo "Added the runner's extra CA."
+          fi
+
+      - name: Check out
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          if [ -f Cargo.toml ]; then
+            echo "Workspace already populated (local act_runner exec)."
+          else
+            git init -q .
+            git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
+            # the token goes in git's environment, never on its command line (argv shows in the process list)
+            git_auth() {
+              if [ -n "$TOKEN" ]; then
+                GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.extraHeader \
+                  GIT_CONFIG_VALUE_0="Authorization: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)" git "$@"
+              else
+                git "$@"
+              fi
+            }
+            git_auth fetch -q --depth=1 origin "${{ github.sha }}"
+            git checkout -q FETCH_HEAD
+          fi
+          git log -1 --oneline 2>/dev/null || true
+
       # jq: the test of scripts/report-advisories.sh runs the script (BUILD-021), and the release script
-      # tests (scripts/test-release.sh) filter JSON with it, so this runs before them (#522); zip and unzip: tests/extension_package.rs packs with scripts/extension-pack.sh (BUILD-048, #849)
+      # tests filter JSON with it (#522); zip and unzip: tests/extension_package.rs packs with scripts/extension-pack.sh (BUILD-048, #849)
       - name: Libraries for the window (Wayland, X11, OpenGL) and jq
         run: |
           apt-get update -qq
@@ -149,30 +297,10 @@ jobs:
       - name: Pagefind
         run: sh scripts/install-pagefind.sh
 
-      - name: Test the release and commit checks
-        run: |
-          sh .github/test-check-release.sh
-          sh .forgejo/scripts/test-check-commit-issues.sh
-          sh .forgejo/scripts/test-check-property-rules.sh
-          sh .forgejo/scripts/test-check-added-patterns.sh
-          sh .forgejo/scripts/test-check-loc-featuresets.sh
-          bash scripts/test-land.sh
-          bash scripts/test-env-tests.sh
-          bash scripts/test-bench-wanted.sh
-          bash scripts/test-check-linked-libs.sh
-          bash scripts/test-dev-metrics.sh
-          bash scripts/test-release.sh
-
-      # BUILD-015: the README and every release page start with the AI-development notice
-      - name: Check the AI notice
-        run: |
-          sh .github/check-ai-notice.sh
-          sh .github/test-check-ai-notice.sh
-
       - name: Toolchain
         run: |
           rustup show active-toolchain
-          rustup component add rustfmt clippy
+          rustup component add clippy
           cargo --version
 
       # the kept build folder grows with every dependency update; start it afresh past 20 GB
@@ -184,11 +312,6 @@ jobs:
             find "$CARGO_TARGET_DIR" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
             echo "emptied it"
           fi
-
-      - name: Format
-        run: |
-          cargo fmt --check
-          cargo fmt --check --manifest-path tools/matrix-seed/Cargo.toml
 
       - name: Clippy
         run: cargo clippy --all-targets --locked -- -D warnings
@@ -203,6 +326,12 @@ jobs:
 
       - name: Build
         run: cargo build --release --locked
+
+      # BUILD-084: the tests need the program with the features of the dev-dependencies, which the step above (the program that ships)
+      # does not turn on. Built here on its own (`--examples` turns those features on): else `cargo test` compiles it beside the test
+      # build of `shale`, two compilers of `shale` at once. It replaces target/release/shale, as `cargo test` does
+      - name: Build the program for the tests
+        run: cargo build --release --locked --bins --examples
 
       - name: Test
         env:
@@ -247,11 +376,12 @@ jobs:
   # but never blocks the build
   # DEV-002: a dependency that no code uses fails the build (vendor/ is skipped via .ignore)
   unused-deps:
-    # like build: not for the weekly run, not for a run by hand that names env suites
-    if: github.event_name != 'schedule' && (github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == '')
+    # like checks: not for a run by hand that names env suites
+    if: github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites == ''
     runs-on: ubuntu-latest
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      options: --memory=4g
       volumes:
         - /srv/data/deployments/forgejo-runner/cache/shale/registry-unused-deps:/usr/local/cargo/registry
         - /srv/data/deployments/forgejo-runner/cache/shale/tools-unused-deps:/cache/tools
@@ -300,13 +430,13 @@ jobs:
   # a ratchet against .forgejo/coverage-baseline. Separate from the build, so it never blocks it.
   # No artifact is uploaded (upload-artifact is a JavaScript action); the table in the log is the
   # report, and `cargo llvm-cov --html` makes the browsable one locally (docs/coverage.md).
-  # Runs for every tag, check and release: `mirror` needs it (#461, ADR-0026), so a skipped
-  # coverage would skip the mirror of every release. Not for the weekly run or a run by hand.
+  # By hand only (ADR-0094): the coverage of a tag is measured on the owner's computer (DEV-128).
   coverage:
-    if: github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && github.event.inputs.env_suites == ''
     runs-on: ubuntu-latest
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      options: --memory=12g
       volumes:
         - /srv/data/deployments/forgejo-runner/cache/shale/registry-coverage:/usr/local/cargo/registry
         - /srv/data/deployments/forgejo-runner/cache/shale/git-coverage:/usr/local/cargo/git
@@ -314,6 +444,9 @@ jobs:
         - /srv/data/deployments/forgejo-runner/cache/shale/target-cov:/cache/target-cov
     env:
       CARGO_TARGET_DIR: /cache/target-cov
+      # BUILD-084: one rustc of the measured `shale` took 16.5 GB with a job per core and line tables; the coverage needs no line tables
+      CARGO_BUILD_JOBS: '2'
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
       - name: Trust the runner's extra CA, if any
         run: |
@@ -370,7 +503,8 @@ jobs:
         run: sh .forgejo/scripts/test-check-coverage.sh
 
       # the measurement and the ratchet of DEV-010 are one script, which the local check (scripts/land.sh, scripts/coverage-check.sh,
-      # DEV-128) runs with the same options: `cargo llvm-cov` with `--ignore-filename-regex '_tests/'` (#1121), the table per file, then
+      # DEV-128) runs with the same options: the instrumented build of the programs, then `cargo test --tests` (BUILD-084: one after the
+      # other), `cargo llvm-cov report` with `--ignore-filename-regex '_tests/'` (#1121), the table per file, then
       # `.forgejo/scripts/check-coverage.sh lcov.info .forgejo/coverage-baseline`
       - name: Measure the coverage and check it against the baseline
         run: bash scripts/coverage-check.sh
@@ -379,13 +513,15 @@ jobs:
   # Mailpit in containers) of tests/caldav-env and tests/mail-env, the sync wizard against a real Forgejo (tests/forgejo-env, SYNC-066) and the LuaLaTeX suite of tests/tex-env. Needs a container engine inside the
   # job container; where the runner offers none, the job says so and ends green without running the
   # suites (see tests/caldav-env/README.md, "In CI"). Separate from the build, so it never blocks it.
-  # A run by hand runs it only when it names `env_suites`: then only those suites run (to trial one on this
-  # runner before it joins the default list of env-tests.sh, #855); the Matrix step below stays as it is.
+  # By hand only (ADR-0094; the suites of a tag run on the owner's computer). A run that names `env_suites` runs only those
+  # suites (to trial one on this runner before it joins the default list of env-tests.sh, #855). The conditions on the
+  # weekly and tag runs below are kept for when the job runs for them again.
   env-tests:
-    if: github.event_name != 'workflow_dispatch' || github.event.inputs.env_suites != ''
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      options: --memory=12g
       volumes:
         - /srv/data/deployments/forgejo-runner/cache/shale/registry-env-tests:/usr/local/cargo/registry
         - /srv/data/deployments/forgejo-runner/cache/shale/git-env-tests:/usr/local/cargo/git
@@ -403,7 +539,7 @@ jobs:
       # killer) in the weekly run 489, in the warm-up, before any stack started: rustc of the `shale` binary, with
       # every core's rustc running beside it. Two compile jobs at a time and no line tables for the workspace crates
       # (the dependencies keep theirs, Cargo.toml) keep the peak low; a failing test still names its line, and the
-      # cost is a slower cold build. The other jobs build with the defaults and are not affected.
+      # cost is a slower cold build. The other jobs have limits of their own (BUILD-084).
       CARGO_BUILD_JOBS: '2'
       CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
@@ -595,9 +731,8 @@ jobs:
           ${{ steps.engine.outputs.engine }} image prune -f >/dev/null || true
           ${{ steps.engine.outputs.engine }} system df || true
 
-  # The commit of a tag whose every check job is green (build, unused-deps, coverage, env-tests; a red
-  # one, e.g. env-tests, must stop it, and a skipped needed job skips this one too, so each of them
-  # must run on a tag push) goes to GitHub's `main` (BUILD-016, FORGE-003): the
+  # The commit of a tag whose every check job is green (unused-deps, checks, tested-here; a red one must stop it, and a
+  # skipped needed job skips this one too, so each of them must run on a tag push) goes to GitHub's `main` (BUILD-016, FORGE-003): the
   # public repository, where the issues are (ADR-0017), shows the code they refer to; a pushed
   # commit that says `Closes #N` closes that issue there. GitHub runs no workflow for it. A release
   # tag (`vX.Y.Z`, no pre-release part) is pushed after it and starts the release build there
@@ -608,11 +743,12 @@ jobs:
   # as the Forgejo Actions secret MIRROR_DEPLOY_KEY (the name is from the deploy key it replaced;
   # Forgejo refuses names that start with GITHUB_). Without it the job says so and fails.
   mirror:
-    needs: [build, unused-deps, coverage, env-tests]
+    needs: [unused-deps, checks, tested-here]
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     container:
       image: docker.io/library/rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94
+      options: --memory=4g
     steps:
       - name: Trust the runner's extra CA, if any
         run: |

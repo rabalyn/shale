@@ -221,6 +221,8 @@ pub struct Composer {
     next_send: u64,
     /// The new issue or pull request box that is open (a dialog): account, repository and what.
     pub new_open: Option<(String, String, Form)>,
+    /// The pass in which the dialog of `new_open` was last drawn.
+    pub new_drawn: Option<u64>,
     /// The items whose saved writes were looked up once (`account|repo|kind|number`): a write that was marked as sending before the window ended is shown as not known.
     resumed: std::collections::HashSet<String>,
     /// When an item whose saved writes could not be read is tried again.

@@ -1,0 +1,23 @@
+# Places that may give text a size as a number (CFG-100): `file | count | reason`.
+# The count only falls. A new place takes a text style or a size of src/theme.rs instead.
+
+# Sizes that are not interface text.
+src/theme.rs | 8 | the text styles and named sizes themselves
+src/addon_ui/sign_in.rs | 1 | emojis to compare, drawn as pictures
+src/chat/archive/ui.rs | 1 | the menu glyph of a saved chat
+src/chat/composer/emoji.rs | 2 | emojis to pick, drawn as pictures, and a probe for glyphs
+src/chat/item_ui.rs | 3 | reaction emojis and the initial in a picture
+src/chat/trust_ui.rs | 1 | a verification symbol, drawn as a picture
+src/diagram_canvas/marks.rs | 1 | the arrow glyph on a link mark
+src/editor.rs | 4 | invisible 1 pt lines of folded and picture rows, and glyphs in the square table buttons
+src/panels.rs | 1 | the letter in a coloured icon
+src/social/notifications_ui.rs | 1 | the icon glyph of a notification
+src/text_select.rs | 1 | an invisible tab for copied text
+src/vault_menu.rs | 1 | the arrow glyph of the menu
+
+# Temporary: files that dev/shapes-1427 or dev/kitchenowl change. Their sizes are replaced after
+# those branches are merged (#1772), and these lines go.
+src/keys_ui.rs | 1 | temporary
+src/layout.rs | 19 | temporary
+src/palette/planner_ui.rs | 3 | temporary
+src/palette/ui.rs | 4 | temporary

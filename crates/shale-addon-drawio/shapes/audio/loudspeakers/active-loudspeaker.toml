@@ -1,0 +1,21 @@
+format = 1
+name = "Active loudspeaker"
+description = "A loudspeaker with its own amplifier."
+role = "loudspeaker"
+keywords = ["speaker", "powered"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

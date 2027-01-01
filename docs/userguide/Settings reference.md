@@ -6,7 +6,9 @@ created: 2026-11-16T18:29:35+01:00
 Every setting you can change, its default, and where it lives. Back to [[Start here]]; how the
 files work is in [[Vault settings]]. Open the Settings window with **Ctrl+,** or the settings
 button of the ribbon; it has a tab per domain (Vault, Editor, Appearance, Drawings, Fonts, Calendar, Notifications, Search, Graph, Focus timer, Add-ons with a page below it for each add-on, the web clipper and the built-in Excalidraw, Feeds, Mail, Paperless, Publishing and Sync, then Import, Templates, Data, Updates, Help) and **Keybindings**, and the button
-**Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again.
+**Open settings file** at the top right (see below). The tab list is as wide as its longest name at any font size; drag its border to change the width, double-click the border to make it automatic again. Without the mouse: **Tab** to
+the border, then **Shift+Left** and **Shift+Right**; **Tab** to the window's bottom right corner and **Shift+arrows**
+resize the window.
 
 Two files hold settings:
 
@@ -15,6 +17,8 @@ Two files hold settings:
 - **Vault**: `<vault>/.shale/settings.json` (travels with the vault) and
   `<vault>/.shale/state.json` (session state; in a vault found in a cloud-synced or network folder it is
   kept in Shale's data folder instead, see [[Vaults in cloud and network folders]]).
+- **This device only**: what you fold, star and switch off in the shape panel of a drawing, and its width, is
+  `shape-panel.json` in Shale's data folder (see [[Drawings]]).
 
 A value of the wrong shape in the file loads as its default; fields Shale does not know are kept.
 The "Where" column says which window changes a value. The global file is meant to be edited
@@ -100,6 +104,9 @@ change within a second.
 | `new_notes_next_to_current` | off (new notes go to the vault root) | Settings → Editor → Links |
 | `update_links_on_rename` | on (links, embeds and property links in other notes follow a rename or move) | Settings → Editor → Links |
 | `auto_convert_canvas` | off (asks) | Settings → Drawings; or the tick in the canvas question |
+| `cable_colours` | off | Settings → Drawings; or the button, menu or command in a drawing |
+| `cable_colours_by_kind` | off (each cable its own colour) | the same |
+| `cable_hues` | none (picture red, picture over twisted pair orange, network green, fibre cyan, audio blue, control violet, USB yellow, power brown, other grey) | Settings → Drawings: the colours of the kinds of cable |
 | `file_sort` | `NameAsc` (file name A to Z); also `NameDesc`, `ModifiedDesc`, `ModifiedAsc`, `CreatedDesc`, `CreatedAsc` | the sort icon above the file list |
 
 ## Appearance and editor
@@ -113,7 +120,9 @@ change within a second.
 | `theme.dark` | `"Shale"` | Appearance, "Dark theme" (with follow system on) |
 | `readable_width` | on | Appearance, "Readable line length" |
 | `language` | `"system"` | Appearance, "Language": `"system"` (the language of the computer, English when Shale has none for it), `"en"`, `"de"`, or the tag of a file in the `i18n` folder next to the settings file (see [[Translating Shale]]); a change applies at once |
+| `interface_size` | 100 (80 to 200) | Fonts, "Interface size": the size of the whole window in percent, on this computer; also Ctrl and + or −, or Ctrl and the mouse wheel (see [[Fonts]]) |
 | `dark_canvas` | on | Drawings, "Dark drawing canvas" |
+| `signal_tints` | on | Drawings, "Signal way tints in drawings" |
 | `inline_images` | on | Appearance, "Show embedded images and players inside the editor" |
 | `media_play_button_opacity` | 0.6 (range 0 to 1) | Settings → Appearance, "Play button over the artwork of a sound or video"; global config; the 100% and fullscreen buttons over pictures and videos use it too |
 | `media_volume` | 0.8 (range 0 to 1) | the volume slider of any sound player; one volume for all players; global config |
@@ -437,6 +446,8 @@ Settings → Notifications is the table `[notifications]` in the settings file: 
 | `notifications.chat.enabled` | `true` | Settings → Notifications, the box of "Chat messages" |
 | `notifications.chat.min_minutes` | `5` (0 to 1440) | Settings → Notifications, "at most every N minutes" |
 | `notifications.system` | `background` (`off`; `background` = only while Shale's window does not have the focus; `always`) | Settings → Notifications → System notifications |
+| `notifications.popup_width` | `360` (at least 260, at most the window) | Settings → Notifications → Size of the bell's window, the first number; also set by dragging the window's edges |
+| `notifications.popup_height` | `460` (at least 240, at most the room above the bell) | the second number |
 | `notifications.message_seconds` | `8` (2 to 60; `0` = until I close them) | Settings → Notifications → How long messages stay |
 | `notifications.sounds.tasks` | the group of the three keys below | Settings → Notifications → Sounds, "Tasks due" |
 | `notifications.sounds.tasks.sound` | `none` (`none`, `chime` or `file`) | the list of "Tasks due" |
@@ -486,6 +497,7 @@ Add-ons page has a link **Open the page of …** for each add-on. The search fin
 | `addons.<id>.accounts` | the accounts of an add-on, one `[[addons.<id>.accounts]]` table each: `id` (made by Shale), `name`, `url`, `folder`, `sync_on_start` (default true), `sync_hours` (default 1; 0: not regularly) and the fields the add-on's manifest asks for (a list of entries is `[[addons.<id>.accounts.<name>]]`); a secret is never in the file, it is in the system keyring; an add-on that only answers and never syncs (NetBox, Immich) does not use `folder`, `sync_on_start` and `sync_hours`, and its form does not show them; the table of an add-on that is not installed is kept as it is | Settings → Add-ons → the add-on, "Accounts of …" |
 | `addons.<id>.folders` | empty (not in the file while empty); a table of the folder below the addons folder for each kind of note of an add-on that has a folder of its own, by the name of the kind (`addons.zammad.folders.contact`); a kind that is not in it uses the folder the add-on gives it | Settings → Add-ons, "Folders of …" (a name that is not a plain folder below the addons folder, or that another kind of the add-on uses, is refused and the old one stays) |
 | `addon_grants` | empty (not in the file while empty); for each add-on id what it may write into this vault: its `folders`, the vault-relative folders the question named (an entry with none lets the add-on write nothing) | Settings → Add-ons, "In this vault" and Revoke |
+| `shared_lists_side` | empty (not in the file while empty); for each add-on the account and list that its panel of the right sidebar shows (`addon`, `account`, `list`); of this computer, never in the vault | written by Shale when you choose a list in the panel (see [[Shared lists]]) |
 
 ## Updates ([[Updates]])
 

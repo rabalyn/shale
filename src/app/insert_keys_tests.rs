@@ -20,6 +20,8 @@ impl Fx {
     fn with(tag: &str, note: &str, cursor: usize, more: &[(&str, &[u8])]) -> Fx {
         let files = [&[("N.md", note.as_bytes())], more].concat();
         let (mut app, dir) = app_in(tag, &files);
+        // these tests drive the Linux/Windows defaults; macOS has no default key for the lists (KEY-015)
+        app.keymap = crate::keys::Keymap::from_overrides_for(&app.cfg.keybindings, false);
         app.open(Path::new("N.md"), false);
         let ctx = egui::Context::default();
         app.ctx = Some(ctx.clone());
@@ -386,4 +388,139 @@ fn key_090_the_palette_opens_the_list_and_its_enter_chooses_nothing_in_it() {
     fx.key(Key::Enter);
     fx.settle();
     assert!(fx.text().contains("[!"), "{}", fx.outcome());
+}
+
+impl Fx {
+    /// Alt+Shift+`key`, the key of a menu.
+    fn menu_key(&mut self, key: Key) {
+        self.press(key, Modifiers::ALT | Modifiers::SHIFT);
+        self.settle();
+    }
+
+    fn pick_first(&mut self) {
+        self.key(Key::Enter);
+        self.settle();
+    }
+}
+
+/// A note that shows the thesis bar by itself, its cursor on the heading.
+const THESIS: &str = "---\nlatex-template: book\n---\n# Head\n\ntwo\n";
+
+fn on_heading(tag: &str) -> Fx {
+    Fx::new(tag, THESIS, THESIS.find("Head").unwrap())
+}
+
+// spec: KEY-090, EDIT-492
+#[test]
+fn key_090_the_link_key_opens_the_link_list_and_closes_it_again() {
+    let mut fx = Fx::new("key-090-link", NOTE, 4);
+    fx.menu_key(Key::K);
+    assert!(fx.is_open(), "{}", fx.outcome());
+    fx.menu_key(Key::K);
+    assert!(!fx.is_open(), "pressed again it closes");
+    fx.menu_key(Key::K);
+    fx.type_in("web");
+    fx.settle();
+    fx.pick_first();
+    assert!(!fx.is_open() && fx.text().contains("]("), "{}", fx.outcome());
+}
+
+// spec: KEY-090, EDIT-132, EDIT-492
+#[test]
+fn key_090_the_thesis_insert_list_opens_at_the_cursor_without_the_bar_and_greys_a_marker_the_note_has() {
+    let mut fx = Fx::new("key-090-thesis-hidden", NOTE, 4);
+    fx.menu_key(Key::T);
+    assert!(fx.is_open(), "{}", fx.outcome());
+    fx.pick_first();
+    assert!(fx.text().contains("<!-- shale: bibliography -->"), "{}", fx.outcome());
+    fx.menu_key(Key::T);
+    // the first row is grey now: the next one is marked
+    fx.pick_first();
+    assert_eq!(fx.text().matches("shale: bibliography").count(), 1, "{}", fx.outcome());
+    assert!(fx.text().contains("<!-- shale: list-of-figures -->"), "{}", fx.outcome());
+}
+
+// spec: KEY-090, EDIT-132, EDIT-492
+#[test]
+fn key_090_the_part_and_captions_lists_are_chosen_from_by_keyboard() {
+    let mut fx = on_heading("key-090-part");
+    fx.menu_key(Key::P);
+    assert!(fx.is_open(), "{}", fx.outcome());
+    fx.pick_first();
+    assert!(fx.text().contains("# Head {.abstract}"), "{}", fx.outcome());
+    let mut fx = on_heading("key-090-captions");
+    fx.menu_key(Key::C);
+    fx.pick_first();
+    assert!(fx.text().contains("table-caption: above"), "{}", fx.outcome());
+}
+
+// spec: KEY-090
+#[test]
+fn key_090_the_part_key_does_nothing_where_no_part_can_be_set() {
+    let mut fx = Fx::new("key-090-no-part", NOTE, 6);
+    fx.menu_key(Key::P);
+    assert!(!fx.is_open(), "{}", fx.outcome());
+    assert_eq!(fx.text(), NOTE);
+}
+
+// spec: KEY-090, KEY-089
+#[test]
+fn key_090_one_list_at_a_time_and_esc_leaves_the_note() {
+    let mut fx = on_heading("key-090-one");
+    let before = fx.text();
+    fx.open_list();
+    fx.menu_key(Key::T);
+    assert!(fx.is_open());
+    fx.key(Key::Escape);
+    fx.settle();
+    assert!(!fx.is_open(), "one Esc: only one list was open");
+    assert_eq!(fx.text(), before);
+}
+
+/// A thesis note with a bibliography, so that Insert citation has keys to offer.
+const CITING: &str = "---\nlatex-template: book\nbibliography: r.bib\n---\n# Head\n\ntwo\n";
+
+/// macOS has no default key for these (KEY-015): the palette reaches each, also with the toolbar hidden.
+// spec: KEY-090, PAL-002, UX-002
+#[test]
+fn key_090_the_palette_reaches_every_list_and_thesis_button_with_the_macos_keys_and_no_toolbar() {
+    let mac = |tag: &str, label: &str| {
+        let mut fx = Fx::with(tag, CITING, CITING.find("Head").unwrap(), &[("r.bib", b"@book{a, title={T}, author={B}, year={2000}}\n")]);
+        fx.app.keymap = crate::keys::Keymap::from_overrides_for(&fx.app.cfg.keybindings, true);
+        fx.app.cfg.format_toolbar = false;
+        fx.settle();
+        fx.press(Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
+        fx.settle();
+        fx.type_in(label);
+        fx.settle();
+        fx.key(Key::Enter);
+        fx.settle();
+        fx
+    };
+    for (tag, label) in [("insert", "Open the Insert menu"), ("link", "Open the Link menu"), ("markers", "Open the thesis Insert menu"), ("part", "Open the thesis Part menu"), ("captions", "Open the thesis Captions menu")] {
+        let fx = mac(&format!("key-090-mac-{tag}"), label);
+        assert!(fx.is_open() && fx.app.modal.is_none(), "{label}: {}", fx.outcome());
+        assert_eq!(fx.text(), CITING, "{label}: no entry is chosen yet");
+    }
+    for (tag, label) in [("cite", "Insert citation"), ("reference", "Insert reference"), ("label", "Label this element")] {
+        let fx = mac(&format!("key-090-mac-{tag}"), label);
+        assert!(matches!(fx.app.modal, Some(Modal::Thesis(_))), "{label}: {}", fx.outcome());
+    }
+    let fx = mac("key-090-mac-formula", "Formula builder");
+    assert!(matches!(fx.app.modal, Some(Modal::Formula(_))), "{}", fx.outcome());
+}
+
+// spec: KEY-090, PAL-002
+#[test]
+fn key_090_the_palette_names_the_key_of_a_command_of_the_note() {
+    let mut fx = Fx::new("key-090-palette-keys", NOTE, 4);
+    fx.press(Key::P, Modifiers::COMMAND | Modifiers::SHIFT);
+    fx.settle();
+    let context = crate::palette::Context { note_open: true, editor_focused: true, ..Default::default() };
+    let key_of = |mac: bool| {
+        let keymap = crate::keys::Keymap::from_overrides_for(&fx.app.cfg.keybindings, mac);
+        fx.app.palette.items(&keymap, &context).into_iter().find(|i| i.id == "shale:note.link_menu").expect("listed").key
+    };
+    assert!(key_of(false).is_some());
+    assert_eq!(key_of(true), None);
 }

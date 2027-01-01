@@ -153,7 +153,7 @@ fn ext_413_the_real_forge_add_on_behind_the_window_host_lists_rows_from_the_pret
     let enabled = vec![ID.to_string()];
     app.start(ID, &enabled, &waker()).expect("the add-on starts");
     app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
-    let ask = |method: &str, params: Value| app.request(ID, method, params).expect("the add-on is started").wait(Duration::from_secs(120)).expect("the add-on answered");
+    let ask = |method: &str, params: Value| app.request(ID, method, params).expect("the add-on is started").wait(test_dir::HANG_GUARD).expect("the add-on answered");
 
     // the account's settings, as the window's source sends them, then a page of issues through the host's `http/request`
     let told = ask(methods::INVOKE, json!({"account": ACCOUNT, "action": "account", "record": record})).expect("the account is told");
@@ -222,7 +222,7 @@ fn frg_201_the_window_and_the_real_forge_helper_sync_a_repository_into_the_host_
     let waker = waker();
     app.start(ID, &enabled, &waker).expect("the add-on starts");
     app.sync_accounts(&addons, &[], &crate::vault_state::VaultSettings::default());
-    let ask = |method: &str, params: Value| app.request(ID, method, params).expect("the add-on is started").wait(Duration::from_secs(120)).expect("the add-on answered").expect("the request succeeded");
+    let ask = |method: &str, params: Value| app.request(ID, method, params).expect("the add-on is started").wait(test_dir::HANG_GUARD).expect("the add-on answered").expect("the request succeeded");
     ask(methods::INVOKE, json!({"account": SYNC_ACCOUNT, "action": "account", "record": record}));
     assert!(app.agreed(ID, feature::FORGE), "the window's host agreed the feature `forge` with the add-on");
     let result: SyncResult = serde_json::from_value(ask(methods::SYNC, json!({"account": SYNC_ACCOUNT, "collection": "*"}))).expect("a sync result");

@@ -17,12 +17,21 @@ use std::time::{Duration, Instant};
 
 /// The add-ons of the window: kept in the data folder when this is the app itself (`persist`), else in a temporary one.
 pub(super) fn addons_of_the_window(persist: bool) -> crate::extension::app::AddonsApp {
-    let addons = crate::extension::app::AddonsApp::real(if persist { crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir) } else { crate::userdirs::temp_dir().join("shale-addons-unsaved") });
+    let addons = crate::extension::app::AddonsApp::real(addons_data_root(persist));
     // only the app itself makes the sections of its add-ons the ones the settings file is written with (EXT-089)
     if persist {
         crate::addon_settings::publish(addons.settings.registry());
     }
     addons
+}
+
+/// Where the add-ons and what they keep live; a window that keeps nothing uses a temporary folder.
+pub(super) fn addons_data_root(persist: bool) -> PathBuf {
+    if persist {
+        crate::userdirs::data_dir().unwrap_or_else(crate::userdirs::no_home_dir)
+    } else {
+        crate::userdirs::temp_dir().join("shale-addons-unsaved")
+    }
 }
 
 /// A waker that repaints the window, for the hosts' threads.
@@ -45,6 +54,7 @@ impl ShaleApp {
         self.link_download_tick(ctx);
         // the embeds and the exports get their source of diagram pages and the registry of the formats (EXT-362)
         self.diagram_embed_tick(ctx);
+        self.shapes_tick(ctx);
         for notice in self.addons_app.tick(&self.cfg.enabled_addons) {
             self.toast(notice);
         }
@@ -442,6 +452,14 @@ impl ShaleApp {
         }
     }
 
+    /// What goes or is left behind with an account is named first, and the next press removes it: the unsent texts of a forge
+    /// account (FRG-010) and the waiting changes of shared lists (EXT-599).
+    fn removal_held_back(&mut self, id: &str, account: &str) -> bool {
+        let forge = if id == crate::forge::ADDON { self.forge.warn_removal(account) } else { None };
+        let words = forge.or_else(|| self.shared_lists.warn_removal(self.addons_app.data_root(), id, account));
+        words.map(|words| self.toast(words)).is_some()
+    }
+
     /// What the person did with the accounts on the page of Settings → Add-ons; whether a setting changed (it is then saved).
     pub(crate) fn addon_accounts_apply(&mut self, ctx: &Context, action: AccountAction) -> bool {
         let (waker, root, me) = (waker_of(ctx), self.addons_vault(), crate::git::host_name());
@@ -464,12 +482,8 @@ impl ShaleApp {
                 false
             }
             AccountAction::Remove(id, account) => {
-                // the unsent texts of a forge account go with it: the person is told first, and the next press removes it (FRG-010)
-                if id == crate::forge::ADDON {
-                    if let Some(words) = self.forge.warn_removal(&account) {
-                        self.toast(words);
-                        return false;
-                    }
+                if self.removal_held_back(&id, &account) {
+                    return false;
                 }
                 let fields = self.addons_app.account_secret_fields(&id);
                 let removed = self.addons_app.remove_account(&mut self.cfg.addons, &id, &account, &self.cfg.enabled_addons, &waker);

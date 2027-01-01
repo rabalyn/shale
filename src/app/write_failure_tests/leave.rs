@@ -16,12 +16,12 @@ const T_OLD: &[u8] = b"old text\n";
 const T_NEW: &str = "TEXT-TOKEN typed\n";
 
 /// What the three files hold before and after, as the files' bytes (the note without stamps).
-struct Want {
+pub(super) struct Want {
     old: [Vec<u8>; 3],
-    new: [Vec<u8>; 3],
+    pub(super) new: [Vec<u8>; 3],
 }
 
-const NAMES: [&str; 3] = ["N.md", "D.excalidraw", "T.txt"];
+pub(super) const NAMES: [&str; 3] = ["N.md", "D.excalidraw", "T.txt"];
 
 fn norm(i: usize, b: &[u8]) -> Vec<u8> {
     if i == 0 {
@@ -38,7 +38,7 @@ fn scene(n: usize) -> crate::drawing::Scene {
 }
 
 /// A vault with a note, a drawing and a text file, all open and edited, nothing saved.
-fn three(tag: &str) -> (World, Want) {
+pub(super) fn three(tag: &str) -> (World, Want) {
     let d_old = scene(3).to_json();
     let mut w = world(tag, &[("N.md", N_OLD.as_bytes()), ("D.excalidraw", d_old.as_bytes()), ("T.txt", T_OLD)]);
     w.app.open(Path::new("N.md"), false);
@@ -56,7 +56,7 @@ fn three(tag: &str) -> (World, Want) {
 }
 
 /// Is the buffer of file `i` dirty, and does it hold the new text? `None`: there is no buffer (the vault was left).
-fn buffer(w: &World, want: &Want, i: usize) -> Option<(bool, bool)> {
+pub(super) fn buffer(w: &World, want: &Want, i: usize) -> Option<(bool, bool)> {
     let rel = Path::new(NAMES[i]);
     match i {
         0 => w.app.notes.get(rel).map(|d| (d.dirty, plain(d.text.as_bytes()) == want.new[0])),

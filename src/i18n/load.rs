@@ -58,6 +58,11 @@ fn nesting(text: &str) -> usize {
     deepest
 }
 
+/// Whether `tag` (lower case) may be a language tag.
+pub(super) fn plain_tag(tag: &str) -> bool {
+    !tag.is_empty() && tag.chars().count() <= MAX_TAG_CHARS && tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 /// The messages of a language file from its bytes, or why it is refused (LANG-004, LANG-005).
 pub(super) fn parse(bytes: &[u8]) -> Result<Rc<FluentResource>, String> {
     if bytes.len() as u64 > MAX_I18N_FILE_BYTES {
@@ -89,7 +94,7 @@ impl I18n {
     /// name itself with a `language-name` message.
     pub(super) fn add_file(&mut self, tag: &str, bytes: &[u8]) -> Result<(), String> {
         let tag = tag.to_ascii_lowercase();
-        if tag.is_empty() || tag.chars().count() > MAX_TAG_CHARS || !tag.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        if !plain_tag(&tag) {
             return Err(format!("{tag:?} is not a language tag"));
         }
         let res = parse(bytes)?;

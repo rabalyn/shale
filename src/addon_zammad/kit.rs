@@ -129,7 +129,7 @@ pub(crate) struct Hold {
 impl Hold {
     /// Waits until the request is at the server: the add-on is waiting for the answer.
     pub(crate) fn arrived(&self) {
-        self.arrived.recv_timeout(Duration::from_secs(60)).expect("the held request reached the server");
+        self.arrived.recv_timeout(test_dir::HANG_GUARD).expect("the held request reached the server");
     }
 
     /// Lets the request go: the server answers it.

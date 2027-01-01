@@ -60,7 +60,7 @@ fn make(tree: &TreeGuard, root: &Path, folder: &Path, typed: &str, content: Opti
     let rel = new_note_path_in(root, folder.as_path(), typed, fsutil::TYPED_NAME_MAX);
     let abs = abs_checked_in(root, &rel)?;
     if let Some(dir) = abs.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::fsutil::make_dirs_in(root, dir)?;
     }
     let kind = kind_of(&rel);
     // a note made from the text of another is a new note: it gets its own `created:` and `modified:` now (VAULT-070)

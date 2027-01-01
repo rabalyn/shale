@@ -29,7 +29,7 @@ impl ShaleApp {
                 ui.vertical(|ui| {
                     ui.set_width(col - 16.0);
                     ui.add_space(14.0);
-                    ui.label(egui::RichText::new("Unlinked notes").size(28.0).color(theme::palette().text_strong));
+                    ui.label(egui::RichText::new("Unlinked notes").size(theme::title_size()).color(theme::palette().text_strong));
                     let st = &mut self.unlinked;
                     let count = if approving {
                         format!("{waiting} open")
@@ -41,7 +41,7 @@ impl ShaleApp {
                     ui.label(muted(format!("{} · {count}", st.mode.hint())));
                     let left_out = st.left_out();
                     if left_out > 0 {
-                        ui.label(muted(left_out_line(left_out)).size(12.0));
+                        ui.label(muted(left_out_line(left_out)));
                     }
                     ui.add_space(10.0);
                     ui.horizontal_wrapped(|ui| {
@@ -64,7 +64,7 @@ impl ShaleApp {
                                 }
                             }
                         });
-                        ui.add(egui::Label::new(muted(st.sort.label()).size(12.0)).extend());
+                        ui.add(egui::Label::new(muted(st.sort.label())).extend());
                     });
                     ui.add_space(10.0);
                     if approving {
@@ -96,8 +96,9 @@ fn left_out_line(n: usize) -> String {
 }
 
 fn row(ui: &mut Ui, e: &Entry, actions: &mut Vec<Action>) {
-    ui.horizontal(|ui| {
-        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&e.name).size(15.0).color(theme::palette().text_strong))).clicked() {
+    // large text in a small window: the folder and date go on a line of their own (CFG-100)
+    ui.horizontal_wrapped(|ui| {
+        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&e.name).size(theme::subheading_size()).color(theme::palette().text_strong))).clicked() {
             actions.push(Action::Open { rel: e.rel.clone(), new_tab: false });
         }
         let folder = e.rel.parent().map(rel_to_string).filter(|s| !s.is_empty());
@@ -108,7 +109,7 @@ fn row(ui: &mut Ui, e: &Entry, actions: &mut Vec<Action>) {
         meta.extend(folder);
         meta.extend(e.changed.map(day));
         if !meta.is_empty() {
-            ui.label(muted(meta.join(" · ")).size(12.0));
+            ui.label(muted(meta.join(" · ")));
         }
     });
 }

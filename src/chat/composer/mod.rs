@@ -167,6 +167,8 @@ pub struct Composer {
     pending: Vec<bar::Button>,
     /// how the keymap shows the keys of the buttons, for their tooltips (set by the window every frame)
     pub shortcuts: Vec<(bar::Button, String)>,
+    /// the Alt key badges of this frame (KEY-016; set by the window every frame)
+    pub badges: crate::key_badges::Badges,
     /// the emoji picker, with its recently used list, which is in memory only (CHAT-519)
     pub picker: emoji::Picker,
     /// the question before a deletion that waits for the person's answer (CHAT-534)

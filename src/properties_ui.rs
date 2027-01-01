@@ -75,7 +75,7 @@ pub fn show(ui: &mut Ui, text: &str, raw: &[&str], (view, lines): (PropertiesVie
                 scrolling(ui, height, rel, |ui| if editing { edit::rows(ui, c, text, vault, rel, out) } else { card_body(ui, c, vault, rel, out) });
                 ui.horizontal(|ui| {
                     toggled = toggle(ui, open);
-                    crate::text_select::label(ui, egui::Label::new(RichText::new("All properties").small().color(theme::palette().muted)));
+                    crate::text_select::label(ui, egui::Label::new(RichText::new("All properties").color(theme::palette().muted)));
                     edit_toggled = edit::toggle(ui, editing);
                 });
             }
@@ -159,7 +159,7 @@ fn toggle(ui: &mut Ui, open: bool) -> bool {
 }
 
 fn raw_lines(ui: &mut Ui, raw: &[&str]) {
-    crate::text_select::label(ui, egui::Label::new(RichText::new("Properties").small().color(theme::palette().muted)));
+    crate::text_select::label(ui, egui::Label::new(RichText::new("Properties").color(theme::palette().muted)));
     for l in raw {
         crate::text_select::label(ui, egui::Label::new(RichText::new(*l).monospace().color(theme::palette().text)));
     }
@@ -275,7 +275,7 @@ fn email(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
 /// A small rounded badge.
 fn chip(ui: &mut Ui, text: &str, fg: egui::Color32, bg: egui::Color32) {
     egui::Frame::new().fill(bg).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(7, 1)).show(ui, |ui| {
-        crate::text_select::label(ui, egui::Label::new(RichText::new(text).small().color(fg)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(text).color(fg)));
     });
 }
 
@@ -314,7 +314,7 @@ fn event(ui: &mut Ui, c: &Card, vault: &Vault, rel: &Path, out: &mut Option<Read
         }
     }
     if let Some(cal) = c.get("calendar") {
-        crate::text_select::label(ui, egui::Label::new(RichText::new(cal).small().color(theme::palette().muted)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(cal).color(theme::palette().muted)));
     }
 }
 

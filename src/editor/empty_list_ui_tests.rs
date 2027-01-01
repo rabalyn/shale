@@ -88,10 +88,11 @@ fn edit_001_a_heading_list_with_no_row_does_not_hold_enter() {
     fx.enter_gives("- see [[#zzzqq\n- ");
 }
 
-// spec: EDIT-120, EDIT-124, EDIT-169, EDIT-170
+// spec: EDIT-120, EDIT-124, EDIT-169, EDIT-170, EDIT-500
 #[test]
 fn edit_120_tags_citations_callout_types_and_the_bang_menu_with_no_match_do_not_hold_enter() {
-    for (tag, typed, want) in [("empty-tag", "- see #zzzqq", "- see #zzzqq\n- "), ("empty-cite", "- see [@zzzqq", "- see [@zzzqq\n- "), ("empty-callout", "> [!zzzqq", "> [!zzzqq\n"), ("empty-bang", "- !zzzqq", "- !zzzqq\n- ")] {
+    // (`> [!zzzqq` is a quote line, which Enter goes on: EDIT-500)
+    for (tag, typed, want) in [("empty-tag", "- see #zzzqq", "- see #zzzqq\n- "), ("empty-cite", "- see [@zzzqq", "- see [@zzzqq\n- "), ("empty-callout", "> [!zzzqq", "> [!zzzqq\n> "), ("empty-bang", "- !zzzqq", "- !zzzqq\n- ")] {
         let mut fx = Fx::typed(tag, typed);
         let a = &fx.ed.assist;
         assert!(!a.tags.active && !a.cites.active && !a.callouts.active && !a.bang.active, "{typed:?}: a list with no match has no row");

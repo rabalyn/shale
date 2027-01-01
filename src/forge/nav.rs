@@ -12,8 +12,8 @@ use crate::i18n::{tr, tr_args};
 use crate::theme;
 use crate::tree_kit::flat::{self, Vis};
 use crate::tree_kit::folds::Folds;
-use crate::tree_kit::{elided, paint_arrow, Child, INDENT, ROW_H};
-use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, FontId, Rect, Sense, Stroke, Ui, WidgetInfo};
+use crate::tree_kit::{elided, paint_arrow, row_h, Child, INDENT};
+use eframe::egui::{self, pos2, vec2, Color32, CornerRadius, Rect, Sense, Stroke, Ui, WidgetInfo};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -22,14 +22,14 @@ pub const FOLDS_VIEW: &str = "forge";
 /// The room the star takes at the right end of a repository's row.
 const STAR_W: f32 = 24.0;
 
-/// The id of the tree: it has the keyboard while this one has the focus.
-pub fn tree_id() -> egui::Id {
-    egui::Id::unique("forge-tree")
+/// The id of the tree of the view in pane `pane`: it has the keyboard while this one has the focus (FRG-315).
+pub fn tree_id(pane: usize) -> egui::Id {
+    egui::Id::unique(("forge-tree", pane))
 }
 
-/// The id of the search field.
-pub fn search_id() -> egui::Id {
-    egui::Id::unique("forge-tree-search")
+/// The id of the search field of the view in pane `pane`.
+pub fn search_id(pane: usize) -> egui::Id {
+    egui::Id::unique(("forge-tree-search", pane))
 }
 
 /// What the window keeps of the tree between frames.
@@ -307,9 +307,9 @@ impl Nav {
 
 /// The search field over the width of the tree, and under it the button for the search over everything with the same words (FRG-296).
 fn search_field(ui: &mut Ui, st: &mut ForgeState, nav: &mut Nav, asks: &mut Vec<Ask>) {
-    let field = ui.add(egui::TextEdit::singleline(&mut nav.search).id(search_id()).hint_text(tr("forge-search-hint")).desired_width(f32::INFINITY));
+    let field = ui.add(egui::TextEdit::singleline(&mut nav.search).id(search_id(st.place.pane)).hint_text(tr("forge-search-hint")).desired_width(f32::INFINITY));
     st.rects.push(("forge:search".into(), field.rect));
-    if std::mem::take(&mut nav.focus_search) {
+    if st.place.focused && std::mem::take(&mut nav.focus_search) {
         field.request_focus();
     }
     let button = ui.button(tr("forge-search-all")).on_hover_text(tr("forge-search-all-hover"));
@@ -333,7 +333,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, nav: &mut Nav, chosen: Option<&For
         theme::hint(ui, tr("forge-search-partial"));
     }
     let area = ui.available_rect_before_wrap();
-    let id = tree_id();
+    let id = tree_id(st.place.pane);
     ui.interact(area, id, Sense::focusable_noninteractive());
     ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, tab: false, escape: false }));
     let focused = ui.memory(|m| m.has_focus(id));
@@ -345,7 +345,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, nav: &mut Nav, chosen: Option<&For
     let mut scroll = egui::ScrollArea::vertical().id_salt("forge-tree-scroll").auto_shrink([false, false]);
     let selected = nav.selected_row();
     if let Some(row) = selected.filter(|_| nav.scroll_to && nav.height > 0.0) {
-        let (top, bottom) = (row as f32 * ROW_H, (row + 1) as f32 * ROW_H);
+        let (top, bottom) = (row as f32 * row_h(), (row + 1) as f32 * row_h());
         if top < nav.offset {
             scroll = scroll.vertical_scroll_offset(top);
         } else if bottom > nav.offset + nav.height {
@@ -366,7 +366,7 @@ pub fn show(ui: &mut Ui, st: &mut ForgeState, nav: &mut Nav, chosen: Option<&For
         .scope(|ui| {
             // (the rows are laid out one under the other without a gap: the height of a row is all `show_rows` counts with)
             ui.spacing_mut().item_spacing.y = 0.0;
-            scroll.show_rows(ui, ROW_H, built.rows.len(), |ui, range| {
+            scroll.show_rows(ui, row_h(), built.rows.len(), |ui, range| {
                 shown = range.clone();
                 for i in range {
                     let v = &built.rows[i];
@@ -519,8 +519,8 @@ fn words_of(st: &mut ForgeState, row: &Row) -> Words {
 
 fn draw_row(ui: &mut Ui, st: &mut ForgeState, row: &Row) -> Option<Hit> {
     let words = words_of(st, row);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW_H), Sense::click());
-    let resp = crate::clickable::pointer(resp);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), row_h()), Sense::click());
+    let resp = crate::clickable::ringed(ui, resp);
     let pal = theme::palette();
     let chosen = match row.v.node {
         Child::Item(i) => row.chosen.is_some() && list_of(&row.built.tree.leaves[i]).as_ref() == row.chosen,
@@ -541,13 +541,13 @@ fn draw_row(ui: &mut Ui, st: &mut ForgeState, row: &Row) -> Option<Hit> {
     }
     let left = x + 16.0;
     let painter = ui.painter().clone();
-    let font = FontId::proportional(13.5);
+    let font = theme::body_font();
     let mut right = rect.max.x - 6.0;
     if words.star.is_some() {
         right -= STAR_W;
     }
     if let Some((text, colour)) = &words.right {
-        let galley = painter.layout_no_wrap(text.clone(), FontId::proportional(12.0), *colour);
+        let galley = painter.layout_no_wrap(text.clone(), theme::body_font(), *colour);
         if right - galley.size().x > left + 60.0 {
             right -= galley.size().x;
             painter.galley(pos2(right, mid - galley.size().y / 2.0), galley, *colour);
@@ -562,8 +562,8 @@ fn draw_row(ui: &mut Ui, st: &mut ForgeState, row: &Row) -> Option<Hit> {
     st.rects.push((format!("forge:tree:{name}"), rect));
     let mut hit = None;
     if let Some((repo, on)) = &words.star {
-        let at = Rect::from_min_size(pos2(rect.max.x - 6.0 - STAR_W, rect.min.y), vec2(STAR_W, ROW_H));
-        let star = crate::clickable::pointer(ui.interact(at, resp.id.with("star"), Sense::click()));
+        let at = Rect::from_min_size(pos2(rect.max.x - 6.0 - STAR_W, rect.min.y), vec2(STAR_W, row_h()));
+        let star = crate::clickable::ringed(ui, ui.interact(at, resp.id.with("star"), Sense::click()));
         let args = [("repo", repo.as_str())];
         let label = if *on { tr_args("forge-favourite-remove", &args) } else { tr_args("forge-favourite-add", &args) };
         star.widget_info(|| WidgetInfo::selected(egui::Role::Button, true, *on, label.as_str()));

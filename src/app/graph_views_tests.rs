@@ -203,7 +203,7 @@ fn sync_146_a_graph_view_that_is_due_is_not_written_while_another_job_has_the_lo
     app.graphs_tick();
     assert!(graph_file(&app, &main).exists(), "written when the lock was let go");
     assert!(!app.graphs.is_due(crate::scheduler::now()) && app.graphs.due().is_none());
-    assert_eq!(app.sync.tree.waits(), 0, "the window waited for nobody");
+    assert_eq!(app.sync.tree.waits_here(), 0, "the window waited for nobody");
 }
 
 // spec: SYNC-146, LINK-072
@@ -252,7 +252,8 @@ fn data_032_a_graph_view_that_was_changed_elsewhere_is_saved_and_the_other_versi
     // closing the vault tells it too
     std::fs::write(&file, r#"{"name": "And once more"}"#).unwrap();
     assert!(event(&mut app, &main, GraphClick::Follow(true)));
-    let problems = app.graphs.flush_all(crate::git::TreeGuard::shared_test());
+    let (problems, failed) = app.graphs.flush_all(crate::git::TreeGuard::shared_test());
+    assert!(failed.is_empty(), "{failed:?}");
     assert!(problems.len() == 1 && problems[0].contains(".conflict-"), "{problems:?}");
     assert_eq!(copies(), 3);
     // the Save now button of the menu tells it as a toast too
@@ -300,7 +301,7 @@ fn sync_146_leaving_with_nothing_unsaved_asks_for_no_lock_while_another_job_hold
     // the break: in `drop_vault_state` take the lock (`hold_for`) before `has_unsaved` is asked
     assert!(!app.graphs_wait_for_lock(), "nothing unsaved: the leave is not put off");
     app.drop_vault_state();
-    assert_eq!((left.waits(), left.takes()), (0, takes), "the lock of the vault that was left was not asked for");
+    assert_eq!((left.waits_here(), left.takes()), (0, takes), "the lock of the vault that was left was not asked for");
     drop(other);
 }
 
@@ -325,7 +326,7 @@ fn sync_146_leaving_with_an_unsaved_view_is_put_off_while_another_job_holds_the_
     app.vault_leave_step(std::time::Instant::now());
     assert!(app.pending_leave.is_none() && app.vault.is_none(), "the vault was left after the release");
     assert!(file.exists(), "and the view was written");
-    assert_eq!(left.waits(), 0, "without a wait on the window's thread");
+    assert_eq!(left.waits_here(), 0, "without a wait on the window's thread");
 }
 
 // spec: SYNC-146, DATA-011
@@ -339,7 +340,7 @@ fn sync_146_the_last_net_puts_an_unsaved_view_into_the_recovery_folder_when_the_
     let left = app.sync.tree.clone();
     let other = left.try_hold().expect("the lock is free");
     app.toasts.clear();
-    // the break: in `drop_vault_state` drop the views without `keep_unsaved_graph_views` when the lock is not got
+    // the break: in `save_changed_graph_views` answer `(vec![], true)` when `try_hold` gives none (the view is dropped, not kept)
     app.drop_vault_state();
     assert!(!file.exists(), "nothing was written into the vault");
     let kept = recovered(&app, "main.json");
@@ -348,6 +349,6 @@ fn sync_146_the_last_net_puts_an_unsaved_view_into_the_recovery_folder_when_the_
     let title = app.graphs.view(&main).unwrap().title().to_string();
     let path = app.recovery.root.clone();
     assert!(app.toasts.iter().any(|(t, _)| t.contains(&format!("“{title}”")) && t.contains(&path.display().to_string()) && t.contains("main.json") && t.contains("files were in use")), "{:?}", app.toasts);
-    assert_eq!(left.waits(), 0, "no wait");
+    assert_eq!(left.waits_here(), 0, "no wait");
     drop(other);
 }

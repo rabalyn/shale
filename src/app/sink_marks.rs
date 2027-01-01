@@ -143,7 +143,7 @@ pub(crate) fn cached_make(cache: &DocCache, render_version: String) -> impl Fn(&
 
 /// The marks of `root` for the sink `t`: the plan as a push would build it, the status file, and the rules (see the module). Runs on a thread of its own.
 fn compute(root: &Path, vault_settings: &VaultSettings, t: &Target, cache: &DocCache) -> Result<Marks, String> {
-    let vault = Vault::open(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+    let vault = Vault::open_existing(root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
     let make = cached_make(cache, crate::actions::sink::render_version());
     let built = choose::build_with(
         &vault,

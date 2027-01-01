@@ -189,10 +189,11 @@ while IFS=$'\001' read -r -u 3 name size view steps vault env; do
         "XDG_CACHE_HOME=$profile/cache" "XDG_STATE_HOME=$profile/state")
     [ "${SHALE_REGEN_DISPLAY:-}" = host ] || runner+=("XDG_RUNTIME_DIR=$profile/run")
     runner+=(TZ=UTC "SHALE_FAKE_NOW=${SHALE_FAKE_NOW:-2026-11-15T10:00:00}")
-    # the env words one by one; {fixtures} is this folder's fixtures (a path that may have spaces)
+    # the env words one by one; {fixtures} is the copy of this folder's fixtures, {root} the checkout (a path that may have spaces)
     read -ra words <<< "$env"
     for w in "${words[@]}"; do
-        runner+=("${w//\{fixtures\}/$fixtures}")
+        w=${w//\{fixtures\}/$fixtures}
+        runner+=("${w//\{root\}/$root}")
     done
     if [ "${SHALE_REGEN_DISPLAY:-}" = host ]; then
         launch=("${runner[@]}" "$shale" "${args[@]}")

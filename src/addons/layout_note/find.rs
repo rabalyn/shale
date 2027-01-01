@@ -17,15 +17,20 @@ const MAX_DEPTH: usize = 8;
 
 /// The notes below a folder, the folder of the files (`data/`, ADDON-009) left out at the top and the folders in `skip` (the folders of the
 /// add-on's other families, EXT-111) at any depth; the folders are read in name order. A link to a folder is not followed: the walk stays
-/// inside the folder.
+/// inside the folder. The hidden files of an interrupted save (`shale_fsio::is_save_leftover`) are no notes: one has the keys of its note and
+/// sorts before it, so an update would go into it and the note would stay as it was (DATA-022). A note whose rename was interrupted (`.shale-case-*`) is
+/// still found, or a second one would be made.
 pub fn notes_below(dir: &Path, top: bool, depth: usize, skip: &[PathBuf], out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
         let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if shale_fsio::is_save_leftover(&name) {
+            continue;
+        }
         if meta.is_dir() {
-            let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             if depth < MAX_DEPTH && !(top && name == layout::DATA_DIR) && !skip.contains(&p) {
                 notes_below(&p, false, depth + 1, skip, out);
             }
@@ -271,6 +276,25 @@ mod tests {
         assert_eq!(name("1").as_deref(), Some("Ticket.md"), "the copy sorts before the note and is not the target");
         assert_eq!(name("2").as_deref(), Some("Server conflict.md"));
         assert!(is_conflict_copy(Path::new("a/X (conflict 2026-11-21 1424 2).md")) && !is_conflict_copy(Path::new("a/Server conflict.md")));
+    }
+
+    // spec: EXT-099, DATA-022
+    // the break: in `notes_below` delete the look at `is_save_leftover`; or ask `is_hidden_name` there: the note under its `.shale-case-` name is not found then
+    #[test]
+    fn ext_099_the_hidden_file_of_an_interrupted_save_is_never_the_note_of_an_item() {
+        let dir = test_dir::TestDir::new("ext-099-hidden");
+        let ticket = "type: zammad-ticket\nzammad-account: Work\nzammad-id: 1\n";
+        note(&dir, "addons/Zammad/2026/10/.shale-swap-1-1-0-0000000000000000-Ticket.md", ticket);
+        note(&dir, "addons/Zammad/2026/10/Ticket.md", ticket);
+        let account = dir.join("addons/Zammad");
+        let index = Index::scan(&account, &zammad_layout(), &[]);
+        assert_eq!(index.only(&key("Work", "1")), Some(&account.join("2026").join("10").join("Ticket.md")));
+        let mut listed = vec![];
+        notes_below(&account, true, 0, &[], &mut listed);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        let renamed = "addons/Zammad/2026/10/.shale-case-1-1-0-Other.md";
+        note(&dir, renamed, &ticket.replace("id: 1", "id: 2"));
+        assert!(Index::scan(&account, &zammad_layout(), &[]).get(&key("Work", "2")).is_some(), "the only file of a note whose rename was interrupted");
     }
 
     // spec: EXT-111

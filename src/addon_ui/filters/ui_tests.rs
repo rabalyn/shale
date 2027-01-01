@@ -467,3 +467,15 @@ fn ext_124_the_labels_of_the_time_page_are_level_with_their_fields() {
         assert!((at.y - add_y).abs() < 0.6, "{label} is level with its row: label at {} button text at {add_y}", at.y);
     }
 }
+
+// spec: UX-003, EXT-124
+#[test]
+fn ux_002_only_this_group_is_chosen_from_the_menu_of_a_branch_by_keyboard() {
+    let _now = pin();
+    let mut w = filter_window("fkey", "uifilterkey");
+    assert!(w.hl.menu_by_tab(&mut w.app, "Only this group"), "a branch reached with Tab has its menu");
+    w.hl.choose_entry(&mut w.app, "Only this group");
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(saved(&w).len(), 1, "the group filter is set");
+    assert!(saved(&w)[0].starts_with("group\u{1f}"), "{:?}", saved(&w));
+}

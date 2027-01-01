@@ -34,6 +34,8 @@ pub fn on_disk(root: &Path, cancel: &Cancel) -> Result<Candidates, String> {
 
 /// [`on_disk`] without the messages in `queued` ((note, block id), see [`queued_in`]): they are in the queue and are not asked about twice.
 pub fn on_disk_except(root: &Path, cancel: &Cancel, queued: &BTreeSet<(String, String)>) -> Result<Candidates, String> {
+    // the chat notes on a drive that is away are not known: the search does not end as "nothing found" (CHAT-586)
+    crate::git::drives::check(root)?;
     let mut paths = vec![];
     crate::git::holding::notes_below(root, Path::new(""), &mut paths);
     let mut out = Candidates::default();

@@ -11,6 +11,8 @@ use crate::busy::Cancel;
 use crate::markdown;
 use crate::publish_rules::choice::{board_tags, choice_by, vault_name, Choice};
 use crate::publish_rules::rules;
+use crate::shapes::makers::Lookup;
+use crate::shapes::makers::Piece;
 use crate::vault::{rel_to_string, Vault};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -102,7 +104,7 @@ pub fn choice(vault: &Vault, settings: &crate::vault_state::VaultSettings) -> Ch
 /// Work out the site of `vault`, whose libraries (MEDIA-014) are set. Reads the vault, never writes it.
 #[cfg(test)]
 pub fn build(vault: &Vault) -> Result<Export, String> {
-    build_with(vault, false, &Cancel::default())
+    build_with(vault, false, &Lookup::new(vault.root.clone(), Vec::new()), &Cancel::default())
 }
 
 /// The title of every published page: a folder note is its folder's page, unless it has a title of its own; a title with a link in it could name a note that is not
@@ -134,9 +136,13 @@ pub(super) fn refuse_stopped(cancel: &Cancel) -> Result<(), String> {
     Ok(())
 }
 
-/// [`build`], with the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
-pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Export, String> {
+/// [`build`], with where the makers of shapes are asked (SHAPE-113) and the images from the web included also when the vault's `publish.web_images` is off (`web_images`: the command line's `--web-images`, EDIT-186).
+pub fn build_with(vault: &Vault, web_images: bool, makers: &Lookup, cancel: &Cancel) -> Result<Export, String> {
     markdown::export_prep::begin();
+    // SYNC-264: the notes and files of a drive that is away would be missing in the site that takes the place of the whole one
+    crate::git::drives::check(&vault.root)?;
+    // DATA-063: so would those of a folder that cannot be read
+    let unread_folders = crate::vault::unread_folders::refuse(&vault.root)?;
     let settings = rules::read_settings(&vault.root)?;
     let address = super::address::check(&settings.publish.site_address).map_err(|e| format!("{e} (publish.site_address in .shale/settings.json)"))?;
     if !settings.publish.enabled {
@@ -148,6 +154,7 @@ pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Ex
     let mut refused: Vec<String> = refused.iter().filter_map(|rel| markdown::export_prep::refusal(vault, rel)).collect();
     // a note that cannot be read is not published, and the result says so (#1488)
     refused.extend(chosen.unreadable_words(vault));
+    refused.extend(unread_folders);
     if published.is_empty() {
         return Ok(empty_site("No note is chosen for publishing by the rules of this vault, so the site has no note".into(), address.as_deref(), refused));
     }
@@ -160,8 +167,8 @@ pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Ex
     // the title of a page: a folder note is its folder's page
     let titles = page_titles(vault, &published, &layout, &folder_title);
     let chosen: std::collections::HashSet<&Path> = published.iter().map(PathBuf::as_path).collect();
-    let private_files = rules::private_linked_files(vault, &settings, &chosen);
-    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files, cancel };
+    let private_files = rules::private_linked_files(vault, &settings, &chosen)?;
+    let env = Env { vault, layout: &layout, titles: &titles, outside_media: settings.publish.outside_media, private_files: &private_files, makers, cancel };
     // the notes the expansion may write into a page: the published ones, and no other (SITE-106)
     let judge = super::scope::Site(&env);
     let shown = markdown::export_scope::Published::new(&judge);
@@ -226,11 +233,34 @@ pub fn build_with(vault: &Vault, web_images: bool, cancel: &Cancel) -> Result<Ex
     }
     files.extend(data_files(&layout, &titles, &st.edges));
     files.push(OutFile { path: "data/boards.json".into(), content: Content::Text(format!("{}\n", serde_json::to_string_pretty(&json!(board_data)).unwrap_or_default())) });
+    files.extend(credit_file(&st.credits));
     let media = media_files(vault, &mut st, &mut files);
     files.extend(theme::files(&name, address.as_deref()).into_iter().map(|(path, text)| OutFile { path, content: Content::Text(text) }));
     files.sort_by(|a, b| a.path.cmp(&b.path));
     refuse_stopped(cancel)?;
     Ok(Export { files, notes, media, text_files: shown.files(), links: st.links, plain: st.plain, warnings: st.warnings, empty_because: None })
+}
+
+pub const CREDITS_FILE: &str = "data/drawing_credits.json";
+
+impl Export {
+    /// Without the line below the drawings that names the makers of their shapes (SHAPE-113): the one place that leaves it out,
+    /// for `export site` and for publishing.
+    pub fn leave_out_notices(&mut self) {
+        self.files.retain(|f| f.path != CREDITS_FILE);
+    }
+}
+
+/// `data/drawing_credits.json` (SHAPE-113): the line of the makers for the address of each drawing that names any; the theme
+/// writes it below the picture as text, which Hugo escapes.
+fn credit_file(credits: &BTreeMap<String, Vec<Piece>>) -> Option<OutFile> {
+    let part = |p: &Piece| match p {
+        Piece::Text(text) => json!({ "text": text }),
+        Piece::Address { shown, url, after } => json!({ "shown": shown, "url": url, "after": after }),
+    };
+    let data: BTreeMap<&String, Vec<Value>> = credits.iter().map(|(url, line)| (url, line.iter().map(part).collect())).collect();
+    let text = format!("{}\n", serde_json::to_string_pretty(&json!(data)).unwrap_or_default());
+    (!credits.is_empty()).then(|| OutFile { path: CREDITS_FILE.into(), content: Content::Text(text) })
 }
 
 /// Adds the pictures, sounds and other files that the pages name to `files`; their paths in the tree.

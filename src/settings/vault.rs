@@ -218,7 +218,7 @@ impl ShaleApp {
                         .on_hover_text("The property of your notes in this book that holds the organisation's user ID (for example personalnummer). A contact of an add-on with the same user ID is matched with the note first. Empty: the step is skipped.")
                         .changed();
                 } else {
-                    ui.label(egui::RichText::new("Zammad").small().color(crate::theme::palette().muted));
+                    ui.label(egui::RichText::new("Zammad").color(crate::theme::palette().muted));
                 }
                 if ui.add_enabled(many, egui::Button::new("Remove book")).on_hover_text(if many { "Remove this address book from the list (its notes stay in the vault)" } else { "The last address book stays" }).clicked() {
                     remove = Some(i);

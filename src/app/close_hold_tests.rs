@@ -620,8 +620,9 @@ fn data_037_after_close_without_them_the_check_waits_for_no_lock() {
 // spec: DATA-037, VAULT-037
 #[test]
 fn data_037_text_typed_while_a_vault_is_read_is_saved_in_the_vault_that_is_open_and_then_the_new_one_comes_in() {
-    let (mut w, _state, _recovery) = window("arrival-saved");
+    // (before the window: it settles when it is dropped, which writes into the open vault)
     let other = other_vault("saved");
+    let (mut w, _state, _recovery) = window("arrival-saved");
     let a = w.dir.to_path_buf();
     let rel = open_note(&mut w);
     let arrived = start_load(&mut w, &other);
@@ -640,8 +641,9 @@ fn data_037_text_typed_while_a_vault_is_read_is_saved_in_the_vault_that_is_open_
 // spec: DATA-037, VAULT-037
 #[test]
 fn data_037_text_that_cannot_be_saved_keeps_the_vault_that_has_been_read_waiting_and_is_told_once_and_cancel_works() {
-    let (mut w, _state, _recovery) = window("arrival-held");
+    // (before the window: it settles when it is dropped, which writes into the open vault)
     let other = other_vault("held");
+    let (mut w, _state, _recovery) = window("arrival-held");
     let a = w.dir.to_path_buf();
     let rel = open_note(&mut w);
     let arrived = start_load(&mut w, &other);
@@ -669,8 +671,9 @@ fn data_037_text_that_cannot_be_saved_keeps_the_vault_that_has_been_read_waiting
 // spec: DATA-037
 #[test]
 fn data_037_a_vault_that_has_been_read_waits_while_the_question_of_a_close_is_open() {
-    let (mut w, _state, _recovery) = window("arrival-question");
+    // (before the window: it settles when it is dropped, which writes into the open vault)
     let other = other_vault("question");
+    let (mut w, _state, _recovery) = window("arrival-question");
     let a = w.dir.to_path_buf();
     let _place = block_recovery(&mut w);
     type_settings(&mut w);
@@ -730,7 +733,7 @@ fn frg_187_forge_texts_that_can_be_kept_nowhere_hold_the_close_and_a_copy_elsewh
 }
 
 /// A window that was asked to close while a move has the files: the move's gates and the folder of the recovery files.
-fn close_during_a_move(tag: &str) -> (W, super::addons_move::MoveGates, test_dir::TestDir) {
+fn close_during_a_move(tag: &str) -> (W, super::addons_move::MoveGates, std::path::PathBuf) {
     let (mut w, _state, recovery) = window(tag);
     let gates = w.app.addons_move_test_job(Default::default());
     gates.hold_the_lock();
@@ -748,7 +751,7 @@ fn vault_074_a_close_during_a_move_waits_and_closes_itself_when_the_move_is_done
     assert_eq!(count_holding(&recovery, SETTINGS_TEXT), 0, "nothing was decided about the text yet");
     assert!(!pass(&mut w, vec![key(egui::Key::Enter)], false).contains(&ViewportCommand::Close), "Enter closes nothing");
     gates.release.send(()).unwrap();
-    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    gates.ended.recv_timeout(test_dir::HANG_GUARD).unwrap();
     // break: the `Close` sent when the move is done
     pass_until_closed(&mut w);
     assert!(!held(&pass(&mut w, vec![], true)), "the close goes on");
@@ -784,8 +787,9 @@ fn vault_074_cancel_keeps_the_window_open_and_the_next_close_asks_again() {
 // spec: VAULT-074
 #[test]
 fn vault_074_a_vault_switch_waits_for_the_move_however_long_and_then_happens() {
-    let (mut w, _state, _recovery) = window("switch-moving");
+    // (before the window: it settles when it is dropped, which writes into the open vault)
     let other = test_dir::TestDir::new("switch-moving-other");
+    let (mut w, _state, _recovery) = window("switch-moving");
     std::fs::write(other.join("B.md"), "b\n").unwrap();
     let before = w.app.vault.as_ref().unwrap().root.clone();
     let gates = w.app.addons_move_test_job(Default::default());
@@ -797,7 +801,7 @@ fn vault_074_a_vault_switch_waits_for_the_move_however_long_and_then_happens() {
     assert!(w.app.pending_leave.is_some());
     assert_eq!(w.app.vault.as_ref().unwrap().root, before);
     gates.release.send(()).unwrap();
-    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    gates.ended.recv_timeout(test_dir::HANG_GUARD).unwrap();
     crate::ui_test_support::poll_until("the other vault is opened", || {
         pass(&mut w, vec![], false);
         w.app.vault.as_ref().is_some_and(|v| v.root != before)

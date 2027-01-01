@@ -475,7 +475,7 @@ fn frg_236_the_detail_of_a_pull_request_asks_for_its_checks_once_says_so_while_t
     let head = "abcdef0123456789";
     let mut pull = item("101", head, Ci::None);
     pull.title = "A pull request".into();
-    let detail = Detail { item: pull, body: "Body".into(), body_truncated: false, created: 1, milestone: String::new(), message: String::new(), checks: vec![], reactions: vec![] };
+    let detail = Detail { item: pull, body: "Body".into(), body_truncated: false, created: 1, milestone: String::new(), message: String::new(), files: None, checks: vec![], reactions: vec![] };
     let key = ItemKey { r: r.clone(), id: "101".into() };
     h.extra.lock().unwrap().push(ForgeUpdate::Item { key: key.clone(), detail: Box::new(detail), comments: vec![], next_page: None, stale: false, fetched: 0 });
     h.st.ui_of(&r).sel = Some("101".into());

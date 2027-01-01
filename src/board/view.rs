@@ -352,7 +352,7 @@ pub fn show(ui: &mut Ui, st: &mut State, data: &Data, env: &mut Env) -> Vec<Act>
     if data.current.is_none() {
         ui.add_space(24.0);
         ui.vertical_centered(|ui| {
-            ui.label(RichText::new("No board in this vault yet").size(18.0).color(theme::palette().text));
+            ui.label(RichText::new("No board in this vault yet").heading().color(theme::palette().text));
             ui.add_space(6.0);
             theme::hint(ui, "A board is a note with `type: board` in its front matter. Its lanes are made from queries.");
             if ui.button("New board").clicked() {
@@ -442,7 +442,7 @@ fn drag_end(ui: &Ui, st: &mut State, data: &Data, acts: &mut Vec<Act>) {
         mark(&painter, &st.places[to], index);
     }
     if let (Some(p), Some(card)) = (pos, data.lanes.get(from).and_then(|l| l.cards.iter().find(|c| c.rel == rel))) {
-        let galley = painter.layout_no_wrap(card.title.clone(), egui::FontId::proportional(13.0), pal.text_strong);
+        let galley = painter.layout_no_wrap(card.title.clone(), theme::body_font(), pal.text_strong);
         let rect = Rect::from_min_size(p + Vec2::new(12.0, 8.0), galley.size() + Vec2::new(16.0, 10.0));
         painter.rect(rect, CornerRadius::same(6), pal.bg_primary.gamma_multiply(0.9), Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
         painter.galley(rect.min + Vec2::new(8.0, 5.0), galley, pal.text_strong);
@@ -503,7 +503,7 @@ fn connect_end(ui: &Ui, st: &mut State, data: &Data, acts: &mut Vec<Act>) {
             Some(o) => format!("{} blocks {}", title(&from), title(o)),
             None => format!("{} blocks …", title(&from)),
         };
-        let galley = painter.layout_no_wrap(text, egui::FontId::proportional(13.0), pal.text_strong);
+        let galley = painter.layout_no_wrap(text, theme::body_font(), pal.text_strong);
         let hint = Rect::from_min_size(p + Vec2::new(14.0, 10.0), galley.size() + Vec2::new(16.0, 10.0));
         painter.rect(hint, CornerRadius::same(6), pal.bg_primary.gamma_multiply(0.95), Stroke::new(1.0, pal.accent), egui::StrokeKind::Inside);
         painter.galley(hint.min + Vec2::new(8.0, 5.0), galley, pal.text_strong);
@@ -564,7 +564,7 @@ fn tree_drag_end(ui: &Ui, st: &mut State, data: &Data, env: &Env, acts: &mut Vec
         }
         _ => {}
     }
-    let galley = painter.layout_no_wrap(verdict.hint, egui::FontId::proportional(13.0), pal.text_strong);
+    let galley = painter.layout_no_wrap(verdict.hint, theme::body_font(), pal.text_strong);
     let rect = Rect::from_min_size(pos + Vec2::new(16.0, 12.0), galley.size() + Vec2::new(16.0, 10.0));
     painter.rect(rect, CornerRadius::same(6), pal.bg_secondary, Stroke::new(1.0, pal.border), egui::StrokeKind::Inside);
     painter.galley(rect.min + Vec2::new(8.0, 5.0), galley, pal.text_strong);
@@ -822,7 +822,7 @@ fn header(ui: &mut Ui, i: usize, lane: &LaneView, st: &mut State, data: &Data, e
                 st.rename = None;
             }
         } else {
-            let name = crate::clickable::clickable(ui, egui::Label::new(RichText::new(&lane.name).strong().size(15.0).color(theme::palette().text_strong)).truncate().selectable(false));
+            let name = crate::clickable::clickable(ui, egui::Label::new(RichText::new(&lane.name).strong().size(theme::subheading_size()).color(theme::palette().text_strong)).truncate().selectable(false));
             if name.double_clicked() {
                 st.open_settings(i);
             }
@@ -939,7 +939,7 @@ fn settings(anchor: &egui::Response, st: &mut State, data: &Data, i: usize, env:
 
 /// A chip: a small rounded label that is never broken up; a row of them wraps between chips.
 fn chip(ui: &mut Ui, text: &str, fg: Color32, bg: Color32, tip: &str) {
-    let galley = ui.painter().layout_no_wrap(text.to_string(), egui::FontId::proportional(11.0), fg);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), theme::mark_font(), fg);
     let (rect, resp) = ui.allocate_exact_size(galley.size() + Vec2::new(12.0, 2.0), Sense::hover());
     ui.painter().rect_filled(rect, CornerRadius::same(8), bg);
     ui.painter().galley(rect.min + Vec2::new(6.0, 1.0), galley, fg);
@@ -1039,12 +1039,12 @@ fn card_ui(ui: &mut Ui, lane: usize, card: &Card, data: &Data, st: &mut State, e
             // a blocker that is no card of the board has no arrow: it is named here (BOARD-025)
             let off: Vec<PathBuf> = card.dep.blockers.iter().filter(|b| !data.lanes.iter().any(|l| l.cards.iter().any(|c| c.rel == **b))).cloned().collect();
             if !off.is_empty() {
-                ui.add(egui::Label::new(RichText::new(format!("Also blocked by {} (not on this board)", names(&off))).size(11.0).color(pal.muted)).wrap());
+                ui.add(egui::Label::new(RichText::new(format!("Also blocked by {} (not on this board)", names(&off))).color(pal.muted)).wrap());
             }
         }
     });
     let rect = out.response.rect;
-    let resp = ui.interact(rect, ui.scope_id().with(("board-card", &card.rel)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = crate::clickable::ringed(ui, ui.interact(rect, ui.scope_id().with(("board-card", &card.rel)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand));
     if selected && st.reveal {
         st.reveal = false;
         ui.scroll_to_rect(rect, None);
@@ -1055,7 +1055,7 @@ fn card_ui(ui: &mut Ui, lane: usize, card: &Card, data: &Data, st: &mut State, e
     if selected && !card.drawing {
         link_handle(ui, rect, card, st);
     }
-    resp.context_menu(|ui| {
+    crate::clickable::menu_key::context_menu(&resp, selected && ui.memory(|m| m.focused()).is_none(), |ui| {
         card_menu(ui, rect, card, env.vault, acts);
         if crate::text_select::more_entries(ui) {
             ui.close();

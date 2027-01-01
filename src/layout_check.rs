@@ -54,10 +54,7 @@ const GRAPH: usize = 12;
 /// The faults of the views that are known and not fixed: (view; kind; a part of the finding's words;
 /// severity, the place in the code and what is seen). An entry that no frame of its view reports any
 /// more fails the test, so the list stays true.
-const KNOWN: &[(&str, Kind, &str, &str)] = &[
-    ("drawing", Kind::CutControl, "\"Pull together\"", "medium, src/drawing/connect.rs: smallest window at 18 pt and 140 %, the bottom toolbar is wider than the pane"),
-    ("drawing", Kind::CutControl, "\"Redo\"", "medium, src/drawing/connect.rs: smallest window at 18 pt and 140 %, the bottom toolbar is wider than the pane"),
-];
+const KNOWN: &[(&str, Kind, &str, &str)] = &[];
 
 /// One set of conditions of the table (DEV-240).
 pub(crate) struct Condition {

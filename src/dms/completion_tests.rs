@@ -36,7 +36,7 @@ fn configured(backend: Backend) -> Completion {
 
 /// Poll with the clock at `at` until no search is on its way (the worker answers), within a generous bound (DEV-058).
 fn settle(c: &mut Completion, typed: Option<&str>, at: Instant, ctx: &egui::Context) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     loop {
         c.poll(typed, at, ctx);
         if !c.busy() && c.phase() != Phase::Searching {
@@ -166,7 +166,7 @@ fn dms_033_the_search_runs_on_a_worker_and_a_stale_answer_is_dropped() {
     // the person types on: the new query is searched while the old one is still out
     c.poll(Some("new"), t0 + ms(300), &ctx);
     c.poll(Some("new"), t0 + ms(550), &ctx);
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while c.rows.is_empty() {
         c.poll(Some("new"), t0 + ms(550), &ctx);
         assert!(Instant::now() < end, "the new answer did not come");
@@ -439,7 +439,7 @@ fn dms_065_a_late_page_of_an_older_search_is_dropped_and_does_not_hold_the_new_o
     }));
     let t0 = Instant::now();
     let wait = |c: &mut Completion, done: &dyn Fn(&Completion) -> bool| {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !done(c) {
             c.poll(Some("new"), t0 + ms(700), &ctx);
             assert!(Instant::now() < end, "the answer did not come");
@@ -517,4 +517,21 @@ fn dms_067_a_page_without_a_hit_and_more_to_look_at_says_so_and_can_be_asked_fur
     c.more(&ctx);
     settle(&mut c, Some("floor"), at + DEBOUNCE, &ctx);
     assert_eq!((c.status_line(), c.rows.len(), c.rest()), (None, 1, Rest::All));
+}
+
+// spec: DMS-070
+// the break: in `run`, take out the arm for `Error::Status { code: 400, .. }`
+#[test]
+fn dms_070_a_refused_query_is_no_error_line_in_the_list() {
+    let fake = FakePaperless::start(|r: &Request| match (r.path(), r.query().starts_with("query=")) {
+        ("/api/documents/", true) => Response::json(400, &json!({"detail": "Invalid query"})),
+        _ => Response::json(200, &json!({"results": []})),
+    });
+    let mut c = configured(server_backend(fake.address(), || Some(Secret::new(TOKEN))));
+    let ctx = egui::Context::default();
+    let t0 = Instant::now();
+    c.poll(Some("tag:[x"), t0, &ctx);
+    settle(&mut c, Some("tag:[x"), t0 + ms(300), &ctx);
+    assert_eq!((c.status_line().as_deref(), c.rest()), (Some("Paperless: no document found"), Rest::Unknown));
+    assert!(fake.requests().iter().any(|r| r.query().starts_with("query=")), "the full search was asked");
 }

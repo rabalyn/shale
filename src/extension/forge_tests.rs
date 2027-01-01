@@ -106,18 +106,20 @@ fn frg_130_an_item_command_asks_for_the_item_and_a_comments_command_for_the_next
     assert_eq!((comments[0].id.as_str(), comments[0].author.as_str(), *next_page), ("c2", "", None));
 }
 
-// spec: FRG-137
+// spec: FRG-137, FRG-280
 #[test]
 fn frg_137_a_commit_detail_carries_its_whole_message() {
     let (link, mut source) = rig();
     let mut commit = item_json("abc1234");
     commit["kind"] = json!("commit");
-    link.answer(FORGE_ITEM, json!({"detail": {"item": commit, "commit": {"message": "Subject\n\nBody of the message", "additions": 3}}, "comments": []}));
+    link.answer(FORGE_ITEM, json!({"detail": {"item": commit, "commit": {"message": "Subject\n\nBody of the message", "additions": 3, "files_changed": 7}}, "comments": []}));
     source.command(ForgeCommand::Item(ItemKey { r: repo(ItemKind::Commit), id: "abc1234".into() }));
     assert_eq!(link.sent(FORGE_ITEM)[0]["kind"], "commit");
     let got = polled(&mut source);
     let ForgeUpdate::Item { detail, .. } = &got[0] else { panic!("{got:?}") };
     assert_eq!(detail.message, "Subject\n\nBody of the message");
+    // spec: FRG-280. the break: `files: None` in `detail_in`
+    assert_eq!(detail.files, Some(7));
 }
 
 fn runs_answer() -> Value {

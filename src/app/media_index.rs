@@ -34,8 +34,7 @@ impl MediaIndex {
             #[cfg(test)]
             {
                 use std::sync::mpsc::RecvTimeoutError;
-                use std::time::Duration;
-                let result = job.recv_timeout(Duration::from_secs(60));
+                let result = job.recv_timeout(test_dir::HANG_GUARD);
                 assert!(!matches!(result, Err(RecvTimeoutError::Timeout)) || std::thread::panicking(), "the cancelled media index worker did not finish");
             }
         }

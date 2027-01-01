@@ -1,0 +1,69 @@
+format = 1
+name = "NAV SD 501"
+title = "AV-over-IP scaling decoder with USB, 1G"
+description = "Takes a NAV stream from the network and shows it over HDMI, with USB."
+role = "decoder"
+keywords = ["nav", "av over ip", "decoder", "usb"]
+source = "Specifications NAV SD 501, 5504-D7; NAV system brochure rev. D1 (article number)"
+body = "box"
+
+[[variants]]
+article = "60-1525-03"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "nav-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "NAV 1G LAN (PoE+)"
+protocol = "NAV"
+
+[[ports]]
+id = "ext-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN EXT"
+
+[[ports]]
+id = "usb-c"
+kind = "usb"
+dir = "both"
+side = "bottom"
+label = "USB-C (device or host)"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR"
+modes = ["ir"]
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

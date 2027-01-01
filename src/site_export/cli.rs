@@ -7,6 +7,7 @@ use crate::busy::Cancel;
 use crate::git::{credentials, managed, Git};
 use crate::media::outside::Library;
 use crate::one_state::{self, Side};
+use crate::shapes::makers::Lookup;
 use crate::vault::Vault;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -24,6 +25,8 @@ pub struct Args {
     pub vault: PathBuf,
     pub out: PathBuf,
     pub dry_run: bool,
+    /// without the line of the makers below the drawings (SHAPE-113)
+    pub no_notices: bool,
 }
 
 /// What an export wrote, or would write (SITE-015).
@@ -69,7 +72,7 @@ pub(super) fn counts(verb: &str, notes: usize, media: usize, links: usize, plain
 
 /// Run the export: the plan, then the listing or the files. Says what it did on `out`, the warnings on `err`.
 /// `web_images` includes the images from the web whatever `publish.web_images` of the vault says: the command line's `--web-images` (EDIT-186, CLI-036).
-pub fn export(args: &Args, libraries: &[Library], web_images: bool, cancel: &Cancel, out: &mut dyn Write, err: &mut dyn Write) -> Result<Counts, String> {
+pub fn export(args: &Args, libraries: &[Library], makers: &Lookup, web_images: bool, cancel: &Cancel, out: &mut dyn Write, err: &mut dyn Write) -> Result<Counts, String> {
     if !args.vault.is_dir() {
         return Err(format!("{} is not a folder", args.vault.display()));
     }
@@ -83,11 +86,14 @@ pub fn export(args: &Args, libraries: &[Library], web_images: bool, cancel: &Can
     };
     let err_cell = std::cell::RefCell::new(&mut *err);
     let (export, staged) = one_state::read(&vault_dir, side(&args.data_dir), &|| cancel.is_cancelled(), &|| waiting(&mut **err_cell.borrow_mut()), || {
-        let mut vault = Vault::open(&vault_dir).map_err(|e| format!("could not open {}: {e}", args.vault.display()))?;
+        let mut vault = Vault::open_existing(&vault_dir).map_err(|e| format!("could not open {}: {e}", args.vault.display()))?;
         vault.set_libraries(libraries);
         // no window gives the colours of the people here (PPL-019)
         crate::people::colour::export::use_vault(&vault);
-        let export = plan::build_with(&vault, web_images, cancel)?;
+        let mut export = plan::build_with(&vault, web_images, makers, cancel)?;
+        if args.no_notices {
+            export.leave_out_notices();
+        }
         let staged = if args.dry_run { None } else { Some(write::stage(&export, &args.out)?) };
         Ok::<_, String>((export, staged))
     })?;
@@ -127,20 +133,25 @@ pub struct PublishArgs {
     pub data_dir: Option<PathBuf>,
     pub vault: PathBuf,
     pub take_over: bool,
+    /// The person wants a site without a note to replace the published one (SITE-109).
+    pub without_notes: bool,
     /// The person confirms on this computer that the vault publishes to the address of its
     /// settings, which come with the vault (SEC-030).
     pub confirm_target: bool,
     /// The person checked the personal data in the notes (SITE-092), so the publish does not stop for it.
     pub personal_data_checked: bool,
+    /// Without the line of the makers below the drawings, for this publish only (SHAPE-113).
+    pub no_notices: bool,
     /// Only look: say what the check for personal data finds and what would be published, write and push nothing (SITE-101).
     pub dry_run: bool,
 }
 
-/// Why `shale publish site` did not publish: refused because of personal data nobody checked (the exit code of a refusal,
-/// SITE-101), or failed.
+/// Why `shale publish site` did not publish: refused because of personal data nobody checked or a site without notes over an earlier
+/// one (the exit code of a refusal, SITE-101, SITE-109), or failed.
 #[derive(Debug, PartialEq, Eq)]
 pub enum PublishError {
-    /// the notes hold what looks like personal data and the flag `--personal-data-checked` was not given
+    /// the notes hold what looks like personal data and the flag `--personal-data-checked` was not given, or the site has no note and
+    /// `--without-notes` was not given
     Refused(String),
     Failed(String),
 }
@@ -160,13 +171,13 @@ impl From<String> for PublishError {
 }
 
 /// Publish the vault (SITE-066): the progress and the warnings on `err`, the summary on `out`.
-pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path, cancel: &Cancel, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), PublishError> {
+pub fn publish(args: &PublishArgs, git: &Git, (libraries, makers): (&[Library], &Lookup), base: &Path, cancel: &Cancel, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), PublishError> {
     if !args.vault.is_dir() {
         return Err(format!("{} is not a folder", args.vault.display()).into());
     }
     let vault = resolved(&args.vault);
     if args.dry_run {
-        return personal_dry_run(&vault, libraries, base, out, err);
+        return personal_dry_run(&vault, libraries, makers, base, out, err);
     }
     if let Some((url, branch)) = publish::unconfirmed_target(&vault, base)? {
         if !args.confirm_target {
@@ -176,13 +187,24 @@ pub fn publish(args: &PublishArgs, git: &Git, libraries: &[Library], base: &Path
     }
     // no window gives the colours of the people here (PPL-019)
     crate::people::colour::export::use_root(&vault)?;
-    let request = publish::Request { vault: &vault, libraries, base, device: &crate::git::host_name(), take_over: args.take_over, checked: args.personal_data_checked, side: side(&args.data_dir) };
+    let request = publish::Request {
+        vault: &vault,
+        libraries,
+        makers,
+        base,
+        device: &crate::git::host_name(),
+        take_over: args.take_over,
+        without_notes: args.without_notes,
+        checked: args.personal_data_checked,
+        notices: !args.no_notices,
+        side: side(&args.data_dir),
+    };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {
         let _ = writeln!(err.borrow_mut(), "shale: {s}");
     };
     let done = publish::publish(git, &request, cancel, &step).map_err(|f| match f {
-        publish::Failure::Personal(_) => PublishError::Refused(f.words()),
+        publish::Failure::Personal(_) | publish::Failure::NoNotes(_) => PublishError::Refused(f.words()),
         other => PublishError::Failed(other.words()),
     })?;
     let err = err.into_inner();
@@ -207,8 +229,8 @@ pub(crate) fn device_git(choice: managed::GitChoice) -> Git {
 
 /// `shale publish site --dry-run` (SITE-101): the notes that would be published and what the check for personal data finds
 /// in them, each finding with whether it was allowed before. Nothing is written, nothing is pushed, no address is contacted.
-fn personal_dry_run(vault: &Path, libraries: &[Library], base: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), PublishError> {
-    let request = publish::Request { vault, libraries, base, device: &crate::git::host_name(), take_over: false, checked: false, side: Side::Window };
+fn personal_dry_run(vault: &Path, libraries: &[Library], makers: &Lookup, base: &Path, out: &mut dyn Write, err: &mut dyn Write) -> Result<(), PublishError> {
+    let request = publish::Request { vault, libraries, makers, base, device: &crate::git::host_name(), take_over: false, without_notes: false, checked: false, notices: true, side: Side::Window };
     let err = std::cell::RefCell::new(err);
     let step = |s: &str| {
         let _ = writeln!(err.borrow_mut(), "shale: {s}");

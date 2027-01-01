@@ -392,10 +392,10 @@ impl Looks {
     /// The deadline is far beyond a slow, instrumented build; past it the test fails, naming this wait.
     #[cfg(test)]
     pub fn settle_with(&self, mut frame: impl FnMut()) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         let mut idle = 0;
         while idle < 3 {
-            assert!(start.elapsed() < Duration::from_secs(60), "the file look-ups and picture decodes did not finish within 60 s");
+            assert!(Instant::now() < end, "the file look-ups and picture decodes did not finish within the hang guard");
             frame();
             idle = if self.busy() { 0 } else { idle + 1 };
             std::thread::sleep(Duration::from_millis(5));
@@ -414,8 +414,8 @@ impl Looks {
     /// Tests: wait for the first answer about `path` (a test that has no frames to wait in).
     #[cfg(test)]
     pub fn wait_for(&self, ctx: &egui::Context, path: &Path) -> Option<Facts> {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(60) {
+        let end = Instant::now() + test_dir::HANG_GUARD;
+        while Instant::now() < end {
             if let Look::Known(f) = self.facts(ctx, path) {
                 return f;
             }
@@ -486,8 +486,8 @@ pub(crate) mod tests {
 
     /// Ask until the look-up has something to say (the workers are quick when they are not held).
     fn until_known(looks: &Looks, ctx: &egui::Context, path: &Path, ok: impl Fn(&Option<Facts>) -> bool) -> Option<Facts> {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(60) {
+        let end = Instant::now() + test_dir::HANG_GUARD;
+        while Instant::now() < end {
             if let Look::Known(f) = looks.facts(ctx, path) {
                 if ok(&f) {
                     return f;
@@ -499,8 +499,8 @@ pub(crate) mod tests {
     }
 
     fn until(what: &str, mut ok: impl FnMut() -> bool) {
-        let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(60) {
+        let end = Instant::now() + test_dir::HANG_GUARD;
+        while Instant::now() < end {
             if ok() {
                 return;
             }

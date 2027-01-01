@@ -42,7 +42,8 @@ fn is_open(t: &T) -> bool {
 
 /// Frames until the test page has an outcome.
 fn until_outcome(t: &mut T) {
-    for _ in 0..600 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         t.hl.frames(&mut t.app, 1);
         if t.app.tex.setup.outcome.is_some() {
             t.hl.frames(&mut t.app, 3);

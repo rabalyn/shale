@@ -309,6 +309,11 @@ impl Services {
         self.works.other_open(now)
     }
 
+    /// The add-on has not answered a request about its caches yet (`usage`, `usage/clear`): it would refuse a run as busy, so a run waits (EXT-412).
+    pub fn caches_open(&self) -> bool {
+        self.works.caches_open()
+    }
+
     /// The run of `account` is over, `clean` when it ended well, had no more pages, was not cancelled and had no error (EXT-289): the entries it was told to
     /// propose again and did not are dropped then, and stay after any other run. Only an add-on that negotiated `sync-pending` is told them, so the caller
     /// passes `clean` false for one that did not. The end is told to the ledger of the vault the run was started for, and `clean` counts only while that
@@ -485,6 +490,9 @@ impl ServiceHandler for Services {
         }
         let bound = lock(&self.bound);
         let number = bound.as_ref().map_or(0, |b| b.binding.number());
+        if matches!(method, methods::USAGE | methods::USAGE_CLEAR) {
+            return Some(self.works.ask_caches(number));
+        }
         Some(self.works.ask(params.get("account").and_then(Value::as_str), number))
     }
 }

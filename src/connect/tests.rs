@@ -2,6 +2,7 @@
 //! credentials never in what comes back, and an IMAP stream that is logged in.
 
 use super::http::{request, HttpRequest};
+use super::write_pass::{WriteForm, WritePass};
 use super::*;
 use crate::http_curl::tests::{closed_port, has_curl, mock_http, mock_http_with};
 
@@ -439,4 +440,136 @@ fn ext_442_a_listed_post_goes_and_every_hop_of_a_redirect_is_checked() {
     let e = request(&acct, &reading("POST", &format!("{base}/api/search")).body("{}")).unwrap_err();
     assert!(e.contains("only reads"), "{e}");
     assert_eq!(h.join().unwrap().len(), 2, "the redirected POST was not sent");
+}
+
+fn put_form(path: &str) -> Vec<WriteForm> {
+    vec![WriteForm { method: "PUT".into(), path: path.into() }]
+}
+
+fn writing(method: &str, url: &str, pass: &Arc<WritePass>) -> HttpRequest {
+    let mut req = reading(method, url);
+    req.write = Some(pass.clone());
+    req
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_a_form_matches_its_method_and_path_as_written_and_nothing_near_it() {
+    let pass = WritePass::new(put_form("/api/a/{id}/item/{id}"));
+    let covers = |method: &str, url: &str, base: &str| pass.covers(method, url, base);
+    for url in ["http://h.test/api/a/1/item/2", "http://h.test/api/a/0/item/18446744073709551615"] {
+        assert!(covers("PUT", url, ""), "{url}");
+    }
+    assert!(covers("PUT", "https://h.test/kitchen/api/a/1/item/2", "/kitchen"));
+    assert!(!covers("POST", "http://h.test/api/a/1/item/2", "") && !covers("put", "http://h.test/api/a/1/item/2", ""));
+    let misses = [
+        "/api/a/1/item/2/x",
+        "/api/a/1/item/2/",
+        "/api/a/1/item",
+        "/api/a/-1/item/2",
+        "/api/a/+1/item/2",
+        "/api/a/x/item/2",
+        "/api/a/1x/item/2",
+        "/api/a/01/item/2",
+        "/api/a/18446744073709551616/item/2",
+        "/api/a//item/2",
+        "/api//a/1/item/2",
+        "/api/a/1/item/2?q=1",
+        "/api/a/1/item/2#f",
+        "/api/a/%31/item/2",
+        "/api/%61/1/item/2",
+        "/api/a/../a/1/item/2",
+        "/api/a/1/item/{id}",
+        "//api/a/1/item/2",
+        "/x/api/a/1/item/2",
+    ];
+    for path in misses {
+        assert!(!covers("PUT", &format!("http://h.test{path}"), ""), "{path}");
+    }
+    assert!(!covers("PUT", "https://h.test/api/a/1/item/2", "/kitchen"), "below the account's path only");
+    assert!(!covers("PUT", "https://h.test/kitchenx/api/a/1/item/2", "/kitchen"));
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_of_two_at_the_same_moment_one_uses_the_pass_and_after_the_end_none() {
+    for _ in 0..50 {
+        let pass = WritePass::new(put_form("/api/a"));
+        let gate = std::sync::Barrier::new(2);
+        let claims = std::thread::scope(|s| {
+            let claim = || {
+                gate.wait();
+                pass.claim()
+            };
+            let (a, b) = (s.spawn(claim), s.spawn(claim));
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        assert_eq!(claims.iter().filter(|c| **c).count(), 1);
+        assert!(pass.close(), "it was used");
+    }
+    let pass = WritePass::new(put_form("/api/a"));
+    assert!(!pass.close(), "never used");
+    assert!(!pass.claim(), "after the end");
+    assert!(!pass.close());
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_nothing_that_is_not_the_one_write_is_sent_or_uses_the_pass() {
+    let closed = closed_port();
+    let server = format!("http://127.0.0.1:{}", closed.port);
+    let acct = ConnectAccount { grant: Grant::new().own_url(&server).unwrap(), credentials: Credentials::None };
+    let pass = Arc::new(WritePass::new(put_form("/api/a/{id}")));
+    let mut upload = writing("PUT", &format!("{server}/api/a/1"), &pass);
+    upload.upload = Some("body".into());
+    let others = [
+        writing("DELETE", &format!("{server}/api/a/1"), &pass),
+        writing("PUT", &format!("{server}/api/b/1"), &pass),
+        writing("PUT", &format!("{server}/api/a/1?x=1"), &pass),
+        writing("PUT", &format!("{server}/api/a/1"), &pass).header("X-HTTP-Method-Override", "DELETE"),
+        upload,
+        reading("PUT", &format!("{server}/api/a/1")),
+    ];
+    for req in others {
+        let e = request(&acct, &req).unwrap_err();
+        assert!(e.contains("only reads"), "{}: {e}", req.url);
+    }
+    // another server of the grant is not the account's own
+    let wide = ConnectAccount { grant: Grant::new().own_url("http://own.test").unwrap().extra("127.0.0.1", &[closed.port]), credentials: Credentials::None };
+    assert!(request(&wide, &writing("PUT", &format!("{server}/api/a/1"), &pass)).is_err());
+    assert!(!pass.close(), "none of them used it");
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_one_write_goes_once_reads_beside_it_stay_and_no_redirect_is_followed() {
+    if !has_curl() {
+        return;
+    }
+    let (server, h) = mock_http_with(3, |method, _, _, _| if method == "PUT" { (307, "Location: /api/a/2\r\n".into(), String::new()) } else { (200, String::new(), "ok".into()) });
+    let acct = ConnectAccount { grant: Grant::new().own_url(&server).unwrap(), credentials: Credentials::None };
+    let pass = Arc::new(WritePass::new(put_form("/api/a/{id}")));
+    assert_eq!(request(&acct, &writing("GET", &format!("{server}/api/a/1"), &pass)).unwrap().status, 200);
+    let reply = request(&acct, &writing("PUT", &format!("{server}/api/a/1"), &pass).body("{}")).unwrap();
+    assert_eq!(reply.status, 307, "the redirect is the answer");
+    let e = request(&acct, &writing("PUT", &format!("{server}/api/a/1"), &pass).body("{}")).unwrap_err();
+    assert!(e.contains("only reads"), "a second time: {e}");
+    assert_eq!(request(&acct, &writing("GET", &format!("{server}/api/a/1"), &pass)).unwrap().status, 200);
+    assert_eq!(h.join().unwrap(), ["GET /api/a/1", "PUT /api/a/1", "GET /api/a/1"]);
+    assert!(pass.close());
+}
+
+// spec: EXT-594
+#[test]
+fn ext_594_a_redirect_of_a_read_post_never_becomes_the_write() {
+    if !has_curl() {
+        return;
+    }
+    let (server, h) = mock_http_with(1, |_, _, _, _| (307, "Location: /api/a/1\r\n".into(), String::new()));
+    let acct = ConnectAccount { grant: Grant::new().own_url(&server).unwrap(), credentials: Credentials::None };
+    let pass = Arc::new(WritePass::new(vec![WriteForm { method: "POST".into(), path: "/api/a/{id}".into() }]));
+    let e = request(&acct, &writing("POST", &format!("{server}/api/search"), &pass).body("{}")).unwrap_err();
+    assert!(e.contains("only reads"), "{e}");
+    assert_eq!(h.join().unwrap().len(), 1);
+    assert!(!pass.close());
 }

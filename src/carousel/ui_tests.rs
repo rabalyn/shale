@@ -230,7 +230,8 @@ fn edit_143_any_other_quote_is_drawn_as_a_quote_without_a_carousel() {
 impl Rig {
     /// Frames (waiting for the workers) until `done` holds for what is painted.
     fn until(&mut self, done: impl Fn(&Seen) -> bool) -> Seen {
-        for _ in 0..400 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             let s = self.frame(vec![]);
             if done(&s) {
                 return s;

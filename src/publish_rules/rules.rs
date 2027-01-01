@@ -101,9 +101,13 @@ fn private_kind(settings: &VaultSettings, c: &Candidate) -> Option<String> {
 
 /// The files that a private note links to which is not published itself (ADDON-036): such a file counts as private,
 /// wherever it lies (`z_media/`, `addons/shared/`, another source's folder), because the link index decides, not the folder.
-/// A private note that the rules or its own `publish: true` choose (`published`) is published with its files.
-pub fn private_linked_files(vault: &Vault, settings: &VaultSettings, published: &std::collections::HashSet<&Path>) -> std::collections::BTreeSet<std::path::PathBuf> {
-    vault.linked_by(&|rel, text| !published.contains(rel) && private_kind(settings, &Candidate { rel, text, tags: &[] }).is_some())
+/// A private note that the rules or its own `publish: true` choose (`published`) is published with its files. A note that cannot be read counts as a
+/// private note that is not published, whatever its folder, and what it may link is looked for in its bytes (`vault::unread_links`, #1542). An error means
+/// that the files of such a note are not known: nothing may be published then.
+pub fn private_linked_files(vault: &Vault, settings: &VaultSettings, published: &std::collections::HashSet<&Path>) -> Result<std::collections::BTreeSet<std::path::PathBuf>, String> {
+    let mut files = vault.linked_by(&|rel, text| !published.contains(rel) && private_kind(settings, &Candidate { rel, text, tags: &[] }).is_some());
+    crate::vault::unread_links::add_may_link(vault, &mut files).map_err(|u| format!("“{}” cannot be read: its private files are not known, so nothing is published ({})", crate::vault::rel_to_string(&u.note), u.error))?;
+    Ok(files)
 }
 
 /// Whether a note is of a private kind that is not ticked in the settings (SITE-056).

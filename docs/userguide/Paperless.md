@@ -29,18 +29,23 @@ every setting is in [[Settings reference]].
 
 # Find a document while you type
 
-Type `[[`, the prefix and a space, then a few words of the title: `[[d rechnung`. After the last key Shale waits a quarter of a
+Type `[[`, the prefix and a space, then a few words of the title or the text: `[[d rechnung`. After the last key Shale waits a quarter of a
 second and, from two characters on, asks the server in the background (typing is never blocked). The documents found are listed
 under a **Paperless** header with their date, correspondent and type, eight in sight. Every hit of the server is there: scroll, or go
 down with the arrow keys, and near the end the next ones are loaded; the last line says whether there are more, that these are all,
 or that loading failed (move on to try again). **Enter** or **Tab** (or a click) writes a link at the place of the `[[`:
 `[Title](https://paperless.example/documents/12/details)`; **Esc** closes the list and you keep what you typed.
 
+- **The whole text is searched too**, with the search of Paperless itself. Documents whose title matches are listed first, the hits
+  in the text below them. The last word may be unfinished: `rechn` searches for `rechn*`.
+- **Useful search words:** `*` for any letters (`rech*ng`), `"a phrase"`, `tag:paid`, `correspondent:acme`, `type:invoice`,
+  `created:2024`, and `AND`, `OR`, `NOT` in capitals. A text with one of these is sent as you typed it. While it is half typed
+  (`tag:`, an open quote) you see only the title matches.
 - **Several words** may stand anywhere in the title, in any order: `[[d 2024 rechnung`. Words in quotes must stand together:
   `"room 1"`.
 - A word that is the **name of a correspondent, document type or tag** also finds the documents that have it and hold your other
   words in the title: `rechnung acme` finds the invoices of Acme. Write a name with blanks in quotes: `"tax office" 2023`. A single
-  word searches the titles only.
+  word is not read as a name.
 - With quoted words Shale looks through a limited number of the server's answers at a time; when none of them fits and there are
   more, the list says **none found yet**: press the down arrow or **More results** below it.
 - The plain `[[` completion of your notes never asks the server, and neither does a vault without a server or a `[[d` without the

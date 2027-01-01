@@ -1,0 +1,6 @@
+format = 1
+name = "Audio"
+version = "1"
+licence = "Free to use: general shapes"
+source = "General shape, not a product"
+description = "Audio devices, not tied to a product."

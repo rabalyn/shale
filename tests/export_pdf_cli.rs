@@ -6,14 +6,19 @@ use test_dir::TestDir;
 
 fn shale(dir: &Path) -> Command {
     let mut c = Command::new(env!("CARGO_BIN_EXE_shale"));
-    // no display at all: a run that tried to open a window would fail
-    c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY");
-    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
-    std::fs::create_dir_all(dir.join("tmp")).unwrap();
-    c.env("TMPDIR", dir.join("tmp"));
-    // and its caches (the fonts of the diagram helper, MERM-021) into it too, not the person's (DEV-047)
-    c.env("XDG_CACHE_HOME", dir.join("cache"));
+    own_folders(&mut c, dir);
     c
+}
+
+/// No display (a run that tried to open a window would fail), and every folder the program writes into is the test's own,
+/// not the person's (DEV-047, DEV-055): an export takes the vault lock in the data folder (CLI-013) and keeps the fonts of
+/// the diagram helper in the cache (MERM-021). Nor is a running Shale asked: its socket is in the session's runtime folder
+/// (CLI-015). On Windows these variables move no folder but `TMPDIR`'s.
+fn own_folders(c: &mut Command, dir: &Path) {
+    std::fs::create_dir_all(dir.join("tmp")).unwrap();
+    c.env_remove("DISPLAY").env_remove("WAYLAND_DISPLAY").env_remove("XDG_RUNTIME_DIR");
+    c.env("XDG_CONFIG_HOME", dir.join("config")).env("XDG_DATA_HOME", dir.join("data")).env("XDG_CACHE_HOME", dir.join("cache")).env("XDG_STATE_HOME", dir.join("state"));
+    c.env("HOME", dir.join("home")).env("TMPDIR", dir.join("tmp"));
 }
 
 // spec: BOOK-011, CLI-021
@@ -30,6 +35,10 @@ fn export_pdf_writes_the_book_and_exits_with_0() {
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), format!("Wrote {}.", out.display()));
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));
     assert!(!dir.join("Book/.shale").exists(), "the folder is read, not changed");
+    // the break: leave `XDG_DATA_HOME` out of `own_folders` (the lock then lands in the data folder of who runs the tests)
+    if cfg!(target_os = "linux") {
+        assert!(dir.join("data").join("shale").join("locks").is_dir(), "the vault lock is in the test's own data folder");
+    }
 }
 
 // spec: CLI-021, PDF-001
@@ -96,18 +105,10 @@ fn the_old_form_export_pdf_is_rewritten_with_a_note() {
 fn userguide_pdf_script_writes_the_guide_as_a_pdf() {
     let dir = TestDir::new("guide-pdf");
     let out = dir.join("guide.pdf");
-    // the program's private temp folders go into the test's own folder, not the run's (DEV-055)
-    std::fs::create_dir_all(dir.join("tmp")).unwrap();
-    let run = Command::new("sh")
-        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/userguide-pdf.sh"))
-        .arg(&out)
-        .env("SHALE", env!("CARGO_BIN_EXE_shale"))
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .env("TMPDIR", dir.join("tmp"))
-        .env("XDG_CACHE_HOME", dir.join("cache"))
-        .output()
-        .unwrap();
+    let mut script = Command::new("sh");
+    script.arg(concat!(env!("CARGO_MANIFEST_DIR"), "/scripts/userguide-pdf.sh")).arg(&out).env("SHALE", env!("CARGO_BIN_EXE_shale"));
+    own_folders(&mut script, &dir);
+    let run = script.output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), out.to_string_lossy(), "it says where the file is");
     assert!(std::fs::read(&out).unwrap().starts_with(b"%PDF"));

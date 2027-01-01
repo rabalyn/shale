@@ -5,9 +5,26 @@ set -u
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CHECK="$HERE/check-commit-issues.sh"
 TMP=$(mktemp -d)
-trap 'rm -rf "$TMP"' EXIT
+trap 'rm -rf "$TMP" "$STUB"' EXIT
 FAILED=0
 N=0
+# a stand-in git, first in PATH: it fails only for the calls that match BREAK_GIT, a shell pattern over " <args> "
+REAL_GIT=$(command -v git)
+STUB=$(mktemp -d)
+printf '#!/bin/sh\ncase " $* " in ${BREAK_GIT:-}) echo "fatal: broken for the test" >&2; exit 128 ;; esac\nexec "%s" "$@"\n' "$REAL_GIT" > "$STUB/git"
+chmod +x "$STUB/git"
+# broken <name> <pattern> <call named in the message> <base> <head>: the check stops with exit 2
+broken() {
+  N=$((N + 1))
+  OUT=$(PATH="$STUB:$PATH" BREAK_GIT="$2" sh "$CHECK" "$4" "$5" 2>&1)
+  CODE=$?
+  if [ "$CODE" = 2 ] && printf '%s' "$OUT" | grep -Fq -- "git $3 failed" && printf '%s' "$OUT" | grep -Fq "broken for the test"; then
+    echo "ok $N - $1"
+  else
+    echo "not ok $N - $1 (exit $CODE): $OUT"
+    FAILED=1
+  fi
+}
 
 cd "$TMP" || exit 1
 git init -q -b main .
@@ -47,6 +64,15 @@ commit -m "Qualified" -m "Part of raba/shale#7"
 commit -m "no-issue: fix a typo"
 GOOD=$(git rev-parse HEAD)
 expect "commits naming an issue or starting with no-issue: pass" pass "5 commit(s)" "$CUT" "$GOOD"
+
+# a git call that fails stops the check (the same range passes with nothing broken)
+broken_range() { broken "$1" "$2" "$3" "$CUT" "$GOOD"; }
+N=$((N + 1))
+if PATH="$STUB:$PATH" BREAK_GIT="" sh "$CHECK" "$CUT" "$GOOD" >/dev/null 2>&1; then echo "ok $N - FORGE-008 the stand-in git passes through"; else echo "not ok $N - stand-in git"; FAILED=1; fi
+# the break: `for c in $(git rev-list …)` instead of the checked `REVS=`
+broken_range "FORGE-008 a failing git rev-list stops the check" '* rev-list *' rev-list
+# the break: take `|| stop log` off the `MSG=` line
+broken_range "FORGE-008 a failing git log stops the check" '* log -1 --format=%B *' log
 
 # a security fix under embargo names its security reference instead of an issue
 commit -m "Refs SEC-B13: harden a parser"

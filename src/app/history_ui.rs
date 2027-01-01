@@ -40,7 +40,7 @@ fn deleted_body(ui: &mut Ui, dlg: &mut DeletedList) -> Option<Deleted> {
         for (i, d) in dlg.list.iter().enumerate() {
             ui.horizontal(|ui| {
                 ui.label(crate::vault::rel_to_string(&d.path));
-                ui.label(egui::RichText::new(format!("deleted {}", super::history::when(d.time))).color(theme::palette().muted).size(12.0));
+                ui.label(egui::RichText::new(format!("deleted {}", super::history::when(d.time))).color(theme::palette().muted));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let b = ui.add_enabled(!busy, egui::Button::new("Restore"));
                     dlg.rects.push((format!("restore-deleted-{i}"), b.rect));

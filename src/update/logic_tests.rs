@@ -1078,8 +1078,8 @@ pub(crate) fn state(kind: InstallKind, backend: Backend) -> UpdateState {
 /// Frames until `done` (a job ends in a moment), at most 10 seconds.
 fn pump(st: &mut UpdateState, cfg: &mut UpdateConfig, done: impl Fn(&UpdateState) -> bool) {
     let ctx = egui::Context::default();
-    let t = Instant::now();
-    while t.elapsed() < Duration::from_secs(10) {
+    let end = Instant::now() + test_dir::HANG_GUARD;
+    while Instant::now() < end {
         st.tick(&ctx, cfg);
         if done(st) && !st.busy() {
             return;
@@ -1410,8 +1410,8 @@ fn upd_019_the_new_program_is_started_when_the_old_one_has_saved() {
     st.restart = Some(Relaunch { program: script, args: vec![RESTARTED.into()] });
     st.start_restart();
     assert!(st.restart.is_none());
-    let t = Instant::now();
-    while !d.join("started").exists() && t.elapsed() < Duration::from_secs(60) {
+    let end = Instant::now() + test_dir::HANG_GUARD;
+    while !d.join("started").exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(10));
     }
     // the new program is told which run is the old one: `--restarted --after-update <the start of this run>` (#1494)

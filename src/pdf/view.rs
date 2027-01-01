@@ -333,7 +333,8 @@ mod tests {
         std::fs::write(&f, sample_pdf()).unwrap();
         let ctx = egui::Context::default();
         let mut state = pdf_pages(&ctx, &f, Which::First(5));
-        for _ in 0..200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if !matches!(state, PdfState::Loading) {
                 break;
             }
@@ -429,7 +430,8 @@ mod tests {
         std::fs::write(&f, sample_pdf()).unwrap();
         let ctx = egui::Context::default();
         let mut state = pdf_pages(&ctx, &f, Which::Page(2));
-        for _ in 0..200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if !matches!(state, PdfState::Loading) {
                 break;
             }

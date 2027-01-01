@@ -175,7 +175,7 @@ pub fn own_posts() -> Vec<Post> {
 /// the first post (one entry), a reply, a boost, a follow, a mention and an older favourite that
 /// was read. The server's marker is 895: the ones above it are unread.
 pub fn notifications() -> Vec<Post> {
-    use super::notifications::{entries, Kind, Raw};
+    use super::notifications::{entries, Kind, Rank, Raw};
     let now = crate::time::now();
     let own = own_posts();
     let people = [
@@ -186,7 +186,16 @@ pub fn notifications() -> Vec<Post> {
         author("margaret@space.example", "Margaret H.", 1.8),
         author("tony@demo.social", "Tony Hoare", 0.7),
     ];
-    let raw = |id: i64, kind: Kind, who: usize, minutes: i64, post: Option<Post>| Raw { id: id.to_string(), mark: id.to_string(), rank: id, kind, who: people[who].clone(), at: now - minutes * 60, unread: id > 895, post };
+    let raw = |id: i64, kind: Kind, who: usize, minutes: i64, post: Option<Post>| Raw {
+        id: id.to_string(),
+        mark: id.to_string(),
+        rank: Rank::of_id(&id.to_string()),
+        kind,
+        who: people[who].clone(),
+        at: now - minutes * 60,
+        unread: id > 895,
+        post,
+    };
     let mut reply = post("demo-reply-n1", people[1].clone(), 12, "@ada Same here. Which editor do you open them with?");
     reply.reply_to = Some(own[0].id.clone());
     let mut mention = post("demo-mention-n1", people[0].clone(), 40, "Notes on notes: [@ada](https://demo.social/@ada) has the right idea about plain files.");

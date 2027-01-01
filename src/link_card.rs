@@ -241,7 +241,7 @@ impl Cards {
             muted_or_warning(ui, &sentence(why, &name), view.card.is_none());
         }
         if let Some(at) = view.as_of {
-            ui.label(RichText::new(tr_args("link-card-as-of", &[("time", &time::full_date(at))])).small().color(theme::palette().muted));
+            ui.label(RichText::new(tr_args("link-card-as-of", &[("time", &time::full_date(at))])).color(theme::palette().muted));
         }
         if view.asking {
             ui.horizontal(|ui| {
@@ -253,7 +253,7 @@ impl Cards {
             let picture = self.picture(ui.ctx(), key, card, now, pictures);
             draw(ui, card, &picture, base);
         }
-        ui.label(RichText::new(plain_name(&key.url)).small().color(theme::palette().link));
+        ui.label(RichText::new(plain_name(&key.url)).color(theme::palette().link));
     }
 }
 
@@ -297,7 +297,7 @@ fn draw(ui: &mut Ui, card: &LinkCard, picture: &Shown, base: f32) {
     // (the day of the RFC 3339 time, as the server wrote it)
     let day: String = plain_name(&card.changed).chars().take(10).collect();
     if !day.is_empty() {
-        ui.label(RichText::new(tr_args("link-card-changed", &[("date", &day)])).small().color(palette.muted));
+        ui.label(RichText::new(tr_args("link-card-changed", &[("date", &day)])).color(palette.muted));
     }
     ui.add_space(ui.spacing().item_spacing.y);
 }

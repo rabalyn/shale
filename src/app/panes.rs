@@ -9,7 +9,7 @@
 use super::tabs::TabBar;
 use super::{rel_to_string, ShaleApp, Tab, View};
 use crate::vault_state::{SavedGraph, SavedPane, SavedTab, SavedTasks, SavedUnlinked};
-use eframe::egui::Rect;
+use eframe::egui::{self, Rect};
 
 /// No pane is drawn narrower than this many points (NAV-034).
 pub const MIN_PANE_W: f32 = 240.0;
@@ -27,8 +27,13 @@ pub struct Panes {
     /// where each pane was drawn last frame, and the borders between them (for tests)
     pub(crate) rects: Vec<Rect>,
     pub(crate) borders: Vec<Rect>,
+    /// where the bars above the text of the note drawn last end; `None` without a bar (JOB-042)
+    pub(crate) bars_end: Option<f32>,
     /// did a widget have the keyboard at the start of the last frame (the keyboard guard, NAV-037)
     had_keyboard: bool,
+    /// is the keyboard on a widget beside the panes, now or in the frame before (NAV-032)
+    keys_beside: bool,
+    was_beside: bool,
     /// was the pointer pressed or held at the start of the last frame (NAV-037)
     pressed_last: bool,
     /// the saved tabs that could not be brought back (EXT-046), saved again where they were
@@ -46,16 +51,50 @@ struct Parked {
 
 impl Panes {
     pub fn new() -> Self {
-        Panes { bars: vec![TabBar::new()], cur: 0, focused: 0, weights: vec![1.0], rects: vec![], borders: vec![], had_keyboard: false, pressed_last: false, parked: vec![], closed: Default::default() }
+        Panes {
+            bars: vec![TabBar::new()],
+            cur: 0,
+            focused: 0,
+            weights: vec![1.0],
+            rects: vec![],
+            borders: vec![],
+            bars_end: None,
+            had_keyboard: false,
+            keys_beside: false,
+            was_beside: false,
+            pressed_last: false,
+            parked: vec![],
+            closed: Default::default(),
+        }
     }
 
     pub fn len(&self) -> usize {
         self.bars.len()
     }
 
+    /// `at`, the top right of a pane's body, moved down to where the bars of its note end (JOB-042).
+    pub(crate) fn below_bars(&self, at: eframe::egui::Pos2) -> eframe::egui::Pos2 {
+        eframe::egui::Pos2::new(at.x, self.bars_end.map_or(at.y, |y| y.max(at.y)))
+    }
+
     /// The pane that is being drawn (the one whose tab bar is in `ShaleApp::tabbar`).
     pub(crate) fn drawn(&self) -> usize {
         self.cur
+    }
+
+    /// Look once per frame, before the panes are drawn, whether the keyboard is on a widget beside them (the
+    /// sidebars, the ribbon, the status bar; a window that floats is not one). egui takes the keyboard from a
+    /// field on Esc before anybody reads the key, so the frame before counts too.
+    pub(crate) fn note_keyboard(&mut self, ctx: &egui::Context, area: Rect) {
+        // (the part that is seen: the text of a long mail reaches far beyond its pane, and a field scrolled out of view has none)
+        let beside = |id| ctx.read_response(id).is_some_and(|r| r.layer_id == egui::LayerId::background() && r.interact_rect.is_positive() && !area.contains(r.interact_rect.center()));
+        let now = ctx.memory(|m| m.focused()).is_some_and(beside);
+        self.keys_beside = std::mem::replace(&mut self.was_beside, now) || now;
+    }
+
+    /// The keyboard is on a widget beside the panes ([`Panes::note_keyboard`]).
+    pub(crate) fn keys_beside(&self) -> bool {
+        self.keys_beside
     }
 
     /// Keep a saved tab that was not restored: it is saved again at the place it had in its pane (EXT-046).
@@ -247,6 +286,10 @@ impl ShaleApp {
 
     /// Focus the next (1) or previous (-1) pane, wrapping around.
     pub fn step_pane(&mut self, delta: isize) {
+        // the peek of a card is over the panes: F6 goes between its editor and its title (BOARD-012)
+        if let Some((peek, ctx)) = self.boards.peek.as_ref().filter(|p| p.uses.is_none()).zip(self.ctx.as_ref()) {
+            return peek.turn(ctx);
+        }
         let n = self.panes.len() as isize;
         if n > 1 {
             self.focus_pane((self.panes.focused as isize + delta).rem_euclid(n) as usize);
@@ -307,6 +350,12 @@ impl ShaleApp {
         }
     }
 
+    /// The keyboard at the start of a frame, before any key is read: the guard of NAV-037, then the presses of the lists (EXT-571).
+    pub(crate) fn keyboard_frame(&mut self, ctx: &eframe::egui::Context) {
+        self.keyboard_guard(ctx);
+        self.shared_lists_hold_keys(ctx);
+    }
+
     /// The guard of NAV-037, called at the start of every frame: when a widget had the keyboard
     /// at the start of the last frame, none has it now (its tab, pane, popup or dialog is gone),
     /// the window has the focus, nothing was pressed with the pointer this frame (a click on
@@ -324,7 +373,8 @@ impl ShaleApp {
         if !lost || self.modal.is_some() || self.close_hold.asking() || self.tree.sel.is_some() || self.search.sel.is_some() || self.search.focus {
             return;
         }
-        if pressed || pressed_before || !ctx.input(|i| i.focused) || eframe::egui::Popup::is_any_open(ctx) {
+        // a panel of shared lists has the keyboard without a widget of its own (EXT-571)
+        if pressed || pressed_before || !ctx.input(|i| i.focused) || eframe::egui::Popup::is_any_open(ctx) || self.shared_lists.side_has_keys() {
             return;
         }
         match self.current_tab() {

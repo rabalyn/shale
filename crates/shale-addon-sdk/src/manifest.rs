@@ -78,8 +78,8 @@ impl ManifestBuilder {
 }
 
 /// The checks the host makes of a package's manifest (`validate`, EXT-005; a target, and a protocol range the add-on's versions fit, EXT-030), and that it
-/// agrees with the add-on's `hello`: the same id and version (EXT-004), and a sink, an engine or an importer in the manifest only with the feature that
-/// announces it. Returns every problem, none when the manifest is fine.
+/// agrees with the add-on's `hello`: the same id and version (EXT-004), and a sink, an engine, an importer, shared lists or languages in the manifest only with the
+/// feature that announces it. Returns every problem, none when the manifest is fine.
 pub fn check(manifest: &Manifest, hello: &Hello) -> Vec<String> {
     let mut problems = Vec::new();
     if let Err(e) = manifest.validate() {
@@ -111,6 +111,9 @@ pub fn check(manifest: &Manifest, hello: &Hello) -> Vec<String> {
         (!manifest.engines.is_empty(), feature::ENGINES, "engines"),
         (!manifest.file_formats.is_empty(), feature::DIAGRAMS, "file_formats"),
         (!manifest.importers.is_empty(), feature::IMPORTERS, "importers"),
+        (manifest.shared_lists.is_some(), feature::SHARED_LISTS, "shared_lists"),
+        (manifest.shared_lists.as_ref().is_some_and(|l| !l.write.is_empty()), feature::SHARED_LISTS_WRITE, "shared_lists.write"),
+        (!manifest.languages.is_empty(), feature::TEXTS, "languages"),
     ] {
         if present && !announced(name) {
             problems.push(format!("the manifest declares {what} but the hello does not list the feature {name:?}"));
@@ -156,6 +159,30 @@ mod tests {
         let sinks = ManifestBuilder::new("demo", "1.0.0").target("t").field("sinks", json!([{"id": "s", "name": "S", "push_label": "Push"}])).build().expect("a manifest with a sink");
         assert!(check(&sinks, &hello("demo", "1.0.0", "", &V1_1, &[])).iter().any(|p| p.contains("sinks")));
         assert!(check(&sinks, &hello("demo", "1.0.0", "", &V1_1, &[feature::SINKS])).iter().all(|p| !p.contains("sinks")));
+    }
+
+    // spec: EXT-561
+    #[test]
+    fn ext_561_shared_lists_and_languages_need_their_features_in_the_hello() {
+        let m = ManifestBuilder::new("demo", "1.0.0").target("t").field("shared_lists", json!({"name": "Lists", "icon": "list"})).field("languages", json!(["en"])).build().expect("a manifest with lists");
+        let found = check(&m, &hello("demo", "1.0.0", "", &V1_1, &[]));
+        assert!(found.iter().any(|p| p.contains("shared_lists")) && found.iter().any(|p| p.contains("languages")), "{found:?}");
+        let found = check(&m, &hello("demo", "1.0.0", "", &V1_1, &[feature::SHARED_LISTS, feature::TEXTS]));
+        assert!(found.iter().all(|p| !p.contains("shared_lists") && !p.contains("languages")), "{found:?}");
+    }
+
+    // spec: EXT-593
+    #[test]
+    fn ext_593_a_manifest_with_write_forms_needs_the_feature_in_the_hello_and_one_without_does_not() {
+        let with = |write: serde_json::Value| {
+            ManifestBuilder::new("demo", "1.0.0").target("t").field("read_only", json!(true)).field("shared_lists", json!({"name": "Lists", "icon": "list", "write": write})).build().expect("a manifest with lists")
+        };
+        let old = hello("demo", "1.0.0", "", &V1_1, &[feature::SHARED_LISTS]);
+        assert!(check(&with(json!([])), &old).iter().all(|p| !p.contains("shared_lists")));
+        let writes = with(json!([{"method": "PUT", "path": "/api/a/{id}"}]));
+        assert!(check(&writes, &old).iter().any(|p| p.contains("shared_lists.write")));
+        let new = hello("demo", "1.0.0", "", &V1_1, &[feature::SHARED_LISTS, feature::SHARED_LISTS_WRITE]);
+        assert!(check(&writes, &new).iter().all(|p| !p.contains("shared_lists")));
     }
 
     // spec: EXT-343

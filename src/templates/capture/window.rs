@@ -71,9 +71,9 @@ impl Menu {
                 if rows.is_empty() {
                     continue;
                 }
-                ui.label(muted(title).small());
+                ui.label(muted(title));
                 if let Some(why) = greyed {
-                    ui.label(muted(why).small());
+                    ui.label(muted(why));
                 }
                 for row in rows {
                     let text = format!("{}   {}{}", row.key, row.label, if row.group { " ▸" } else { "" });
@@ -87,7 +87,7 @@ impl Menu {
                 ui.separator();
                 ui.label(muted(format!("{} template key problem(s)", self.keys.problems.len())));
                 for (id, why) in &self.keys.problems {
-                    ui.label(muted(format!("{id}: {why}")).small());
+                    ui.label(muted(format!("{id}: {why}")));
                 }
             }
             theme::hint(ui, "Press the key. Esc: back.");
@@ -188,7 +188,7 @@ fn text_id() -> egui::Id {
 }
 
 impl Window {
-    /// Enter, Tab and Shift+Tab on lists as the note editor does them (TPL-035, EDIT-005: `lists::take_key_edit`, the same code). Each
+    /// Enter, Tab and Shift+Tab on lists as the note editor does them (TPL-035, EDIT-005, EDIT-500: `lists::take_key_edit`, the same code). Each
     /// step is an undo point of the text box before and after it, so one Ctrl+Z takes back one step. Before the text box, after the
     /// completion took its keys.
     fn list_keys(&mut self, ui: &egui::Ui, id: egui::Id) {
@@ -198,7 +198,7 @@ impl Window {
         let Some(mut state) = egui::TextEdit::load_state(ui.ctx(), id) else { return };
         let Some(range) = state.cursor.char_range() else { return };
         let (a, b) = (crate::markdown::char_to_byte(&self.text, range.primary.index.into()), crate::markdown::char_to_byte(&self.text, range.secondary.index.into()));
-        let Some((text, sel)) = ui.input_mut(|i| crate::lists::take_key_edit(i, &self.text, a.min(b)..a.max(b), |_, _| None)) else { return };
+        let Some((text, sel)) = ui.input_mut(|i| crate::lists::take_key_edit(i, &self.text, a.min(b)..a.max(b), crate::callout::quote_enter::enter)) else { return };
         let mut undoer = state.undoer();
         undoer.add_undo(&(range, self.text.clone()));
         self.text = text;

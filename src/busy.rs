@@ -327,6 +327,12 @@ pub struct Job<T> {
 }
 
 impl<T> Job<T> {
+    /// A job that ended and left no answer.
+    #[cfg(test)]
+    pub fn without_an_answer() -> Job<T> {
+        Job { rx: std::sync::mpsc::channel().1, cancel: None }
+    }
+
     /// The result if the job has ended: its value, or the message of a panic. `Empty` while it runs.
     pub fn try_recv(&self) -> Result<Result<T, String>, TryRecvError> {
         self.rx.try_recv()

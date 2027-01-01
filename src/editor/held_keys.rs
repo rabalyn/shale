@@ -237,6 +237,8 @@ impl NoteEditor {
         match e {
             Event::Text(_) | Event::Ime(_) => true,
             Event::Paste(_) => self.vim.paste_pending,
+            // Home and End are vim's, with Ctrl too
+            Event::Key { key: Key::Home | Key::End, modifiers: m, .. } => !(m.alt || m.shift && (m.ctrl || m.command)),
             Event::Key { key, modifiers: m, .. } => !(m.ctrl || m.command || m.alt || m.mac_cmd) && matches!(key, Key::Escape | Key::Enter | Key::Backspace | Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown),
             _ => false,
         }

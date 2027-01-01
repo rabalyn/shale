@@ -816,9 +816,9 @@ fn chat_573_what_git_still_keeps_after_a_synced_purge_is_said_and_waits_in_the_n
     assert!(!note_pending(&repo));
 }
 
-/// Wait until `done` says so, looking at it without a sleep (a hang guard of a minute, never a measure of speed).
+/// Wait until `done` says so, looking at it without a sleep (the hang guard, never a measure of speed).
 fn until(what: &str, done: impl Fn() -> bool) {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while !done() {
         assert!(std::time::Instant::now() < end, "{what}");
         std::thread::yield_now();

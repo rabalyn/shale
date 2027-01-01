@@ -1,0 +1,77 @@
+format = 1
+name = "PoE switch, 8 ports"
+description = "Switch that also powers the devices on its ports."
+role = "switch"
+keywords = ["network", "poe"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "port-1"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 1 (PoE out)"
+
+[[ports]]
+id = "port-2"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 2 (PoE out)"
+
+[[ports]]
+id = "port-3"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 3 (PoE out)"
+
+[[ports]]
+id = "port-4"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 4 (PoE out)"
+
+[[ports]]
+id = "port-5"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 5 (PoE out)"
+
+[[ports]]
+id = "port-6"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 6 (PoE out)"
+
+[[ports]]
+id = "port-7"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 7 (PoE out)"
+
+[[ports]]
+id = "port-8"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 8 (PoE out)"
+
+[[ports]]
+id = "uplink"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Uplink"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

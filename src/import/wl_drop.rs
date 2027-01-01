@@ -594,10 +594,10 @@ mod tests {
             drop(w0);
             drop(w1);
         });
-        let started = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         let got = drain(vec![(0, r0, f0), (1, r1, f1), (2, r2, f2)], 3, Duration::from_millis(400), MAX_DROP_BYTES);
         t.join().unwrap();
-        assert!(started.elapsed() < Duration::from_secs(60), "gives up on the silent one (it is never answered: a guard against a hang, DEV-130)");
+        assert!(Instant::now() < end, "gives up on the silent one (it is never answered: a guard against a hang, DEV-130)");
         assert_eq!((got[0].data.as_slice(), got[0].closed), (&b"file:///tmp/a.eml\r\n"[..], true));
         assert_eq!((got[1].data.len(), got[1].closed), (0, true));
         assert_eq!((got[2].data.len(), got[2].closed), (0, false));
@@ -770,9 +770,9 @@ mod tests {
         assert!(matches!(rig.event(), DropEvent::Hover { .. }));
         rig.drop_it();
         assert!(matches!(rig.event(), DropEvent::Busy));
-        let started = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         let DropEvent::Drop { parts, report, .. } = rig.event() else { panic!("not a drop") };
-        assert!(started.elapsed() < Duration::from_secs(60), "gives up on the silent kind (a guard against a hang, DEV-130)");
+        assert!(Instant::now() < end, "gives up on the silent kind (a guard against a hang, DEV-130)");
         assert_eq!(parts, vec![("text/uri-list".to_string(), vec![]), ("text/plain".to_string(), b"hello".to_vec())]);
         assert!(report[0].contains("while dragging no answer, after the drop no answer"), "{report:?}");
         assert!(report[1].contains("5 bytes"), "{report:?}");

@@ -347,7 +347,8 @@ fn edit_034_a_web_link_loads_in_the_background_and_is_kept() {
     let mut w = W::new("web", &note);
     let requests = |path: &str| server.state.lock().unwrap().requests.iter().filter(|r| *r == &format!("GET {path}")).count();
     let wait = |w: &mut W, url: &str| {
-        for _ in 0..200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             w.hl.frames(&mut w.app, 1);
             if w.app.link_preview.pages.contains_key(url) {
                 // the frame grows to the page in the frame after it arrived
@@ -752,4 +753,23 @@ fn edit_168_the_pointer_resting_on_the_mark_of_a_link_of_a_drawing_in_the_window
     w.hl.frame(&mut w.app, vec![Event::PointerMoved(Pos2::new(1480.0, 880.0))]);
     w.wait(0.8);
     assert!(w.open().is_none());
+}
+
+// spec: EDIT-037, UX-002
+#[test]
+fn edit_037_shift_arrows_resize_and_alt_arrows_move_the_preview_that_has_the_keyboard() {
+    let mut w = W::new("sizekeys", NOTE);
+    w.cursor_at("Ideas");
+    w.shift_k();
+    w.shift_k();
+    assert!(w.open().unwrap().focused);
+    let (width, height) = (w.open().unwrap().size.x, w.open().unwrap().size.y);
+    w.key(Key::ArrowRight, Modifiers::SHIFT, "");
+    w.key(Key::ArrowUp, Modifiers::SHIFT, "");
+    assert_eq!(w.open().unwrap().size, egui::vec2(width + 20.0, height - 20.0));
+    assert_eq!((w.app.cfg.link_preview_width, w.app.cfg.link_preview_height), ((width + 20.0).round() as u32, (height - 20.0).round() as u32), "kept like a drag");
+    let at = w.open().unwrap().rect.unwrap().min;
+    w.key(Key::ArrowDown, Modifiers::ALT, "");
+    assert_eq!(w.open().unwrap().rect.unwrap().min.y, at.y + 20.0);
+    assert_eq!(w.open().unwrap().scroll, 0.0, "none of them scrolls");
 }

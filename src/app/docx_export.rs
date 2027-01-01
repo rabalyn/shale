@@ -16,7 +16,7 @@ impl ShaleApp {
         let Some(f) = v.file(rel).filter(|f| f.kind == FileKind::Note) else { return };
         let name = f.display_name();
         let text = self.note_text(rel);
-        let opts = crate::pdf::export::ExportOptions { numbered_headings: self.cfg.numbered_headings, ..crate::pdf::export::ExportOptions::for_note() }.with_note_properties(&text);
+        let opts = crate::pdf::export::ExportOptions { numbered_headings: self.cfg.numbered_headings, ..crate::pdf::export::ExportOptions::note(self.shape_makers()) }.with_note_properties(&text);
         let original = crate::docx_export::original_of(v, rel, &text);
         let path = v.root.join("exports").join(format!("{name}.docx"));
         let pandoc = crate::import::docx::locate(&self.cfg.pandoc_path);

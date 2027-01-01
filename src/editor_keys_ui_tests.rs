@@ -83,3 +83,18 @@ fn key_051_in_the_reading_view_and_a_read_only_note_the_global_key_works() {
     fx.press(Key::H, CTRL);
     assert!(!fx.bar().open && !sidebar_has_keyboard(&fx));
 }
+
+// spec: EDIT-023, UX-002
+#[test]
+fn edit_023_alt_enter_follows_the_link_under_the_cursor() {
+    let mut fx = Fx::new("follow", "see [[Tabs]] now\n");
+    let alt = Modifiers { alt: true, ..Modifiers::NONE };
+    fx.select(0, 0);
+    fx.press(Key::Enter, alt);
+    assert_eq!(fx.app.tabbar.tabs[fx.app.tabbar.active].view.path(), Some(Path::new("Start here.md")), "off a link nothing happens");
+    assert_eq!(fx.text(), "see [[Tabs]] now\n", "and no line is typed");
+    fx.select(7, 7);
+    fx.press(Key::Enter, alt);
+    fx.frames(3);
+    assert_ne!(fx.app.tabbar.tabs[fx.app.tabbar.active].view.path(), Some(Path::new("Start here.md")), "the link is followed");
+}

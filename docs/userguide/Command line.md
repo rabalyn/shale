@@ -13,9 +13,9 @@ the help, the usage lines and the error messages always match.
 
 | Command | What it does |
 |---|---|
-| `shale export pdf <note or folder> -o <file.pdf>` | a note as a PDF, or a folder as a book ([[PDF]]) |
+| `shale export pdf <note or folder> -o <file.pdf>` | a note as a PDF, or a folder as a book, with what the export dialog starts with ([[PDF]]) |
 | `shale export docx <note> -o <file.docx>` | a note as a Word file; needs pandoc |
-| `shale export site <output folder> [--dry-run]` | the vault as a Hugo site, without pushing it ([[Publishing a vault]]) |
+| `shale export site <output folder> [--dry-run] [--no-notices]` | the vault as a Hugo site, without pushing it ([[Publishing a vault]]) |
 | `shale export xwiki <output folder> [--dry-run]` | the pages of the notes your XWiki rules choose, as XWiki 2.1 files, without pushing them and without any network; `xwiki` is the word of the XWiki add-on, and any add-on that pushes names its own word the same way ([[Publishing a vault#Publishing to an XWiki]]) |
 | `shale export addon <word> <output folder> [--dry-run]` | the same for any add-on that pushes, named by its word (`shale export xwiki …` is short for it); a word no add-on has is exit code 2 |
 | `shale import files <files…> --folder <folder> [--tag <tag>]` | imports mails, events, notes, pictures, PDFs and other files into the vault as the Import dialog does; what was imported before is skipped; for mails, events and posts `--folder` is a subfolder of their source folder (`addons/Mail`, `addons/Social`), as in the dialog |
@@ -24,13 +24,14 @@ the help, the usage lines and the error messages always match.
 | `shale update install` | downloads, verifies and installs the newest Shale |
 | `shale typst-template install <entry> [--dry-run]` | installs a template of the Typst Universe list (for example `modern-hsh-thesis`) as the **Install** button of the PDF dialog does: pinned versions, checked checksums, no plugins; exit code 2 lists the entries there are ([[PDF]]) |
 | `shale completions <bash\|zsh\|fish\|powershell>` | prints the completion script of a shell, made from the same table as the help |
-| `shale publish site [--take-over] [--personal-data-checked] [--confirm-target] [--dry-run]` | the site, pushed to the publish remote of the vault; it stops with exit code 7 and lists what looks like personal data unless `--personal-data-checked` says you checked it (`--dry-run` only lists the findings and publishes nothing), and when this computer has not confirmed the publish address unless `--confirm-target` says it is right ([[Publishing a vault]]) |
+| `shale publish site [--take-over] [--without-notes] [--personal-data-checked] [--confirm-target] [--no-notices] [--dry-run]` | the site, pushed to the publish remote of the vault; it stops with exit code 7 and lists what looks like personal data unless `--personal-data-checked` says you checked it (`--dry-run` only lists the findings and publishes nothing), when the site has no note and an earlier one is published unless `--without-notes` says so, and when this computer has not confirmed the publish address unless `--confirm-target` says it is right ([[Publishing a vault]]) |
 | `shale push <add-on>/<sink> [--dry-run] [--only <note>]… [--password-stdin] [--cookie-stdin]` | pushes the notes the sink's rules choose to where an add-on sends them, as the button on Settings → Add-ons → Publishing does (`--only` pushes just the notes you name, by their path in the vault, one `--only` for each); exit code 0 done, 3 partly done, 1 failed, 4 no login stored or a login that was refused |
 | `shale publish xwiki [--dry-run] [--only <note>]… [--password-stdin] [--cookie-stdin]` | pushes the chosen notes to your XWiki, the same run as `shale push xwiki/push` (with `--cookie-stdin` you hand over the cookies of your browser session when the wiki signs in by SSO); a page somebody changed there is refused and listed, never overwritten; exit code 3 when a page was refused or failed ([[Publishing a vault#Publishing to an XWiki]]) |
 | `shale publish addon <word> [--dry-run] [--only <note>]…` | the same for any add-on that pushes, named by its word (`shale publish xwiki …` is short for it); a word no add-on has is exit code 2 |
 | `shale vault check [--fix]` | the files and folders whose names break on another system; `--fix` renames them and updates the links (needs the vault alone) |
 | `shale update check` | whether a newer Shale was released ([[Updates]]) |
 | `shale sync now` | syncs the vault with git: commit, fetch, merge and push, like **Sync now** in the window ([[Git sync]]) |
+| `shale sync drop-folder <folder>` | says that a drive or share inside the vault that is away or empty is meant to go, so the next sync takes the files that are not in it for deleted and Shale writes there again ([[Git sync]]) |
 | `shale sync status` | whether the vault is a git repository, and what a sync would do ([[Git sync]]) |
 | `shale capture <key> [text]` | opens the capture of the template with that key in the running Shale and brings the window to the front (a drop-in goes into the open note instead; with none open it fails and writes nothing); the text is the `{{selection}}` of the template; `--list` prints the keys and names; without a running Shale, exit code 5 ([[Templates#Capture]]) |
 | `shale status` | what the running Shale says of itself: its version, the vault it has open and what it is busy with; or that none runs |
@@ -50,6 +51,9 @@ paths, for that run only; the bar then says "with content". A log stops growing 
 When you close the window, Shale prints what the log could not see (kinds of action it never logged, and how often a key press
 or a click had no visible result) as a short text in the terminal. Nothing is ever sent anywhere. `--dev` does not go with
 `--screenshot` or `--record`.
+
+`export pdf`, `export site` and `publish site` take `--no-notices`: it leaves out the line below a drawing that names
+the makers of its shapes ([[Drawings]]). Without it the line is there.
 
 `export pdf`, `export docx` and `export site` take `--web-images`: the images that a note links from the web are then
 downloaded and included (the box "Include images from the web" of the export dialogs). Without it they stay links. An
@@ -129,7 +133,7 @@ port and has no MCP over HTTP). It is **off by default**: turn on **Let AI tools
 - Every command of the table is a tool, with the arguments and options as its schema (`tools/list`), except
   `completions` and `mcp` itself. `vault check --fix` is not offered: renaming is done in the app only.
 - A tool that only reads (`vault check`, `sync status`, `update check`, `status`, `mail fetch`) runs at once.
-- A tool that changes things (the exports, `publish site`, `publish xwiki`, `import files`, `import <importer>`, `sync now`, `update install`, `typst-template install`) is marked
+- A tool that changes things (the exports, `publish site`, `publish xwiki`, `import files`, `import <importer>`, `sync now`, `sync drop-folder`, `update install`, `typst-template install`) is marked
   destructive, and **Shale asks you in its window each time** ("Let an AI tool run this?", showing the command, with Allow and
   Deny). The question is in the window, never in the chat: an AI tool can pretend you said yes, and text in a note can steer it.
 - **Without a Shale window** such a tool is refused; only the tools that read run.

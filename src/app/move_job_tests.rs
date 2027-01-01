@@ -124,11 +124,11 @@ fn vault_076_the_autosave_the_watcher_and_every_user_of_the_lock_wait_for_the_mo
     // every other writer of the program takes the lock of the vault's files first (sync, add-ons, mail, chat, group lists)
     assert!(w.app.sync.tree.try_hold().is_none());
     // and on the window's thread it is refused at once, never waited for
-    let waits = w.app.sync.tree.waits();
+    let waits = w.app.sync.tree.waits_here();
     assert!(w.app.hold_sync_tree().is_none());
     assert!(w.app.hold_sync_tree_following().is_none());
     assert!(w.app.try_hold_sync_tree().is_none());
-    assert_eq!(w.app.sync.tree.waits(), waits);
+    assert_eq!(w.app.sync.tree.waits_here(), waits);
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("is being moved")), "{:?}", w.app.toasts);
     // text that is unsaved after all is not saved, and a file from outside is not read in, however long the move takes
     let (note, _) = {
@@ -1035,6 +1035,57 @@ fn data_044_the_vault_is_not_switched_over_a_clean_unplaced_note() {
     assert!(w.app.toasts.iter().any(|(t, _)| t.contains("B.md")), "{:?}", w.app.toasts);
 }
 
+/// Is `want` a line of a file or of an open note below `W`? (Whole lines, and not the page a new vault opens with: a short text is found there by chance.)
+fn held_somewhere(w: &W, want: &str) -> bool {
+    let open = w.app.notes.iter().filter(|(p, _)| p.starts_with("W")).map(|(_, d)| d.text.to_string());
+    texts_below(&w.dir.join("W")).into_iter().chain(open).any(|t| t.lines().any(|l| l == want))
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_new_note_at_the_path_of_an_unplaced_note_does_not_take_its_text_away() {
+    for edited in [false, true] {
+        let (mut w, _recovery) = clean_lost_note(if edited { "create-edited" } else { "create-clean" });
+        if edited {
+            type_into(&mut w, "W/B.md", "typed\n");
+        }
+        w.app.cfg.date_prefix_new_notes = false;
+        let made = w.app.create_note(Path::new("W"), "B", false).unwrap();
+        type_into(&mut w, &crate::vault::rel_to_string(&made), "new\n");
+        let _ = w.app.flush_all();
+        w.app.rescan();
+        let _ = w.app.flush_all();
+        for want in if edited { vec!["b", "typed", "new"] } else { vec!["b", "new"] } {
+            assert!(held_somewhere(&w, want), "edited {edited}, made {made:?}: “{want}” is nowhere; {:?}", w.app.toasts);
+        }
+    }
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_a_file_that_a_sync_brings_to_the_path_does_not_replace_a_clean_unplaced_note() {
+    let (mut w, _recovery) = clean_lost_note("clean-sync");
+    let rel = Path::new("W").join("B.md");
+    fs::write(w.dir.join(&rel), "theirs\n").unwrap();
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    w.app.after_sync(&root, Ok(crate::gitsync::Report { changed: vec![rel], ..Default::default() }));
+    let _ = w.app.flush_all();
+    assert!(held_somewhere(&w, "b") && held_somewhere(&w, "theirs"), "{:?}", w.app.toasts);
+}
+
+// spec: DATA-044
+#[test]
+fn data_044_opening_a_file_that_came_to_the_path_does_not_replace_a_clean_unplaced_note() {
+    let (mut w, _recovery) = clean_lost_note("clean-open");
+    let rel = Path::new("W").join("B.md");
+    fs::write(w.dir.join(&rel), "theirs\n").unwrap();
+    // the index knows the file before the window has looked at its buffers
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(&rel, false);
+    let _ = w.app.flush_all();
+    assert!(held_somewhere(&w, "b") && held_somewhere(&w, "theirs"), "{:?}", w.app.toasts);
+}
+
 // spec: VAULT-078
 #[test]
 fn vault_078_the_refusal_of_a_move_or_a_vault_switch_names_the_file_and_says_save_as() {
@@ -1150,4 +1201,77 @@ fn data_044_a_canvas_without_a_file_blocks_nothing_and_says_that_it_is_gone() {
     let want = crate::i18n::tr_args("unplaced-canvas-gone", &[("name", "C.canvas")]);
     assert!(w.hl.text.iter().any(|(t, _)| t.contains(&want)), "{:?}", w.hl.text);
     assert!(w.app.prepare_vault_switch(), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-080
+/// Another program has a file of the folder open: nothing moves, the text typed since is saved at the old place, and the message says what to do.
+#[cfg(windows)]
+#[test]
+fn vault_080_a_folder_with_a_file_that_another_program_has_open_stays_and_the_message_says_so() {
+    let mut w = with_open_folder("held");
+    let held = fs::File::open(w.dir.join("V").join("A.md")).unwrap();
+    w.app.start_move(Path::new("V"), Path::new("X")).unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    let said = |w: &W| w.app.toasts.iter().any(|(t, _)| t.contains("Moving “V” failed") && t.contains("another program has “V/A.md” open"));
+    assert!(said(&w), "{:?}", w.app.toasts);
+    assert!(w.dir.join("V").join("B.md").exists() && !w.dir.join("X").join("V").exists());
+    type_into(&mut w, "V/B.md", "kept");
+    w.app.flush_all().unwrap();
+    assert!(read(&w, "V/B.md").contains("kept"));
+    drop(held);
+    w.app.start_move(Path::new("V"), Path::new("X")).unwrap();
+    w.hl.frames(&mut w.app, 2);
+    w.app.finish_move_job();
+    assert!(w.dir.join("X").join("V").join("A.md").exists(), "{:?}", w.app.toasts);
+}
+
+// spec: VAULT-080
+#[test]
+fn vault_080_a_message_about_a_note_that_was_not_updated_names_only_a_few_that_were() {
+    let changed: Vec<PathBuf> = (0..100).map(|i| PathBuf::from(format!("N{i}.md"))).collect();
+    let failed = [(PathBuf::from("L.md"), "held".to_string())];
+    let few = super::rewrite_problems("Renamed", &changed[..5], &failed).unwrap();
+    assert!(few.contains("“N4.md”.") && !few.contains("more"), "{few}");
+    let many = super::rewrite_problems("Renamed", &changed, &failed).unwrap();
+    assert!(many.contains("“L.md” (held)") && many.contains("“N4.md”, and 95 more.") && !many.contains("N5.md"), "{many}");
+}
+
+// spec: VAULT-072, VAULT-076
+/// The folder `V` is held in the middle of its move while the person types into its two open notes and into an open note that links in; then the
+/// job ends with an error and only `A` is in the new folder. Every typed word is in the file its note has, and the next start puts the link right.
+#[test]
+fn vault_072_text_typed_during_a_move_that_fails_halfway_is_in_the_file_of_each_note() {
+    let mut w = with_open_folder("typed-part");
+    fs::write(w.dir.join(LINKER), "see [[V/A]] here\n").unwrap();
+    w.app.vault.as_mut().unwrap().rescan();
+    w.app.open(Path::new(LINKER), true);
+    w.quiet();
+    let open = gate(&mut w);
+    let root = w.dir.to_path_buf();
+    w.app.move_job.fail = true;
+    w.app.move_job.after = Some(Box::new(move || {
+        fs::create_dir_all(root.join("V")).unwrap();
+        fs::rename(root.join("W").join("B.md"), root.join("V").join("B.md")).unwrap();
+    }));
+    w.app.start_rename(Path::new("V"), "W").unwrap();
+    w.hl.frames(&mut w.app, 2);
+    assert!(w.app.move_job.running());
+    for (rel, what) in [("V/A.md", "typed-a\n"), ("V/B.md", "typed-b\n"), (LINKER, "typed-l\n")] {
+        type_into(&mut w, rel, what);
+    }
+    finish(&mut w, open);
+    w.app.flush_all().unwrap();
+    assert!(read(&w, "W/A.md").contains("typed-a") && !w.dir.join("V").join("A.md").exists());
+    assert!(read(&w, "V/B.md").contains("typed-b") && !w.dir.join("W").join("B.md").exists());
+    assert!(read(&w, LINKER).contains("typed-l"), "{}", read(&w, LINKER));
+    // the link of the open note is left to the journal, and the next start finishes it in the text the note has by then
+    let v = w.app.vault.as_mut().unwrap();
+    assert_eq!(journals(&default_base(), &v.root).len(), 1);
+    v.rescan();
+    v.recover_moves(crate::git::TreeGuard::shared_test(), &default_base());
+    v.rescan();
+    let v = w.app.vault.as_ref().unwrap();
+    assert_eq!(v.notes[Path::new(LINKER)].resolved, [Some(Path::new("W").join("A.md"))], "{}", read(&w, LINKER));
+    assert!(read(&w, LINKER).contains("typed-l"));
 }

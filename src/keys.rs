@@ -7,6 +7,7 @@
 //! a default like `"Space f f"`; a new scope is a variant of [`Scope`] plus its name.
 
 use crate::keymap_view::Layout;
+use crate::typed_ahead::{self, TypedAhead};
 use eframe::egui::{Event, InputState, Key, Modifiers};
 use std::collections::{BTreeMap, HashMap};
 
@@ -46,8 +47,21 @@ pub enum Scope {
 
 impl Scope {
     /// The scopes in the order the keybindings list shows them.
-    pub const ALL: [Scope; 12] =
-        [Scope::Global, Scope::FileList, Scope::SearchResults, Scope::ListWindow, Scope::MAIL_VIEW, Scope::MainViews, Scope::NoteView, Scope::Editor, Scope::EditorNormal, Scope::Boards, Scope::FORGE_TREE, Scope::CHAT_BOX];
+    pub const ALL: [Scope; 13] = [
+        Scope::Global,
+        Scope::FileList,
+        Scope::SearchResults,
+        Scope::ListWindow,
+        Scope::MAIL_VIEW,
+        Scope::MainViews,
+        Scope::NoteView,
+        Scope::Editor,
+        Scope::EditorNormal,
+        Scope::Boards,
+        Scope::FORGE_TREE,
+        Scope::SHARED_LISTS,
+        Scope::CHAT_BOX,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -301,6 +315,8 @@ macro_rules! actions {
 actions! {
     // no default keys (KEY-075): the panes have Ctrl+0 to Ctrl+9 and, in vim normal mode, Space w h / l
     FocusSidebar => "global.focus_sidebar", "Keyboard one place to the left (pane, then left sidebar)", Global, [];
+    // EXT-570: no default key; again it goes on to the lists of the next add-on
+    SharedListsShow => "global.shared_lists", "Show the shared lists (again: those of the next add-on)", Global, [];
     FocusEditor => "global.focus_editor", "Keyboard one place to the right (sidebar, then panes)", Global, [];
     ShowFiles => "global.show_files", "File list with the keyboard in it", Global, ["Ctrl+Shift+E"];
     Search => "global.search", "Search notes, mail and posts", Global, ["Ctrl+Shift+F"];
@@ -312,6 +328,18 @@ actions! {
     NewNote => "global.new_note", "New note", Global, ["Ctrl+N"];
     // only while an add-on can make a diagram (EXT-513); no default key
     NewDiagram => "global.new_diagram", "New draw.io diagram", Global, [];
+    ShapePanel => "global.shape_panel", "Shapes panel of a drawing: open or close", Global, [];
+    ShapePicker => "global.shape_picker", "Shapes picker of a drawing", Global, [];
+    ShapeNotices => "global.shape_notices", "About these shapes of a drawing", Global, [];
+    UpdateShapes => "global.update_shapes", "Update shapes of a drawing", Global, [];
+    CableColours => "global.cable_colours", "Coloured cables of a drawing: on or off", Global, [];
+    CableColoursOff => "global.cable_colours_off", "Coloured cables of a drawing: off", Global, [];
+    CableColoursOwn => "global.cable_colours_own", "Coloured cables of a drawing: each cable its own", Global, [];
+    CableColoursByKind => "global.cable_colours_kind", "Coloured cables of a drawing: one hue per kind", Global, [];
+    StraightenConnection => "global.straighten_connection", "Straighten connection of a drawing", Global, [];
+    ConnectDrawing => "global.connect_drawing", "Connect a device or cable of a drawing", Global, [];
+    RemoveBends => "global.remove_bends", "Remove the bends of the selected cables of a drawing", Global, [];
+    SignalTints => "global.signal_tints", "Tints of the signal way in a drawing: on or off", Global, [];
     ToggleReading => "global.toggle_reading", "Edit / reading view", Global, ["Ctrl+E"];
     Back => "global.back", "Back", Global, ["Alt+Left"];
     Forward => "global.forward", "Forward", Global, ["Alt+Right"];
@@ -324,16 +352,37 @@ actions! {
     UserGuide => "global.user_guide", "Open the user guide", Global, ["F1"];
     PrevTab => "global.prev_tab", "Previous tab", Global, ["Ctrl+PageUp"];
     NextTab => "global.next_tab", "Next tab", Global, ["Ctrl+PageDown"];
+    // no default keys: Ctrl+Shift+PageUp / PageDown are the thread's (NAV-016)
+    PinTab => "global.pin_tab", "Pin or unpin tab", Global, [];
+    MoveTabLeft => "global.move_tab_left", "Move tab left", Global, [];
+    MoveTabRight => "global.move_tab_right", "Move tab right", Global, [];
+    FocusRightSidebar => "global.focus_right_sidebar", "Keyboard into the right sidebar", Global, [];
+    SidebarLeftWider => "global.left_sidebar_wider", "Left sidebar wider", Global, [];
+    SidebarLeftNarrower => "global.left_sidebar_narrower", "Left sidebar narrower", Global, [];
+    SidebarRightWider => "global.right_sidebar_wider", "Right sidebar wider", Global, [];
+    SidebarRightNarrower => "global.right_sidebar_narrower", "Right sidebar narrower", Global, [];
+    PaneWider => "global.pane_wider", "Pane wider", Global, [];
+    PaneNarrower => "global.pane_narrower", "Pane narrower", Global, [];
+    PictureWider => "global.picture_wider", "Picture at the cursor: wider", Global, [];
+    PictureNarrower => "global.picture_narrower", "Picture at the cursor: narrower", Global, [];
+    TextCursor => "global.text_cursor", "Text cursor in the reading view, mail or message", Global, [];
     SplitRight => "global.split_right", "Split right: open this tab in a new pane to the right", Global, ["Ctrl+Backslash"];
     NextPane => "global.next_pane", "Focus the next pane", Global, ["F6"];
     PrevPane => "global.prev_pane", "Focus the previous pane", Global, ["Shift+F6"];
     ClosePane => "global.close_pane", "Close the pane (with its tabs)", Global, ["Ctrl+Shift+W"];
+    NotifyList => "global.notify_list", "List of notifications: open it with the keyboard in it, or close it", Global, ["Ctrl+Shift+H"];
     NotifyOpenNewest => "global.notify_open_newest", "Open the newest unread notification", Global, [];
     NotifyNext => "global.notify_next", "Open the next unread notification (cycles through them)", Global, ["Ctrl+Shift+X"];
     NotifyDismissAll => "global.notify_dismiss_all", "Dismiss all notifications (banners go, all are marked read)", Global, ["Ctrl+Shift+R"];
     CaptureOpen => "capture.open", "Capture: the one-key menu of the drop-ins and captures", Global, ["Ctrl+Shift+N"];
+    // no default key (TASK-010)
+    TickTask => "global.tick_task", "Tick a to-do…", Global, [];
     NotifyDnd => "global.notify_dnd", "Do not disturb: switch it on or off (notifications are only listed)", Global, ["Ctrl+Shift+A"];
     AlternateView => "global.alternate_view", "Alternate view: swap with the previous view of this tab (again: back)", Global, ["Ctrl+Tab"];
+    // the interface size (CFG-099): these work in every place, also in a dialog
+    InterfaceLarger => "global.interface_larger", "Interface size: larger", Global, ["Ctrl+Plus", "Ctrl+Equals", "Ctrl+Shift+Plus"];
+    InterfaceSmaller => "global.interface_smaller", "Interface size: smaller", Global, ["Ctrl+Minus"];
+    InterfaceReset => "global.interface_reset", "Interface size: back to 100 %", Global, [];
     // Ctrl+0: the left sidebar, Ctrl+1 to Ctrl+9: the Nth pane in screen order (KEY-075)
     FocusPane0 => "global.focus_pane_0", "Sidebar / file list", Global, ["Ctrl+0"];
     FocusPane1 => "global.focus_pane_1", "Pane 1", Global, ["Ctrl+1"];
@@ -395,15 +444,16 @@ actions! {
     NoteGroup => "note.group", "Note: Contact group (a link to it, or its people)", NoteView, [];
     NoteCallout => "note.callout", "Note: Callout button (opens its menu of the callout types)", NoteView, [];
     NoteInsertMenu => "note.insert_menu", "Note: Insert menu (every entry usable by keyboard)", NoteView, ["Alt+Shift+I"];
+    NoteLinkMenu => "note.link_menu", "Note: Link menu (every entry usable by keyboard)", NoteView, ["Alt+Shift+K"];
     NoteClear => "note.clear", "Note: Clear formatting button", NoteView, ["Alt+X"];
-    // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): definable, with no default key
-    NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, [];
-    NoteReference => "note.reference", "Note: Insert reference button (thesis bar; opens the picker of labels)", NoteView, [];
-    NoteLabel => "note.label", "Note: Label button (thesis bar; asks for an id)", NoteView, [];
-    NoteMarkers => "note.thesis_insert", "Note: Insert menu button (thesis bar; markers and blocks, opens its menu)", NoteView, [];
-    NotePart => "note.thesis_part", "Note: Part menu button (thesis bar; opens its menu)", NoteView, [];
-    NoteCaptions => "note.thesis_captions", "Note: Captions menu button (thesis bar; opens its menu)", NoteView, [];
-    NoteFormula => "note.formula", "Note: Formula… button (thesis bar; opens the formula builder)", NoteView, [];
+    // The buttons of the thesis bar (EDIT-130 to EDIT-132, EDIT-150)
+    NoteCite => "note.cite", "Note: Insert citation button (thesis bar; opens the picker of keys)", NoteView, ["Alt+Shift+B"];
+    NoteReference => "note.reference", "Note: Insert reference button (thesis bar; opens the picker of labels)", NoteView, ["Alt+Shift+R"];
+    NoteLabel => "note.label", "Note: Label button (thesis bar; asks for an id)", NoteView, ["Alt+Shift+N"];
+    NoteMarkers => "note.thesis_insert", "Note: Insert menu button (thesis bar; markers and blocks, opens its menu)", NoteView, ["Alt+Shift+T"];
+    NotePart => "note.thesis_part", "Note: Part menu button (thesis bar; opens its menu)", NoteView, ["Alt+Shift+P"];
+    NoteCaptions => "note.thesis_captions", "Note: Captions menu button (thesis bar; opens its menu)", NoteView, ["Alt+Shift+C"];
+    NoteFormula => "note.formula", "Note: Formula… button (thesis bar; opens the formula builder)", NoteView, ["Alt+Shift+E"];
     NoteThesisBar => "note.thesis_bar", "Note: Show or hide the thesis bar for this tab", NoteView, [];
     NoteReading => "note.reading", "Note: Edit / reading view button", NoteView, ["Alt+V"];
     NotePreview => "note.preview", "Note: Markdown preview button", NoteView, ["Alt+P"];
@@ -432,7 +482,8 @@ actions! {
     // the choice of one download in the list of a link source (EXT-450)
     LinkSize => "note.link_size", "Next size of the picture that is downloaded", Editor, ["Alt+Shift+S"];
     LinkLocation => "note.link_location", "Keep or remove the location of the picture that is downloaded", Editor, ["Alt+Shift+G"];
-    // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054)
+    NoteFollowLink => "note.follow_link", "Follow the link under the cursor", Editor, ["Alt+Enter"];
+    // the one key that shadows a Global one while the editor has the keyboard (KEY-051, KEY-054); the chat box keys are listed after it (EXT-067)
     NoteReplace => "note.replace", "Find and replace in the note (opens the find bar with its replace row)", Editor, ["Ctrl+H"];
     NormalAlternate => "normal.alternate_view", "Back to the previous view of this tab (again: forward)", EditorNormal, ["Space Tab", "Ctrl+6"];
     // vim's page keys (EDIT-294, KEY-081): Ctrl+F and Ctrl+B shadow the find bar and the left sidebar in normal mode only
@@ -576,6 +627,11 @@ impl Action {
         LINK_LIST_ACTIONS.contains(&self)
     }
 
+    /// The keys that open the list of a menu (KEY-090).
+    pub fn opens_key_list(self) -> bool {
+        matches!(self, Action::NoteInsertMenu | Action::NoteLinkMenu | Action::NoteMarkers | Action::NotePart | Action::NoteCaptions)
+    }
+
     /// The actions of the thesis bar (EDIT-130 to EDIT-132, EDIT-150): none has a default key.
     pub fn is_thesis_button(self) -> bool {
         THESIS_ACTIONS.contains(&self)
@@ -648,6 +704,11 @@ impl LinkKey {
 /// Ctrl chords of text editing, which a Global binding must not swallow.
 const RESERVED_TEXT: [(bool, Key); 7] = [(false, Key::A), (false, Key::C), (false, Key::V), (false, Key::X), (false, Key::Z), (false, Key::Y), (true, Key::Z)];
 
+/// A chord that types no character: with Ctrl or Alt, a function key or the Menu key.
+fn types_nothing(c: Chord) -> bool {
+    c.ctrl || c.alt || c.key.name() == "Menu" || c.key.name().strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok())
+}
+
 /// Take this chord's key press out of the frame's input, if it was pressed with exactly these
 /// modifiers (so Ctrl+Alt+L is not Ctrl+L). A bare key, or an Alt key (without Ctrl), also takes the
 /// character it typed, so a binding like `Space f f` or `Alt+B` never reaches a text box or vim as typing.
@@ -696,6 +757,8 @@ pub struct Keymap {
     pending: HashMap<Scope, (Vec<Chord>, f64)>,
     /// Set while the keybindings dialog records a key: nothing may trigger meanwhile.
     pub recording: bool,
+    /// What a poll took out of its frame to act later (KEY-091); the app hands it over at the end of the frame.
+    rest: TypedAhead,
 }
 
 impl Default for Keymap {
@@ -718,7 +781,7 @@ impl Keymap {
     }
 
     fn on(mac: bool, windows: bool) -> Keymap {
-        Keymap { custom: BTreeMap::new(), kept: BTreeMap::new(), mac, windows, layout: None, pending: HashMap::new(), recording: false }
+        Keymap { custom: BTreeMap::new(), kept: BTreeMap::new(), mac, windows, layout: None, pending: HashMap::new(), recording: false, rest: TypedAhead::default() }
     }
 
     /// This keymap for a keyboard layout (KEY-069): the defaults that the layout types only with AltGr are the other ones.
@@ -802,17 +865,18 @@ impl Keymap {
         own
     }
 
-    /// The single-chord Alt key of `a` (Alt without Ctrl or Shift), the one the badges and underlines show
-    /// while Alt is held (KEY-016, MAIL-229); `None` when it has none.
-    pub fn alt_chord(&self, a: Action) -> Option<Chord> {
-        self.bindings(a).into_iter().find(|b| b.0.len() == 1 && b.0[0].alt && !b.0[0].ctrl && !b.0[0].shift).map(|b| b.0[0])
-    }
-
     /// The text of the key of `a` for a badge: `B`, `1`, `,`, and `⇧Y` for Alt+Shift+Y (KEY-016); `None`
     /// without a single-chord Alt key (with or without Shift, but not with Ctrl).
     pub fn alt_badge(&self, a: Action) -> Option<String> {
         let c = self.bindings(a).into_iter().find(|b| b.0.len() == 1 && b.0[0].alt && !b.0[0].ctrl)?.0[0];
-        let key = c.key.symbol_or_name().to_uppercase();
+        // the arrows as the key column writes them: the badge's font has no `⏴`
+        let key = match c.key {
+            Key::ArrowLeft => "←".to_string(),
+            Key::ArrowRight => "→".to_string(),
+            Key::ArrowUp => "↑".to_string(),
+            Key::ArrowDown => "↓".to_string(),
+            k => k.symbol_or_name().to_uppercase(),
+        };
         Some(if c.shift { format!("{SHIFT_MARK}{key}") } else { key })
     }
 
@@ -859,6 +923,44 @@ impl Keymap {
         !self.recording && self.bindings(a).iter().any(|b| b.0.len() == 1 && consume_exact(input, b.0[0]))
     }
 
+    /// [`Keymap::take`] for the keys that type nothing (with Ctrl or Alt, a function key, the Menu key): safe to read
+    /// before any view has had the keyboard.
+    pub fn take_untyped(&self, input: &mut InputState, a: Action) -> bool {
+        !self.recording && self.bindings(a).iter().any(|b| b.0.len() == 1 && types_nothing(b.0[0]) && consume_exact(input, b.0[0]))
+    }
+
+    /// The menu key in its place among the keys of the frame (KEY-091, KEY-092), read before the other shortcuts:
+    /// taken when no press stands before it, and what follows it waits. After another press it waits itself, so that
+    /// press acts first.
+    pub fn take_untyped_in_order(&mut self, input: &mut InputState, a: Action) -> bool {
+        if self.recording {
+            return false;
+        }
+        let chords: Vec<Chord> = self.bindings(a).iter().filter(|b| b.0.len() == 1 && types_nothing(b.0[0])).map(|b| b.0[0]).collect();
+        let Some((at, chord)) = input.events.iter().enumerate().find_map(|(at, e)| chords.iter().find(|c| is_press_of(e, **c)).map(|c| (at, *c))) else { return false };
+        if input.events[..at].iter().any(|e| is_new_press(e) || (!matches!(e, Event::Key { .. }) && typed_ahead::is_keyboard(e))) {
+            self.wait(input, at);
+            return false;
+        }
+        let next = take_press(input, at, chord.ctrl);
+        self.wait(input, next);
+        true
+    }
+
+    /// Every press from the event at `at` on leaves the frame. It goes in front of what an earlier poll of this frame
+    /// took: that was typed later.
+    fn wait(&mut self, input: &mut InputState, at: usize) {
+        let mut rest = TypedAhead::default();
+        rest.take_from(input, at);
+        rest.append(std::mem::take(&mut self.rest));
+        self.rest = rest;
+    }
+
+    /// What the polls of this frame left for later, for [`typed_ahead::keep`].
+    pub fn take_rest(&mut self) -> TypedAhead {
+        std::mem::take(&mut self.rest)
+    }
+
     /// Can `a` take `b`? The error is the message for the user (KEY-004, KEY-005).
     pub fn check(&self, a: Action, b: &Binding) -> Result<(), String> {
         self.check_rules(a, b)?;
@@ -874,7 +976,8 @@ impl Keymap {
         let scope = a.def().scope;
         let first = b.0[0];
         let function_key = first.key.name().strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok());
-        if scope.is_text_scope() && !first.ctrl && !first.alt && !function_key {
+        // the menu key of a row may be a single letter, as it could while it was the mail view's alone: it is then read there only
+        if scope.is_text_scope() && !types_nothing(first) && a != Action::MAIL_MENU {
             return Err(format!("{} needs Ctrl or Alt: a shortcut that works everywhere must not get in the way of typing", b.display()));
         }
         // a bare key would take the single keys of the views (j, k, …): the main views start with Space
@@ -890,6 +993,10 @@ impl Keymap {
             if !first.ctrl && !first.alt && !no_typing {
                 return Err(format!("{} needs Ctrl or Alt: the search field of the window has the keyboard", b.display()));
             }
+        }
+        // the shared lists read one key at a time (EXT-571)
+        if scope == Scope::SHARED_LISTS && b.0.len() > 1 {
+            return Err(format!("{} is a sequence; the shared lists take one key", b.display()));
         }
         if b.0.len() == 1 && scope.is_text_scope() && RESERVED_TEXT.iter().any(|(shift, key)| first.ctrl && !first.alt && first.shift == *shift && first.key == *key) {
             return Err(format!("{} is reserved for text editing", b.display()));
@@ -1043,12 +1150,21 @@ impl Keymap {
         self.poll_with(input, scopes, false)
     }
 
+    /// Takes a key of `action` that is one chord out of the input, if it was pressed: for the few keys that work whatever has
+    /// the keyboard (the interface size, CFG-099). Nothing while a key is being recorded.
+    pub fn take_single(&self, input: &mut InputState, action: Action) -> bool {
+        !self.recording && self.bindings(action).iter().any(|b| b.0.len() == 1 && consume_exact(input, b.0[0]))
+    }
+
     /// `poll` that reads only the bindings of one chord: a key that starts a sequence is left alone (the file list and the
     /// search results have the keyboard, so Ctrl+K there is theirs, KEY-077).
     pub fn poll_single(&mut self, input: &mut InputState, scope: Scope) -> Option<Action> {
         self.poll_with(input, &[scope], true)
     }
 
+    /// The presses of the frame are read in the order pressed (KEY-091). A finished binding takes every press after it
+    /// out of the frame, and so does one that stands after a press that no binding of these scopes takes: that press
+    /// acts first, the binding in the next frame.
     fn poll_with(&mut self, input: &mut InputState, scopes: &[Scope], single_only: bool) -> Option<Action> {
         let scope = scopes[0];
         if self.recording {
@@ -1062,40 +1178,85 @@ impl Keymap {
         if !input.events.iter().any(|e| matches!(e, Event::Key { pressed: true, .. })) {
             return None;
         }
-        let pending: Vec<Chord> = self.pending.get(&scope).map(|(c, _)| c.clone()).unwrap_or_default();
-        let depth = pending.len();
-        let mut started = None;
-        for d in defs().filter(|d| scopes.contains(&d.scope) && !d.action.is_of_link_list()) {
-            for b in self.bindings(d.action) {
-                if b.0.len() <= depth || b.0[..depth] != pending[..] || (single_only && b.0.len() > 1) {
-                    continue;
-                }
-                let next = b.0[depth];
-                if consume_exact(input, next) {
-                    if b.0.len() == depth + 1 {
-                        self.pending.remove(&scope);
-                        return Some(d.action);
-                    }
-                    started = Some(next);
-                    break;
-                }
+        // a menu key that types is the mail view's alone (UX-003): it reads it itself
+        let bound: Vec<(Action, Binding)> = defs()
+            .filter(|d| scopes.contains(&d.scope) && !d.action.is_of_link_list())
+            .flat_map(|d| self.bindings(d.action).into_iter().map(move |b| (d.action, b)))
+            .filter(|(a, b)| !(single_only && b.0.len() > 1) && (*a != Action::MAIL_MENU || types_nothing(b.0[0])))
+            .collect();
+        let mut pending: Vec<Chord> = self.pending.get(&scope).map(|(c, _)| c.clone()).unwrap_or_default();
+        let mut at = 0;
+        // a press before this one is nobody's here
+        let mut passed = false;
+        while at < input.events.len() {
+            let event = &input.events[at];
+            if !is_new_press(event) {
+                passed |= !matches!(event, Event::Key { .. }) && typed_ahead::is_keyboard(event);
+                at += 1;
+                continue;
             }
-            if started.is_some() {
-                break;
-            }
-        }
-        match started {
-            Some(c) => {
-                let entry = self.pending.entry(scope).or_default();
-                entry.0.push(c);
-                entry.1 = now;
-            }
-            None if depth > 0 && input.events.iter().any(|e| matches!(e, eframe::egui::Event::Key { pressed: true, key, .. } if !is_modifier_key(*key))) => {
+            let depth = pending.len();
+            let hit = bound.iter().find(|(_, b)| b.0.len() > depth && b.0[..depth] == pending[..] && is_press_of(event, b.0[depth]));
+            let Some((action, binding)) = hit else {
+                // the sequence is broken, and the key is no new start
+                pending.clear();
                 self.pending.remove(&scope);
+                passed = true;
+                at += 1;
+                continue;
+            };
+            if passed {
+                self.wait(input, at);
+                return None;
             }
-            None => {}
+            let chord = binding.0[depth];
+            at = take_press(input, at, chord.ctrl);
+            take_repeats(input, at, chord);
+            if binding.0.len() == depth + 1 {
+                self.pending.remove(&scope);
+                self.wait(input, at);
+                return Some(*action);
+            }
+            pending.push(chord);
+            self.pending.insert(scope, (pending.clone(), now));
         }
         None
+    }
+}
+
+/// A key pressed that is no modifier alone.
+fn is_new_press(event: &Event) -> bool {
+    matches!(event, Event::Key { key, pressed: true, .. } if !is_modifier_key(*key))
+}
+
+/// Is `event` the press of this chord, with exactly its modifiers?
+fn is_press_of(event: &Event, c: Chord) -> bool {
+    matches!(event, Event::Key { key, pressed: true, modifiers, .. } if *key == c.key && modifiers.matches_exact(c.modifiers()))
+}
+
+/// Takes the press at `at` out of the input, with the text it typed: the first one before the next press, whatever it
+/// says (Shift+7 types "/"). A chord with Ctrl types none; what arrives then stays and belongs to it. Returns where the
+/// reading goes on.
+fn take_press(input: &mut InputState, at: usize, ctrl: bool) -> usize {
+    input.events.remove(at);
+    let text = input.events[at..].iter().take_while(|e| !is_new_press(e)).position(|e| matches!(e, Event::Text(_)));
+    match text {
+        Some(i) if ctrl => at + i + 1,
+        Some(i) => {
+            input.events.remove(at + i);
+            at
+        }
+        None => at,
+    }
+}
+
+/// The repeats of a held key that follow its press in the frame are part of that press.
+fn take_repeats(input: &mut InputState, at: usize, c: Chord) {
+    while let Some(next) = input.events[at..].iter().position(is_new_press).map(|i| at + i) {
+        if !matches!(input.events[next], Event::Key { repeat: true, .. }) || !is_press_of(&input.events[next], c) {
+            break;
+        }
+        take_press(input, next, c.ctrl);
     }
 }
 
@@ -1128,7 +1289,7 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for d in defs() {
             assert!(ids.insert(d.id), "double id {}", d.id);
-            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074), the preview of the link at the cursor (EXT-438), the command of the link to the source (EXT-125) the differing private notes (SYNC-223) and the new diagram (EXT-513) have no default key
+            // the buttons of the thesis bar (EDIT-130), the carousel button (EDIT-169), the callout button (EDIT-200), the two actions that move the keyboard one place (KEY-075) the thread overview (KEY-074), the preview of the link at the cursor (EXT-438), the command of the link to the source (EXT-125) the differing private notes (SYNC-223), the new diagram (EXT-513), the coloured cables (DRAW-051), the tints of the signal way (DRAW-057), straighten connection (DRAW-059), the shape panel and picker of a drawing (SHAPE-018, SHAPE-020), Update shapes (SHAPE-119), the shared lists (EXT-570) and going back to the interface size 100 % (CFG-099) have no default key
             assert!(
                 !d.defaults.is_empty()
                     || d.action.is_thesis_button()
@@ -1137,6 +1298,19 @@ mod tests {
                         Action::NoteCarousel
                             | Action::NoteAttendees
                             | Action::NewDiagram
+                            | Action::ShapeNotices
+                            | Action::ShapePanel
+                            | Action::ShapePicker
+                            | Action::UpdateShapes
+                            | Action::CableColours
+                            | Action::CableColoursOff
+                            | Action::CableColoursOwn
+                            | Action::CableColoursByKind
+                            | Action::SignalTints
+                            | Action::InterfaceReset
+                            | Action::StraightenConnection
+                            | Action::ConnectDrawing
+                            | Action::RemoveBends
                             | Action::NoteTurnIntoNote
                             | Action::NoteChangeType
                             | Action::NoteGroup
@@ -1151,6 +1325,21 @@ mod tests {
                             | Action::PreviewLink
                             | Action::NoteOpenSource
                             | Action::DifferingPrivateNotes
+                            | Action::SharedListsShow
+                            | Action::TickTask
+                            | Action::PinTab
+                            | Action::MoveTabLeft
+                            | Action::MoveTabRight
+                            | Action::FocusRightSidebar
+                            | Action::TextCursor
+                            | Action::SidebarLeftWider
+                            | Action::SidebarLeftNarrower
+                            | Action::SidebarRightWider
+                            | Action::SidebarRightNarrower
+                            | Action::PaneWider
+                            | Action::PaneNarrower
+                            | Action::PictureWider
+                            | Action::PictureNarrower
                     ),
                 "{} has no default",
                 d.id
@@ -1182,7 +1371,7 @@ mod tests {
             };
             assert_eq!(mac.display(d.action), on_mac, "{}", d.id);
         }
-        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3 + 2 + 1 + 1 + 1);
+        assert_eq!(defs().filter(|d| d.scope == Scope::NoteView).count(), 27 + 5 + 8 + 3 + 1 + 1 + 1 + 3 + 2 + 1 + 1 + 1 + 1);
         assert_eq!(defs().filter(|d| d.scope == Scope::CHAT_BOX).count(), 4);
         // (+ the actions of #1157: go to heading, reopen tab, pane 0 to 9; fold with z; Space w; into / out of the folder; mail pane out / in)
         // (+ the vim jump list of EDIT-303: normal.jump_back, normal.jump_forward)
@@ -1195,8 +1384,83 @@ mod tests {
         // (+ the differing private notes, SYNC-223: a 1, no default)
         // (+ the new diagram, EXT-513: a 1, no default)
         // (+ the contact groups in the insert menus, #1746: a 1, no default)
-        // (+ the Insert list by keyboard, KEY-090: the last 1)
-        assert_eq!(defs().count(), 39 + 37 + 7 + 12 + 7 + 27 + 6 + 8 + 4 + 2 + 3 + 1 + 1 + 4 + 1 + 1 + 2 + 12 + 4 + 4 + 2 + 2 + 1 + 1 + 3 + 4 + 2 + 1 + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 1 + 1);
+        // (+ the Insert list by keyboard, KEY-090: a 1)
+        // (+ the list of notifications, NOTIF-026: a 1)
+        // (+ the interface size, CFG-099: 3, one of them with no default)
+        // (+ the shared lists, EXT-570: 20, and changing them, EXT-602: 5)
+        // (+ follow the link under the cursor, EDIT-023: 1)
+        // (+ the keyboard into the right sidebar, NAV-011: the last 1, no default)
+        // (+ the sizes of sidebars and panes, LAY-018: the last 6, no default)
+        // (+ the width of the picture at the cursor, EDIT-052: the last 2, no default)
+        // (+ the text cursor, TXT-013: the last 1, no default)
+        // (+ pin and move the tab, NAV-016: the last 3, no default)
+        // (+ Tick a to-do, TASK-010: the last 1, no default)
+        // (+ the Link list by keyboard, #1786: the last 1; the thesis buttons were actions already)
+        // (+ the shapes panel and picker of a drawing, SHAPE-074: a 2, no default)
+        // (+ the coloured cables, DRAW-051: a 1, no default)
+        // (+ one hue per kind, the other two ways and the tints of the signal way, DRAW-056, DRAW-057: a 4, no default)
+        // (+ straighten connection, DRAW-059: a 1, no default)
+        // (+ the notices of the shapes of a drawing, #1775: a 1, no default)
+        // (+ Update shapes, SHAPE-119: a 1, no default)
+        assert_eq!(
+            defs().count(),
+            39 + 37
+                + 7
+                + 12
+                + 7
+                + 27
+                + 6
+                + 8
+                + 4
+                + 2
+                + 3
+                + 1
+                + 1
+                + 4
+                + 1
+                + 1
+                + 2
+                + 12
+                + 4
+                + 4
+                + 2
+                + 2
+                + 1
+                + 1
+                + 3
+                + 4
+                + 2
+                + 1
+                + 1
+                + 1
+                + 2
+                + 2
+                + 1
+                + 1
+                + 1
+                + 1
+                + 1
+                + 1
+                + 3
+                + 20
+                + 5
+                + 1
+                + 3
+                + 1
+                + 1
+                + 6
+                + 2
+                + 1
+                + 2
+                + 1
+                + 4
+                + 1
+                + 1
+                + 1
+                + 1
+                + 1
+                + 1
+        );
     }
 
     // spec: KEY-074, PAL-001, PAL-009
@@ -1281,7 +1545,8 @@ mod tests {
         let (linux, mac) = (Keymap::for_os(false), Keymap::for_os(true));
         let alt: Vec<&Def> = defs().filter(|d| d.action.is_alt_key()).collect();
         // (the left sidebar has Ctrl+B besides Alt+, since #1157, so it is no Alt key: KEY-074)
-        assert_eq!(alt.len(), 27 + 12 + 10 - 1);
+        // (+ the Link list and the seven keys of the thesis bar, #1786)
+        assert_eq!(alt.len(), 27 + 12 + 10 + 8 - 1);
         for d in &alt {
             assert!(!linux.bindings(d.action).is_empty(), "{} has a default on Linux", d.id);
             assert!(mac.bindings(d.action).is_empty(), "{} has none on macOS", d.id);
@@ -1331,9 +1596,8 @@ mod tests {
         assert_eq!(linux.alt_badge(Action::NoteHighlightColour).as_deref(), Some("Y"), "an Alt+letter key shows just the letter");
         assert_eq!(linux.alt_badge(Action::NoteHighlightPalette).as_deref(), Some("\u{21e7}Y"));
         assert_eq!(linux.alt_badge(Action::NoteFontPalette).as_deref(), Some("\u{21e7}F"));
-        // the underlines of the mail view read `alt_chord`, which stays without Shift
-        assert_eq!(linux.alt_chord(Action::NoteHighlightPalette), None);
-        assert!(linux.alt_chord(Action::NoteHighlightColour).is_some());
+        assert_eq!(linux.alt_badge(Action::Back).as_deref(), Some("←"), "an arrow key shows the arrow");
+        assert_eq!(linux.alt_badge(Action::Forward).as_deref(), Some("→"));
         // a key with Ctrl has no badge
         let mut k = Keymap::for_os(false);
         k.set(Action::NoteHighlightPalette, b("Ctrl+Alt+Y")).unwrap();
@@ -2632,11 +2896,11 @@ mod tests {
                     assert_eq!(k.check(*a, &bind), Ok(()), "{os:?}: {} of {}", bind.display(), a.def().id);
                 }
             }
-            // every Global default starts with Ctrl, Alt or is a function key (KEY-005)
+            // every Global default starts with Ctrl, Alt, is a function key or the Menu key (KEY-005)
             for d in defs().filter(|d| d.scope == Scope::Global) {
                 for bind in k.bindings(d.action) {
                     let first = bind.0[0];
-                    assert!(first.ctrl || first.alt || first.key.name().starts_with('F'), "{os:?}: {} of {}", bind.display(), d.id);
+                    assert!(types_nothing(first), "{os:?}: {} of {}", bind.display(), d.id);
                 }
             }
         }
@@ -2645,5 +2909,92 @@ mod tests {
         assert!(Keymap::for_windows().bindings(Action::FocusToggle).is_empty());
         assert_eq!(os_reserved(Os::Mac, Scope::Global, b("Ctrl+Tab").0[0]), Some("Switch app"));
         assert!(!defs().any(|d| Keymap::for_os(true).bindings(d.action).contains(&b("Ctrl+Tab"))));
+    }
+
+    /// The press of a key, the character it typed and its release.
+    fn tap(key: Key, text: &str) -> [Event; 3] {
+        let release = Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        [key_event(key, Modifiers::NONE), Event::Text(text.to_string()), release]
+    }
+
+    /// One frame: what `poll_in` answered, and the texts that stayed in the frame.
+    fn polled(k: &mut Keymap, scopes: &[Scope], events: Vec<Event>) -> (Option<Action>, Vec<String>) {
+        let ctx = egui::Context::default();
+        let (mut action, mut texts) = (None, Vec::new());
+        let mut full = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+            action = ui.input_mut(|i| k.poll_in(i, scopes));
+            texts = ui.input(|i| i.events.iter().filter_map(|e| if let Event::Text(t) = e { Some(t.clone()) } else { None }).collect());
+        });
+        full.textures_delta.clear();
+        (action, texts)
+    }
+
+    /// The keys that the polls left for the next frame.
+    fn waiting(k: &mut Keymap) -> Vec<Key> {
+        let ctx = egui::Context::default();
+        typed_ahead::keep(&ctx, k.take_rest());
+        let mut keys = Vec::new();
+        let mut full = ctx.run_ui(RawInput::default(), |ui| {
+            typed_ahead::bring_back(ui.ctx());
+            keys = ui.input(|i| i.events.iter().filter_map(|e| if let Event::Key { key, .. } = e { Some(*key) } else { None }).collect());
+        });
+        full.textures_delta.clear();
+        keys
+    }
+
+    // spec: KEY-091
+    // the break: in `poll_with` walk the bindings instead of the presses, or take the `self.wait(input, at);` of a finished binding out
+    #[test]
+    fn key_091_the_key_pressed_first_acts_and_the_others_wait() {
+        let mail = [Scope::MAIL_VIEW];
+        for (first, second, action) in [((Key::C, "c"), (Key::D, "d"), Action::MAIL_COMPOSE), ((Key::D, "d"), (Key::C, "c"), Action::MAIL_DELETE)] {
+            let mut k = linux();
+            let events = [tap(first.0, first.1), tap(second.0, second.1)].concat();
+            assert_eq!(polled(&mut k, &mail, events), (Some(action), vec![]));
+            assert_eq!(waiting(&mut k), [second.0]);
+        }
+        // a held key: its repeats in the frame are part of the press (egui marks a key pressed again without a release)
+        let mut k = linux();
+        let held = [key_event(Key::D, Modifiers::NONE), Event::Text("d".into()), key_event(Key::D, Modifiers::NONE), Event::Text("d".into())];
+        let events = [held.to_vec(), tap(Key::C, "c").to_vec()].concat();
+        assert_eq!(polled(&mut k, &mail, events), (Some(Action::MAIL_DELETE), vec![]));
+        assert_eq!(waiting(&mut k), [Key::C]);
+    }
+
+    // spec: KEY-091
+    // the break: in `poll_with` take the `if passed` block out
+    #[test]
+    fn key_091_a_binding_behind_a_key_of_nobody_waits_for_the_next_frame() {
+        let mut k = linux();
+        let events = [tap(Key::Q, "q"), tap(Key::D, "d")].concat();
+        assert_eq!(polled(&mut k, &[Scope::MAIL_VIEW], events), (None, vec!["q".to_string()]));
+        assert_eq!(waiting(&mut k), [Key::D]);
+        // two readers of one frame: the second one finds its earlier key
+        let mut k = linux();
+        let ctx = egui::Context::default();
+        let events = [vec![key_event(Key::O, Modifiers::COMMAND)], tap(Key::C, "c").to_vec()].concat();
+        let mut full = ctx.run_ui(RawInput { events, ..Default::default() }, |ui| {
+            assert_eq!(ui.input_mut(|i| k.poll(i, Scope::MAIL_VIEW)), None);
+            assert_eq!(ui.input_mut(|i| k.poll(i, Scope::Global)), Some(Action::QuickSwitcher));
+        });
+        full.textures_delta.clear();
+        assert_eq!(waiting(&mut k), [Key::C]);
+    }
+
+    // spec: KEY-091, KEY-009
+    // the break: in `poll_with` `return None` after a chord that only starts a sequence
+    #[test]
+    fn key_091_a_sequence_typed_in_one_frame_works_and_a_broken_one_starts_nothing() {
+        let mut k = linux();
+        k.set(Action::TreeToggleFolder, b("Space f f")).unwrap();
+        let list = [Scope::FileList];
+        let events = [tap(Key::Space, " "), tap(Key::F, "f"), tap(Key::F, "f"), tap(Key::J, "j")].concat();
+        assert_eq!(polled(&mut k, &list, events), (Some(Action::TreeToggleFolder), vec![]));
+        assert_eq!(waiting(&mut k), [Key::J]);
+        // the key that breaks a sequence is no new start; a sequence behind it waits
+        let events = [tap(Key::Space, " "), tap(Key::G, "g"), tap(Key::Space, " "), tap(Key::F, "f")].concat();
+        assert_eq!(polled(&mut k, &list, events), (None, vec!["g".to_string()]));
+        assert_eq!(waiting(&mut k), [Key::Space, Key::F]);
+        assert_eq!(polled(&mut k, &list, tap(Key::F, "f").to_vec()).0, None, "the sequence is gone");
     }
 }

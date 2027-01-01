@@ -115,9 +115,9 @@ pub fn retention_ui(ui: &mut Ui, id: CacheId, r: &mut CacheRetention) -> bool {
             CacheId::CRASH_REPORTS => "The 10 newest reports are kept: no retention setting",
             _ => "Kept current: no retention setting",
         };
-        crate::theme::prose(ui, muted(text).size(12.0));
+        crate::theme::prose(ui, muted(text));
         if let Some(w) = window_text(id) {
-            crate::theme::prose(ui, muted(w).size(12.0));
+            crate::theme::prose(ui, muted(w));
         }
         return false;
     }
@@ -184,7 +184,7 @@ fn addon_retention_ui(ui: &mut Ui, key: &str, r: &mut CacheRetention) -> bool {
             e.confirmed = false;
         }
         if !e.confirmed {
-            crate::theme::prose(ui, muted("Waiting for your yes: it does nothing until you confirmed it in Data usage.").size(12.0));
+            crate::theme::prose(ui, muted("Waiting for your yes: it does nothing until you confirmed it in Data usage."));
         }
     } else {
         e.confirmed = false;
@@ -212,7 +212,7 @@ fn size_row(ui: &mut Ui, l: &scan::Line) -> egui::Response {
     ui.end_row();
     if let Some(p) = &l.problem {
         ui.label("");
-        ui.label(RichText::new(p).color(theme::palette().link_missing).size(12.0));
+        ui.label(RichText::new(p).color(theme::palette().link_missing));
         ui.end_row();
     }
     name
@@ -220,7 +220,7 @@ fn size_row(ui: &mut Ui, l: &scan::Line) -> egui::Response {
 
 fn saved_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
     theme::section(ui, "Saved");
-    crate::theme::prose(ui, muted("Your notes, files and mail. Nothing here is deleted from this dialog.").size(12.0));
+    crate::theme::prose(ui, muted("Your notes, files and mail. Nothing here is deleted from this dialog."));
     let saved = match &u.saved {
         None => {
             ui.horizontal(|ui| {
@@ -317,7 +317,7 @@ pub fn clear_clicked(u: &mut DataUsage, id: CacheId) -> Option<Ask> {
 
 fn cache_ui(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention, now: i64, out: &mut Vec<Ask>) {
     theme::section(ui, "Caches");
-    crate::theme::prose(ui, muted("Shale can build these again or fetch them again.").size(12.0));
+    crate::theme::prose(ui, muted("Shale can build these again or fetch them again."));
     for id in CacheId::all() {
         ui.group(|ui| {
             ui.set_width(ui.available_width());
@@ -335,7 +335,7 @@ fn cache_ui(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention, now: i64, ou
                     }
                 });
             });
-            crate::theme::prose(ui, muted(u.places.location(id)).size(11.0));
+            crate::theme::prose(ui, muted(u.places.location(id)));
             let line = match u.stats.get(&id) {
                 None => "counting…".to_string(),
                 Some(Err(e)) => format!("could not count: {e}"),
@@ -354,7 +354,7 @@ fn cache_ui(ui: &mut Ui, u: &mut DataUsage, r: &mut CacheRetention, now: i64, ou
             if let Some(key) = id.retention_key().filter(|k| r.addons.get(*k).is_some_and(|e| e.months.is_some() && !e.confirmed)) {
                 retention_confirm_ui(ui, r, id, key, out);
             }
-            crate::theme::prose(ui, muted(u.record.text(id, now)).size(12.0));
+            crate::theme::prose(ui, muted(u.record.text(id, now)));
         });
     }
 }
@@ -402,12 +402,11 @@ fn matrix_ui(ui: &mut Ui, u: &DataUsage, out: &mut Vec<Ask>) {
                     crate::busy::ui::status(ui, &u.busy, &key);
                 });
             });
-            crate::theme::prose(ui, muted(m.dir.join(crate::extension::chat::usage::MEDIA_FILE).display().to_string()).size(11.0));
+            crate::theme::prose(ui, muted(m.dir.join(crate::extension::chat::usage::MEDIA_FILE).display().to_string()));
             ui.label(human_bytes(m.media_bytes));
             crate::theme::prose(
                 ui,
-                muted("Pictures and files that were looked at, kept by the Matrix client within 1 GB and 30 days. Clearing keeps the account signed in with its keys, rooms and messages; a file is fetched again when it is looked at.")
-                    .size(12.0),
+                muted("Pictures and files that were looked at, kept by the Matrix client within 1 GB and 30 days. Clearing keeps the account signed in with its keys, rooms and messages; a file is fetched again when it is looked at."),
             );
         });
     }

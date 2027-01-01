@@ -41,11 +41,13 @@ fn site_049_the_workflow_of_the_recipe_is_yaml_that_checks_out_with_lfs_builds_w
     let note = note();
     let yaml = blocks(&note, "yaml");
     assert_eq!(yaml.len(), 1, "one workflow in the note");
-    let python = Command::new("python3").args(["-I", "-c", "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
-    let Ok(mut child) = python else {
+    // (Windows has a `python3` that is only a placeholder of its store: it starts and is no Python)
+    if !Command::new("python3").arg("--version").output().is_ok_and(|o| o.status.success()) {
         println!("skipping: python3 is not installed, so the YAML of the recipe is not read");
         return;
-    };
+    }
+    let python = Command::new("python3").args(["-I", "-c", "import json, sys, yaml; print(json.dumps(yaml.safe_load(sys.stdin.read())))"]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn();
+    let mut child = python.unwrap();
     child.stdin.take().unwrap().write_all(yaml[0].as_bytes()).unwrap();
     let out = child.wait_with_output().unwrap();
     if String::from_utf8_lossy(&out.stderr).contains("No module named 'yaml'") {

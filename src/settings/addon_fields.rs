@@ -5,10 +5,11 @@
 //! there, EXT-048).
 
 use super::anchor::anchor;
-use super::registry::Extra;
+use super::registry::{with_english, Extra};
 use super::rows_ui;
 use crate::addon_settings::{Field, Kind, Section};
 use crate::clickable::ComboBoxPointer;
+use crate::extension::app::settings::section_from;
 use crate::extension::app::AddonsApp;
 use crate::theme;
 use eframe::egui::{self, Ui};
@@ -30,14 +31,35 @@ pub fn extras(app: &AddonsApp, addons: &Map<String, Value>) -> Vec<Extra> {
         let section = with_prefix(section, app, addons, &shipped.id);
         let name = app.shown_name(&shipped.id);
         let tab = super::SettingsTab::Addon(super::addon_tabs::key_of(app, &shipped.id));
-        out.extend(section.fields.iter().map(|f| Extra { id: anchor_id(&shipped.id, &f.name), tab, label: format!("{name}: {}", f.label), help: f.description.clone() }));
-        for f in &section.fields {
-            if let Kind::Rows(spec) = &f.kind {
-                out.extend(rows_ui::extras(tab, &anchor_id(&shipped.id, &f.name), &name, &f.label, spec, &current(addons, &shipped.id, f)));
+        let rows = section_extras(tab, &shipped.id, &name, &section, addons);
+        match english_section(app, &shipped.id) {
+            Some((name, english)) => {
+                let english = with_prefix(&english, app, addons, &shipped.id);
+                out.extend(with_english(rows, section_extras(tab, &shipped.id, &name, &english, addons)));
             }
+            None => out.extend(rows),
         }
     }
     out
+}
+
+/// The rows of the search for the fields of `section`, the settings of add-on `id` under its name `name`.
+fn section_extras(tab: super::SettingsTab, id: &str, name: &str, section: &Section, addons: &Map<String, Value>) -> Vec<Extra> {
+    let mut out: Vec<Extra> = section.fields.iter().map(|f| Extra { id: anchor_id(id, &f.name), tab, label: format!("{name}: {}", f.label), help: f.description.clone(), also: String::new() }).collect();
+    for f in &section.fields {
+        if let Kind::Rows(spec) = &f.kind {
+            out.extend(rows_ui::extras(tab, &anchor_id(id, &f.name), name, &f.label, spec, &current(addons, id, f)));
+        }
+    }
+    out
+}
+
+/// The name and the section of add-on `id` in English, when its manifest has texts of its own (LANG-028).
+fn english_section(app: &AddonsApp, id: &str) -> Option<(String, Section)> {
+    let manifest = app.english_manifest(id)?;
+    let name = crate::addon_settings::shown_name(manifest.name.as_deref(), id);
+    let section = section_from(id, manifest)?.ok()?;
+    Some((name, section))
 }
 
 /// What the file holds for a field of add-on `addon` now, or its default.

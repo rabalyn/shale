@@ -156,7 +156,7 @@ impl Retirer {
 
     fn vault(&mut self) -> Result<&mut Vault, String> {
         if self.vault.is_none() {
-            self.vault = Some(Vault::open(&self.root).map_err(|e| format!("could not read the vault's links: {e}"))?);
+            self.vault = Some(Vault::open_existing(&self.root).map_err(|e| format!("could not read the vault's links: {e}"))?);
         }
         let vault = self.vault.as_mut().ok_or("the vault is not open")?;
         vault.rescan();
@@ -513,6 +513,43 @@ mod tests {
         assert!(!go(&mut r, "1").found, "nothing is an error");
         assert!(!r.retire(crate::git::TreeGuard::shared_test(), &retire("Other", "2", RetireMode::Trash, None, vec![])).unwrap().found, "another account's item is not this one");
         assert!(go(&mut r, "2").found);
+    }
+
+    /// The hidden file that a save of `note` leaves when it is interrupted, with the bytes of the note: it sorts before the note.
+    fn left_by_a_save(w: &World, note: &Path) -> PathBuf {
+        let hidden = note.with_file_name(format!(".shale-swap-1-1-0-0000000000000000-{}", note.file_name().unwrap().to_string_lossy()));
+        std::fs::copy(w.dir.join(note), w.dir.join(&hidden)).unwrap();
+        w.dir.join(hidden)
+    }
+
+    // spec: EXT-102, EXT-099, DATA-022
+    // the break: in `find::notes_below` delete the look at `is_save_leftover`: the item is listed twice, and the hidden file goes to the trash while the note stays
+    #[test]
+    fn ext_102_a_listing_and_the_trash_take_the_note_and_not_the_hidden_file_of_an_interrupted_save() {
+        let mut w = World::new("hidden-trash");
+        let note = w.add("Work", 1, "Printer");
+        let hidden = left_by_a_save(&w, &note);
+        let mut r = w.retirer();
+        assert_eq!(r.list_page(&VaultList { account: "Work".into(), family: None, cursor: None }, 10).unwrap().notes.len(), 1, "one item is one note");
+        assert!(r.retire(crate::git::TreeGuard::shared_test(), &retire("Work", "1", RetireMode::Trash, None, vec![])).unwrap().found);
+        assert!(!w.dir.join(&note).exists() && trashed(&w.dir, "20260001 Printer.md"), "the note itself is in the trash");
+        assert!(hidden.exists(), "what the save left is settled by its own step");
+    }
+
+    // spec: EXT-102, EXT-099, ZAM-048, DATA-022
+    // the break: as above: the hidden file is anonymized and the note keeps the name
+    #[test]
+    fn ext_102_an_anonymization_goes_into_the_note_and_not_into_the_hidden_file_of_an_interrupted_save() {
+        let mut w = World::new("hidden-replace");
+        let note = w.add("Work", 2, "Printer of Max");
+        left_by_a_save(&w, &note);
+        let mut parts = item(2, "Printer of Person-1");
+        parts.keys = vec![LayoutKey { key: "title".into(), value: KeyValue::Text("Printer of Person-1".into()) }];
+        parts.sections = vec![section("1", "Person-1 wrote this")];
+        let pairs = vec![["Max".to_string(), "Person-1".to_string()]];
+        assert!(w.retirer().retire(crate::git::TreeGuard::shared_test(), &retire("Work", "2", RetireMode::Replace, Some(parts), pairs)).unwrap().found);
+        let after = std::fs::read_to_string(w.dir.join(&note)).unwrap();
+        assert!(after.contains("title: Printer of Person-1\n") && after.contains("zammad-anonymized: ") && !after.contains("Max"), "{after}");
     }
 
     // spec: EXT-102, ZAM-119, ZAM-120, ADDON-032, ADDON-033

@@ -490,7 +490,7 @@ fn security_row(ui: &mut Ui, c: &mut Compose, acct: Option<&crate::config::MailA
     ui.horizontal_wrapped(|ui| {
         ui.add_sized([label_w, 20.0], egui::Label::new(muted("Security")));
         if standards.is_empty() {
-            crate::theme::prose(ui, muted("To sign or encrypt, choose a key in the account settings (Encryption).").size(12.5));
+            crate::theme::prose(ui, muted("To sign or encrypt, choose a key in the account settings (Encryption)."));
             return;
         }
         if !standards.contains(&c.draft.standard) {
@@ -508,7 +508,7 @@ fn security_row(ui: &mut Ui, c: &mut Compose, acct: Option<&crate::config::MailA
                 }
             }
         } else {
-            crate::theme::prose(ui, muted(standards[0].label()).size(12.5));
+            crate::theme::prose(ui, muted(standards[0].label()));
         }
         let r = crate::clickable::pointer(ui.checkbox(&mut c.draft.sign, "Sign"));
         rec(rects, "mail:compose:sign", &r);
@@ -541,7 +541,7 @@ fn security_row(ui: &mut Ui, c: &mut Compose, acct: Option<&crate::config::MailA
             };
             ui.horizontal(|ui| {
                 ui.add_space(label_w + 4.0);
-                let r = ui.label(RichText::new(text).size(12.5).color(color));
+                let r = ui.label(RichText::new(text).color(color));
                 rec(rects, format!("mail:compose:key:{i}"), &r);
             });
         }
@@ -564,12 +564,12 @@ fn compose_notices(ui: &mut Ui, c: &mut Compose, rects: &mut Vec<(String, Rect)>
         ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
     }
     for n in &c.notes {
-        ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().link_missing));
+        ui.label(RichText::new(n.as_str()).color(theme::palette().link_missing));
     }
     // the comments and own versions of a note that goes out as a file: said, from the attachments as they are now (MAIL-127, #1482)
     c.refresh_private();
     for (i, n) in c.private_notices().iter().enumerate() {
-        let r = ui.label(RichText::new(n.as_str()).size(12.5).color(theme::palette().warn));
+        let r = ui.label(RichText::new(n.as_str()).color(theme::palette().warn));
         rec(rects, format!("mail:compose:att-private:{i}"), &r);
     }
     // an attachment that a cut-off replacement left missing (MAIL-216, MAIL-217)
@@ -577,7 +577,7 @@ fn compose_notices(ui: &mut Ui, c: &mut Compose, rects: &mut Vec<(String, Rect)>
         if al.dismissed {
             continue;
         }
-        ui.label(RichText::new(al.alert.message()).size(12.5).color(theme::palette().link_missing));
+        ui.label(RichText::new(al.alert.message()).color(theme::palette().link_missing));
         ui.horizontal(|ui| {
             if al.alert.trash_present {
                 let r = ui.small_button("Restore the old file");
@@ -606,8 +606,8 @@ impl MailView {
     fn paste_attachments(&mut self, ctx: &egui::Context, body: Rect) {
         use crate::media::clipboard::{claim, submit, Claim};
         use crate::media::paste_in::{Item, Request, To};
-        // nothing is attached while the draft is asked about or encrypted
-        if !crate::media::clipboard::focus_in(ctx, body) {
+        // nothing is attached while the draft is asked about or encrypted, or from where the keys are not
+        if self.kbd.elsewhere || !crate::media::clipboard::focus_in(ctx, body) {
             return;
         }
         let Some(c) = self.compose.as_mut().filter(|c| c.ask.is_none() && c.crypting.is_none()) else { return };
@@ -644,8 +644,9 @@ impl MailView {
     pub fn compose_view(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
         let mut out = ComposeOut::default();
         let ctx = ui.ctx().clone();
-        // keys first, so a text field does not see Ctrl+Enter or Esc (MAIL-150)
-        let (send_key, esc) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND, Key::Enter), i.consume_key(Modifiers::NONE, Key::Escape)));
+        // keys first, so a text field does not see Ctrl+Enter or Esc (MAIL-150); neither is read where the keys are
+        // not this view's: the mail would be sent or put away while the person works elsewhere
+        let (send_key, esc) = (!self.kbd.elsewhere && ui.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Enter)), !self.kbd.elsewhere && !egui::Popup::is_any_open(&ctx) && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)));
         // Esc while a file of the file list is dragged over the window cancels the drag, not the window (EDIT-216)
         let esc = esc && !crate::file_drag::cancel_drag(&ctx);
         let crypting = self.compose.as_ref().is_some_and(|c| c.crypting.is_some());
@@ -1001,18 +1002,18 @@ fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, en
     use crate::mail::disk_note::{part_label, shown_text, Offer};
     ui.label(RichText::new(q.name()).strong().color(theme::palette().text));
     if let Some(summary) = q.summary() {
-        crate::theme::prose(ui, muted(summary).size(12.5));
+        crate::theme::prose(ui, muted(summary));
     }
     if let Some(words) = q.doubt_words() {
-        crate::theme::prose(ui, RichText::new(words).size(12.5).color(theme::palette().warn));
+        crate::theme::prose(ui, RichText::new(words).color(theme::palette().warn));
     }
     let (listed, rest) = q.listed();
     if !listed.is_empty() {
         egui::ScrollArea::vertical().id_salt("mail-disk-parts").max_height(220.0).auto_shrink([false, true]).show(ui, |ui| {
             for p in listed {
-                ui.label(RichText::new(part_label(p)).strong().size(12.0));
+                ui.label(RichText::new(part_label(p)).strong());
                 let (text, more) = shown_text(p);
-                ui.add(egui::Label::new(RichText::new(text).monospace().size(12.5)).wrap());
+                ui.add(egui::Label::new(RichText::new(text).monospace()).wrap());
                 if more > 0 {
                     crate::theme::hint(ui, format!("… and {more} more characters that are not shown here."));
                 }
@@ -1023,7 +1024,7 @@ fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, en
         });
     }
     if let Some(reason) = q.reason() {
-        crate::theme::prose(ui, muted(reason).size(12.5));
+        crate::theme::prose(ui, muted(reason));
     }
     ui.add_space(4.0);
     ui.horizontal_wrapped(|ui| {
@@ -1047,7 +1048,7 @@ fn disk_question(ui: &mut Ui, i: usize, q: &crate::mail::disk_note::Question, en
         }
     });
     if let Some(e) = &q.error {
-        ui.label(RichText::new(e.as_str()).size(12.5).color(theme::palette().link_missing));
+        ui.label(RichText::new(e.as_str()).color(theme::palette().link_missing));
     }
 }
 
@@ -1214,7 +1215,7 @@ impl MailView {
             LocalView::Drafts(account) => {
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(format!("Drafts  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
+                    ui.label(RichText::new(format!("Drafts  ·  {}", self.account_title(&account))).color(theme::palette().muted));
                 });
                 let list: Vec<DraftInfo> = self.local_drafts.iter().filter(|d| d.account == account).cloned().collect();
                 let damage = self.damage_line("drafts", &account);
@@ -1234,8 +1235,7 @@ impl MailView {
                                 if d.subject.trim().is_empty() { "(no subject)" } else { d.subject.as_str() },
                                 if d.to.trim().is_empty() { "(no recipient)" } else { d.to.as_str() },
                                 crate::time::full_date(d.saved)
-                            ))
-                            .size(13.0),
+                            )),
                         )
                         .min_size(Vec2::new(ui.available_width(), 44.0)),
                     );
@@ -1255,7 +1255,7 @@ impl MailView {
             LocalView::Outbox(account) => {
                 ui.horizontal(|ui| {
                     ui.add_space(10.0);
-                    ui.label(RichText::new(format!("Outbox  ·  {}", self.account_title(&account))).size(13.0).color(theme::palette().muted));
+                    ui.label(RichText::new(format!("Outbox  ·  {}", self.account_title(&account))).color(theme::palette().muted));
                 });
                 let list: Vec<Item> = self.local_items.iter().filter(|i| i.account == account).cloned().collect();
                 let damage = self.damage_line("outbox", &account);
@@ -1279,7 +1279,7 @@ impl MailView {
                         _ => theme::palette().text,
                     };
                     let r = ui.add(
-                        egui::Button::selectable(selected, RichText::new(format!("{}\n{}  ·  {state}", if it.subject.trim().is_empty() { "(no subject)" } else { it.subject.as_str() }, it.recipients.join(", "))).size(13.0).color(color))
+                        egui::Button::selectable(selected, RichText::new(format!("{}\n{}  ·  {state}", if it.subject.trim().is_empty() { "(no subject)" } else { it.subject.as_str() }, it.recipients.join(", "))).color(color))
                             .min_size(Vec2::new(ui.available_width(), 44.0)),
                     );
                     rec(rects, format!("mail:outbox:{i}"), &r);
@@ -1311,13 +1311,13 @@ impl MailView {
         egui::ScrollArea::vertical().id_salt("mail-outbox-detail").auto_shrink([false, false]).show(ui, |ui| {
             crate::text_select::region(ui, region, |ui| {
                 let key = (it.account.clone(), it.id.clone());
-                crate::text_select::label(ui, egui::Label::new(RichText::new(if it.subject.trim().is_empty() { "(no subject)" } else { it.subject.as_str() }).size(19.0).color(theme::palette().text_strong)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(if it.subject.trim().is_empty() { "(no subject)" } else { it.subject.as_str() }).heading().color(theme::palette().text_strong)));
                 crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(format!("From {}  ·  to {}", it.from, it.recipients.join(", "))))).wrap());
                 ui.add_space(6.0);
                 match it.state {
                     State::Queued => {
                         if self.waits_for_person(&it) {
-                            crate::text_select::label(ui, egui::Label::new(RichText::new("This mail waits for you.").size(15.0).color(theme::palette().link_missing)));
+                            crate::text_select::label(ui, egui::Label::new(RichText::new("This mail waits for you.").size(theme::subheading_size()).color(theme::palette().link_missing)));
                             crate::text_select::label(
                                 ui,
                                 egui::Label::new(crate::theme::spaced(
@@ -1347,7 +1347,7 @@ impl MailView {
                         }
                     }
                     State::Failed => {
-                        crate::text_select::label(ui, egui::Label::new(RichText::new("This mail was not sent.").size(15.0).color(theme::palette().link_missing)));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new("This mail was not sent.").size(theme::subheading_size()).color(theme::palette().link_missing)));
                         crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(it.error.clone().unwrap_or_default()))).wrap());
                         let away = self.is_away(&it.account);
                         ui.horizontal_wrapped(|ui| {
@@ -1380,17 +1380,17 @@ impl MailView {
                 }
                 ui.add_space(6.0);
                 ui.separator();
-                crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(it.draft.body.clone()).size(13.0))).wrap());
+                crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, muted(it.draft.body.clone()))).wrap());
             })
         });
     }
 
     /// The detail of an outbox entry whose sending ended without an answer: what is not known, and Send again, Edit and Discard.
     fn outbox_unsure(&self, ui: &mut Ui, it: &Item, key: &(String, String), rects: &mut Vec<(String, Rect)>, out: &mut LocalOut) {
-        crate::text_select::label(ui, egui::Label::new(RichText::new("This mail may have been sent.").size(15.0).color(theme::palette().link_missing)));
+        crate::text_select::label(ui, egui::Label::new(RichText::new("This mail may have been sent.").size(theme::subheading_size()).color(theme::palette().link_missing)));
         crate::text_select::label(ui, egui::Label::new(RichText::new("Shale does not know whether the server received it: the connection ended before the server answered. Check your Sent folder (on the server or in another program). If it is there, discard this entry; if it is not, send it again.").color(theme::palette().text)));
         if let Some(e) = &it.error {
-            crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, RichText::new(e.clone()).color(theme::palette().muted).size(12.0))).wrap());
+            crate::text_select::label(ui, egui::Label::new(crate::theme::spaced(ui, RichText::new(e.clone()).color(theme::palette().muted))).wrap());
         }
         let away = self.is_away(&it.account);
         ui.horizontal_wrapped(|ui| {
@@ -1441,7 +1441,7 @@ fn damage_label(ui: &mut Ui, words: Option<&str>) {
     let Some(words) = words else { return };
     ui.horizontal_wrapped(|ui| {
         ui.add_space(10.0);
-        ui.add(egui::Label::new(RichText::new(words).size(13.0).color(theme::palette().link_missing)).wrap().selectable(true));
+        ui.add(egui::Label::new(RichText::new(words).color(theme::palette().link_missing)).wrap().selectable(true));
     });
 }
 

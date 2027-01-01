@@ -45,7 +45,7 @@ fn build_047_every_release_carries_the_keymap_page_with_its_checksum_and_attesta
     assert!(gh.contains(r#"for f in "$ASSET" "$GUIDE" "$PDF" "$KEYMAP" "$GUIDE_SITE" "$EXT_CHROMIUM" "$EXT_FIREFOX"; do sha256sum"#), "the page has no checked .sha256 file");
     assert!(gh.contains(r#"echo "keymap=shale-keymap-${LABEL}.html" >> "$GITHUB_OUTPUT""#), "its name is not passed on to the release job");
     assert!(gh.contains("outputs.pdf }} ${{ steps.files.outputs.keymap }} "), "the release job does not check the file");
-    assert!(gh.contains(r#"test "$(ls | wc -l)" = 18"#), "the release holds eighteen files (BUILD-048 added the extension packages, BUILD-050 the guide site)");
+    assert!(gh.contains(r#"test "$(ls | wc -l)" = 14"#), "the release holds fourteen files (BUILD-048 added the extension packages, BUILD-050 the guide site; BUILD-086: one program, for Linux x86_64)");
     assert!(gh.contains("release/${{ steps.files.outputs.keymap }}\n") && gh.contains("release/${{ steps.files.outputs.keymap }}.sha256\n"), "the page and its checksum are not attested");
     assert!(gh.contains(r#""$KEYMAP" "$KEYMAP.sha256" "#), "the page and its checksum are not verified against the attestation");
     assert_eq!(gh.matches("KEYMAP: ${{ steps.files.outputs.keymap }}").count(), 2, "the verify and publish steps do not know the page");

@@ -2,6 +2,7 @@
 //! and the objects of Git LFS. A file is never held in memory.
 
 use super::*;
+use crate::sandbox::curl::{Discard, REVOCATION};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
@@ -122,8 +123,6 @@ pub(crate) fn request_scoped(url: &str, headers: &[String], acct: &Account, payl
 
 /// What begins each result line of a grouped run.
 pub(crate) const RESULT_MARK: &str = "__SHALE__";
-/// Where the answer to an upload or a confirmation goes: never to standard output, where a server could write result lines of its own.
-const NOWHERE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 /// One request of [`request_group`]: its address, its headers and what it carries.
 #[derive(Clone, Copy, Debug)]
@@ -165,7 +164,8 @@ pub(crate) fn request_group(members: &[Member], acct: &Account, grant: &Grant, t
     let who = grant.key().map_or_else(|| grant.connector(), str::to_string);
     let own = http_redirect::admit(grant, &who, &origin, sends)?;
     let pin = http_redirect::admitted_pin(grant, &who, &origin, own, &http_redirect::SYSTEM)?;
-    let (mut curl, cfg) = group_command(members, pin.target, own, acct, tls)?;
+    let discard = Discard::new()?;
+    let (mut curl, cfg) = group_command(members, pin.target, own, acct, tls, &discard)?;
     #[cfg(test)]
     GROUP_RUNS.with(|n| n.set(n.get() + 1));
     let started = std::time::Instant::now();
@@ -182,7 +182,7 @@ pub(crate) fn request_group(members: &[Member], acct: &Account, grant: &Grant, t
 /// The confined curl of a grouped run and its configuration. It may read the certificates and the files it sends, named one
 /// by one, and write only in the folder of the files it receives. A server that is not the account's `own` gets no login and
 /// only the certificate files of any host.
-fn group_command(members: &[Member], target: crate::sandbox::Target, own: bool, acct: &Account, tls: &Tls) -> Result<(std::process::Command, Zeroizing<String>), String> {
+fn group_command(members: &[Member], target: crate::sandbox::Target, own: bool, acct: &Account, tls: &Tls, discard: &Discard) -> Result<(std::process::Command, Zeroizing<String>), String> {
     let nobody = nobody();
     let acct = if own { acct } else { &nobody };
     let tls = &tls.for_hop(own);
@@ -194,6 +194,9 @@ fn group_command(members: &[Member], target: crate::sandbox::Target, own: bool, 
             Payload::Get { to, max } => (folder, largest) = (to.parent(), answer_cap(max).max(largest)),
             Payload::Put { from } => reads.push(from),
             Payload::Json(_) => confirms = true,
+        }
+        if !matches!(m.payload, Payload::Get { .. }) {
+            (folder, largest) = (discard.folder(), MAX_ANSWER);
         }
         sum = sum.saturating_add(m.size);
     }
@@ -213,14 +216,14 @@ fn group_command(members: &[Member], target: crate::sandbox::Target, own: bool, 
         if n > 0 {
             cfg.push_str("next\n");
         }
-        push_member(&mut cfg, n, m, acct, &endpoint, tls)?;
+        push_member(&mut cfg, n, m, acct, &endpoint, tls, discard)?;
     }
     Ok((curl, cfg))
 }
 
 /// The group of one request in the configuration: every option of a single run, its own headers, login and body, its
 /// result line and its address.
-fn push_member(cfg: &mut String, n: usize, m: &Member, acct: &Account, endpoint: &Path, tls: &Tls) -> Result<(), String> {
+fn push_member(cfg: &mut String, n: usize, m: &Member, acct: &Account, endpoint: &Path, tls: &Tls, discard: &Discard) -> Result<(), String> {
     let (method, max_time, cap, body) = match m.payload {
         Payload::Get { max, .. } => ("GET", "86400", answer_cap(max), ""),
         Payload::Put { .. } => ("PUT", "86400", MAX_ANSWER, ""),
@@ -235,8 +238,12 @@ fn push_member(cfg: &mut String, n: usize, m: &Member, acct: &Account, endpoint:
     let mut args = transfer_args(max_time, cap, method, m.url, endpoint, tls)?;
     match m.payload {
         Payload::Get { to, .. } => args.extend(["-o".into(), to.into()]),
-        Payload::Put { from } => args.extend(["-T".into(), from.into(), "-o".into(), NOWHERE.into()]),
-        Payload::Json(_) => args.extend(["-o".into(), NOWHERE.into()]),
+        Payload::Put { from } => args.extend(["-T".into(), from.into()]),
+        Payload::Json(_) => {}
+    }
+    // the answer to an upload or a confirmation is thrown away: never to standard output, where a server could write result lines of its own
+    if !matches!(m.payload, Payload::Get { .. }) {
+        args.extend(discard.args(n));
     }
     if !matches!(m.payload, Payload::Json(_)) {
         args.extend(stall_args().map(OsString::from));
@@ -254,15 +261,15 @@ fn push_member(cfg: &mut String, n: usize, m: &Member, acct: &Account, endpoint:
     Ok(())
 }
 
-/// The arguments of [`transfer_args`] and of the files as lines of curl's configuration, each value quoted. `-g` is the one
-/// option without a value.
+/// The arguments of [`transfer_args`] and of the files as lines of curl's configuration, each value quoted. `-g`,
+/// `--out-null` and [`REVOCATION`] are the options without a value.
 fn push_options(cfg: &mut String, args: &[OsString]) -> Result<(), String> {
     let text = |a: &'_ OsString| a.to_str().map(str::to_string).ok_or_else(|| "the name of a file is not text".to_string());
     let mut args = args.iter();
     while let Some(flag) = args.next() {
         let flag = text(flag)?;
         cfg.push_str(&flag);
-        if flag != "-g" {
+        if !matches!(flag.as_str(), "-g" | "--out-null") && !REVOCATION.contains(&flag.as_str()) {
             let value = text(args.next().ok_or("an option of curl has no value")?)?;
             cfg.push(' ');
             quote_into(cfg, &[&value]);
@@ -316,7 +323,7 @@ mod tests {
                 // the write-out, the configuration and the headers of the answer: a group has its own
                 "-w" | "-K" | "-D" => drop(args.next()),
                 a if a == url => {}
-                "-g" => kept.push(flag),
+                a if a == "-g" || REVOCATION.contains(&a) => kept.push(flag),
                 _ => kept.extend([flag, args.next().unwrap()]),
             }
         }
@@ -340,19 +347,20 @@ mod tests {
         }
         std::fs::create_dir(dir.join("cas")).unwrap();
         let tls = Tls { ca_info: Some(dir.join("ca.pem")), ca_path: Some(dir.join("cas")), cert: Some(dir.join("c.pem")), key: Some(dir.join("c.key")), ..Tls::default() };
+        let discard = Discard::new().unwrap();
         let urls = ["http://127.0.0.1:1/a", "http://127.0.0.1:1/b"];
         let (get, put, confirm) = (Payload::Get { to: &a, max: 100_000 }, Payload::Put { from: &a }, Payload::Json(r#"{"oid":"a"}"#));
         for (first, second) in [(get, Payload::Get { to: &b, max: 200_000 }), (put, Payload::Put { from: &b }), (confirm, Payload::Json(r#"{"oid":"b"}"#))] {
             let members = [Member { url: urls[0], headers: &[], payload: first, size: 1 }, Member { url: urls[1], headers: &[], payload: second, size: 1 }];
             let acct = Account { url: String::new(), username: "ada".into(), password: crate::secret::Secret::new("pw") };
-            let (_curl, stranger) = group_command(&members, crate::sandbox::Target::Loopback, false, &acct, &tls).unwrap();
+            let (_curl, stranger) = group_command(&members, crate::sandbox::Target::Loopback, false, &acct, &tls, &discard).unwrap();
             assert!(!["user = ", "--key ", "--cert ", "c.pem", "c.key"].iter().any(|s| stranger.contains(s)), "{}", stranger.as_str());
-            let (_curl, cfg) = group_command(&members, crate::sandbox::Target::Loopback, true, &acct, &tls).unwrap();
+            let (_curl, cfg) = group_command(&members, crate::sandbox::Target::Loopback, true, &acct, &tls, &discard).unwrap();
             assert_eq!(cfg.matches("user = \"ada:pw\"").count(), 2);
             // a file that brings its own login is not given the account's
             let ticket = ["Authorization: Token own".to_string()];
             let own = [Member { url: urls[0], headers: &ticket, payload: first, size: 1 }, Member { url: urls[1], headers: &[], payload: second, size: 1 }];
-            let (_curl, mixed) = group_command(&own, crate::sandbox::Target::Loopback, true, &acct, &tls).unwrap();
+            let (_curl, mixed) = group_command(&own, crate::sandbox::Target::Loopback, true, &acct, &tls, &discard).unwrap();
             let logins: Vec<bool> = mixed.split("next\n").map(|group| group.contains("user = ")).collect();
             assert_eq!(logins, [false, true]);
             let groups: Vec<&str> = cfg.split("next\n").collect();
@@ -375,11 +383,13 @@ mod tests {
                     assert!(found, "a group lacks `{line}`:\n{group}");
                 }
             }
-            assert_eq!(groups[0].contains(&format!("-o \"{NOWHERE}\"")), !matches!(first, Payload::Get { .. }), "{}", groups[0]);
+            let mut nowhere = String::new();
+            push_options(&mut nowhere, &discard.args(0)).unwrap();
+            assert_eq!(groups[0].contains(&nowhere), !matches!(first, Payload::Get { .. }), "{}", groups[0]);
         }
         // curl reads the file that a body names after `@`
         let named = format!("@{}", a.display());
         let members = [Member { url: urls[0], headers: &[], payload: Payload::Json(&named), size: 1 }];
-        assert!(group_command(&members, crate::sandbox::Target::Loopback, true, &nobody(), &tls).is_err());
+        assert!(group_command(&members, crate::sandbox::Target::Loopback, true, &nobody(), &tls, &discard).is_err());
     }
 }

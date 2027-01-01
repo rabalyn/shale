@@ -19,7 +19,7 @@ pub fn privacy_refusal(private_files: &std::collections::BTreeSet<std::path::Pat
     if !file_allowed(rel) {
         Some("it is a hidden file, a conflict copy, debris or a mail original")
     } else if private_files.contains(rel) {
-        Some("a private note links it")
+        Some("a private note links it, or a note that cannot be read may link it")
     } else {
         None
     }

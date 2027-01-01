@@ -51,7 +51,7 @@ struct Out {
 }
 
 fn muted(t: impl Into<String>) -> RichText {
-    RichText::new(t).size(crate::fonts::px(12.0)).color(theme::palette().muted)
+    RichText::new(t).color(theme::palette().muted)
 }
 
 /// Show the box when this tab has one. `vault` is where a relative picture path starts.
@@ -66,13 +66,16 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
     let mut out = Out::default();
     // (worked out once per frame from what the keeper knows; no disk is read)
     let unsaved = st.keep.unsaved_line(&c);
-    // keys first, so the text field does not take Ctrl+Enter as a new line
-    if tab.keys || c.stage != Stage::Sending {
+    // keys first, so the text field does not take Ctrl+Enter as a new line; only with the keys of this tab:
+    // Esc elsewhere would throw the post and its kept copy away (SOC-085)
+    if tab.keys {
+        // (Esc in an open list closes the list only, UX-004)
+        let listed = egui::Popup::is_any_open(ctx);
         ctx.input_mut(|i| {
             if c.stage == Stage::Edit && i.consume_key(Modifiers::COMMAND, Key::Enter) {
                 out.ask = true;
             }
-            if c.stage != Stage::Sending && i.consume_key(Modifiers::NONE, Key::Escape) {
+            if c.stage != Stage::Sending && !listed && i.consume_key(Modifiers::NONE, Key::Escape) {
                 if c.stage == Stage::Confirm {
                     out.back = true;
                 } else {
@@ -82,7 +85,9 @@ pub fn show(ctx: &egui::Context, tab_rect: Rect, st: &mut SocialState, entry: &S
         });
     }
     // before the window: a pasted file's name must not go into the text
-    paste(ctx, st, &mut c, &info);
+    if tab.keys {
+        paste(ctx, st, &mut c, &info);
+    }
     // (a post that is only a reference has no name yet)
     let title = match (&c.reply, &c.quote) {
         (Some(r), _) if !r.author.name().is_empty() => format!("Reply to {}", r.author.name()),
@@ -163,7 +168,7 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
     if let Some(q) = c.quote.as_ref().filter(|_| !c.unloaded) {
         inset(ui, |ui| {
             ui.label(muted(format!("Quoting {} @{}", q.author.name(), q.author.handle)));
-            ui.add(egui::Label::new(RichText::new(short(&crate::html_markdown::plain_text(&q.text_markdown), 160)).size(crate::fonts::px(13.0)).color(theme::palette().text)).wrap());
+            ui.add(egui::Label::new(RichText::new(short(&crate::html_markdown::plain_text(&q.text_markdown), 160)).color(theme::palette().text)).wrap());
         });
         if !c.real_quote(network, info) {
             let r = ui.add(egui::Label::new(muted("This server cannot quote posts yet: the web address of the post is added to your text instead.")).wrap());
@@ -212,7 +217,7 @@ fn edit(ui: &mut Ui, c: &mut Compose, entry: &SocialAccountEntry, info: &super::
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let color = if over { theme::palette().link_missing } else { theme::palette().muted };
-            let r = ui.label(RichText::new(format!("{n} / {}", info.max_chars)).size(crate::fonts::px(12.5)).color(color));
+            let r = ui.label(RichText::new(format!("{n} / {}", info.max_chars)).color(color));
             rects.push(("compose:counter".into(), r.rect));
         });
     });
@@ -321,7 +326,7 @@ fn unsaved_note(ui: &mut Ui, line: Option<&str>, rects: &mut Vec<(String, Rect)>
 /// "Post this?": the account and who may see it, the text, Post and Cancel (SOC-055).
 fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::actions::InstanceInfo, unsaved: Option<&str>, rects: &mut Vec<(String, Rect)>, out: &mut Out) {
     let network = entry.account.network;
-    ui.label(RichText::new("Post this?").strong().size(crate::fonts::px(16.0)).color(theme::palette().text_strong));
+    ui.label(RichText::new("Post this?").strong().size(theme::subheading_size()).color(theme::palette().text_strong));
     let who = match network {
         Network::Mastodon => format!("@{} · {}", entry.account.handle, c.visibility.label()),
         Network::Bluesky => format!("@{} · public", entry.account.handle),
@@ -334,7 +339,7 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
         if c.cw_on && network == Network::Mastodon && !c.cw.trim().is_empty() {
             ui.label(muted(format!("Content warning: {}", c.cw.trim())));
         }
-        ui.add(egui::Label::new(RichText::new(short(&c.final_text(network, info), 400)).size(crate::fonts::px(13.5)).color(theme::palette().text)).wrap());
+        ui.add(egui::Label::new(RichText::new(short(&c.final_text(network, info), 400)).color(theme::palette().text)).wrap());
         if !c.pictures.is_empty() {
             ui.label(muted(format!("{} picture{}", c.pictures.len(), if c.pictures.len() == 1 { "" } else { "s" })));
         }
@@ -349,7 +354,7 @@ fn confirm(ui: &mut Ui, c: &Compose, entry: &SocialAccountEntry, info: &super::a
         }
     });
     if let Some(at) = c.scheduled_at(network) {
-        let r = ui.label(RichText::new(format!("Will be sent {} (your local time), not now", super::schedule::when_text(at))).strong().size(crate::fonts::px(13.0)).color(theme::palette().text_strong));
+        let r = ui.label(RichText::new(format!("Will be sent {} (your local time), not now", super::schedule::when_text(at))).strong().color(theme::palette().text_strong));
         rects.push(("compose:confirm-schedule".into(), r.rect));
     }
     ui.add_space(6.0);
@@ -439,7 +444,7 @@ fn pictures_in(ctx: &egui::Context, st: &mut SocialState, c: &mut Compose, info:
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("compose-drop")));
         painter.rect_filled(r, 6.0, theme::palette().accent.gamma_multiply(0.14));
         painter.rect_stroke(r, 6.0, egui::Stroke::new(2.0, theme::palette().accent), egui::StrokeKind::Inside);
-        painter.text(r.center_top() + Vec2::new(0.0, 28.0), egui::Align2::CENTER_CENTER, "Drop pictures to add them", egui::FontId::proportional(crate::fonts::px(14.0)), theme::palette().text_strong);
+        painter.text(r.center_top() + Vec2::new(0.0, 28.0), egui::Align2::CENTER_CENTER, "Drop pictures to add them", theme::body_font(), theme::palette().text_strong);
         st.rects.push(("compose:drop-highlight".into(), r));
         ctx.request_repaint();
     }

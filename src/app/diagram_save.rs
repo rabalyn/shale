@@ -91,8 +91,13 @@ impl ShaleApp {
         let name = rel_to_string(rel);
         let abs = v.abs(rel);
         let (mut kept, mut conflict, mut wrote) = (None, None, false);
+        let mut gone = false;
         let problem = if let Some(why) = built.refused.clone() {
             Some(why)
+        } else if let Err(e) = crate::vault::place::check(&v.root) {
+            // said once for all buffers (DATA-050)
+            gone = true;
+            Some(e.to_string())
         } else if !abs.is_file() {
             Some(tr("diagram-save-gone"))
         } else {
@@ -123,7 +128,7 @@ impl ShaleApp {
         let saved = conflict.is_none() && tab.doc.as_ref().is_some_and(|d| !d.dirty());
         let message = problem.and_then(|why| {
             let m = tr_args("diagram-save-failed", &[("name", name.as_str()), ("why", why.as_str())]);
-            tab.doc.as_mut()?.failed(m.clone()).then_some(m)
+            tab.doc.as_mut()?.failed(m.clone()).then_some(m).filter(|_| !gone)
         });
         if wrote {
             self.settle_recovered(rel, &abs);

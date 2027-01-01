@@ -1,0 +1,15 @@
+format = 1
+name = "Dante microphone"
+description = "A microphone that sends audio over the network."
+role = "microphone"
+keywords = ["dante", "mic"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dante"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante (PoE in)"
+protocol = "Dante"

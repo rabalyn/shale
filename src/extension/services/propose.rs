@@ -529,7 +529,7 @@ impl Propose {
             if pumped.idle {
                 break;
             }
-            self.wait_for_writer(Duration::from_secs(120));
+            self.wait_for_writer(test_dir::HANG_GUARD);
         }
         if !out.is_empty() {
             vault.rescan();
@@ -870,6 +870,31 @@ mod tests {
         assert_eq!(propose.waiting(), 1, "only the good one waits");
     }
 
+    // spec: EXT-099, DATA-022
+    // the break: in `find::notes_below` delete the look at `is_save_leftover`: the hidden file sorts first and gets the update
+    #[test]
+    fn ext_099_an_update_goes_into_the_note_and_not_into_the_hidden_file_of_an_interrupted_save() {
+        let (mut v, dir) = vault("layout-hidden");
+        let propose = layout_propose(None);
+        propose.propose(&layout_params(&sample())).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let note = dir.join(written(&out).0);
+        let hidden = note.with_file_name(format!(".shale-swap-1-1-0-0000000000000000-{}", note.file_name().unwrap().to_string_lossy()));
+        std::fs::copy(&note, &hidden).unwrap();
+        let left = std::fs::read(&hidden).unwrap();
+        let mut again = sample();
+        again.keys.iter_mut().find(|k| k.key == "title").unwrap().value = KeyValue::Text("Printer is back".into());
+        again.title = "Printer is back".into();
+        // (an add-on that starts after the crash: nothing is remembered of the first write)
+        let propose = layout_propose(None);
+        propose.propose(&layout_params(&again)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let (path, change, ..) = written(&out);
+        assert_eq!((change, dir.join(path)), (Change::Changed, note.clone()));
+        assert!(std::fs::read_to_string(&note).unwrap().contains("title: Printer is back\n"));
+        assert_eq!(std::fs::read(&hidden).unwrap(), left, "what the save left is settled by its own step, not written to");
+    }
+
     // spec: EXT-099, ADDON-012
     #[test]
     fn ext_099_the_note_is_found_by_its_identity_where_the_person_put_it_and_a_conflict_copy_is_never_the_note() {
@@ -1036,6 +1061,27 @@ mod tests {
         assert!(text.contains("logo1.png]]") && !text.contains("logo2.png") && text.contains("logo3.png]]"), "{text}");
         let folder = dir.join("addons/Zammad/data/2026/10/20264711 Printer files");
         assert_eq!(std::fs::read_dir(folder).unwrap().count(), 2);
+    }
+
+    // spec: EXT-101, DATA-021
+    // the break: in `files::seen_in` delete the look at `is_save_leftover`
+    #[test]
+    fn ext_101_what_an_interrupted_write_left_of_a_small_picture_is_not_the_picture() {
+        let (mut v, dir) = vault("layout-logo-left");
+        let logo = &b"\x89PNG tiny logo"[..];
+        let folder = dir.join("addons/Zammad/data/2026/10/20264711 Printer files");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join(".shale-tmp-1-1"), logo).unwrap();
+        let propose = layout_propose(Some(FakeFetch::with(&[("https://z.example/l/1", Some(logo))])));
+        let mut p = sample();
+        p.sections = vec![section("1", "a")];
+        p.files = vec![FileRequest { skip_repeat_below: Some(10_000), ..file("l1", "1", "logo1.png", "https://z.example/l/1", None) }];
+        propose.propose(&layout_params(&p)).unwrap();
+        let out = propose.apply(&mut v, "addons");
+        let (path, _, _, skipped) = written(&out);
+        assert_eq!(skipped, 0, "the picture is not there yet");
+        assert!(std::fs::read_to_string(dir.join(path)).unwrap().contains("logo1.png]]"));
+        assert_eq!(std::fs::read(folder.join("logo1.png")).unwrap(), logo);
     }
 
     // spec: EXT-101, ZAM-121, IMP-102, IMP-103

@@ -1,0 +1,83 @@
+format = 1
+name = "DTP2 R 212"
+title = "Two-input DTP2 receiver and switcher"
+description = "Switches between a DTP2 cable and a local HDMI source."
+role = "receiver"
+keywords = ["dtp2", "receiver"]
+source = "Specifications DTP2 R 212 and R 212 SA, 5976-D9; DTP2 R 212 brochure rev. A7 (article number, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-1588-52"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "tp-in"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP2 in"
+protocol = "DTP2"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "rs232-ir-over-tp"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-display"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "Display RS-232"
+
+[[ports]]
+id = "rs232-remote"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "Remote RS-232"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

@@ -14,7 +14,7 @@ use crate::config::Config;
 use crate::fonts::BoldText;
 use crate::mail::db::MessageSummary;
 use crate::mail::ui::{folder_label, MailView, StoreState, PAGE};
-use crate::mail::view::{paint_message_row, RowState, ROW_H};
+use crate::mail::view::{paint_message_row, row_h, RowState};
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, Sense, Ui, Vec2};
 use std::collections::HashMap;
@@ -133,13 +133,13 @@ impl MailPane {
         let mut clicked = None;
         let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
-        let out = egui::ScrollArea::vertical().id_salt("mail-pane-list").auto_shrink([false, false]).show_rows(ui, ROW_H, self.total, |ui, range| {
+        let out = egui::ScrollArea::vertical().id_salt("mail-pane-list").auto_shrink([false, false]).show_rows(ui, row_h(), self.total, |ui, range| {
             for page in range.start / PAGE..=(range.end.max(1) - 1) / PAGE {
                 self.pages.entry(page).or_insert_with(|| reader.list(folder, PAGE, page * PAGE).unwrap_or_default());
             }
             for i in range {
                 let Some(m) = self.pages.get(&(i / PAGE)).and_then(|p| p.get(i % PAGE)).cloned() else {
-                    ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::hover());
+                    ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::hover());
                     continue;
                 };
                 let state = RowState { cursor: self.selected == Some(m.id), opened: mail.open.as_ref().is_some_and(|o| o.msg.id == m.id), ..RowState::default() };

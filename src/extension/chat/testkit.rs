@@ -548,7 +548,7 @@ impl Rig {
     /// Makes the fake add-on send these notifications now.
     pub fn emit(&self, notifications: Vec<(&str, Value)>) {
         let list: Vec<Value> = notifications.into_iter().map(|(m, p)| json!({"method": m, "params": p})).collect();
-        self.host.request("test/emit", json!({"notify": list})).wait(Duration::from_secs(60)).expect("an answer in time").expect("no error");
+        self.host.request("test/emit", json!({"notify": list})).wait(test_dir::HANG_GUARD).expect("an answer in time").expect("no error");
     }
 
     /// The room list as the fake sends it.
@@ -558,10 +558,10 @@ impl Rig {
     }
 }
 
-/// Polls `step` (which pumps the rig and the source and says whether it is done) until it is, with a hang guard of a minute: waiting for a condition, never a
+/// Polls `step` (which pumps the rig and the source and says whether it is done) until it is, with the guard against a hang: waiting for a condition, never a
 /// fixed sleep and never a limit the test asserts.
 pub fn wait_for(what: &str, mut step: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !step() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(3));

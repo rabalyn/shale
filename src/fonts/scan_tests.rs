@@ -76,9 +76,9 @@ fn vault_in(root: &std::path::Path) -> Vault {
 
 /// Tick until the scan has ended (its job is on another thread).
 fn finish(scan: &mut FontScan, vault: Option<&Vault>, busy: &Busy) {
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while scan.running() {
-        assert!(start.elapsed() < Duration::from_secs(20), "the scan did not end");
+        assert!(Instant::now() < end, "the scan did not end");
         std::thread::sleep(Duration::from_millis(5));
         scan.tick(vault, busy, || {});
     }

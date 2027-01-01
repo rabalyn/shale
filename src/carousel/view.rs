@@ -103,7 +103,7 @@ pub fn arrow_keys(ui: &Ui, area: Rect, slide: Rect, shown: usize, len: usize) ->
 fn nav(ui: &mut Ui, id: Id, label: &str, back: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(Vec2::splat(BUTTON), Sense::hover());
     let r = ui.interact(rect, id, Sense::click_and_drag());
-    let r = crate::clickable::pointer(r);
+    let r = crate::clickable::ringed(ui, r);
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, label));
     let p = theme::palette();
     ui.painter().rect_filled(rect, 4.0, if r.hovered() { p.bg_hover } else { p.widget_bg });
@@ -117,7 +117,7 @@ fn nav(ui: &mut Ui, id: Id, label: &str, back: bool) -> bool {
 /// The dot of image `n`: filled for the one shown; true when clicked.
 fn dot(ui: &mut Ui, id: Id, n: usize, shown: bool) -> bool {
     let (rect, _) = ui.allocate_exact_size(Vec2::new(DOT + 5.0, BUTTON), Sense::hover());
-    let r = crate::clickable::pointer(ui.interact(rect, id, Sense::click_and_drag()));
+    let r = crate::clickable::ringed(ui, ui.interact(rect, id, Sense::click_and_drag()));
     r.widget_info(|| WidgetInfo::labeled(Role::Button, true, format!("Image {}", n + 1)));
     let p = theme::palette();
     let colour = if shown {

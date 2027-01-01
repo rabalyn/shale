@@ -26,6 +26,21 @@ impl<T> History<T> {
         self.redo.clear();
     }
 
+    /// Take the last step back out when `current` is still what it remembered: nothing was done after all.
+    pub fn forget_if_unchanged(&mut self, current: &T)
+    where
+        T: PartialEq,
+    {
+        if self.undo.last() == Some(current) {
+            self.undo.pop();
+        }
+    }
+
+    /// What the last step remembered.
+    pub fn last(&self) -> Option<&T> {
+        self.undo.last()
+    }
+
     pub fn can_undo(&self) -> bool {
         !self.undo.is_empty()
     }

@@ -404,3 +404,14 @@ fn tpl_104_every_line_of_the_selection_stays_in_the_quote_of_the_example() {
     let made = expand(&t, Mode::Insert, &["Ada".to_string()], &ctx);
     assert_eq!(made.text, "> [!quote] Ada\n> one\n>\n> two\n");
 }
+
+// spec: DATA-064
+#[test]
+fn data_064_the_examples_are_not_added_to_a_drive_that_is_away() {
+    // the break: `write_files` without `write_path`
+    let d = dir("drive");
+    crate::git::drives::testing::away_drive(&d, "templates");
+    let mut settings = VaultSettings::default();
+    assert!(add_to_vault(crate::git::TreeGuard::shared_test(), &d, &mut settings, true, true).is_err());
+    assert_eq!(std::fs::read_dir(d.join("templates")).unwrap().count(), 0);
+}

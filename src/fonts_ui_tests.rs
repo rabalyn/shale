@@ -213,7 +213,8 @@ fn cfg_077_an_open_picker_draws_its_entries_in_their_own_fonts_once_the_list_res
     let own = FontFamily::Name(format!("system:{}", f.virgil).into());
     // the name waits in Shale's font until the list has rested (CFG-077 unit tests); then the worker has read the face and egui has it
     let mut drawn = false;
-    for _ in 0..200 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(10));
         f.frames(2);
         drawn = f.texts().iter().any(|(t, _, fam)| *t == f.virgil && *fam == own);
@@ -359,6 +360,27 @@ fn cfg_041_no_tab_name_wraps_at_any_font_size_and_the_list_follows_the_size() {
     f.frames(5);
     let (w30, h30) = widths(&mut f);
     assert!(w30 > w14 && h30 > h14, "a bigger font: the list is wider ({w14} -> {w30}) and no name wraps");
+}
+
+// spec: CFG-041
+#[test]
+fn cfg_041_shift_arrows_on_the_focused_border_set_the_width() {
+    let mut f = F::new("tab-keys");
+    f.app.open_settings(SettingsTab::Vault);
+    f.frames(3);
+    let auto = f.tab("Vault").width();
+    let grip = egui::Id::unique("settings-tab-width-drag").with("grip");
+    f.hl.ctx().memory_mut(|m| m.request_focus(grip));
+    f.frames(2);
+    let press = |f: &mut F, key| {
+        f.hl.frame(&mut f.app, vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT }]);
+        f.frames(2);
+    };
+    press(&mut f, egui::Key::ArrowRight);
+    assert_eq!(f.app.cfg.settings_tab_width, Some((auto + 20.0).round() as u32));
+    press(&mut f, egui::Key::ArrowLeft);
+    assert_eq!(f.app.cfg.settings_tab_width, Some(auto.round() as u32));
+    assert!(f.hl.ctx().memory(|m| m.has_focus(grip)), "the border keeps the keyboard");
 }
 
 // spec: CFG-041

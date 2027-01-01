@@ -4,7 +4,7 @@
 #   bash scripts/test-land.sh
 set -u
 # the person's own settings must not leak into the test (DEV-025)
-unset SHALE_TEX_MIRROR SHALE_TEX_INSTALL_REPOSITORY SHALE_TEX_ENV_REPOSITORY
+unset SHALE_TEX_MIRROR SHALE_TEX_INSTALL_REPOSITORY SHALE_TEX_ENV_REPOSITORY SHALE_ENV_TESTS_ALL
 LAND="$(cd "$(dirname "$0")" && pwd)/land.sh"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
@@ -123,9 +123,9 @@ check "a conflict leaves main as it was" "main_is $before"
 check "history: a conflict is recorded" 'hist_is conflict clash-2 "" && hist_has merge'
 expect "an unknown name is an error landing" 1 "no branch or commit named nope0" nope0
 check "history: an unknown name is recorded as error" 'hist_is error nope0 ""'
-export LAND_CHECK_CMD='test -f "$(git rev-parse --path-format=absolute --git-common-dir)/land/current"'
+export LAND_CHECK_CMD='test -f "$(git rev-parse --path-format=absolute --git-common-dir)/land/current" && test "$CARGO_INCREMENTAL" = 0'
 branch running r.txt r
-expect "current exists while the checks run" 0 "landed running" running
+expect "current exists while the checks run, which keep no compiler state (#1850)" 0 "landed running" running
 export LAND_CHECK_CMD=true
 before=$(git rev-parse origin/main)
 
@@ -295,6 +295,10 @@ check "dev_046: all three files are in the one report commit, which is pushed" '
 branch rep1c r1c.txt r1c
 LAND_REPORT_CMD='printf "<svg/>\nmore\n" > docs/loc-history.svg' expect "dev_046: a changed chart alone makes a report commit" 0 "committed the lines-of-code report" rep1c
 check "dev_046: a changed chart alone is committed on top of the merge" '[ "$(git show --name-only --format= origin/main)" = docs/loc-history.svg ]'
+branch rep1d r1d.txt r1d
+# the break: take docs/loc-features.tsv out of the file list of report() in land.sh
+LAND_REPORT_CMD='printf "# loc-features rules=2\n" > docs/loc-features.tsv' expect "dev_245: the lines per feature are committed with the report" 0 "committed the lines-of-code report" rep1d
+check "dev_245: the lines per feature are committed with the report" '[ "$(git show --name-only --format= origin/main)" = docs/loc-features.tsv ]'
 
 # the TeX Live mirror (DEV-025, #371): the check command prints what it sees of the variables
 branch tex1 t1.txt t1
@@ -515,6 +519,18 @@ export LAND_CHECK_CMD=true
 expect "build_055: --rerun-failed --all-tests selects everything" 0 "build-packages=[--workspace] filter=[]" --rerun-failed --all-tests pk3
 unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD
 rm -f "$LANDDIR/failed-tests.txt"
+# FORGE-042: --all-tests reaches env-tests.sh (every suite), and the record says that the check was a full one
+export LAND_CHECK_CMD='echo "all-suites=${SHALE_ENV_TESTS_ALL:-no}"'
+branch_files f42a f42a.txt
+expect "forge_042: --check-only --all-tests asks for every suite" 0 "all-suites=yes" --check-only --all-tests f42a
+check "forge_042: ...and records a full check" '[ "$(tail -n 1 "$LANDDIR/passed-trees.tsv" | cut -f8)" = yes ]'
+SHALE_ENV_TESTS_ALL=yes expect "forge_042: without --all-tests nothing inherited asks for them" 0 "all-suites=no" --check-only f42a
+check "forge_042: ...and the record says it was not a full one" '[ "$(tail -n 1 "$LANDDIR/passed-trees.tsv" | cut -f8)" = no ]'
+branch_files f42b f42b.txt
+bash "$LAND" --check-only f42b > "$TMP/f42.out" 2>&1
+expect "forge_042: a check without --all-tests does not count for a landing with it" 0 "landed f42b" --all-tests f42b
+check "forge_042: that landing ran the checks" 'printf "%s" "$OUT" | grep -Fq "all-suites=yes" && ! printf "%s" "$OUT" | grep -Fq "SKIPPED: the checks"'
+
 # FORGE-034, #1047: a landing does not repeat a check that passed on the same tree. The check command counts its runs.
 export F34_COUNT="$TMP/f34-count"
 : > "$F34_COUNT"
@@ -689,6 +705,25 @@ if [ "$FAKE_SUITES" = hang ]; then
   wait $SP
   exit 0
 fi
+# a stop that takes a second, as taking the servers down does; it needs a file of the check worktree
+if [ "$FAKE_SUITES" = slowstop ]; then
+  trap 'trap "" TERM; kill $SP 2>/dev/null; sleep 1; if [ -e a.txt ]; then touch "$SUITES_MARK.down"; else touch "$SUITES_MARK.no-tree"; fi; exit 143' TERM
+  sleep 60 &
+  SP=$!
+  wait $SP
+  exit 0
+fi
+# the servers are being taken down when the signal comes: the command that does it must not get it
+if [ "$FAKE_SUITES" = downing ]; then
+  trap 'exit 143' TERM
+  sh -c 'sleep 2; [ -e a.txt ] && touch "$SUITES_MARK.down"'
+  exit 0
+fi
+# ends only after a clippy ran beside it (at most 60 s)
+case "$FAKE_SUITES" in gate*)
+  i=0; while [ ! -e "$SUITES_MARK.clippy" ] && [ "$i" -lt 600 ]; do i=$((i + 1)); sleep 0.1; done
+  [ -e "$SUITES_MARK.clippy" ] || echo "NO-CLIPPY-BESIDE" ;;
+esac
 echo "SUITE-LINE-1 $SHALE_ENV_TESTS_SUITES"
 # a failed TeX compile: `run` writes its log into the folder it was given (#976); a passing run with `texempty` leaves it empty
 case "$FAKE_SUITES" in texfail) mkdir -p "$SHALE_TEX_FAILED_LOGS"; echo "luatex log of a failed compile" > "$SHALE_TEX_FAILED_LOGS/doc.log" ;; texempty) mkdir -p "$SHALE_TEX_FAILED_LOGS" ;; esac
@@ -696,11 +731,11 @@ sleep 1
 echo "SUITE-LINE-2"
 echo "SUITE-LINE-3"
 touch "$SUITES_MARK.done"
-if [ "$FAKE_SUITES" = fail ] || [ "$FAKE_SUITES" = texfail ]; then echo "FAILED suites: mail_env" >&2; exit 1; fi
+if [ "$FAKE_SUITES" = fail ] || [ "$FAKE_SUITES" = texfail ] || [ "$FAKE_SUITES" = gatefail ]; then echo "FAILED suites: mail_env" >&2; exit 1; fi
 exit 0
 FAKEEND
 export SUITES_MARK="$TMP/suites-mark"
-f35_clean() { rm -f "$SUITES_MARK".start "$SUITES_MARK".done "$SUITES_MARK".term; }
+f35_clean() { rm -f "$SUITES_MARK".start "$SUITES_MARK".done "$SUITES_MARK".term "$SUITES_MARK".down "$SUITES_MARK".no-tree "$SUITES_MARK".late "$SUITES_MARK".clippy; }
 WAIT_START='for i in $(seq 1 100); do [ -e "$SUITES_MARK.start" ] && break; sleep 0.1; done'
 LINE_OVERLAP="$WAIT_START"$'; [ -e "$SUITES_MARK.start" ] && [ ! -e "$SUITES_MARK.done" ] && echo CHECK-OVERLAPPED'
 f35_clean
@@ -747,6 +782,39 @@ branch f35e f35e.txt e
 t0=$(date +%s)
 LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES=hang LAND_CHECK_CMD="$WAIT_START"$'; false' expect "forge_035: --fail-fast with a failing check line fails the landing" 1 "check failed: " --fail-fast f35e
 check "forge_035: --fail-fast sent TERM to the background suites, quickly, and left no process behind" '[ -e "$SUITES_MARK.term" ] && [ $(($(date +%s) - t0)) -lt 25 ] && ! pgrep -f "$FS" >/dev/null && last_hist | tr "\t" "\n" | grep -Eq "^real-server suites \(podman\)=[0-9]+$"'
+# #1936: a stopped check waits until the suites took their servers down, and only then removes the worktree they do it from.
+# stopped <branch> <mode> <check lines> <file to wait for>: a check that gets TERM (the script alone, not its children)
+stopped() {
+  f35_clean
+  branch "$1" "$1.txt" "$1"
+  LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES="$2" LAND_CHECK_CMD="$3" bash "$LAND" --check-only "$1" > "$TMP/$1.out" 2>&1 &
+  local pid=$! i=0
+  while [ ! -e "$4" ] && [ "$i" -lt 600 ]; do i=$((i + 1)); sleep 0.1; done
+  kill -TERM "$pid"
+  wait "$pid"
+  GOT=$?
+  OUT=$(cat "$TMP/$1.out")
+}
+ended_clean() { [ "$GOT" = 143 ] && [ -e "$SUITES_MARK.down" ] && [ ! -e "$SUITES_MARK.no-tree" ] && [ ! -e "$LANDDIR/check-worktree" ] && ! pgrep -f "$FS" >/dev/null; }
+stopped f35k slowstop "$WAIT_START"$'; sleep 20; touch "$SUITES_MARK.late"' "$SUITES_MARK.start"
+# the break: remove the two `trap 'on_signal …'` lines of land.sh
+check "forge_035: a stopped check waits for the suites to take their servers down, then removes the worktree (#1936)" 'ended_clean && printf "%s" "$OUT" | grep -Fq "land.sh: stopped; waiting"'
+# the break: run the checks of in_worktree in the foreground (no `&`); without the STOP in stop_tree it fails now and then
+check "forge_035: ...and the step that ran was stopped, not waited for" '[ ! -e "$SUITES_MARK.late" ]'
+# the break: empty SUITES_PID before the `wait` in suites_wait_bg
+stopped f35l slowstop 'touch "$SUITES_MARK.late"' "$SUITES_MARK.late"
+check "forge_035: the same when the check only waits for the suites" ended_clean
+# the break: drop the case of $ENV_TESTS_SH in stop_tree
+stopped f35m downing "$WAIT_START"$'; sleep 20' "$SUITES_MARK.start"
+check "forge_035: a take-down that is going on is not ended by the stop" ended_clean
+# a job in the background ignores SIGINT; what runs in the check worktree must not. Shown with the report command: the list of
+# checks sets a trap of its own for INT, which hides it there
+# the break: drop `trap - INT` in in_worktree
+branch f35n f35n.txt n
+# a caller that ignores SIGINT itself hands that on to everything here, so nothing can be told
+if sh -c 'kill -INT $$'; then echo "SKIPPED: forge_035: what runs in the check worktree does not ignore SIGINT (this test was started with SIGINT ignored)"; else
+LAND_CHECK_CMD=true LAND_REPORT_CMD='kill -INT $$; echo SIGINT-WAS-IGNORED' expect "forge_035: what runs in the check worktree does not ignore SIGINT" 1 "the lines-of-code report failed for f35n" f35n
+fi
 unset SUITES_MARK
 export LAND_CHECK_CMD=true
 
@@ -815,7 +883,154 @@ f35_clean
 LAND_ENV_TESTS_SH="$FS" LAND_ENV_SUITES=mail_env LAND_OVERLAP_MIN_MEM_GIB=0 bash "$LAND" --check-only cv6 > "$TMP/cv6.out" 2>&1
 check "dev_128: ...in that order (the stand-in starts the suites at the start; the real run starts them after the normal build)" 'awk "/^-- coverage build \(instrumented/ { a = NR } /^-- nextest build/ { b = NR } /started in the background/ { c = NR } /^-- nextest run/ { d = NR } /^-- coverage ratchet/ { e = NR } END { exit !(a && b && c && d && e && a < b && b < d && d < e) }" "$TMP/cv6.out"'
 f35_clean
+
+# #1837: a change whose list of names is far more than a pipe holds (64 KB). The first name is the one that counts; with a pipe
+# into `grep -q` git is killed there and the pipeline reads as "no match".
+# long_branch <name> <first file>: that file and 3000 more that sort after it
+long_branch() {
+  local name=$1 first=$2 pad i
+  pad=$(printf '%090d' 0)
+  git checkout -q -b "$name" origin/main
+  mkdir -p "$(dirname "$first")" zz
+  printf '%s\n' "$name" > "$first"
+  for ((i = 1000; i < 4000; i++)); do : > "zz/$pad-$i"; done
+  git add -A && git commit -q -m "$name (Refs #1)"
+  git push -q origin "$name"
+  git checkout -q --detach
+}
+long_branch big1 src/big_first.rs
+# the break: pipe `git diff --name-only` into `grep -Eq` again in coverage_plan of land.sh
+expect "dev_128: a very large change of Rust code is measured, not taken as one without" 0 "coverage check (DEV-128): measuring" --check-only big1
+# a git that cannot list the changed files; everything else it does as ever
+GITFAIL="$TMP/gitfail"
+mkdir -p "$GITFAIL"
+printf '#!/bin/sh\n[ "$1 $2" != "diff --name-only" ] || { echo "fatal: no list" >&2; exit 128; }\nexec "%s" "$@"\n' "$(command -v git)" > "$GITFAIL/git"
+chmod +x "$GITFAIL/git"
+# the break: drop the `|| { ...; return 1; }` of the list in coverage_plan
+PATH="$GITFAIL:$PATH" expect "dev_128: a list of changed files that cannot be read stops the landing" 1 "git could not list the changed files" --check-only big1
 unset LAND_NEXTEST_BUILD_CMD LAND_NEXTEST_RUN_CMD COV_RUNS
+
+# the same with the real list of checks (no LAND_CHECK_CMD): every script it runs is a stand-in on main, cargo does nothing
+REAL="$TMP/realbin"
+mkdir -p "$REAL"
+printf '#!/bin/sh\nexit 0\n' > "$REAL/cargo"
+chmod +x "$REAL/cargo"
+git checkout -q -b stubs origin/main
+mkdir -p scripts .forgejo/scripts
+for f in scripts/validate-docx.sh scripts/userguide-site.sh scripts/cross-check.sh scripts/check-temp-leftovers.sh .forgejo/scripts/check-commit-issues.sh .forgejo/scripts/check-property-rules.sh .forgejo/scripts/check-added-patterns.sh .forgejo/scripts/check-loc-featuresets.sh; do printf 'exit 0\n' > "$f"; done
+printf 'echo no\n' > scripts/bench-tests-wanted.sh
+printf '[ -z "${FAKE_SUITES_FAIL:-}" ] || [ "$1" != suites ] || exit 3\nexit 0\n' > .forgejo/scripts/env-tests.sh
+git add -A && git commit -q -m "stubs (Refs #1)" && git push -q origin stubs && git checkout -q --detach
+LAND_CHECK_CMD=true bash "$LAND" stubs > "$TMP/stubs.out" 2>&1
+check "the stand-in scripts are on main" 'git fetch -q origin && git cat-file -e origin/main:scripts/userguide-site.sh'
+long_branch big2 tools/matrix-seed/first.rs
+# the break: pipe `git diff --name-only` into `grep -q` again in front of the matrix-seed clippy
+LAND_CHECK_CMD= PATH="$REAL:$PATH" expect "forge_011: a very large change of tools/matrix-seed gets its clippy" 0 "-- cargo clippy (tools/matrix-seed)" --check-only --skip-coverage big2
+# the break: drop the `|| { ...; return 1; }` of the list in front of the matrix-seed clippy
+LAND_CHECK_CMD= PATH="$GITFAIL:$REAL:$PATH" expect "forge_011: ...and a list that cannot be read stops the landing there" 1 "git could not list the changed files" --check-only --skip-coverage big2
+# the break: drop the `|| { ...; return 1; }` after `env-tests.sh suites`
+LAND_CHECK_CMD= FAKE_SUITES_FAIL=1 PATH="$REAL:$PATH" expect "forge_011: a script that cannot name the suites stops the landing" 1 "could not name the real-server suites" --check-only --skip-coverage big2
+
+# DEV-128, #1907: the instrumented build cleans the programs of earlier builds, the run of its tests does not. The real list of checks,
+# with a cargo that writes down every clean and nextest call, `*` for one in the instrumented environment
+CLEANBIN="$TMP/cleanbin"
+mkdir -p "$CLEANBIN"
+cat > "$CLEANBIN/cargo" <<'CARGO'
+#!/bin/sh
+mark=${CARGO_LLVM_COV_TARGET_DIR:+*}
+case "$*" in
+  "llvm-cov clean --workspace") echo "clean$mark" >> "$FAKE_SEQ" ;;
+  "nextest run "*" --no-run "*) echo "build$mark" >> "$FAKE_SEQ" ;;
+  "nextest run "*) echo "run$mark" >> "$FAKE_SEQ" ;;
+esac
+[ "$1" != llvm-cov ] || exec "$LLVM_COV_CARGO" "$@"
+exit 0
+CARGO
+chmod +x "$CLEANBIN/cargo"
+export FAKE_SEQ="$TMP/seq.txt" LLVM_COV_CARGO="$TMP/bin/cargo"
+lcov_total 8000
+seq_of() { paste -sd' ' "$FAKE_SEQ"; }
+# clean_check <branch> <mode>: a check of a new Rust change; a caller that measures itself must not mark the calls
+clean_check() {
+  branch_files "$1" "src/$1.rs"
+  : > "$FAKE_SEQ"
+  env -u CARGO_LLVM_COV_TARGET_DIR LAND_CHECK_CMD= LAND_COVERAGE_MODE="$2" PATH="$CLEANBIN:$PATH" bash "$LAND" --check-only "$1" > "$TMP/$1.out" 2>&1
+}
+clean_check cln1 replace
+# the break: `--fresh` in place of `--clean` in NEXTEST_BUILD_WRAP of land.sh, or `--clean` in NEXTEST_WRAP
+check "dev_128: one clean, before the instrumented build, none before its run" '[ "$(seq_of)" = "clean* build* run*" ]'
+clean_check cln2 separate
+# the break: the same
+check "dev_128: ...the same in the separate mode, and the normal build and run clean nothing" '[ "$(seq_of)" = "clean* build* run* build run" ]'
+unset FAKE_SEQ LLVM_COV_CARGO
+
+# FORGE-043 (ADR-0095): a failed macOS and Windows clippy is a note; every other check still stops. The stand-in of
+# cross-check.sh fails while FAKE_CROSS_FAIL is set, the fake cargo's clippy while FAKE_CLIPPY_FAIL is.
+printf '#!/bin/sh\n[ -z "${FAKE_CLIPPY_FAIL:-}" ] || [ "$1" != clippy ] || { echo "error: clippy says no" >&2; exit 101; }\nexit 0\n' > "$REAL/cargo"
+git checkout -q -b cross-stub origin/main
+printf '[ -z "${FAKE_CROSS_FAIL:-}" ] || { echo "error: no Windows"; exit 7; }\nexit 0\n' > scripts/cross-check.sh
+git add -A && git commit -q -m "a stand-in that can fail (Refs #1813)" && git push -q origin cross-stub && git checkout -q --detach
+LAND_CHECK_CMD=true bash "$LAND" cross-stub > "$TMP/cross-stub.out" 2>&1
+git fetch -q origin
+branch cr1 cr1.txt cr1
+LAND_CHECK_CMD= FAKE_CROSS_FAIL=1 PATH="$REAL:$PATH" expect "forge_043: a failed cross-check alone lets a full check pass" 0 "checked cr1 merged" --check-only --skip-coverage cr1
+cross_log=$(printf '%s\n' "$OUT" | sed -n 's/^land.sh: note: .*FAILED for cr1 .*; log: //p')
+check "forge_043: the failure is said again after the result, with the path of its log" '[ "$(printf "%s\n" "$OUT" | tail -n 1 | grep -Fc "cross-check.sh) FAILED for cr1 and stopped nothing")" = 1 ] && grep -Fq "error: no Windows" "$cross_log"'
+check_hist() { tail -n 1 "$LANDDIR/check-history.tsv"; }
+check "forge_043: the history holds it as a note, not as a failed step" 'check_hist | grep -Fq "$(printf "\tcr1\tchecked\t\t")" && check_hist | tr "\t" "\n" | grep -Fxq "note[cross-check]=failed"'
+check "forge_043: the check is recorded as a passed tree, and no failed step is kept" '[ "$(tail -n 1 "$LANDDIR/passed-trees.tsv" | cut -f5)" = cr1 ] && ! grep -v "^#" "$LANDDIR/failed-steps.txt" | grep -q .'
+before=$(git rev-parse origin/main)
+branch cr2 cr2.txt cr2
+LAND_CHECK_CMD= FAKE_CROSS_FAIL=1 PATH="$REAL:$PATH" expect "forge_043: a failed cross-check does not stop a landing" 0 "landed cr2" --skip-coverage cr2
+check "forge_043: that landing pushed and said it" '! main_is $before && printf "%s" "$OUT" | grep -Fq "FAILED for cr2 and stopped nothing" && last_hist | grep -Fq "note[cross-check]=failed"'
+before=$(git rev-parse origin/main)
+passed=$(wc -l < "$LANDDIR/passed-trees.tsv")
+branch cr3 cr3.txt cr3
+LAND_CHECK_CMD= FAKE_CROSS_FAIL=1 FAKE_CLIPPY_FAIL=1 PATH="$REAL:$PATH" expect "forge_043: another failed step beside a failed cross-check still stops the landing" 1 "a check failed for cr3" --skip-coverage cr3
+check "forge_043: nothing pushed or recorded as passed; the other step is the failed one, the cross-check is not among them" 'main_is $before && [ "$(wc -l < "$LANDDIR/passed-trees.tsv")" = "$passed" ] && grep -Fxq "cargo clippy" "$LANDDIR/failed-steps.txt" && ! grep -Fq "cross-check" "$LANDDIR/failed-steps.txt" && last_hist | grep -Fq "$(printf "\tcr3\tfailed\tcargo clippy\t")" && printf "%s" "$OUT" | grep -Fq "FAILED for cr3 and stopped nothing"'
+branch cr4 cr4.txt cr4
+LAND_CHECK_CMD= PATH="$REAL:$PATH" expect "forge_043: a green cross-check leaves no note" 0 "checked cr4 merged" --check-only --skip-coverage cr4
+check "forge_043: neither on the screen nor in the history" '! printf "%s" "$OUT" | grep -Fq "stopped nothing" && check_hist | grep -Fq "$(printf "\tcr4\tchecked\t")" && ! check_hist | grep -Fq "note[cross-check]"'
+
+# FORGE-035, #1936: the suites end before the program is compiled again with its tests (`--features bench`, `--release`), the clippy
+# steps go on beside them. The real list of checks; the fake cargo writes down whether the suites had ended when a step began.
+cat > "$REAL/cargo" <<'CARGO'
+#!/bin/sh
+ended=beside; [ ! -e "$SUITES_MARK.done" ] || ended=after
+case "$*" in
+  "clippy "*) echo "clippy $ended" >> "$FAKE_SEQ"; touch "$SUITES_MARK.clippy" ;;
+  "test "*" --features bench "*--no-run) echo "bench $ended" >> "$FAKE_SEQ" ;;
+  "test "*" --release "*--no-run*) echo "release $ended" >> "$FAKE_SEQ" ;;
+esac
+exit 0
+CARGO
+git checkout -q -b suites-stub origin/main
+printf '[ "$1" != suites ] || echo mail_env\nexit 0\n' > .forgejo/scripts/env-tests.sh
+git add -A && git commit -q -m "a stand-in that names a suite (Refs #1936)" && git push -q origin suites-stub && git checkout -q --detach
+LAND_CHECK_CMD=true bash "$LAND" suites-stub > "$TMP/suites-stub.out" 2>&1
+git fetch -q origin
+export FAKE_SEQ="$TMP/order-seq.txt" SUITES_MARK="$TMP/order-mark"
+# order_check <branch> <mode of the suites> <option>…: a check with --release
+order_check() {
+  local b=$1 mode=$2
+  shift 2
+  f35_clean
+  : > "$FAKE_SEQ"
+  branch "$b" "$b.txt" "$b"
+  OUT=$(LAND_CHECK_CMD= LAND_ENV_TESTS_SH="$FS" LAND_OVERLAP_MIN_MEM_GIB=0 FAKE_SUITES="$mode" PATH="$REAL:$PATH" bash "$LAND" --check-only --release --skip-coverage "$@" "$b" 2>&1)
+}
+order_check so1 gate
+# the break: drop `suites_before_big_build` in front of the bench step (both read `beside`)
+check "forge_035: the suites ended before the bench tests and the release tests compile (#1936)" 'grep -Fxq "bench after" "$FAKE_SEQ" && grep -Fxq "release after" "$FAKE_SEQ" && ! grep -Eq "^(bench|release) beside" "$FAKE_SEQ"'
+# the break: move `suites_before_big_build` in front of the clippy steps
+check "forge_035: ...and clippy still ran beside them" 'grep -Fxq "clippy beside" "$FAKE_SEQ" && ! printf "%s" "$OUT" | grep -Fq NO-CLIPPY-BESIDE'
+order_check so2 gatefail
+# the break: `|| return 1` in place of the ANY_FAILED branch in suites_finish
+check "forge_035: a red suite counts once and the later steps still run" 'grep -Fxq "bench after" "$FAKE_SEQ" && grep -Fxq "release after" "$FAKE_SEQ" && [ "$(printf "%s\n" "$OUT" | grep -Fc "failed step: real-server suites (podman)")" = 1 ] && [ "$(grep -v "^#" "$LANDDIR/failed-suites.txt")" = mail_env ] && [ "$(grep -Fxc "real-server suites (podman)" "$LANDDIR/failed-steps.txt")" = 1 ]'
+order_check so3 gatefail --fail-fast
+# the break: drop `|| return 1` after suites_before_big_build
+check "forge_035: with --fail-fast a red suite ends the list before the bench step" '[ -s "$FAKE_SEQ" ] && ! grep -Eq "^(bench|release)" "$FAKE_SEQ" && grep -Fxq "real-server suites (podman)" "$LANDDIR/failed-steps.txt"'
+unset FAKE_SEQ SUITES_MARK
 export LAND_CHECK_CMD=true
 
 # the lock held by a release script (FORGE-011, #348): trusted only from the parent that names itself

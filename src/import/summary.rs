@@ -106,7 +106,7 @@ fn first_text(text: &str) -> String {
 /// The content of the window; what was clicked.
 pub fn show(ui: &mut Ui, s: &ImportSummary) -> Option<SummaryAction> {
     let mut action = None;
-    ui.label(egui::RichText::new(s.title()).strong().size(15.0));
+    ui.label(egui::RichText::new(s.title()).strong().size(theme::subheading_size()));
     if !s.notes.is_empty() {
         ui.label(muted(format!("The notes are in {}.", s.place)));
     }
@@ -119,7 +119,7 @@ pub fn show(ui: &mut Ui, s: &ImportSummary) -> Option<SummaryAction> {
                 ui.vertical(|ui| {
                     ui.add(egui::Label::new(egui::RichText::new(&e.name).strong()).wrap());
                     if !e.line.is_empty() {
-                        ui.add(egui::Label::new(muted(&e.line).size(12.0)).wrap());
+                        ui.add(egui::Label::new(muted(&e.line)).wrap());
                     }
                 });
             });
@@ -127,19 +127,19 @@ pub fn show(ui: &mut Ui, s: &ImportSummary) -> Option<SummaryAction> {
         if !s.files.is_empty() {
             theme::section(ui, "Saved in the media folder");
             for f in &s.files {
-                ui.add(egui::Label::new(egui::RichText::new(file_name(f)).size(12.5)).wrap()).on_hover_text(rel_to_string(f));
+                ui.add(egui::Label::new(egui::RichText::new(file_name(f))).wrap()).on_hover_text(rel_to_string(f));
             }
         }
         if !s.linked.is_empty() {
             theme::section(ui, "Linked where they are");
             for l in &s.linked {
-                ui.add(egui::Label::new(egui::RichText::new(file_name(&l.path)).size(12.5)).wrap()).on_hover_text(l.path.display().to_string());
+                ui.add(egui::Label::new(egui::RichText::new(file_name(&l.path))).wrap()).on_hover_text(l.path.display().to_string());
             }
         }
         if !s.errors.is_empty() {
             theme::section(ui, "Went wrong");
             for e in &s.errors {
-                ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing).size(12.5)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(e).color(theme::palette().link_missing)).wrap());
             }
         }
     });

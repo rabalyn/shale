@@ -77,7 +77,7 @@ fn import_file(tag: &str, path: PathBuf, keep: bool) -> Option<(TempVault, Impor
     let mut d = dialog::ImportDialog::new(std::mem::take(&mut items), vec![], "In".into(), String::new(), None, false);
     d.keep_docx = keep;
     assert_eq!(d.start_conversion(v.root.clone()), Ok(true));
-    let end = std::time::Instant::now() + Duration::from_secs(120);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while !d.poll_conversion() {
         assert!(std::time::Instant::now() < end, "pandoc did not finish");
         std::thread::sleep(Duration::from_millis(20));
@@ -413,7 +413,7 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
     let tree = crate::git::TreeLock::for_vault(&root).hold();
     let placed = p.commit(&tree, &root).unwrap();
     drop(tree);
-    assert_eq!(placed.folder.as_deref(), p.folder.as_deref(), "the month folder is the same as it was worked out");
+    assert_eq!(placed.made.folders.first(), p.folder.as_ref().map(|f| root.join(f)).as_ref(), "the month folder is the same as it was worked out");
     assert_eq!(std::fs::read(root.join("z_media/2026/11/import_docx_My-Report/media/image1.png")).unwrap(), b"PNG");
     assert_eq!(std::fs::read(root.join("z_media/2026/11/import_docx_My-Report/My Report.docx")).unwrap(), b"PK fake docx");
     let left: Vec<String> = std::fs::read_dir(root.join("z_media/2026/11")).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
@@ -431,7 +431,6 @@ fn pandoc_runs_in_the_folder_of_the_pictures_and_the_folder_is_renamed_into_plac
 }
 
 /// The names directly below `dir`, sorted.
-#[cfg(unix)]
 fn names_below(dir: &Path) -> Vec<String> {
     let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
     v.sort();
@@ -457,7 +456,7 @@ fn sync_151_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_f
     let tree = crate::git::TreeLock::for_vault(&root).hold();
     let placed = p.commit(&tree, &root).unwrap();
     drop(tree);
-    assert_eq!(placed.folder.as_deref(), Some(Path::new("Word/import_docx_My-Report")));
+    assert_eq!(placed.made.folders.first(), Some(&root.join("Word").join("import_docx_My-Report")));
     assert_eq!(placed.original.as_deref(), Some(Path::new("Word/import_docx_My-Report/My Report.docx")));
     assert!(placed.text.contains("![[Word/import_docx_My-Report/media/image1.png]]"), "{}", placed.text);
     assert_eq!(std::fs::read(root.join("Word/import_docx_My-Report/media/image1.png")).unwrap(), b"PNG");
@@ -465,7 +464,7 @@ fn sync_151_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_f
     // the second result was made for the same name: the folder of that name is there now, so it gets the next free name
     let tree = crate::git::TreeLock::for_vault(&root).hold();
     let placed2 = p2.commit(&tree, &root).unwrap();
-    assert_eq!(placed2.folder.as_deref(), Some(Path::new("Word/import_docx_My-Report-2")));
+    assert_eq!(placed2.made.folders.first(), Some(&root.join("Word").join("import_docx_My-Report-2")));
     assert!(placed2.text.contains("![[Word/import_docx_My-Report-2/media/image1.png]]"), "{}", placed2.text);
     // the guard of another vault is no proof for this one
     let other = temp_dir("fake-late-other");
@@ -473,6 +472,35 @@ fn sync_151_the_conversion_makes_nothing_in_the_vault_and_the_commit_works_the_f
     let wrong = crate::git::TreeLock::for_vault(&other).hold();
     assert!(p3.commit(&wrong, &root).is_err());
     assert_eq!(names_below(&root.join("Word")), vec!["import_docx_My-Report", "import_docx_My-Report-2"]);
+}
+
+// spec: SYNC-151
+#[test]
+fn sync_151_the_files_of_a_word_import_have_the_permissions_of_the_vault_and_a_taken_name_is_left_alone() {
+    let temp = temp_dir("place-temp");
+    let vault = temp_dir("place-vault");
+    let from = temp.join("files");
+    crate::fsutil::create_private_dir_new(&from).unwrap();
+    std::fs::create_dir(from.join("media")).unwrap();
+    std::fs::write(from.join("media").join("image1.png"), b"PNG").unwrap();
+    let to = vault.join("import");
+    // the break: rename `from`
+    docx::place_folder(&from, &to).unwrap();
+    let placed = to.join("media").join("image1.png");
+    assert_eq!(std::fs::read(&placed).unwrap(), b"PNG");
+    assert!(from.join("media").join("image1.png").exists(), "the caller removes the temporary folder");
+    assert_eq!(names_below(&vault).iter().filter(|n| n.ends_with(".copying")).count(), 0);
+    #[cfg(windows)]
+    {
+        std::fs::create_dir_all(vault.join("own").join("media")).unwrap();
+        let own = vault.join("own").join("media").join("image1.png");
+        std::fs::write(&own, b"PNG").unwrap();
+        let entries = crate::fsutil::winacl::entries;
+        assert_eq!(entries(&placed), entries(&own));
+        assert_ne!(entries(&placed), entries(&from.join("media").join("image1.png")), "the temporary folder is for the person only");
+    }
+    assert_eq!(docx::place_folder(&from, &to).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+    assert_eq!(names_below(&vault).iter().filter(|n| n.ends_with(".copying")).count(), 0);
 }
 
 // spec: SYNC-151, IMP-035
@@ -658,6 +686,49 @@ fn a_note_that_cannot_be_written_takes_the_import_folder_out_again() {
     let done = import(crate::git::TreeGuard::shared_test(), &mut v, &[docx::docx_item(docx, Some(pandoc))], &options(true));
     assert!(done.notes.is_empty() && done.errors.len() == 1 && done.errors[0].starts_with("could not write the note for “a.docx”"), "{:?}", done.errors);
     assert!(!v.root.join(format!("{}/import_docx_a", month_dir())).exists(), "the folder was taken out again");
+}
+
+// spec: IMP-035, DATA-003
+#[cfg(unix)]
+#[test]
+fn imp_035_a_word_import_whose_note_fails_leaves_what_somebody_changed_or_added_in_its_folder_and_names_it() {
+    use shale_fsio::fault::{also, arm, Fault, Step};
+    let dir = temp_dir("fake-changed");
+    let mut v = temp_vault("fake-changed-vault");
+    let pandoc = fake::script(&dir, "pandoc", fake::WRITES_A_PICTURE);
+    let docx = fake::word_file(&dir, "a.docx");
+    let (folder, note) = (v.root.join(month_dir()).join("import_docx_a"), v.root.join("In").join("a.md"));
+    // once the folder is in place and before the note is, another program draws on the picture, adds a file and takes the name of the note
+    let their = std::rc::Rc::new({
+        let (folder, note) = (folder.clone(), note.clone());
+        move || {
+            if folder.exists() && note.parent().is_some_and(Path::exists) && !note.exists() {
+                std::fs::write(folder.join("media").join("image1.png"), "drawn on").unwrap();
+                std::fs::write(folder.join("mine.txt"), "mine").unwrap();
+                std::fs::write(&note, "their note").unwrap();
+            }
+        }
+    });
+    let armed = arm(
+        Step::Rename,
+        0,
+        Fault::Run(Box::new({
+            let their = their.clone();
+            move || their()
+        })),
+    );
+    for k in 1..100 {
+        let their = their.clone();
+        also(Step::Rename, k, Fault::Run(Box::new(move || their())));
+    }
+    // the break: `remove_dir_all` of the folder
+    let why = docx::import_item(crate::git::TreeGuard::shared_test(), &mut v, &docx::docx_item(docx, Some(pandoc)), &options(true)).unwrap_err();
+    drop(armed);
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "their note");
+    assert_eq!(std::fs::read_to_string(folder.join("media").join("image1.png")).unwrap(), "drawn on");
+    assert_eq!(std::fs::read_to_string(folder.join("mine.txt")).unwrap(), "mine");
+    assert!(!folder.join("a.docx").exists(), "the untouched copy of the original is taken back");
+    assert!(why.starts_with("could not write the note for “a.docx”") && why.contains("image1.png") && why.contains("mine.txt") && !why.contains("nothing of it was imported"), "{why}");
 }
 
 // spec: IMP-040, IMP-041, IMP-042, IMP-044, IMP-046, IMP-039, IMP-045

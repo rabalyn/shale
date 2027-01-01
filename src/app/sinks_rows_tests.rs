@@ -76,3 +76,17 @@ fn ext_152_the_sink_section_adds_and_removes_rows_refuses_a_duplicate_home_and_t
     assert_eq!(w.saved(), json!([{ "home": "", "on": true }]));
     assert!(!w.shows("has the same home folder"));
 }
+
+// spec: EXT-140
+#[test]
+fn ext_140_a_check_that_ended_without_an_answer_is_told_and_the_button_works_again() {
+    let mut w = W::new("lost-check");
+    let key = "paper/push".to_string();
+    w.app.addons_app.sinks.checking.push((key.clone(), crate::busy::Job::without_an_answer()));
+    assert!(w.shows("the check stopped unexpectedly"), "{:?}", w.hl.text);
+    assert!(!w.app.addons_app.sinks.checking(&key) && !w.shows("Checking the connection"), "nothing runs any more");
+    w.app.addons_app.sinks.checked.clear();
+    w.click("Check the connection");
+    let sinks = &w.app.addons_app.sinks;
+    assert!(sinks.checking(&key) || sinks.checked.contains_key(&key), "the button starts the next check");
+}

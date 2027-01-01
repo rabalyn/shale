@@ -311,6 +311,21 @@ fn board_011_a_drawing_is_a_card_found_by_name_and_has_a_picture() {
     assert!(w.open_tabs().contains(&View::Drawing(PathBuf::from("Sketch.excalidraw"))));
 }
 
+// spec: UX-004
+#[test]
+fn ux_004_esc_in_the_priority_list_of_a_peek_leaves_the_peek_open() {
+    // the break: in `boards_keys` delete the `Popup::is_any_open` condition
+    let mut w = W::board();
+    w.click("Beta");
+    w.click("Priority: high");
+    assert!(eframe::egui::Popup::is_any_open(w.hl.ctx()), "the list is open");
+    w.key(Key::Escape, Modifiers::NONE, "");
+    assert!(!eframe::egui::Popup::is_any_open(w.hl.ctx()));
+    assert!(w.app.boards.peek.is_some(), "the Esc of the list closes the list only");
+    w.key(Key::Escape, Modifiers::NONE, "");
+    assert!(w.app.boards.peek.is_none());
+}
+
 // spec: BOARD-012
 #[test]
 fn board_012_a_click_selects_the_card_and_opens_the_peek_and_esc_closes_it() {
@@ -364,6 +379,44 @@ fn board_012_the_peek_is_moved_by_its_title() {
     assert!((after.min.x - before.min.x + 60.0).abs() < 2.0 && (after.min.y - before.min.y - 50.0).abs() < 2.0, "{before:?} -> {after:?}");
     assert_eq!(after.size(), before.size(), "only moved");
     assert!(w.app.boards.peek.is_some(), "a drag on the title keeps it open");
+}
+
+// spec: BOARD-012
+#[test]
+fn board_012_f6_goes_to_the_title_of_the_peek_whose_menu_sizes_and_closes_it() {
+    let mut w = W::board();
+    w.click("Alpha");
+    let r = w.app.boards.peek.as_ref().unwrap().rect.unwrap();
+    w.click_at(Pos2::new(r.min.x + 60.0, r.min.y + 120.0));
+    let ids = |w: &W| w.app.boards.peek.as_ref().map(|p| (eframe::egui::Id::unique(("board-peek", &p.rel)).with("title"), p.editor.id));
+    let (title, editor) = ids(&w).unwrap();
+    let has = |w: &W, id| w.hl.ctx().memory(|m| m.has_focus(id));
+    assert!(has(&w, editor));
+    w.key(Key::F6, Modifiers::NONE, "");
+    assert!(has(&w, title), "F6: the title row");
+    w.key(Key::F6, Modifiers::SHIFT, "");
+    assert!(has(&w, editor), "and back");
+    w.key(Key::F6, Modifiers::NONE, "");
+    w.app.keymap.set(crate::keys::Action::MAIL_MENU, crate::keys::Binding::parse("F9").unwrap()).unwrap();
+    let size = w.app.boards.peek.as_ref().unwrap().size;
+    w.key(Key::F9, Modifiers::NONE, "");
+    w.settle();
+    w.key(Key::Enter, Modifiers::NONE, "");
+    assert_eq!(w.app.boards.peek.as_ref().unwrap().size, size + eframe::egui::vec2(40.0, 0.0), "the first entry: wider");
+    assert_eq!(w.app.cfg.link_preview_width, size.x as u32 + 40, "kept as the setting (EDIT-037)");
+    // Escape closes the menu only
+    w.key(Key::F9, Modifiers::NONE, "");
+    w.settle();
+    w.key(Key::Escape, Modifiers::NONE, "");
+    assert!(w.app.boards.peek.is_some());
+    // the last entry closes the peek
+    w.key(Key::F9, Modifiers::NONE, "");
+    w.settle();
+    for _ in 0..4 {
+        w.key(Key::ArrowDown, Modifiers::NONE, "");
+    }
+    w.key(Key::Enter, Modifiers::NONE, "");
+    assert!(w.app.boards.peek.is_none());
 }
 
 // spec: BOARD-013
@@ -1671,3 +1724,20 @@ fn board_033_arrows_with_a_modifier_do_not_move_the_selection_and_bare_arrows_do
 mod blockers_ui;
 mod esc_ui;
 mod tree_drop;
+
+// spec: CFG-105, BOARD-012
+#[test]
+fn cfg_105_a_click_on_a_notice_leaves_the_peek_open() {
+    let mut w = W::board();
+    w.app.recovery.notice = vec![w.dir.join("recovered")];
+    w.settle();
+    w.click("Beta");
+    assert!(w.app.boards.peek.is_some(), "the peek is open");
+    let dismiss = w.hl.find_label(&mut w.app, "Dismiss");
+    let peek = w.app.boards.peek.as_ref().and_then(|p| p.rect).expect("the peek is drawn");
+    assert!(!peek.contains(dismiss.center()), "the notice is beside the peek: {peek:?} {dismiss:?}");
+    w.click_at(dismiss.center());
+    assert!(w.app.recovery.notice.is_empty(), "the notice is dismissed");
+    // the break: take `!crate::notice_stack::is_notice(ctx, l)` out of `clicked_outside_peek`
+    assert!(w.app.boards.peek.is_some(), "and the peek stays");
+}

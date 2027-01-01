@@ -3,12 +3,13 @@
 
 use super::event::{self, Planner};
 use super::planner_ui;
-use super::{fuzzy, steps, Answer, Flow, Item, Open, Palette, Run, Step};
+use super::{fuzzy, steps, Answer, Flow, Item, Open, Palette, Row, Run, Step};
 use crate::dialog::Dialog;
 use crate::keys::{Action, Keymap};
 use crate::link_assist::{LinkAssist, Setup};
 use crate::theme;
-use eframe::egui::{self, Align2, Context, FontId, Id, Response, Sense, Ui, Vec2, WidgetInfo};
+use crate::tree_kit::elided;
+use eframe::egui::{self, Context, FontId, Id, Response, Sense, Ui, Vec2, WidgetInfo};
 use std::path::{Path, PathBuf};
 
 /// How tall the list is at most before it scrolls.
@@ -17,6 +18,16 @@ const LIST_HEIGHT: f32 = 340.0;
 const ROW: f32 = 24.0;
 /// The id of the line of a person step that stands for the text as typed (PAL-041).
 const TYPED: &str = "typed";
+/// The most lines of a [`Step::List`] that are listed (PAL-046).
+const LIST_SHOWN: usize = 200;
+
+/// The lines of a [`Step::List`] as worked out for one typed text.
+struct Matched {
+    typed: String,
+    lines: Vec<Item>,
+    /// how many rows match beyond the listed ones
+    more: usize,
+}
 
 /// The step being asked and what its lines are made from.
 pub struct Active {
@@ -29,6 +40,11 @@ pub struct Active {
     assist: Option<LinkAssist>,
     /// the planner of a `Step::Event`, while it is open (PAL-043)
     pub(super) planner: Option<Planner>,
+    /// the lines of a `Step::List`, kept until the typed text changes: a list may have thousands of rows (PAL-046)
+    matched: Option<Matched>,
+    /// how often the rows of a `Step::List` were matched (tests count work)
+    #[cfg(test)]
+    matchings: usize,
 }
 
 impl Active {
@@ -42,14 +58,23 @@ impl Active {
         };
         let select_all = matches!(&step, Step::Text { default, .. } if !default.is_empty());
         let assist = matches!(&step, Step::Text { links: true, .. }).then(|| LinkAssist::for_text(field_id()));
-        Active { step, folders, select_all, assist, planner: None }
+        Active {
+            step,
+            folders,
+            select_all,
+            assist,
+            planner: None,
+            matched: None,
+            #[cfg(test)]
+            matchings: 0,
+        }
     }
 
     /// The text of the field and the selected line when the step opens.
     pub fn start(&self) -> (String, usize) {
         match &self.step {
             Step::Text { default, .. } => (default.clone(), 0),
-            Step::Choice { .. } | Step::Person { .. } | Step::Event { .. } => (String::new(), 0),
+            Step::Choice { .. } | Step::List { .. } | Step::Person { .. } | Step::Event { .. } => (String::new(), 0),
             Step::Folder { start, .. } => {
                 let line = if start.as_os_str().is_empty() { "/".to_string() } else { crate::vault::rel_to_string(start) };
                 (String::new(), self.folders.iter().position(|f| *f == line).unwrap_or(0))
@@ -71,16 +96,38 @@ impl Active {
         self.lines(text).into_iter().map(|i| i.label).collect()
     }
 
+    /// How often the rows of a list step were matched.
+    #[cfg(test)]
+    pub(crate) fn matchings_for_test(&self) -> usize {
+        self.matchings
+    }
+
+    /// The lines to show for `text` and how many more match than are listed. Those of a [`Step::List`] are worked out when `text` changed
+    /// and else taken as kept.
+    fn shown(&mut self, text: &str) -> (Vec<Item>, usize) {
+        let Step::List { rows, .. } = &self.step else { return (self.lines(text), 0) };
+        if self.matched.as_ref().is_none_or(|m| m.typed != text) {
+            let (lines, more) = row_lines(rows, text);
+            self.matched = Some(Matched { typed: text.to_string(), lines, more });
+            #[cfg(test)]
+            {
+                self.matchings += 1;
+            }
+        }
+        self.matched.as_ref().map_or_else(Default::default, |m| (m.lines.clone(), m.more))
+    }
+
     /// The lines for `text`: the options or folders that match, best first. The `id` of a line is its place in the
     /// options or folders.
     fn lines(&self, text: &str) -> Vec<Item> {
         let names: &[String] = match &self.step {
             Step::Text { .. } => return vec![],
             Step::Event { list, .. } => return event_lines(list, text),
+            Step::List { rows, .. } => return row_lines(rows, text).0,
             Step::Choice { options, .. } => options,
             Step::Folder { .. } | Step::Person { .. } => &self.folders,
         };
-        let line = |id: String, label: String| Item { id, label, group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, recent: None };
+        let line = |id: String, label: String| Item { id, label, group: String::new(), key: None, run: Run::Source { source: String::new(), key: String::new() }, also: String::new(), recent: None };
         let mut out: Vec<Item> = fuzzy::filter(text, names).into_iter().map(|i| line(i.to_string(), names[i].clone())).collect();
         // a person step also offers the text as typed, for a name that is in no address book (PAL-041)
         let typed = text.trim();
@@ -89,11 +136,48 @@ impl Active {
         }
         out
     }
+
+    /// Where the line that heads the `later` rows of a [`Step::List`] goes among `lines`, and what it says (PAL-046).
+    fn later_head(&self, lines: &[Item]) -> Option<(usize, String)> {
+        let Step::List { rows, later_title, .. } = &self.step else { return None };
+        let at = lines.iter().position(|l| l.id.parse::<usize>().ok().and_then(|i| rows.get(i)).is_some_and(|r| r.later))?;
+        Some((at, later_title.clone()))
+    }
+}
+
+/// The lines of a list step (PAL-046): with nothing typed the rows that are not `later`, in their order; else those that match, best first, then the
+/// `later` ones that match, best first. At most [`LIST_SHOWN`] of them; the second value says how many more there are. The `id` of a line is the place
+/// of its row.
+fn row_lines(rows: &[Row], text: &str) -> (Vec<Item>, usize) {
+    let typed = text.trim();
+    let mut hits: Vec<(bool, i32, usize)> = rows
+        .iter()
+        .enumerate()
+        .filter_map(|(i, r)| match typed.is_empty() {
+            true => (!r.later).then_some((false, 0, i)),
+            false => fuzzy::score(typed, &r.label, &r.detail, "").map(|s| (r.later, s, i)),
+        })
+        .collect();
+    hits.sort_by(|a, b| a.0.cmp(&b.0).then(b.1.cmp(&a.1)).then(a.2.cmp(&b.2)));
+    let more = hits.len().saturating_sub(LIST_SHOWN);
+    let lines = hits
+        .into_iter()
+        .take(LIST_SHOWN)
+        .map(|(_, _, i)| {
+            let r = &rows[i];
+            let key = Some(r.right.clone()).filter(|t| !t.is_empty());
+            Item { id: i.to_string(), label: r.label.clone(), group: r.detail.clone(), key, run: Run::Source { source: String::new(), key: String::new() }, also: String::new(), recent: None }
+        })
+        .collect();
+    (lines, more)
 }
 
 /// The lines of an event step: the rows with the calendar as the tag at the right, then the entries (PAL-042).
 fn event_lines(list: &event::EventList, text: &str) -> Vec<Item> {
-    list.lines(text).into_iter().map(|(id, label, tag)| Item { id, label, group: String::new(), key: Some(tag).filter(|t| !t.is_empty()), run: Run::Source { source: String::new(), key: String::new() }, recent: None }).collect()
+    list.lines(text)
+        .into_iter()
+        .map(|(id, label, tag)| Item { id, label, group: String::new(), key: Some(tag).filter(|t| !t.is_empty()), run: Run::Source { source: String::new(), key: String::new() }, also: String::new(), recent: None })
+        .collect()
 }
 
 /// The id of the text field, which the completion works on.
@@ -231,9 +315,9 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
         open.sel = 0;
         open.last_text = open.text.clone();
     }
-    let lines = match &open.step {
-        Some(a) => a.lines(&open.text),
-        None => p.listed(keymap, &open.context, &open.text),
+    let (lines, more) = match &mut open.step {
+        Some(a) => a.shown(&open.text),
+        None => (p.listed(keymap, &open.context, &open.text), 0),
     };
     let n = lines.len();
     let before = open.sel;
@@ -252,8 +336,12 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
     open.sel = open.sel.min(n.saturating_sub(1));
     let scroll = typed || open.sel != before;
     let mut outcome = Outcome::Stay;
+    let head = open.step.as_ref().and_then(|a| a.later_head(&lines));
     egui::ScrollArea::vertical().max_height(LIST_HEIGHT).auto_shrink([false, true]).show(ui, |ui| {
         for (i, line) in lines.iter().enumerate() {
+            if let Some((_, title)) = head.as_ref().filter(|h| h.0 == i) {
+                theme::hint(ui, title.clone());
+            }
             let r = row(ui, line, i == open.sel);
             if scroll && i == open.sel {
                 r.scroll_to_me(None);
@@ -264,6 +352,9 @@ fn body(ui: &mut Ui, p: &Palette, open: &mut Open, keymap: &Keymap, setup: Optio
             }
         }
     });
+    if more > 0 {
+        theme::hint(ui, crate::i18n::tr_count("palette-more-rows", more));
+    }
     list_hints(ui, open, &lines, keymap);
     if keys.enter {
         outcome = match (&open.step, n) {
@@ -383,14 +474,32 @@ fn row(ui: &mut Ui, line: &Item, selected: bool) -> Response {
     }
     let color = if selected { vis.selection.stroke.color } else { vis.text_color() };
     let weak = vis.weak_text_color();
-    let label = ui.painter().text(rect.left_center() + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, &line.label, FontId::proportional(14.0), color);
-    if !line.group.is_empty() {
-        ui.painter().text(egui::pos2(label.right() + 10.0, rect.center().y), Align2::LEFT_CENTER, &line.group, FontId::proportional(12.0), weak);
-    }
-    if let Some(key) = &line.key {
-        ui.painter().text(rect.right_center() - Vec2::new(8.0, 0.0), Align2::RIGHT_CENTER, key, FontId::proportional(12.0), weak);
-    }
+    row_texts(ui.painter(), rect, line, color, weak);
     resp
+}
+
+/// The texts of a line. The key has its place first; the label and then the group are cut with "…" in what is left of the line,
+/// so that none of them runs into the key (a long key, a long name, a large font).
+fn row_texts(painter: &egui::Painter, rect: egui::Rect, line: &Item, color: egui::Color32, weak: egui::Color32) {
+    let paint = |x: f32, galley: std::sync::Arc<egui::Galley>| {
+        let width = galley.size().x;
+        painter.galley(egui::pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
+        x + width
+    };
+    let mut end = rect.right() - 8.0;
+    if let Some(key) = &line.key {
+        let key = painter.layout_no_wrap(key.clone(), FontId::proportional(12.0), weak);
+        let left = end - key.size().x;
+        paint(left, key);
+        end = left - 10.0;
+    }
+    let mut x = rect.left() + 8.0;
+    if let Some(label) = elided(painter, &line.label, FontId::proportional(14.0), color, end - x) {
+        x = paint(x, label) + 10.0;
+    }
+    if let Some(group) = elided(painter, &line.group, FontId::proportional(12.0), weak, end - x) {
+        paint(x, group);
+    }
 }
 
 /// A line of the list of commands was picked: a Global action is queued, a command of a source is handed back with
@@ -407,7 +516,7 @@ fn picked(p: &mut Palette, open: &Open, lines: &[Item], i: usize) -> Option<Flow
         }
         let place: usize = line.id.parse().ok()?;
         let answer = match &a.step {
-            Step::Choice { .. } => Answer::Choice(place),
+            Step::Choice { .. } | Step::List { .. } => Answer::Choice(place),
             Step::Person { .. } => Answer::Text(a.folders.get(place)?.clone()),
             _ => Answer::Folder(steps::folder_of(a.folders.get(place)?)),
         };
@@ -432,4 +541,39 @@ fn answered(p: &mut Palette, open: &Open, answer: Answer) -> Option<Flow> {
     let flow = p.flow.get_or_insert_with(|| Flow::new("", "", open.context.clone()));
     flow.answers.push(answer);
     Some(flow.clone())
+}
+
+#[cfg(test)]
+mod row_tests {
+    use super::*;
+
+    // spec: PAL-002
+    #[test]
+    fn pal_002_a_long_name_and_group_do_not_run_into_the_key() {
+        let line = Item { id: "x".into(), label: "A command with a long name".into(), group: "A group with a long name".into(), key: Some("Ctrl+Alt+6".into()), run: Run::Action(Action::AlternateView), also: String::new(), recent: None };
+        let ctx = egui::Context::default();
+        for width in [260.0, 360.0, 900.0] {
+            let out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(width, ROW));
+                row_texts(ui.painter(), rect, &line, egui::Color32::WHITE, egui::Color32::GRAY);
+            });
+            let texts: Vec<egui::Rect> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(egui::Rect::from_min_size(t.pos, t.galley.size())),
+                    _ => None,
+                })
+                .collect();
+            let key = texts[0];
+            assert!(texts.len() > 1, "the name is shown at {width}");
+            // no painter here: the fonts' texture changes are dropped on purpose
+            let mut out = out;
+            out.textures_delta.clear();
+            for (i, a) in texts.iter().enumerate().skip(1) {
+                assert!(a.right() < key.left(), "text {i} stops before the key at {width}: {a:?} {key:?}");
+                assert!(texts[1..i].iter().all(|b| b.right() < a.left()), "the group follows the name at {width}");
+            }
+        }
+    }
 }

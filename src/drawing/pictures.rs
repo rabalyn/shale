@@ -17,14 +17,14 @@ use std::path::{Path, PathBuf};
 pub type Pictures = HashMap<String, egui::TextureId>;
 
 /// Where one picture comes from.
-enum Source {
+pub(super) enum Source {
     File(PathBuf),
     /// a `dataURL` of the scene's `files`
     Data(String),
 }
 
 /// The `fileId` of every picture the scene uses, with its source.
-fn sources(scene: &Scene, vault: &Vault, resolve: impl Fn(&str) -> crate::vault::Shown) -> Vec<(String, Source)> {
+pub(super) fn sources(scene: &Scene, vault: &Vault, resolve: impl Fn(&str) -> crate::vault::Shown) -> Vec<(String, Source)> {
     let mut out: Vec<(String, Source)> = Vec::new();
     let used: Vec<&str> = scene.live().filter(|e| e.kind == "image").filter_map(|e| e.extra.get("fileId").and_then(|v| v.as_str())).collect();
     for id in used {
@@ -100,7 +100,7 @@ pub fn images_where(scene: &Scene, vault: &Vault, rel: &Path, allow: &dyn Fn(&cr
 }
 
 /// The bytes of a `data:<type>;base64,<data>` address (raster pictures only).
-fn decode_data_url(url: &str) -> Option<Vec<u8>> {
+pub(super) fn decode_data_url(url: &str) -> Option<Vec<u8>> {
     let (head, data) = url.strip_prefix("data:")?.split_once(',')?;
     if !head.ends_with(";base64") || head.contains("svg") || data.len() > crate::limits::MAX_DECODED_BYTES {
         return None;
@@ -162,11 +162,55 @@ pub fn embedded_files(text: &str) -> Vec<(String, String)> {
 /// pointing at the copy in the vault (MEDIA-031): only the target changes, so the file keeps its
 /// format, its drawing data (compressed or not) and every other part. None when no entry matches.
 pub fn relink_embedded(text: &str, done: &[(String, PathBuf)]) -> Option<String> {
+    with_section(text, |section| crate::media::copy_in::relink(section, done).map(|r| r.text))
+}
+
+/// `text` with the body of `## Embedded Files` replaced by what `change` makes of it (given and answered with `\n` line ends). Only that
+/// body is written anew, so the file keeps its format, its drawing data, its line ends and every other part. None without the section, or
+/// when `change` answers None.
+fn with_section(text: &str, change: impl FnOnce(&str) -> Option<String>) -> Option<String> {
     let ends = crate::drawing::excalidraw_md::Ends::new(text);
     let section = embedded_section(&ends.lf)?;
-    let r = crate::media::copy_in::relink(&ends.lf[section.clone()], done)?;
-    let changed = ends.rewritten(section.clone(), &r.text);
+    let new = change(&ends.lf[section.clone()])?;
+    let changed = ends.rewritten(section.clone(), &new);
     Some(format!("{}{changed}{}", ends.kept(0..section.start), ends.kept(section.end..ends.lf.len())))
+}
+
+/// The entries of the body of `## Embedded Files` whose value is a wiki link itself (DRAW-016): where that link is in `section` and its
+/// target as written. A web address, a formula (also one that holds `[[`) and the other forms of the plugin are none.
+fn wiki_entries(section: &str) -> Vec<(std::ops::Range<usize>, String)> {
+    let mut out = Vec::new();
+    let mut end = 0;
+    for line in section.split_inclusive('\n') {
+        end += line.len();
+        let Some((_, rest)) = line.split_once(": ") else { continue };
+        let value = rest.trim_start();
+        let Some(link) = crate::markdown::find_links(value).into_iter().next() else { continue };
+        if value.starts_with("[[") && link.range.start == 0 && !link.target.is_empty() {
+            let at = end - value.len();
+            out.push((at..at + link.range.end, crate::markdown::written_target(value, &link)));
+        }
+    }
+    out
+}
+
+/// The targets, as written, of the entries of a plugin drawing that are wiki links (DRAW-016).
+pub(super) fn entry_targets(text: &str) -> Vec<String> {
+    let lf = text.replace("\r\n", "\n");
+    let Some(section) = embedded_section(&lf) else { return vec![] };
+    wiki_entries(&lf[section]).into_iter().map(|(_, target)| target).collect()
+}
+
+/// A plugin drawing with `edit` applied to the link of each entry that is a wiki link (DRAW-017); None when none changes.
+pub(super) fn rewrite_entries(text: &str, edit: &dyn Fn(&str) -> String) -> Option<String> {
+    with_section(text, |section| {
+        let mut out = section.to_string();
+        for (link, _) in wiki_entries(section).into_iter().rev() {
+            let new = edit(&section[link.clone()]);
+            out.replace_range(link, &new);
+        }
+        (out != section).then_some(out)
+    })
 }
 
 /// The targets of the pictures of a drawing that are outside the vault (MEDIA-031): each once, in
@@ -251,7 +295,7 @@ mod tests {
         let view = crate::drawing::View { origin: egui::Pos2::ZERO, offset: egui::Vec2::ZERO, zoom: 1.0 };
         let shapes = |id: &str| {
             let mut out = Vec::new();
-            crate::drawing::paint_element(&painter, scene.elements.iter().find(|e| e.id == id).unwrap(), &view, false, &tex, &mut out);
+            crate::drawing::paint_element(&painter, scene.elements.iter().find(|e| e.id == id).unwrap(), &view, false, &tex, None, &mut out);
             out
         };
         assert!(matches!(shapes("a").as_slice(), [egui::Shape::Mesh(m)] if m.texture_id == tex["f1"]));
@@ -310,3 +354,7 @@ mod tests {
         assert_eq!(outside_targets(&scene, &v, Path::new("S.excalidraw.md")), vec!["@Pics/a.png", "@Pics/d.png"]);
     }
 }
+
+#[cfg(test)]
+#[path = "pictures_link_tests.rs"]
+mod link_tests;

@@ -14,7 +14,6 @@ mod folder;
 mod group;
 #[cfg(test)]
 mod group_tests;
-mod login;
 mod pushed;
 mod server;
 mod ssh;

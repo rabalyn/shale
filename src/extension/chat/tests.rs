@@ -3,7 +3,7 @@
 //! trust steps, media and files by blob handle, the archive in pages, a helper that stops and comes back, and the backend's sign-in, restore, sign-out and forget.
 //! They wait for what must happen (polling, with a hang guard) and count; none asserts a time.
 
-use super::backend::{AccountBook, BackendEnv, ProtocolChatBackend, ACTION_FORGET, ACTION_SIGN_OUT};
+use super::backend::{target_server, AccountBook, BackendEnv, ProtocolChatBackend, ACTION_FORGET, ACTION_SIGN_OUT};
 use super::inbox::{Inbound, MAX_WAITING};
 use super::session;
 use super::testkit::{collect, first_events, wait_for, FakeChat, Rig};
@@ -77,7 +77,7 @@ fn outgoing(text: &str) -> Outgoing {
 #[test]
 fn ext_170_a_chat_add_on_and_the_host_agree_on_protocol_1_2_and_its_features() {
     let rig = Rig::new("hello");
-    rig.host.request(methods::PING, Value::Null).wait(std::time::Duration::from_secs(60)).expect("an answer").expect("no error");
+    rig.host.request(methods::PING, Value::Null).wait(test_dir::HANG_GUARD).expect("an answer").expect("no error");
     let n = rig.host.negotiated().expect("negotiated");
     assert_eq!(n.version, shale_source_protocol::ProtocolVersion::V1_2);
     for f in feature::V1_2 {
@@ -90,7 +90,7 @@ fn ext_170_a_chat_add_on_and_the_host_agree_on_protocol_1_2_and_its_features() {
 #[test]
 fn ext_162_a_1_1_add_on_that_lists_the_chat_features_by_mistake_gets_none_of_them() {
     let rig = Rig::with("old", FakeChat::old_and_confused);
-    rig.host.request(methods::PING, Value::Null).wait(std::time::Duration::from_secs(60)).expect("an answer").expect("no error");
+    rig.host.request(methods::PING, Value::Null).wait(test_dir::HANG_GUARD).expect("an answer").expect("no error");
     let n = rig.host.negotiated().expect("negotiated");
     assert_eq!((n.version.major, n.version.minor), (1, 1));
     assert!(feature::V1_2.iter().all(|f| !n.has(f)), "{:?}", n.features);
@@ -1503,7 +1503,7 @@ fn ext_172_a_sign_in_is_never_cut_off_by_a_new_grant_and_one_that_needs_a_new_se
     let rig = Rig::new("flows");
     let hosts = super::hosts::hosts_for(&rig.addon);
     let addon = rig.addon.clone();
-    rig.host.request(methods::PING, Value::Null).wait(std::time::Duration::from_secs(60)).expect("an answer").expect("no error");
+    rig.host.request(methods::PING, Value::Null).wait(test_dir::HANG_GUARD).expect("an answer").expect("no error");
     hosts.mark_started();
     let seen = Arc::new(Mutex::new(Vec::new()));
     let (noted, answer) = (Arc::clone(&seen), browser_that_answers("CODE-2"));
@@ -1527,6 +1527,59 @@ fn ext_172_a_sign_in_is_never_cut_off_by_a_new_grant_and_one_that_needs_a_new_se
     assert_eq!(rig.restarts.load(std::sync::atomic::Ordering::SeqCst), 1);
     assert_eq!(seen.lock().unwrap().len(), 2);
     assert_eq!(seen.lock().unwrap()[1], (false, false), "the host was on the list already");
+}
+
+// spec: EXT-172
+#[test]
+fn ext_172_the_server_of_a_typed_sign_in_target_is_its_host_and_its_port_and_a_broken_one_is_none() {
+    // the break: in `target_server` answer `.map(|o| (o.host, 443))`, or split a user ID at its last colon (`rsplit_once`)
+    for (typed, host, port) in [
+        ("example.org", "example.org", 443),
+        (" Example.ORG:8448 ", "example.org", 8448),
+        ("@anna:example.org", "example.org", 443),
+        ("@anna:example.org:8448", "example.org", 8448),
+        ("https://matrix.example.org", "matrix.example.org", 443),
+        ("https://matrix.example.org:8448/", "matrix.example.org", 8448),
+        ("https://matrix.example.org:8448/matrix/", "matrix.example.org", 8448),
+        ("https://localhost:18443", "localhost", 18443),
+        ("http://127.0.0.1:8008", "127.0.0.1", 8008),
+        ("http://127.0.0.1", "127.0.0.1", 80),
+        ("[2001:db8::1]", "[2001:db8::1]", 443),
+        ("[2001:db8::1]:8448", "[2001:db8::1]", 8448),
+        ("@anna:[2001:db8::1]:8448", "[2001:db8::1]", 8448),
+        ("https://[2001:db8::1]:8448", "[2001:db8::1]", 8448),
+    ] {
+        assert_eq!(target_server(typed), Some((host.to_string(), port)), "{typed}");
+    }
+    for bad in [
+        "",
+        "@anna",
+        "example.org:99999",
+        "example.org:0",
+        "example.org:abc",
+        "example.org:",
+        "@anna:example.org:0",
+        "https://example.org:99999",
+        "https://example.org:abc",
+        "ftp://example.org",
+        "example.org/path",
+        "anna@example.org",
+        "2001:db8::1",
+    ] {
+        assert_eq!(target_server(bad), None, "{bad:?}");
+    }
+}
+
+// spec: EXT-172
+#[test]
+fn ext_172_a_sign_in_with_a_typed_port_grants_that_host_and_port_and_nothing_else() {
+    // the break: in `sign_in` put `(host, 443)` on the list of the account again, or both ports
+    let rig = Rig::new("typed-port");
+    let hosts = super::hosts::hosts_for(&rig.addon);
+    let (b, _book) = backend(&rig, vec![], browser_that_answers("CODE-3"));
+    b.account(AccountCmd::SignIn { target: "@anna:example.org:8448".into(), legacy: false });
+    events_until(&b, "the sign-in", |e| e.iter().any(|e| matches!(e, AccountEvent::SignedIn { .. } | AccountEvent::Failed { .. })));
+    assert_eq!(hosts.union(), [("example.org".to_string(), 8448)]);
 }
 
 // spec: CHAT-156, EXT-170

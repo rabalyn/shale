@@ -1904,7 +1904,7 @@ mod tests {
         std::thread::spawn(move || {
             let _ = tx.send(f());
         });
-        rx.recv_timeout(Duration::from_secs(20)).expect("the parser did not finish")
+        rx.recv_timeout(test_dir::HANG_GUARD).expect("the parser did not finish")
     }
 
     // spec: MAIL-221
@@ -2078,7 +2078,7 @@ mod tests {
             let _ = s.write_all(&bytes);
         });
         let tcp = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        tcp.set_read_timeout(Some(test_dir::HANG_GUARD)).unwrap();
         Wire::new(Io::Plain(tcp), max_line)
     }
 

@@ -1181,6 +1181,7 @@ mod tests {
                     "chat-thread-box",
                     "search",
                     "start",
+                    "shared-lists",
                 ];
                 assert!(known.contains(&view) || view.starts_with("keymap:") || ["open:", "read-only:", "convert:", "link-sources:"].iter().any(|p| view.starts_with(p)), "[{}] view {view}", r.name);
             }

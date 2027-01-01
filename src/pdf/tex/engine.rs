@@ -119,7 +119,7 @@ impl Engine {
     /// other, and in the sandbox of the system (SEC-060) that reads the system and the TeX trees, with the folders `tool` writes in.
     pub fn tool(&self, program: &str, tool: &Tool) -> Command {
         let c = self.start(program, &self.policy_of(tool));
-        Self::with_tmp(c, tool)
+        Self::in_folders(c, tool)
     }
 
     /// [`Engine::tool`] for a program that downloads from the mirror of `tool` (`tlmgr`): it has no network and downloads
@@ -133,16 +133,22 @@ impl Engine {
         let Some(mirror) = tool.mirror.filter(|_| tool_policy::BROKERED) else { return Ok(self.tool(program, tool)) };
         let mut c = through_broker(self.file_of(program).as_os_str(), &self.policy_of(tool), mirror, link)?;
         self.set_path(&mut c);
-        Ok(Self::with_tmp(c, tool))
+        Ok(Self::in_folders(c, tool))
     }
 
     fn policy_of(&self, tool: &Tool) -> Policy {
         tool_policy::engine_tool(self, tool, crate::userdirs::home_dir().as_deref())
     }
 
-    fn with_tmp(mut c: Command, tool: &Tool) -> Command {
+    /// The folders of a run: `TMPDIR` and the like are its private folder, and it works in that folder, or else in one it writes in. The
+    /// folder Shale was started in may be one the sandbox does not let the program read (on macOS its shell then cannot say where it is).
+    fn in_folders(mut c: Command, tool: &Tool) -> Command {
         if let Some(tmp) = tool.tmp {
             c.env("TMPDIR", tmp).env("TEMP", tmp).env("TMP", tmp);
+        }
+        // (a relative folder is in no policy, and a folder that is not there would keep the program from starting)
+        if let Some(work) = tool.tmp.into_iter().chain(tool.write.iter().map(PathBuf::as_path)).find(|d| d.is_absolute() && d.is_dir()) {
+            c.current_dir(work);
         }
         c
     }

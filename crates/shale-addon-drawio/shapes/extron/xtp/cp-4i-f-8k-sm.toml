@@ -1,0 +1,100 @@
+format = 1
+name = "XTP II CP 4i F 8K SM"
+title = "XTP II matrix input board"
+description = "Four fibre XTP inputs (singlemode), each with HDMI and LAN; two fibres per port (duplex LC)."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "fibre"]
+source = "XTP II systems brochure rev. G6 (article number, connectors); panel drawing on the maker's product page (duplex connector)"
+fits = "xtp-ii-input-board"
+
+[[variants]]
+article = "70-1114-02"
+
+[[ports]]
+id = "xtp-in-1"
+kind = "fibre-sm"
+dir = "in"
+side = "left"
+label = "XTP in 1 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 1"
+
+[[ports]]
+id = "xtp-in-2"
+kind = "fibre-sm"
+dir = "in"
+side = "left"
+label = "XTP in 2 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 2"
+
+[[ports]]
+id = "xtp-in-3"
+kind = "fibre-sm"
+dir = "in"
+side = "left"
+label = "XTP in 3 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-in-3"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 3"
+
+[[ports]]
+id = "lan-3"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 3"
+
+[[ports]]
+id = "xtp-in-4"
+kind = "fibre-sm"
+dir = "in"
+side = "left"
+label = "XTP in 4 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-in-4"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 4"
+
+[[ports]]
+id = "lan-4"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 4"

@@ -1,0 +1,52 @@
+format = 1
+name = "KNX shutter actuator"
+description = "Drives shutter and blind motors."
+role = "other"
+picture = "knx"
+way = "support"
+keywords = ["actuator", "blind"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"
+
+[[ports]]
+id = "motor-1"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Motor out 1"
+
+[[ports]]
+id = "motor-2"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Motor out 2"
+
+[[ports]]
+id = "motor-3"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Motor out 3"
+
+[[ports]]
+id = "motor-4"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Motor out 4"

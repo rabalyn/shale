@@ -95,6 +95,8 @@ pub struct LinkAssist {
     pub people_dir: String,
     /// the folders of all address books (PPL-001): `[[p` lists the people of every one
     pub books: Vec<String>,
+    /// the folder and the name of each address book: two groups of one name are told apart by it (PPL-041)
+    pub book_names: Vec<(String, String)>,
     /// the setting for numbered headings (CFG-042): the heading list shows the numbers
     pub numbered_headings: bool,
     /// the setting for files from outside the vault (MEDIA-019): what a pick does with them
@@ -213,6 +215,7 @@ impl LinkAssist {
             base: crate::editor::Base::WHOLE,
             people_dir: crate::import::people::DEFAULT_DIR.into(),
             books: vec![crate::import::people::DEFAULT_DIR.into()],
+            book_names: vec![],
             numbered_headings: true,
             outside: OutsideFiles::default(),
             links_only: false,
@@ -756,6 +759,7 @@ impl LinkAssist {
     pub fn apply_settings(&mut self, cfg: &crate::config::Config, vault_settings: &crate::vault_state::VaultSettings) {
         self.people_dir = vault_settings.new_contact_folder();
         self.books = vault_settings.book_folders();
+        self.book_names = vault_settings.book_names();
         self.numbered_headings = cfg.numbered_headings;
         self.outside = cfg.outside_files;
         if !self.links_only {
@@ -1130,7 +1134,7 @@ impl LinkAssist {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(260.0);
                 if self.ac_people {
-                    ui.label(egui::RichText::new(format!("People in “{}”", self.books.iter().map(|b| b.trim().trim_matches('/')).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(", "))).small().color(theme::palette().muted));
+                    ui.label(egui::RichText::new(format!("People in “{}”", self.books.iter().map(|b| b.trim().trim_matches('/')).filter(|b| !b.is_empty()).collect::<Vec<_>>().join(", "))).color(theme::palette().muted));
                 }
                 for (i, (_, exists)) in self.ac_items.iter().enumerate() {
                     let text = self.ac_labels.get(i).cloned().unwrap_or_default();
@@ -1139,7 +1143,7 @@ impl LinkAssist {
                         clicked = Some(i);
                     }
                 }
-                ui.label(egui::RichText::new("↑↓ or Ctrl+J/K to move · Enter or click to pick · Esc to close").small().color(theme::palette().faint));
+                ui.label(egui::RichText::new("↑↓ or Ctrl+J/K to move · Enter or click to pick · Esc to close").color(theme::palette().faint));
             });
         });
         clicked
@@ -1169,7 +1173,7 @@ impl LinkAssist {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(320.0);
                 ui.horizontal(|ui| {
-                    ui.label(egui::RichText::new(format!("Insert file from {shown_dir}")).small().color(theme::palette().muted));
+                    ui.label(egui::RichText::new(format!("Insert file from {shown_dir}")).color(theme::palette().muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.small_button("×").on_hover_text("Close (Esc)").clicked() {
                             close = true;
@@ -1190,11 +1194,11 @@ impl LinkAssist {
                             answer = Some(None);
                         }
                     });
-                    ui.label(egui::RichText::new("C copy · L link · Esc cancel").small().color(theme::palette().faint));
+                    ui.label(egui::RichText::new("C copy · L link · Esc cancel").color(theme::palette().faint));
                     return;
                 }
                 if nothing_typed {
-                    ui.label(egui::RichText::new("Type / for the vault or ~/ for your home folder").small().color(theme::palette().faint));
+                    ui.label(egui::RichText::new("Type / for the vault or ~/ for your home folder").color(theme::palette().faint));
                 }
                 if self.media.items.is_empty() {
                     ui.label(egui::RichText::new("Nothing matches here").color(theme::palette().faint));
@@ -1214,13 +1218,13 @@ impl LinkAssist {
                     }
                 }
                 if total > 12 {
-                    ui.label(egui::RichText::new(format!("{total} matches")).small().color(theme::palette().faint));
+                    ui.label(egui::RichText::new(format!("{total} matches")).color(theme::palette().faint));
                 }
                 if let Some(err) = &self.media.error {
                     ui.colored_label(theme::palette().link_missing, err);
                 }
-                ui.label(egui::RichText::new("Tab completes the path · ↑↓ or Ctrl+J/K choose · Enter picks · Esc closes").small().color(theme::palette().faint));
-                ui.label(egui::RichText::new(self.outside_hint(ui.ctx())).small().color(theme::palette().faint));
+                ui.label(egui::RichText::new("Tab completes the path · ↑↓ or Ctrl+J/K choose · Enter picks · Esc closes").color(theme::palette().faint));
+                ui.label(egui::RichText::new(self.outside_hint(ui.ctx())).color(theme::palette().faint));
             });
         });
         (clicked, close, answer)

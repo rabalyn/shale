@@ -1,0 +1,79 @@
+format = 1
+name = "DTP3 R 301"
+title = "DTP3 receiver for HDMI and USB 2.0"
+description = "Takes a DTP3 cable back to HDMI, audio and four USB ports."
+role = "receiver"
+keywords = ["dtp3", "receiver"]
+source = "Specifications DTP3 R 301, 6560-D12 (no article number in the sheets)"
+body = "box"
+
+[[ports]]
+id = "tp-in"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP3 in"
+protocol = "DTP3"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "usb-1"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 1"
+
+[[ports]]
+id = "usb-2"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 2"
+
+[[ports]]
+id = "usb-3"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 3"
+
+[[ports]]
+id = "usb-4"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 4"
+
+[[ports]]
+id = "rs232-over-tp"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 over TP"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

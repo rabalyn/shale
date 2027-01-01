@@ -3,7 +3,7 @@
 
 use super::ui_tests::H;
 use super::*;
-use crate::diagram_canvas::fit_rect;
+use crate::diagram_canvas::{fit_rect, Camera, REACH};
 use eframe::egui::{Event, Modifiers, PointerButton};
 
 const HUGE: f64 = 1e308;
@@ -77,12 +77,12 @@ fn shown(name: &str, text: &str) -> (H, DrawingDoc) {
 }
 
 fn assert_usable(name: &str, step: &str, d: &DrawingDoc) {
-    let c = &d.camera;
+    let c = &d.ed.camera;
     assert!(c.offset.x.is_finite() && c.offset.y.is_finite() && c.zoom >= 0.1 && c.zoom <= 10.0, "{name} after {step}: {:?} {}", c.offset, c.zoom);
 }
 
 fn canvas_of(d: &DrawingDoc) -> Rect {
-    d.ui_rects.iter().rev().find(|r| r.0 == "canvas").unwrap().1
+    d.ed.ui_rects.iter().rev().find(|r| r.0 == "canvas").unwrap().1
 }
 
 /// Press at `from` (on screen), move to `to` and let go.
@@ -189,7 +189,7 @@ fn draw_047_extreme_numbers_are_written_back_as_they_were() {
         h.frame(&mut d, vec![Event::PointerMoved(empty)]);
         h.key(&mut d, egui::Key::A, Modifiers::COMMAND);
         h.settle(&mut d);
-        let mut selected = d.selection.clone();
+        let mut selected = d.ed.selection.clone();
         selected.sort();
         assert_eq!(selected, ["near", "styled", "wordText"], "{name}: only what is shown is selected");
         let grab = H::screen(&d, element_of(&d, "near").bounds().center_top());
@@ -209,7 +209,7 @@ fn draw_047_extreme_numbers_are_written_back_as_they_were() {
         d.redo();
         h.settle(&mut d);
         assert_far_kept(name, "undo and redo", &d);
-        d.selection.clear();
+        d.ed.selection.clear();
         d.auto_arrange();
         d.spread_shapes(1.5);
         h.settle(&mut d);
@@ -319,7 +319,7 @@ fn draw_047_a_hand_stops_at_the_edge() {
     assert_eq!(binding(&d), "box", "a move");
 
     let (mut h, mut d) = at_the_edge();
-    d.selection = vec!["box".into()];
+    d.ed.selection = vec!["box".into()];
     h.settle(&mut d);
     let corner = d.selection_bounds().unwrap().max;
     drag_far(&mut h, &mut d, corner);
@@ -328,14 +328,14 @@ fn draw_047_a_hand_stops_at_the_edge() {
     assert_eq!(binding(&d), "box", "a resize");
 
     let (mut h, mut d) = at_the_edge();
-    d.selection = vec!["wordText".into()];
+    d.ed.selection = vec!["wordText".into()];
     h.settle(&mut d);
     let corner = d.selection_bounds().unwrap().max;
     drag_far(&mut h, &mut d, corner);
     assert_held("a text resize", &d, "wordText");
 
     let (mut h, mut d) = at_the_edge();
-    d.selection = vec!["box".into(), "wordText".into()];
+    d.ed.selection = vec!["box".into(), "wordText".into()];
     h.settle(&mut d);
     let corner = d.selection_bounds().unwrap().max;
     drag_far(&mut h, &mut d, corner);
@@ -345,10 +345,10 @@ fn draw_047_a_hand_stops_at_the_edge() {
     for tool in [Tool::Rectangle, Tool::Arrow, Tool::Text] {
         let (mut h, mut d) = at_the_edge();
         let count = d.scene.elements.len();
-        d.tool = tool;
+        d.ed.tool = tool;
         if tool == Tool::Text {
             let at = canvas_of(&d).center();
-            d.camera.offset = Vec2::splat(-2e7);
+            d.ed.camera.offset = Vec2::splat(-2e7);
             drag(&mut h, &mut d, at, at);
         } else {
             drag_far(&mut h, &mut d, Pos2::new(9_800_000.0, 400.0));
@@ -360,14 +360,14 @@ fn draw_047_a_hand_stops_at_the_edge() {
 
     // the end of an arrow, by its handle
     let (mut h, mut d) = at_the_edge();
-    d.selection = vec!["a".into()];
+    d.ed.selection = vec!["a".into()];
     h.settle(&mut d);
     drag_far(&mut h, &mut d, Pos2::new(9_799_900.0, 30.0));
     assert_held("an arrow end", &d, "a");
 
     let text = json_text(&[rect_of("last", json!(9_999_890.0), json!(0), json!(100), json!(60))]);
     let (mut h, mut d) = shown("edge.excalidraw", &text);
-    d.selection = vec!["last".into()];
+    d.ed.selection = vec!["last".into()];
     d.duplicate_selection();
     h.settle(&mut d);
     assert!(d.scene.elements.iter().all(Element::in_reach), "a duplicate");
@@ -393,12 +393,12 @@ fn draw_047_an_arrow_keeps_its_binding_to_a_shape_out_of_reach() {
     };
     let was = end(&d);
     let check = |step: &str, d: &DrawingDoc| assert_eq!(end(d), was, "{step}");
-    d.selection = vec!["a".into()];
+    d.ed.selection = vec!["a".into()];
     d.delete_selection();
     d.undo();
     h.settle(&mut d);
     check("undo of another edit", &d);
-    d.selection.clear();
+    d.ed.selection.clear();
     let grab = H::screen(&d, Pos2::new(50.0, 0.0));
     drag(&mut h, &mut d, grab, grab + Vec2::new(40.0, 40.0));
     assert!(element_of(&d, "near").x > 20.0 && element_of(&d, "a").x > 120.0, "the near end follows");
@@ -424,14 +424,122 @@ fn draw_047_a_label_out_of_reach_goes_with_its_shape() {
     let label = with(with(rect_of("theLabel", json!("NaN"), json!(0), json!(20), json!(20)), "type", json!("text")), "containerId", json!("near"));
     let near = with(rect_of("near", json!(0), json!(0), json!(100), json!(60)), "boundElements", json!([{"id": "theLabel", "type": "text"}]));
     let (mut h, mut d) = shown("a.excalidraw", &json_text(&[near, label]));
-    d.selection = vec!["near".into()];
+    d.ed.selection = vec!["near".into()];
     d.duplicate_selection();
     h.settle(&mut d);
-    let copy = d.selection[0].clone();
+    let copy = d.ed.selection[0].clone();
     let labels = saved(&d).into_iter().filter(|e| e["x"] == "NaN" && e["isDeleted"] != true).map(|e| e["containerId"].clone()).collect::<Vec<_>>();
     assert_eq!(labels, [json!("near"), json!(copy)]);
-    d.selection = vec!["near".into()];
+    d.ed.selection = vec!["near".into()];
     d.delete_selection();
     h.settle(&mut d);
     assert!(element_of(&d, "theLabel").is_deleted);
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_a_line_width_and_a_letter_size_are_drawn_within_limits() {
+    let sized = |id: &str, v: f64| json!({"id": id, "type": "text", "x": 0, "y": 0, "width": 1, "height": 1, "text": "t", "strokeWidth": v, "fontSize": v});
+    let scene = Scene::parse(&json_text(&[sized("huge", HUGE), sized("below", -5.0)])).unwrap();
+    let drawn: Vec<(f32, f32)> = scene.elements.iter().map(|e| (e.line_width(), e.letter_size())).collect();
+    assert_eq!(drawn, [(1000.0, 1000.0), (0.0, 0.0)]);
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_a_huge_roughness_is_painted_near_its_shape() {
+    let rough = with(with(rect_of("a", json!(0), json!(0), json!(100), json!(60)), "roughness", json!(1e6)), "strokeColor", json!("#000000"));
+    let scene = Scene::parse(&json_text(&[rough])).unwrap();
+    let ctx = egui::Context::default();
+    let mut painted = Vec::new();
+    let mut out = ctx.run_ui(Default::default(), |ui| {
+        let view = View { origin: Pos2::ZERO, offset: Vec2::ZERO, zoom: 1.0 };
+        painted.clear();
+        paint_element(ui.painter(), &scene.elements[0], &view, false, &crate::drawing::pictures::Pictures::new(), None, &mut painted);
+    });
+    out.textures_delta.clear();
+    assert!(!painted.is_empty());
+    let near = Rect::from_min_max(Pos2::new(-500.0, -500.0), Pos2::new(600.0, 560.0));
+    for shape in &painted {
+        let at = shape.visual_bounding_rect();
+        assert!(near.contains_rect(at), "{at:?}");
+    }
+}
+
+fn text_of(id: &str, x: f64, w: f64) -> Value {
+    json!({"id": id, "type": "text", "x": x, "y": 0, "width": w, "height": 999, "text": "words", "fontSize": 20})
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_measuring_texts_again_leaves_one_out_of_reach_as_it_is() {
+    let (mut h, mut d) = shown("a.excalidraw", &json_text(&[text_of("near", 0.0, 999.0), text_of("far", 1e8, 999.0)]));
+    d.remeasure_free_text = true;
+    h.settle(&mut d);
+    assert!(element_of(&d, "near").width < 999.0, "the text in reach is measured");
+    let far = element_of(&d, "far");
+    assert_eq!((far.width, far.height), (999.0, 999.0));
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_a_label_of_a_shape_out_of_reach_stays_as_it_is() {
+    let far = with(rect_of("far", json!(1e8), json!(0), json!(100), json!(60)), "boundElements", json!([{"id": "theLabel", "type": "text"}]));
+    let label = with(text_of("theLabel", 0.0, 999.0), "containerId", json!("far"));
+    let (_, d) = shown("a.excalidraw", &json_text(&[far, label]));
+    let l = element_of(&d, "theLabel");
+    assert!(!l.is_deleted, "the label is not taken for one without a shape");
+    assert_eq!((l.x, l.y, l.width, l.height), (0.0, 0.0, 999.0, 999.0));
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_an_arrow_out_of_reach_does_not_follow_its_shape() {
+    let boxed = with(rect_of("box", json!(100), json!(0), json!(100), json!(60)), "boundElements", json!([{"id": "near", "type": "arrow"}, {"id": "far", "type": "arrow"}]));
+    let arrow =
+        |id: &str, angle: f64| json!({"id": id, "type": "arrow", "x": 0, "y": 30, "width": 100, "height": 0, "angle": angle, "points": [[0, 0], [100, 0]], "endBinding": {"elementId": "box", "fixedPoint": [0.0, 0.5], "focus": 0, "gap": 1}});
+    let (_, mut d) = shown("a.excalidraw", &json_text(&[boxed, arrow("near", 0.0), arrow("far", 1e9)]));
+    d.scene.elements.iter_mut().find(|e| e.id == "box").unwrap().x += 50.0;
+    d.update_bindings();
+    assert_eq!(element_of(&d, "near").points[1], [150.0, 0.0], "the arrow in reach follows");
+    assert_eq!(element_of(&d, "far").points, [[0.0, 0.0], [100.0, 0.0]]);
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_spreading_puts_no_shape_out_of_reach() {
+    let boxes = [rect_of("left", json!(-9_000_000.0), json!(0), json!(100), json!(60)), rect_of("right", json!(9_000_000.0), json!(0), json!(100), json!(60))];
+    let (_, mut d) = shown("a.excalidraw", &json_text(&boxes));
+    d.spread_shapes(1.5);
+    assert!(d.ed.layout_msg.as_deref().is_some_and(|m| m.starts_with("Spread ")), "{:?}", d.ed.layout_msg);
+    assert!(d.scene.live().all(Element::in_reach), "{:?}", d.scene.bounds());
+    assert_eq!(d.scene.shown().count(), 2);
+}
+
+/// An empty drawing with `tool`, looking at a place beyond the reach; the middle of the canvas on screen.
+fn beyond_the_edge(tool: Tool) -> (H, DrawingDoc, Pos2) {
+    let (h, mut d) = shown("a.excalidraw", &json_text(&[]));
+    d.ed.tool = tool;
+    d.ed.camera.offset = Vec2::splat(-2e7);
+    let at = canvas_of(&d).center();
+    (h, d, at)
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_a_drag_that_starts_beyond_the_edge_leaves_nothing_out_of_reach() {
+    for tool in [Tool::Rectangle, Tool::Arrow] {
+        let (mut h, mut d, at) = beyond_the_edge(tool);
+        drag(&mut h, &mut d, at, at + Vec2::splat(50.0));
+        assert!(d.scene.live().all(Element::in_reach), "{tool:?}: {:?}", d.scene.live().map(Element::bounds).collect::<Vec<_>>());
+    }
+}
+
+// spec: DRAW-047
+#[test]
+fn draw_047_a_click_beyond_the_edge_puts_the_item_within_reach() {
+    let (mut h, mut d, at) = beyond_the_edge(Tool::Rectangle);
+    drag(&mut h, &mut d, at, at);
+    assert_eq!(d.scene.live().count(), 1);
+    assert!(d.scene.live().all(Element::in_reach), "{:?}", d.scene.live().map(Element::bounds).collect::<Vec<_>>());
 }

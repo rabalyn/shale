@@ -1174,7 +1174,7 @@ fn ext_393_a_publish_that_is_stopped_does_not_wait_for_a_diagram() {
         }
         hold.hold.store(false, Ordering::SeqCst);
     });
-    let export = super::plan::build_with(&f.vault(), false, &cancel);
+    let export = super::plan::build_with(&f.vault(), false, &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()), &cancel);
     done.store(true, Ordering::SeqCst);
     watcher.join().unwrap();
     // break: no `refuse_stopped` in `build_with` (the site without the diagram would count as made)
@@ -1192,4 +1192,71 @@ fn edit_469_an_attendee_list_on_the_site_has_its_count_and_no_task() {
     assert!(b.contains("data-callout=\"attendees\"") && b.contains("1 of 2 present"), "{b}");
     assert!(b.contains("\u{2705} Ada") && b.contains("\u{2b1c} Ben"), "{b}");
     assert!(!b.contains("[x]") && !b.contains("[ ]") && !b.contains("~~"), "{b}");
+}
+
+// spec: ADDON-036, SITE-056
+#[test]
+fn addon_036_a_file_that_a_note_which_cannot_be_read_may_link_is_not_published() {
+    let public = "![[z_media/spec.pdf]] ![[z_media/Wide.pdf]] ![[z_media/My Plan.pdf]] ![[z_media/Case.pdf]] ![[z_media/half.pdf]] ![[z_media/open.pdf]]\n";
+    let f = Fixture::with("a036unread", "\"all_notes\": true", &[("Note.md", public)]);
+    for name in ["spec", "Wide", "My Plan", "Case", "half", "open"] {
+        f.bytes(&format!("z_media/{name}.pdf"), name.as_bytes());
+    }
+    // damaged (a byte that is not UTF-8), with a damaged byte inside a second target
+    f.bytes("Damaged.md", b"# B\xc3\xa4d \xc3\xbc\xc3\xb6\xc3\xa4\n\n![[z_media/spec.pdf]] ![[z_media/ha\xfflf.pdf]]\n");
+    // UTF-16 with its mark
+    let wide: Vec<u8> = [0xff, 0xfe].into_iter().chain("![[z_media/WIDE.PDF]]\n".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    f.bytes("Wide.md", &wide);
+    // Shale's own reading fails on it: only the names in its bytes count, in another case and percent-encoded
+    f.file("Fails.md", &format!("{}\n[x](z_media/my%20plan.pdf) [[CASE.PDF]]\n", crate::vault::PANIC_MARKER));
+    let vault = f.vault();
+    for note in ["Damaged.md", "Wide.md", "Fails.md"] {
+        assert!(vault.notes[std::path::Path::new(note)].unreadable.is_some(), "{note}");
+    }
+    let e = super::plan::build(&vault).unwrap();
+    assert_eq!(written_notes(&e), ["Note.md"]);
+    // the breaks: take the `add_may_link` call out of `private_linked_files` (all six are published); read UTF-8 only in `readings` (Wide.pdf); leave `percent_decode` out of
+    // `add_named` (My Plan.pdf); leave `name_key` off the texts there (Case.pdf); leave the replacement character branch out of `add_linked` (half.pdf)
+    assert_eq!(e.media, ["static/media/files/z_media/open.pdf"]);
+    assert!(e.warnings.iter().any(|w| w.contains("z_media/spec.pdf") && w.contains("a note that cannot be read")), "{:?}", e.warnings);
+
+    // a note that cannot be read from disk (a folder of its name stands there now): no site
+    std::fs::remove_file(f.dir.join("Damaged.md")).unwrap();
+    std::fs::create_dir(f.dir.join("Damaged.md")).unwrap();
+    // the break: answer the error of `fsutil::read` in `add_may_link` with `continue`: there is a site
+    let err = super::plan::build(&vault).err().unwrap();
+    assert!(err.contains("Damaged.md") && err.contains("nothing is published"), "{err}");
+    // one that is gone meanwhile links nothing
+    std::fs::remove_dir(f.dir.join("Damaged.md")).unwrap();
+    let e = super::plan::build(&vault).unwrap();
+    assert!(e.media.contains(&"static/media/files/z_media/spec.pdf".to_string()), "{:?}", e.media);
+}
+
+// spec: DATA-063
+// the break: take `unread_folders::refuse` out of `build_with` (plan.rs): the site is made without the page of `Team/B.md`
+#[test]
+fn data_063_no_site_is_made_while_a_folder_of_the_vault_cannot_be_read() {
+    let f = Fixture::with("unread-folder", "\"all_notes\": true", &[("A.md", "a\n"), ("Team/B.md", "b\n")]);
+    let vault = f.vault();
+    crate::vault::unread_folders::testing::fail(Some((&f.dir.join("Team"), std::io::ErrorKind::TimedOut)));
+    let stopped = super::plan::build(&vault).err();
+    crate::vault::unread_folders::testing::fail(None);
+    assert!(stopped.unwrap().contains("the folder \"Team\" cannot be read now"));
+    super::plan::build(&vault).unwrap();
+}
+
+// spec: SYNC-264
+// the break: take `drives::check` out of `build_with` (plan.rs): the site is made without the page of `Media/B.md`
+#[test]
+fn sync_264_a_site_is_not_made_while_a_drive_with_notes_is_away() {
+    use crate::git::drives::{self, testing};
+    let f = Fixture::with("drive-away", "\"all_notes\": true", &[("A.md", "a\n"), ("Media/B.md", "b\n")]);
+    let media = f.dir.join("Media");
+    testing::mount(&media);
+    drives::note_listed(&f.dir, || Ok(b"A.md\0Media/B.md\0".to_vec())).unwrap();
+    let there = super::plan::build(&f.vault()).map(|_| ());
+    testing::unmount(&media);
+    let away = super::plan::build(&f.vault()).err();
+    there.unwrap();
+    assert!(away.unwrap().contains("the folder \"Media\""));
 }

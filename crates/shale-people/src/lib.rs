@@ -23,14 +23,19 @@ pub fn name_from_email(email: &str) -> String {
         .join(" ")
 }
 
+/// Is `typed` long enough for [`suggest`] to offer anybody?
+pub fn enough_to_suggest(typed: &str) -> bool {
+    typed.trim().to_lowercase().chars().count() >= 2
+}
+
 /// The best candidates `(name, address)` for what is typed (CAL-048, MAIL-128): those whose name and address together contain every word of
 /// `typed`, those whose name or address starts with the whole text first, then the order of `contacts`; `typed` shorter than two characters
-/// suggests nothing; a candidate for which `skip` is true is left out; at most `limit`.
+/// ([`enough_to_suggest`]) suggests nothing; a candidate for which `skip` is true is left out; at most `limit`.
 pub fn suggest(contacts: &[(String, String)], typed: &str, limit: usize, skip: impl Fn(&(String, String)) -> bool) -> Vec<(String, String)> {
-    let q = typed.trim().to_lowercase();
-    if q.chars().count() < 2 {
+    if !enough_to_suggest(typed) {
         return vec![];
     }
+    let q = typed.trim().to_lowercase();
     let words: Vec<&str> = q.split_whitespace().collect();
     let mut scored: Vec<(u8, usize, &(String, String))> = contacts
         .iter()

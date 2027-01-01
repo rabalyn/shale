@@ -1,7 +1,7 @@
 //! The last step of the wizard (SYNC-057, SYNC-058): what the remote holds before the first sync,
 //! and the result of the test sync in plain words.
 
-use crate::git::{Git, REMOTE};
+use crate::git::Git;
 use std::ffi::OsStr;
 use std::path::Path;
 
@@ -15,7 +15,7 @@ pub enum Remote {
 /// Ask the server what is in `origin` (`git ls-remote`): also the first real test of the address and
 /// the sign-in, before anything is merged. The error is git's own message.
 pub fn inspect(git: &Git, vault: &Path) -> Result<Remote, String> {
-    let o = git.run(vault, &[OsStr::new("ls-remote"), OsStr::new("--heads"), OsStr::new(REMOTE)])?;
+    let o = crate::git::transfer::ls_remote(git, vault, None, &[OsStr::new("--heads")], &[])?;
     if !o.ok {
         return Err(if o.stderr.is_empty() { "git ls-remote failed".into() } else { o.stderr });
     }
@@ -71,6 +71,8 @@ pub fn history_moved() -> &'static str {
 pub enum Problem {
     /// Wrong or missing user name or token.
     Sign,
+    /// Git asked for a login and there was none to hand over.
+    NoLogin,
     /// The server refused a password and wants a token (two-factor login, no passwords for git).
     TokenNeeded,
     NoNetwork,
@@ -89,7 +91,8 @@ pub enum Problem {
 }
 
 /// The cases whose words hold no text of git.
-pub(super) const FIXED: [Problem; 10] = [Problem::Sign, Problem::TokenNeeded, Problem::NoNetwork, Problem::NoRepository, Problem::SshKey, Problem::KeyLocked, Problem::NoAgent, Problem::HostKey, Problem::Certificate, Problem::LoginPage];
+pub(super) const FIXED: [Problem; 11] =
+    [Problem::Sign, Problem::NoLogin, Problem::TokenNeeded, Problem::NoNetwork, Problem::NoRepository, Problem::SshKey, Problem::KeyLocked, Problem::NoAgent, Problem::HostKey, Problem::Certificate, Problem::LoginPage];
 
 /// The guide note with one section for each case (SYNC-082).
 pub const GUIDE_NOTE: &str = "Git sync sign-in problems";
@@ -99,7 +102,10 @@ pub const GUIDE_NOTE: &str = "Git sync sign-in problems";
 pub fn classify(error: &str) -> Problem {
     let e = error.to_ascii_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
-    if has(&["permission denied (publickey", "no matching host key type", "sign_and_send_pubkey"]) {
+    // Shale's own sentence says why; git's words before it say no more than that nothing was handed over
+    if has(&["shale could not hand over"]) {
+        Problem::Other(error.trim().to_string())
+    } else if has(&["permission denied (publickey", "no matching host key type", "sign_and_send_pubkey"]) {
         Problem::SshKey
     } else if has(&["host key verification failed", "remote host identification has changed"]) {
         Problem::HostKey
@@ -112,18 +118,11 @@ pub fn classify(error: &str) -> Problem {
         Problem::LoginPage
     } else if has(&["password authentication", "two-factor", "two factor", "2fa", "personal access token"]) && has(&["authentication failed", "access denied", "invalid username or password", "401", "403", "not supported", "removed"]) {
         Problem::TokenNeeded
-    } else if has(&[
-        "authentication failed",
-        "invalid username or password",
-        "invalid credentials",
-        "could not read password",
-        "could not read username",
-        "terminal prompts disabled",
-        "http basic: access denied",
-        "returned error: 401",
-        "returned error: 403",
-        "unauthorized",
-    ]) {
+    } else if has(&["could not read password", "could not read username", "unable to read askpass response", "terminal prompts disabled"])
+        && !has(&["authentication failed", "invalid username or password", "invalid credentials", "http basic: access denied", "returned error: 401", "returned error: 403", "unauthorized"])
+    {
+        Problem::NoLogin
+    } else if has(&["authentication failed", "invalid username or password", "invalid credentials", "http basic: access denied", "returned error: 401", "returned error: 403", "unauthorized"]) {
         Problem::Sign
     } else if has(&[
         "could not resolve host",
@@ -153,6 +152,7 @@ impl Problem {
     pub fn what(&self) -> String {
         match self {
             Problem::Sign => "The server did not accept the sign-in: the user name or the token is wrong, or the token has expired or may not use repositories.".into(),
+            Problem::NoLogin => "Shale has no password it could hand over for this server.".into(),
             Problem::TokenNeeded => "The server refused a password: it wants a personal access token instead (the account may use two-factor login, or the server no longer takes passwords for git).".into(),
             Problem::NoNetwork => "Shale could not reach the server.".into(),
             Problem::NoRepository => "The server has no repository at this address, or your account may not use it.".into(),
@@ -176,7 +176,7 @@ impl Problem {
     /// What to do about it, in one short sentence.
     pub fn fix(&self) -> Option<&'static str> {
         Some(match self {
-            Problem::Sign => "Go back and enter the token again.",
+            Problem::Sign | Problem::NoLogin => "Go back and enter the token again.",
             Problem::TokenNeeded => "Make a token on the server's website and enter it in the sign-in step instead of the password.",
             Problem::NoNetwork => "Check your internet connection and the address of the server, then try again.",
             Problem::NoRepository => "Go back and pick or create the repository.",
@@ -201,6 +201,7 @@ impl Problem {
     pub fn guide(&self) -> Option<&'static str> {
         Some(match self {
             Problem::Sign => "The token was not accepted",
+            Problem::NoLogin => "Shale has no password for the server",
             Problem::TokenNeeded => "The server wants a token, not a password",
             Problem::SshKey => "The server does not know your SSH key",
             Problem::KeyLocked => "The key is locked: add it to the ssh-agent",

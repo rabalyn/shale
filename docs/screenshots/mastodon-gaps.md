@@ -7,7 +7,7 @@ The test stack for the Feeds view (`tests/feeds-env/`) uses GoToSocial as its Ma
 part, so that the clips of the guide can show the feature. This file lists every such gap, one entry each.
 
 **Nothing in this file was tried on a real Mastodon server.** What is said about GoToSocial comes from its
-published API description and its source code, and for every gap below also from the running server (tried on 2026-12-16: it lacks all seven); what is said about Mastodon comes from what Shale expects. Until you
+published API description and its source code, and for every gap below also from the running server (tried on 2026-12-16: it lacks all six); what is said about Mastodon comes from what Shale expects. Until you
 have checked an entry, its status is "not checked", and the clip that uses it shows something nobody has seen on a real server.
 
 ## How to fill it in
@@ -24,8 +24,8 @@ Posts you make for these checks: use the visibility **Mentioned people only** (n
 the post) and delete the post afterwards (its menu on the server's own page; Shale cannot delete a post). A scheduled post is
 cancelled in the "⋯" menu of Feeds, "Scheduled posts…", "Cancel post".
 
-**Opening the feed "Notifications" tells your server that everything shown there was read.** So do `notification-ids` first if
-you have unread notifications, and count that small change in for every step that opens this feed.
+**Opening the feed "Notifications" tells your server that everything shown there was read.** Count that small change
+in for every step that opens this feed.
 
 The entries are in this order: first the ones that only read, then the ones that post or change something.
 The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
@@ -95,22 +95,6 @@ The same ids are in `tests/feeds-env/gaps.json`; a test keeps the two in step.
 - **Date and Mastodon version of the server:**
 
 ## Gaps where you post or change something
-
-### `notification-ids`
-
-- **Feature in Shale:** the dots of unread notifications, and telling the server that you have read them.
-- **GoToSocial 0.22.6:** gives every notification an id made of letters and digits (for example `01FC0SKA48HNSVR6YKZCQGS2V8`). Shale reads ids of notifications as numbers (Mastodon's are): it would show no dots and refuse to mark anything as read (`src/social/notifications.rs:278`, `:327`; filed as #1471).
-- **What the stub invents:** numbers for the ids of notifications, and the way back to GoToSocial's ids.
-- **Clip:** `feeds-tour`.
-- **Check it yourself:**
-  1. **Posts or changes something (only the read marker of your notifications).** Make sure two or more notifications are unread: ask a friend to favourite two of your posts, or use a second account. Undo: not needed; the marker only moves forward, and the web page of the server shows the same notifications as read.
-  2. **Posts or changes something (the read marker).** Open Feeds, your account, the feed "Notifications": the unread ones have a dot. Shale tells the server at once that they were read; the dots stay until the list is loaded again.
-  3. **Only reads.** Wait a few seconds, then choose "Reload from the top" in the "⋯" menu: the dots from before are gone.
-  4. **Only reads.** Open the server's own web page, Notifications: the same notifications are marked as read there.
-- **Expected result in Shale:** dots before, no dots after, and the server agrees.
-- **Status:** not checked
-- **Your finding:**
-- **Date and Mastodon version of the server:**
 
 ### `quote-posts-write`
 

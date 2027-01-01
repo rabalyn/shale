@@ -85,11 +85,12 @@ fn own_network(mirror: Option<&str>) -> (bool, Vec<u16>, Vec<PathBuf>) {
 /// and port works and one to another server fails (exit 97); `--proto` limits redirects too. The output file or `-`
 /// and the address follow.
 pub fn download_args(endpoint: &Path, mirror: &str) -> String {
-    let [proxy, address, ..] = curl::proxy_args(endpoint);
+    // (without the empty word of `--noproxy`)
+    let proxy = curl::proxy_args(endpoint).into_iter().take(2);
     let proto = if mirror.starts_with("http://") { "=http" } else { "=https" };
-    let words =
-        ["--disable", &proxy, &address, "--proto", proto, "--location", "--max-redirs", "5", "--fail", "--silent", "--show-error", "--retry", "4", "--retry-delay", "4", "--connect-timeout", "30", "--user-agent", "texlive/curl", "--output"];
-    words.join(" ")
+    let words = ["--proto", proto, "--location", "--max-redirs", "5", "--fail", "--silent", "--show-error", "--retry", "4", "--retry-delay", "4", "--connect-timeout", "30", "--user-agent", "texlive/curl", "--output"];
+    let words = curl::REVOCATION.iter().chain(&words).map(|w| w.to_string());
+    std::iter::once("--disable".to_string()).chain(proxy).chain(words).collect::<Vec<_>>().join(" ")
 }
 
 /// Tell the TeX Live tool `cmd` to download with `curl` through the broker's socket `endpoint` (SEC-106).

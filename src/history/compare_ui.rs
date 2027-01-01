@@ -233,7 +233,7 @@ fn body(ui: &mut Ui, ch: &mut Changes, versions: &[Version], now: i64, this_devi
             let short = |c: &str| c.chars().take(7).collect::<String>();
             let from = short(&ch.from);
             let to = ch.to.as_deref().map_or("the note now".to_string(), short);
-            ui.label(egui::RichText::new(format!("{from} \u{2192} {to}")).monospace().size(11.0).color(theme::palette().muted)).on_hover_text(format!("{} \u{2192} {}", ch.from, ch.to.as_deref().unwrap_or("the note as it is now")));
+            ui.label(egui::RichText::new(format!("{from} \u{2192} {to}")).monospace().color(theme::palette().muted)).on_hover_text(format!("{} \u{2192} {}", ch.from, ch.to.as_deref().unwrap_or("the note as it is now")));
         }
     });
     ui.separator();
@@ -313,7 +313,7 @@ fn body(ui: &mut Ui, ch: &mut Changes, versions: &[Version], now: i64, this_devi
                     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, 120.0), Sense::hover());
                     ui.painter().rect_filled(rect, 6.0, theme::palette().faint_bg);
                     ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);
-                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, format!("{label}\n{}", crate::data_usage::human_bytes(*size as u64)), FontId::proportional(14.0), theme::palette().muted);
+                    ui.painter().text(rect.center(), Align2::CENTER_CENTER, format!("{label}\n{}", crate::data_usage::human_bytes(*size as u64)), FontId::proportional(scaled(14.0)), theme::palette().muted);
                 }
             });
         }
@@ -360,13 +360,13 @@ pub(crate) fn draw_row(ui: &mut Ui, row: &Row) -> Rect {
     let p = theme::palette();
     let top = ui.cursor().min;
     let (font, colour) = match &row.kind {
-        Kind::Heading(1) => (FontId::proportional(24.0), p.text_strong),
-        Kind::Heading(2) => (FontId::proportional(20.0), p.text_strong),
-        Kind::Heading(_) => (FontId::proportional(17.0), p.text_strong),
-        Kind::Code => (FontId::monospace(13.0), p.code),
-        Kind::Property => (FontId::monospace(12.5), p.muted),
-        Kind::Quote => (FontId::proportional(14.5), p.quote),
-        _ => (FontId::proportional(14.5), p.text),
+        Kind::Heading(1) => (FontId::proportional(scaled(24.0)), p.text_strong),
+        Kind::Heading(2) => (FontId::proportional(scaled(20.0)), p.text_strong),
+        Kind::Heading(_) => (FontId::proportional(scaled(17.0)), p.text_strong),
+        Kind::Code => (FontId::monospace(scaled(13.0)), p.code),
+        Kind::Property => (FontId::monospace(scaled(12.5)), p.muted),
+        Kind::Quote => (FontId::proportional(scaled(14.5)), p.quote),
+        _ => (FontId::proportional(scaled(14.5)), p.text),
     };
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = 8.0;
@@ -375,7 +375,7 @@ pub(crate) fn draw_row(ui: &mut Ui, row: &Row) -> Rect {
             let (fill, edge, glyph) = gutter_colours(row.mark);
             ui.painter().rect_filled(gutter, 4.0, fill);
             ui.painter().rect_stroke(gutter, 4.0, Stroke::new(1.0, edge), egui::StrokeKind::Inside);
-            ui.painter().text(gutter.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(14.0), p.text_strong);
+            ui.painter().text(gutter.center(), Align2::CENTER_CENTER, glyph, FontId::proportional(scaled(14.0)), p.text_strong);
             let what = match row.mark {
                 Mark::Added => "Added",
                 Mark::Removed => "Removed",
@@ -407,6 +407,12 @@ pub(crate) fn draw_row(ui: &mut Ui, row: &Row) -> Rect {
 }
 
 const LINE_H: f32 = 18.0;
+
+/// A size of the comparison, which shows the note's text: its own sizes, grown with the font
+/// setting (CFG-100).
+fn scaled(size: f32) -> f32 {
+    crate::fonts::px(size)
+}
 const NUM_W: f32 = 40.0;
 const MARK_W: f32 = 18.0;
 
@@ -415,21 +421,21 @@ const MARK_W: f32 = 18.0;
 pub(crate) fn source_view(ui: &mut Ui, rows: &[Side], jump_to: Option<usize>) {
     let mut area = egui::ScrollArea::both().id_salt("history-source-body").auto_shrink([false, false]);
     if let Some(row) = jump_to {
-        area = area.vertical_scroll_offset((row as f32 * LINE_H - 60.0).max(0.0));
+        area = area.vertical_scroll_offset((row as f32 * scaled(LINE_H) - 60.0).max(0.0));
     }
     let half = ((ui.available_width() - 2.0 * NUM_W - MARK_W) / 2.0).max(200.0);
-    area.show_rows(ui, LINE_H, rows.len(), |ui, range| {
+    area.show_rows(ui, scaled(LINE_H), rows.len(), |ui, range| {
         ui.spacing_mut().item_spacing.y = 0.0;
         for row in &rows[range] {
-            let (rect, _) = ui.allocate_exact_size(Vec2::new(2.0 * (NUM_W + half) + MARK_W, LINE_H), Sense::hover());
-            let left = Rect::from_min_size(rect.min, Vec2::new(NUM_W + half, LINE_H));
-            let right = Rect::from_min_size(Pos2::new(rect.min.x + NUM_W + half + MARK_W, rect.min.y), Vec2::new(NUM_W + half, LINE_H));
+            let (rect, _) = ui.allocate_exact_size(Vec2::new(2.0 * (NUM_W + half) + MARK_W, scaled(LINE_H)), Sense::hover());
+            let left = Rect::from_min_size(rect.min, Vec2::new(NUM_W + half, scaled(LINE_H)));
+            let right = Rect::from_min_size(Pos2::new(rect.min.x + NUM_W + half + MARK_W, rect.min.y), Vec2::new(NUM_W + half, scaled(LINE_H)));
             side_half(ui, left, row.left.as_ref(), matches!(row.mark, Mark::Removed | Mark::Changed), theme::palette().bad_bg);
             side_half(ui, right, row.right.as_ref(), matches!(row.mark, Mark::Added | Mark::Changed), theme::palette().good_bg);
             if row.mark != Mark::Same {
                 let (_, edge, glyph) = gutter_colours(row.mark);
-                let mid = Rect::from_min_size(Pos2::new(left.max.x, rect.min.y), Vec2::new(MARK_W, LINE_H));
-                ui.painter().text(mid.center(), Align2::CENTER_CENTER, glyph, FontId::monospace(13.0), edge);
+                let mid = Rect::from_min_size(Pos2::new(left.max.x, rect.min.y), Vec2::new(MARK_W, scaled(LINE_H)));
+                ui.painter().text(mid.center(), Align2::CENTER_CENTER, glyph, FontId::monospace(scaled(13.0)), edge);
             }
         }
     });
@@ -444,8 +450,8 @@ fn side_half(ui: &mut Ui, rect: Rect, line: Option<&(usize, Vec<Span>)>, tint: b
         ui.painter().rect_filled(rect, 0.0, p.faint_bg);
         return;
     };
-    ui.painter().text(Pos2::new(rect.min.x + NUM_W - 6.0, rect.center().y), Align2::RIGHT_CENTER, number.to_string(), FontId::monospace(11.5), p.faint);
-    let font = FontId::monospace(12.5);
+    ui.painter().text(Pos2::new(rect.min.x + NUM_W - 6.0, rect.center().y), Align2::RIGHT_CENTER, number.to_string(), FontId::monospace(scaled(11.5)), p.faint);
+    let font = FontId::monospace(scaled(12.5));
     let mut job = LayoutJob::default();
     for s in spans {
         job.append(&s.text, 0.0, span_format(s, &font, p.text));
@@ -453,7 +459,7 @@ fn side_half(ui: &mut Ui, rect: Rect, line: Option<&(usize, Vec<Span>)>, tint: b
     job.wrap.max_width = f32::INFINITY;
     let galley = ui.painter().layout_job(job);
     let text_area = Rect::from_min_max(Pos2::new(rect.min.x + NUM_W, rect.min.y), rect.max);
-    ui.painter().with_clip_rect(text_area).galley(Pos2::new(text_area.min.x, rect.min.y + (LINE_H - galley.size().y) / 2.0), galley, p.text);
+    ui.painter().with_clip_rect(text_area).galley(Pos2::new(text_area.min.x, rect.min.y + (scaled(LINE_H) - galley.size().y) / 2.0), galley, p.text);
 }
 
 #[cfg(test)]

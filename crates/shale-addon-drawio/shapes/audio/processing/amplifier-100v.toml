@@ -1,0 +1,36 @@
+format = 1
+name = "Amplifier, 70/100 V"
+description = "Drives a line of many loudspeakers at 70 or 100 V."
+role = "amplifier"
+keywords = ["power amp", "constant voltage"]
+source = "General shape, not a product"
+body = "rack-2u"
+
+[[ports]]
+id = "in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Line in 1"
+
+[[ports]]
+id = "mic-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic in 1"
+
+[[ports]]
+id = "speaker"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "70/100 V out"
+cables = "several"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

@@ -134,10 +134,10 @@ pub fn show(ui: &mut Ui, salt: &str, current: &mut Option<String>, families: &[S
             }
         }
         if searching {
-            ui.label(egui::RichText::new("Looking for the installed fonts…").small().color(crate::theme::palette().muted));
+            ui.label(egui::RichText::new("Looking for the installed fonts…").color(crate::theme::palette().muted));
         }
         if list.is_empty() {
-            ui.label(egui::RichText::new("No font matches").small().color(crate::theme::palette().muted));
+            ui.label(egui::RichText::new("No font matches").color(crate::theme::palette().muted));
         }
         let row_h = crate::link_pages::row_height(ui);
         let mut area = egui::ScrollArea::vertical().id_salt(id.with("list")).max_height(LIST_HEIGHT).auto_shrink([false, true]);

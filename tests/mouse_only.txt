@@ -1,0 +1,82 @@
+# What can be done by mouse only, or looks like it (UX-002, rabalyn/shale#1787; tests/mouse_only.rs). The list only shrinks.
+# file | pattern | count | note (how it is reached by keyboard, when it is)
+src/addon_ui/source_link.rs | middle_clicked( | 1 |
+src/addon_ui/tree/draw.rs | middle_clicked( | 1 |
+src/app/diagram_tab/edit_view.rs | double_clicked( | 1 |
+src/app/diagram_tab/edit_view.rs | drag_started( | 3 |
+src/app/diagram_tab/view.rs | Sense::click | 1 |
+src/app/link_preview.rs | Sense::drag | 1 |
+src/app/link_preview.rs | drag_started( | 2 |
+src/board/peek.rs | Sense::drag | 1 | the edges resize: F6 to the title, its menu has the sizes
+src/board/view.rs | Sense::drag | 1 |
+src/board/view.rs | double_clicked( | 1 | lane settings: the lane menu has "Settings..."
+src/board/view.rs | drag_started( | 2 |
+src/busy/ui.rs | Sense::click | 1 |
+src/calendar/sidebar_pane.rs | drag_started( | 1 |
+src/calendar/ui.rs | double_clicked( | 3 |
+src/calendar/ui.rs | drag_started( | 4 |
+src/chat/composer/emoji.rs | secondary_clicked( | 1 |
+src/chat/sidebar_pane.rs | middle_clicked( | 2 |
+src/clickable.rs | Sense::click | 1 | the helper for clickable labels itself (hover and focus by button_like)
+src/clickable/menu_key.rs | secondary_clicked( | 2 | the menu key helpers themselves: they see a click made for a key (the text cursor) and give the menu the keyboard
+src/code_box.rs | Sense::click | 1 |
+src/dialog.rs | Sense::click | 1 | backdrop and title bar of a dialog: Esc closes it
+src/draw_editor/library/card.rs | drag_started( | 1 | Enter on the card puts the shape in
+src/draw_editor/menu.rs | secondary_clicked( | 1 | Menu key / Shift+F10 on the canvas
+src/draw_editor/pick_list.rs | Sense::click | 2 | a row: arrows and Enter, Tab; beside the list: Esc closes it
+src/draw_editor/pick_list.rs | middle_clicked( | 1 | beside the list: Esc closes it
+src/draw_editor/pick_list.rs | secondary_clicked( | 1 | beside the list: Esc closes it
+src/draw_editor/view.rs | double_clicked( | 1 | Enter edits the text or goes into the group (DRAW-069); points are picked with , and . (DRAW-066)
+src/draw_editor/view.rs | secondary_clicked( | 1 | Menu key / Shift+F10 on the canvas
+src/editor.rs | middle_clicked( | 1 |
+src/editor.rs | secondary_clicked( | 3 |
+src/file_picker/vault_ui.rs | double_clicked( | 1 |
+src/focus_timer/ui.rs | Sense::click | 1 |
+src/forge/nav.rs | middle_clicked( | 1 |
+src/format_bar.rs | Sense::click | 1 |
+src/graph.rs | drag_started( | 1 |
+src/graph.rs | secondary_clicked( | 2 |
+src/layout.rs | Sense::drag | 1 |
+src/layout.rs | drag_started( | 1 | tabs are moved by the actions "Move tab left / right"
+src/layout.rs | middle_clicked( | 1 | closes a tab: the key of "close tab"
+src/mail/compose_ui.rs | secondary_clicked( | 1 |
+src/mail/view.rs | secondary_clicked( | 1 |
+src/media/embed.rs | Sense::click | 2 |
+src/messages/widget.rs | Sense::click | 1 |
+src/notify/popup.rs | Sense::click | 1 |
+src/notify/popup.rs | double_clicked( | 1 |
+src/palette/planner_ui.rs | Sense::click | 1 |
+src/palette/planner_ui.rs | double_clicked( | 1 |
+src/palette/ui.rs | Sense::click | 1 |
+src/panels.rs | .context_menu( | 1 | the empty space below the list: the buttons above it make the same things
+src/panels.rs | drag_started( | 2 |
+src/panels.rs | middle_clicked( | 1 | open in a new tab: the menu key on the row
+src/pdf/book_dialog.rs | dnd_drag_source | 1 |
+src/properties_ui.rs | middle_clicked( | 2 |
+src/properties_ui/contact.rs | middle_clicked( | 2 |
+src/properties_ui/links.rs | middle_clicked( | 3 |
+src/query_block/view.rs | double_clicked( | 3 |
+src/query_block/view.rs | middle_clicked( | 6 |
+src/reader.rs | Sense::click | 1 |
+src/reader.rs | middle_clicked( | 5 |
+src/reader.rs | secondary_clicked( | 5 |
+src/search_form/view.rs | dnd_drag_source | 1 |
+src/settings/mod.rs | double_clicked( | 1 |
+src/shared_lists/entry_row.rs | double_clicked( | 2 | opens the details: Enter on the row
+src/shared_lists/view.rs | Sense::click | 1 | the rows have a cursor of their own with its frame: arrows, Home, End, Page keys
+src/sidebar_ui.rs | drag_started( | 2 |
+src/sidebar_ui.rs | middle_clicked( | 1 |
+src/social/feed_ui.rs | middle_clicked( | 4 |
+src/social/viewer.rs | Sense::click | 1 |
+src/social/viewer.rs | Sense::drag | 1 |
+src/table_grid.rs | Sense::click | 2 |
+src/table_grid.rs | double_clicked( | 1 | the menu key on a cell: wider, narrower, taller, lower, equal sizes
+src/table_grid.rs | drag_started( | 1 | the menu key on a cell: wider, narrower, taller, lower, equal sizes
+src/text_menu.rs | .context_menu( | 1 |
+src/text_menu.rs | secondary_clicked( | 1 |
+src/text_select.rs | Sense::click | 2 |
+src/text_select.rs | Sense::drag | 1 |
+src/text_select.rs | double_clicked( | 2 |
+src/text_select.rs | secondary_clicked( | 2 |
+src/tree_kit/mod.rs | Sense::drag | 1 |
+src/ui_text.rs | Sense::click | 1 |

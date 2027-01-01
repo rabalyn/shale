@@ -32,7 +32,7 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0022](0022-env-tests-podman-storage.md) | The env-tests job keeps podman's storage on a runner volume | Accepted |
 | [0023](0023-auto-update.md) | Shale checks GitHub releases and updates itself (notify, download or install) when the person wants it; package-managed installs are never touched | Accepted |
 | [0024](0024-gpl-licence.md) | Shale is licensed under the GPL-3.0-or-later (before: MIT); releases up to v0.6.7 stay MIT | Accepted |
-| [0025](0025-github-checks-main.md) | GitHub checks macOS and Windows on every push of `main` (per green check tag) and saves the Rust cache there; `make-release.sh` stops on a red run | Accepted |
+| [0025](0025-github-checks-main.md) | GitHub checks macOS and Windows on every push of `main` (per green check tag) and saves the Rust cache there; `make-release.sh` stops on a red run | Accepted, amended by 0095 |
 | [0026](0026-weekly-only-texlive-refresh.md) | Only the weekly run rebuilds the TeX image without the cache; tags use the cached image | Accepted |
 | [0027](0027-managed-git.md) | A managed git, installed with one button | Accepted |
 | [0028](0028-file-history.md) | File history: snapshot commits and restoring a version | Accepted |
@@ -92,9 +92,13 @@ way it is. They are append-only. *What* Shale does today is in the living specs 
 | [0086](0086-changes-that-wait-for-an-answer.md) | Changes that wait for the person's answer (#1499): one place to approve or decline; only what is written nowhere else is stored, one file for each question in the address book itself, so it syncs exactly when the book does; an answer counts on all devices | Accepted |
 | [0087](0087-addon-state-on-the-device.md) | What an add-on keeps on the computer goes over the protocol (#1395): `device/state`, documents declared in the manifest and written by the core; damaged is never empty; only declared SDK databases stay with the add-on | Accepted |
 | [0088](0088-inventories.md) | Inventories: an add-on offers rooms, devices and cables to the drawing editor, and writes single approved changes; NetBox is the first (#1734) | Accepted |
+| [0089](0089-device-details-in-the-vault.md) | The details of a device (name, room, serial number, tags, addresses) are kept once in the vault, one readable file per device in `.shale/devices/`; a drawing holds only the id; nothing removes them by the way (#1736) | Proposed |
 | [0090](0090-loose-coupling.md) | Modules and systems are loosely coupled; a tight coupling needs the owner's approval; what is coupled today waits for the split of the core (#1633) | Accepted |
 | [0091](0091-shared-lists-and-records.md) | Shared lists and records: an add-on says what a thing is, the core draws it, keeps the changes and asks; lines as icon packs; KitchenOwl is the first (#1776) | Proposed |
 | [0092](0092-texts-of-add-ons.md) | Texts of add-ons: each brings its own language files and sends keys with values, the core makes the sentence; plain text stays valid (#1230) | Proposed |
+| [0093](0093-git-transfer-repository.md) | The git that talks to a server works in a repository of its own, never in the vault; what it brings is checked and then taken over (#1807) | Accepted |
+| [0094](0094-heavy-checks-on-the-owners-computer.md) | Heavy checks run on the owner's computer, Forgejo runs light checks and passes `main` on, GitHub tests again before a release (#1814) | Accepted, amended by 0095 |
+| [0095](0095-release-linux-x86-64-only.md) | Only Linux x86_64 is released for now; macOS, Windows and arm64 are built and tested but block nothing (#1813) | Accepted |
 
 Format: Context, Decision, Consequences (and Alternatives if any). Statuses: *Proposed* →
 *Accepted* → (*Superseded by NNNN*). An accepted ADR is not edited; a new one supersedes it.

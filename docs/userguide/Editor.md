@@ -7,7 +7,7 @@ How you write in Shale. Back to [[Start here]]; the links and embeds are in [[No
 
 # Lists and lines
 
-- **Enter** continues a list (also numbered lists and to-dos `- [ ]`), and a carousel: at the end of a slide line it starts the next slide (`> ![[` and the list of files opens), on an empty slide line it ends the carousel; in vim-style editing **o** does the same on those lines (see [[Reading view]]).
+- **Enter** continues a list (also numbered lists and to-dos `- [ ]`), a quote or callout (its `>` marks; two Enters leave it, see [[Callouts]]), and a carousel: at the end of a slide line it starts the next slide (`> ![[` and the list of files opens), on an empty slide line it ends the carousel; in vim-style editing **o** does the same on those lines (see [[Reading view]]).
 - **Tab / Shift+Tab** indent list items, or change heading levels. In a numbered list the items below are renumbered.
 - **Alt+↑ / Alt+↓** move the current line.
 - A gutter on the left shows **line numbers** (Settings → Editor, on by default);
@@ -283,6 +283,10 @@ and **⋯** (**More buttons**).
 
 ![[editor-link-menu.webp]]
 
+- **Link** works without the mouse in the same way: **Alt+Shift+K** (no key on macOS).
+- Without a key, as on macOS, the command palette (**Ctrl+Shift+P**, Cmd+Shift+P) opens the **Insert** and **Link**
+  menus and the thesis menus, and has **Insert citation…**, **Insert reference…**, **Label this element…** and
+  **Formula builder…**, also while the toolbar is hidden.
 - **Insert** works without the mouse: **Alt+Shift+I** opens it, with the first entry marked, also while the
   toolbar is hidden (then at the cursor). Arrows or **Ctrl+J** / **Ctrl+K** move, **Enter** inserts, **→** opens
   the callouts and templates, **←** goes back, typing narrows the entries (`war` finds the warning callout) and
@@ -652,9 +656,13 @@ With **Show formatting toolbar** off it is hidden too, as in the reading view. I
   greyed out in a cell. The builder has a TeX field with a live preview, symbol palettes, structure buttons and two
   inserts, as LaTeX (`$…$`) or as a formula SVG; see [[Formulas and the formula builder]].
 
-Every button is a definable action in Settings → Keybindings (scope Note view): `note.cite`, `note.reference`,
-`note.label`, `note.thesis_insert`, `note.thesis_part`, `note.thesis_captions` and `note.formula`, with no key at first
-(see [[Keyboard shortcuts]]); once bound, the key shows as a badge at the button while Alt is held.
+**Without the mouse:** **Alt+Shift+T** (Insert), **Alt+Shift+P** (Part) and **Alt+Shift+C** (Captions) open the menu
+with the keyboard in it: arrows move, typing narrows, Enter inserts, Esc closes and leaves the note as it was. A grey
+entry says why, and in Captions the choice in effect is ticked. They work while the bar is not shown too (the list is
+then at the cursor); Part only where a part can be set, none of them in a table cell. **Alt+Shift+B** (citation),
+**Alt+Shift+R** (reference), **Alt+Shift+N** (label) and **Alt+Shift+E** (formula) press the other buttons while the
+bar is shown. All are definable actions in Settings → Keybindings (see [[Keyboard shortcuts]]), have no default key on
+macOS, show as a badge at the button while Alt is held, and are named by the button's hover text.
 
 # Code
 
@@ -733,6 +741,10 @@ row to make it taller, and the right edge, the bottom edge or the bottom right c
 the whole table. Double-click a column border to give all columns the same width (sharing the
 table's current width), or a row border to give all rows the same height.
 
+Without the mouse: press the menu key on a cell (in the cell you are typing in, or with the cursor on a cell of the
+table's text). The menu has **Column wider**, **Column narrower**, **Row taller**, **Row lower** and **Equal sizes**,
+and the entries of the formula in the cell when it has one.
+
 The switch and the sizes are kept in the note, in a comment line right above the table, e.g.
 `<!-- shale-table edit=raw cols=160,90 rows=30,30,44 -->`. It is hidden with the grid, in the
 reading view and in the PDF (which uses the sizes); other apps such as Obsidian ignore HTML comments.
@@ -762,6 +774,10 @@ picture, looking like the play button of the sound player: **100%** sets the nat
 fullscreen button shows the picture (or the video, with its controls) over the whole window; Esc,
 the cross or a click beside it closes it.
 
+Without the mouse: put the cursor on the line of the picture or video and run
+**Picture at the cursor: wider** or **Picture at the cursor: narrower** from the command palette
+(50 points a step; neither has a key of its own, you can give them one in the settings).
+
 **Small icons stay in the line.** A picture with text around it on its line and a small size in its link (`an icon ![[icon.png|18]] here`, `![[icon.png|alt|18]]`, `![[icon.png|18x18]]` or Obsidian's Markdown form `![alt|18](icon.png)`; small is a height of at most one and a half lines, of the heading's lines on a heading) is drawn inside the line at that size, in the editor and in the [[Reading view]], and the text goes on around it. It has no handles or buttons and no caption; the link text comes back while the cursor is in it. A picture alone on its line, or with a larger size, is a block as before. The web clipper writes the icons of a page this way. The PDF and LaTeX exports draw such an icon at its size too.
 
 ![[inline-icons-editor.webp]]
@@ -784,6 +800,7 @@ typing; "Esc from insert mode" can make it step back one character like Vim does
 | Keys | What it does |
 |---|---|
 | h j k l, w b e, W B E, 0 ^ $, gg G | move |
+| Home, End, Ctrl+Home, Ctrl+End | to the start and end of the line (like `0` and `$`) and to the first and last character of the note; also after `d`, `c`, `y` and in visual mode |
 | a number first: `3j`, `5w`, `3x`, `2p`, `5G` | repeat the motion or command; `5G` and `5gg` go to line 5; the status bar shows the keys typed so far (`2d3`) |
 | `:12` | jump to line 12 |
 | `/text`, n, N | search and go on |

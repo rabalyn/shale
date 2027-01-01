@@ -231,14 +231,13 @@ fn ppl_008_the_count_runs_in_the_background_the_result_is_kept_and_a_second_stat
     let mut state = State::new();
     let now = Instant::now();
     assert!(state.pending(Some(&v), Mode::Auto) && !state.pending(Some(&v), Mode::Set), "a vault not seen yet is counted at once, in auto only");
-    let mut rounds = 0;
+    let end = Instant::now() + test_dir::HANG_GUARD;
     loop {
         assert!(state.tick(Some((&v, &tree)), Mode::Auto, &books, &busy, now, today()).is_empty());
         if state.job.is_none() && state.at.is_some() {
             break;
         }
-        rounds += 1;
-        assert!(rounds < 10_000, "the count ends");
+        assert!(Instant::now() < end, "the count ends");
         std::thread::sleep(Duration::from_millis(2));
     }
     assert!(!busy.is_running(&PERSON_COLOURS), "the task ends with the job");
@@ -366,7 +365,7 @@ fn ppl_008_the_choice_is_written_only_under_the_lock_of_the_vault_and_a_tick_nev
     let sync = tree.hold();
     assert!(save_tick(&mut state, &v, &tree).is_empty());
     assert!(!file_in(&v.root).exists() && state.unsaved);
-    assert_eq!(tree.waits(), 0, "the window does not wait");
+    assert_eq!(tree.waits_here(), 0, "the window does not wait");
     drop(sync);
     // the lock of another vault, and the one of no vault, are no lock for this one
     let other = test_dir::TestDir::new("person-colours-lock-other");

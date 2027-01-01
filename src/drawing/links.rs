@@ -1,11 +1,12 @@
 //! Links in drawings and the read-only view (a child module of `drawing`):
 //! - an element whose text holds a `[[link]]` (or whose Excalidraw `link` field is set) gets a
-//!   link mark at its top-right corner; clicking the mark or Ctrl+clicking the element follows it,
+//!   link mark at its top-right corner; clicking the mark, or "Open link" of the right-click menu, follows it,
 //! - Obsidian canvases are shown read-only: pan, zoom and follow links, nothing else.
 
 use super::*;
 use crate::editor::EditorAction;
 use crate::vault::Vault;
+use eframe::egui::{Sense, UiBuilder};
 
 /// What the drawing view asks the app to do.
 pub enum DrawingAction {
@@ -65,8 +66,9 @@ fn link_texts(e: &Element) -> impl Iterator<Item = &str> {
 
 /// The links of a drawing for the vault's link index: one line per element text or `link` field
 /// that holds a link. A bare note name in a `link` field becomes `[[name]]`; web addresses are left
-/// out (they are not vault links).
-pub fn link_lines(scene: &Scene) -> String {
+/// out (they are not vault links). A plugin drawing (`rel`, with the text `file_text`) has one line more per picture of the vault that its
+/// `## Embedded Files` names (DRAW-016); a canvas counts its file cards already.
+pub fn link_lines(scene: &Scene, rel: &std::path::Path, file_text: &str) -> String {
     let mut lines: Vec<String> = Vec::new();
     for e in scene.live() {
         for t in link_texts(e) {
@@ -83,12 +85,21 @@ pub fn link_lines(scene: &Scene) -> String {
             }
         }
     }
+    // (without a picture the file is not looked through again)
+    if crate::drawing::excalidraw_md::is_plugin_file(rel) && !scene.embedded.is_empty() {
+        for target in crate::drawing::pictures::entry_targets(file_text) {
+            let line = format!("[[{target}]]");
+            if crate::media::outside::spot(&target).is_none() && !lines.contains(&line) {
+                lines.push(line);
+            }
+        }
+    }
     lines.join("\n")
 }
 
 /// Apply `edit` to every text of a drawing file that can hold a link (shown, original and raw
-/// text, `link` field). Returns the new file text in the file's own format, or None if nothing
-/// changed. Canvases are not rewritten here (an error); they go through `canvas_rewrite` (EDIT-190).
+/// text, `link` field) and, in a plugin drawing, to the entries of `## Embedded Files`. Returns the new file text in the file's own
+/// format, or None if nothing changed; when only entries change, every other byte stays. Canvases are not rewritten here (an error); they go through `canvas_rewrite` (EDIT-190).
 pub fn rewrite_link_texts(rel: &std::path::Path, file_text: &str, edit: &dyn Fn(&str) -> String) -> Result<Option<String>, String> {
     if crate::drawing::canvas::is_canvas_path(rel) {
         return Err("a canvas is rewritten by canvas_rewrite, not here".into());
@@ -113,14 +124,15 @@ pub fn rewrite_link_texts(rel: &std::path::Path, file_text: &str, edit: &dyn Fn(
             }
         }
     }
+    if !crate::drawing::excalidraw_md::is_plugin_file(rel) {
+        return Ok(any.then(|| scene.to_json()));
+    }
+    let entries = |text: &str| crate::drawing::pictures::rewrite_entries(text, edit);
     if !any {
-        return Ok(None);
+        return Ok(entries(file_text));
     }
-    if crate::drawing::excalidraw_md::is_plugin_file(rel) {
-        crate::drawing::excalidraw_md::write(file_text, &scene).map(Some)
-    } else {
-        Ok(Some(scene.to_json()))
-    }
+    let written = crate::drawing::excalidraw_md::write(file_text, &scene)?;
+    Ok(Some(entries(&written).unwrap_or(written)))
 }
 
 /// What `relink_text` changes in one element: its shown text and the copies of it that the file keeps.
@@ -137,8 +149,8 @@ impl DrawingDoc {
     /// the one an edit of a text already took, else a step of its own. False when no text links
     /// to `target`.
     pub fn relink_text(&mut self, target: &str, new_stem: &str) -> bool {
-        let editing = self.editing_text.clone();
-        let new_buf = editing.as_ref().and_then(|_| crate::markdown::relink_to(&self.text_buf, target, new_stem));
+        let editing = self.ed.editing_text.clone();
+        let new_buf = editing.as_ref().and_then(|_| crate::markdown::relink_to(&self.ed.text_buf, target, new_stem));
         let mut edits: Vec<TextEdit> = vec![];
         for e in self.scene.live().filter(|e| editing.as_deref() != Some(e.id.as_str())) {
             let text = e.text.as_deref().and_then(|t| crate::markdown::relink_to(t, target, new_stem));
@@ -154,7 +166,7 @@ impl DrawingDoc {
             self.snapshot();
         }
         if let Some(buf) = new_buf {
-            self.text_buf = buf;
+            self.ed.text_buf = buf;
         }
         let ids: Vec<String> = edits.iter().map(|e| e.id.clone()).collect();
         for TextEdit { id, text, extra } in edits {
@@ -180,17 +192,17 @@ impl DrawingDoc {
 
     /// The text being edited (its box), if a text is.
     pub fn edited_text(&self) -> Option<&str> {
-        self.editing_text.as_ref().map(|_| self.text_buf.as_str())
+        self.ed.editing_text.as_ref().map(|_| self.ed.text_buf.as_str())
     }
 
     /// Put the text cursor at char `at` of the text being edited, at the next frame.
     pub fn set_text_cursor(&mut self, at: usize) {
-        self.text_cursor = Some(at);
+        self.ed.text_cursor = Some(at);
     }
 
     /// Every element with a link: (id, link, mark rect on screen), topmost last.
     pub(super) fn links_on_screen(&self, view: &View) -> Vec<(String, ElementLink, Rect)> {
-        self.scene.shown().filter(|e| self.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, link_mark_rect(view, e.bounds())))).collect()
+        self.scene.shown().filter(|e| self.ed.editing_text.as_deref() != Some(e.id.as_str())).filter_map(|e| element_link(&self.scene, e).map(|l| (e.id.clone(), l, link_mark_rect(view, e.bounds())))).collect()
     }
 
     /// The link whose mark is under `p` (screen), topmost first.
@@ -235,22 +247,33 @@ impl DrawingDoc {
                 if crate::link_preview::is_open(ui.ctx()) {
                     continue;
                 }
-                let hint = if self.read_only.is_some() { "Click to follow · Shift opens a new tab" } else { "Click to follow · Shift opens a new tab · Ctrl+click on the shape works too" };
                 resp.clone().on_hover_ui_at_pointer(|ui| {
                     ui.label(egui::RichText::new(&tip).color(colour));
-                    ui.label(egui::RichText::new(hint).small().color(crate::theme::palette().muted));
+                    ui.label(egui::RichText::new("Click to follow · Shift opens a new tab").small().color(crate::theme::palette().muted));
                 });
             }
         }
         on_mark
     }
 
-    /// A click at `sp` (screen) that follows a link: on a mark, or Ctrl+click (any click when
-    /// read-only) on an element with a link.
+    /// A click at `sp` (screen) that follows a link: on a mark, or, when read-only, anywhere on an
+    /// element with a link.
     pub(super) fn follow_click(&self, ui: &Ui, view: &View, sp: Pos2, tol: f32) -> Option<DrawingAction> {
         let m = ui.input(|i| i.modifiers);
-        let link = self.mark_at(view, sp).or_else(|| (m.command || self.read_only.is_some()).then(|| self.link_at(view.to_world(sp), tol)).flatten())?;
+        let link = self.mark_at(view, sp).or_else(|| self.read_only.is_some().then(|| self.link_at(view.to_world(sp), tol)).flatten())?;
         Some(link.action(m.shift))
+    }
+
+    /// What following the link of the element at `at` (world) asks of the app; with no point, of the one selected element.
+    pub(super) fn link_of(&self, at: Option<Pos2>) -> Option<DrawingAction> {
+        let link = match at {
+            Some(p) => self.link_at(p, 6.0 / self.ed.camera.zoom),
+            None => {
+                let [id] = self.ed.selection.as_slice() else { return None };
+                self.scene.live().find(|e| e.id == *id).and_then(|e| element_link(&self.scene, e))
+            }
+        }?;
+        Some(link.action(false))
     }
 
     /// The view of a drawing that can't be edited (an Obsidian canvas): pan, zoom, follow links.
@@ -259,26 +282,35 @@ impl DrawingDoc {
         if !self.decorated {
             self.decorated = true;
             crate::drawing::canvas::decorate(&mut self.scene, vault, &self.rel);
+            self.scene_written();
         }
-        self.ui_rects.clear();
+        self.ed.ui_rects.clear();
+        let url = |url: String| Some(DrawingAction::Editor(EditorAction::OpenUrl(url)));
+        if let Some(open) = crate::draw_editor::credits::strip(self, ui) {
+            action = url(open);
+        }
         let (rect, resp) = ui.allocate_exact_size(ui.available_size(), Sense::click_and_drag());
-        self.ui_rects.push("canvas", rect);
+        self.ed.ui_rects.push("canvas", rect);
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, CornerRadius::ZERO, canvas_background(dark));
-        self.camera.fit_once(rect, || self.scene.bounds());
-        self.camera.wheel(ui, rect, &resp);
+        self.ed.camera.fit_once(rect, || self.scene.bounds());
+        self.ed.camera.wheel(ui, rect, &resp);
         if resp.dragged() {
-            self.camera.pan(resp.drag_delta());
+            self.ed.camera.pan(resp.drag_delta());
         }
-        let view = self.camera.view(rect);
+        let view = self.ed.camera.view(rect);
         paint_grid(&painter, rect, &view, dark);
         // tidy labels and connections in memory only: the file is never written
-        self.sync_labels(ui.ctx());
+        if self.sync_labels(ui.ctx()) {
+            self.scene_written();
+        }
         self.update_bindings();
+        self.refresh_cable_colours();
         let pics = crate::drawing::pictures::textures(ui.ctx(), &self.scene, vault, &self.rel);
-        paint_scene(&painter, &self.scene, &view, dark, None, &pics);
+        self.refresh_far(ui.ctx(), &view, painter.clip_rect());
+        paint_seen(&painter, &self.scene, &view, dark, None, &pics, self.far.seen());
         let on_mark = self.paint_links(ui, &painter, &view, &resp, vault);
-        let tol = 6.0 / self.camera.zoom;
+        let tol = 6.0 / self.ed.camera.zoom;
         if resp.clicked() {
             if let Some(sp) = resp.interact_pointer_pos() {
                 action = self.follow_click(ui, &view, sp, tol);
@@ -300,18 +332,26 @@ impl DrawingDoc {
         let r = Rect::from_min_size(Pos2::new(rect.center().x - w / 2.0, rect.min.y + 10.0), Vec2::new(w, 44.0));
         blocker(ui, r, "read-only-block");
         let mut child = ui.new_child(UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Center)));
-        panel_frame(dark).show(&mut child, |ui| {
+        panel_frame(child.visuals()).show(&mut child, |ui| {
             ui.horizontal(|ui| {
                 let why = self.read_only.clone().unwrap_or_default();
-                ui.label(egui::RichText::new(why).color(if dark { crate::theme::palette().text } else { Color32::from_gray(60) }));
+                ui.label(why);
                 let b = ui.button("Convert to drawing…");
-                self.ui_rects.push("convert", b.rect);
+                self.ed.ui_rects.push("convert", b.rect);
                 if b.on_hover_text("Make an editable Excalidraw drawing next to it (the canvas file is not changed)").clicked() {
                     action = Some(DrawingAction::ConvertCanvas);
                 }
             });
         });
-        self.zoom_bar(ui, rect, dark);
+        crate::clickable::focus_ring(ui, &resp);
+        crate::draw_editor::zoom_bar(self, ui, rect);
+        crate::draw_editor::legend(self, ui, rect, dark);
+        if let Some(open) = crate::draw_editor::credits::notices(self, ui) {
+            action = url(open);
+        }
+        if let Some(why) = crate::draw_editor::shown_only(self, ui, rect, &resp) {
+            action = Some(DrawingAction::Editor(EditorAction::Say(why)));
+        }
         action
     }
 }

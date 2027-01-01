@@ -219,6 +219,29 @@ pub fn ensure_no_links(root: &Path, path: &Path) -> io::Result<()> {
     Ok(())
 }
 
+/// Make the folder `dir` and the folders above it that are missing, but only below `root`, which must be there already (DATA-050,
+/// #1933): a vault that was unmounted, renamed or removed must not be made again by a write into it. The folders are made one by one,
+/// so a `root` that goes in between gives an error and not a new folder. A link below `root` is refused as in [`ensure_no_links`].
+pub fn make_dirs_in(root: &Path, dir: &Path) -> io::Result<()> {
+    if !root.is_dir() {
+        return Err(named(root, io::Error::new(io::ErrorKind::NotFound, "the folder is not there")));
+    }
+    let rest = dir.strip_prefix(root).map_err(|_| named(dir, io::Error::new(io::ErrorKind::InvalidInput, "outside the folder")))?;
+    ensure_no_links(root, dir)?;
+    let mut cur = root.to_path_buf();
+    for c in rest.components() {
+        if !matches!(c, std::path::Component::Normal(_)) {
+            return Err(named(dir, io::Error::new(io::ErrorKind::InvalidInput, "outside the folder")));
+        }
+        cur.push(c);
+        match fs::create_dir(&cur) {
+            Err(e) if !(e.kind() == io::ErrorKind::AlreadyExists && cur.is_dir()) => return Err(named(&cur, e)),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 /// Is this a symbolic link, or on Windows a junction or any reparse point?
 pub fn is_link(m: &fs::Metadata) -> bool {
     #[cfg(windows)]
@@ -419,6 +442,12 @@ pub const HIDDEN_GLOBS: [&str; 3] = [".shale-tmp-*", ".shale-swap-*", ".shale-ca
 /// Whether this file name is one of the hidden names of [`HIDDEN_GLOBS`].
 pub fn is_hidden_name(name: &str) -> bool {
     [TMP_PREFIX, SWAP_PREFIX, CASE_PREFIX].iter().any(|p| name.starts_with(p))
+}
+
+/// Whether a file name is what an interrupted **save** leaves beside the whole note (`.shale-tmp-*`, `.shale-swap-*`): a second text of that note, never
+/// the note itself. A `.shale-case-*` name is not one of them: there the hidden file is the note, until its interrupted rename is settled.
+pub fn is_save_leftover(name: &str) -> bool {
+    [TMP_PREFIX, SWAP_PREFIX].iter().any(|p| name.starts_with(p))
 }
 
 /// How old a stranded name has to be before a later run touches it: another Shale (on a shared or synced folder) may be in the middle of
@@ -1149,6 +1178,18 @@ fn renameat2_noreplace(from: &Path, to: &Path) -> Option<io::Result<()>> {
 /// already fail; `std::fs` draws the line there as well) is made absolute and gets the `\\?\`
 /// prefix, without which Windows refuses paths over 260 characters (`MAX_PATH`, DATA-013): a
 /// vault deep in a profile folder with a 200-byte note name is over it.
+/// Whether another handle to the file or folder `path` is open, by any program: Windows then refuses to move the folder it is in (#1809). It is
+/// opened for a moment with no sharing at all, which the system refuses in that case. Nothing is read.
+#[cfg(windows)]
+pub fn is_open_elsewhere(path: &Path) -> bool {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Foundation::{ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT};
+    let opened = OpenOptions::new().read(true).share_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).open(path);
+    let refused = |e: io::Error| e.raw_os_error().is_some_and(|c| [ERROR_SHARING_VIOLATION, ERROR_LOCK_VIOLATION].contains(&(c as u32)));
+    opened.is_err_and(refused)
+}
+
 #[cfg(windows)]
 fn win32_path(p: &Path) -> Vec<u16> {
     use std::os::windows::ffi::OsStrExt;
@@ -1703,6 +1744,13 @@ fn digest(path: &Path) -> io::Result<(u64, u64)> {
 /// renamed aside, what was put aside is compared, and only then removed, so a version that another program saves after the caller's look is
 /// never removed. `false`: it held something else and is back (or was gone already). A link below `root` is refused.
 pub fn remove_if_unchanged_in(root: &Path, path: &Path, expected: &[u8]) -> io::Result<bool> {
+    remove_if_in(root, path, |aside| Ok(fs::read(aside)? == expected))
+}
+
+/// [`remove_if_unchanged_in`] for a caller that knows the file another way than by its bytes in memory (its size and hash): `may_go` looks at
+/// the file **after** it was put aside, at the path it gets, and says whether it may be removed. `false` or an error of `may_go`: the file is
+/// back where it was.
+pub fn remove_if_in(root: &Path, path: &Path, may_go: impl FnOnce(&Path) -> io::Result<bool>) -> io::Result<bool> {
     ensure_no_links(root, path)?;
     let dir = path.parent().unwrap_or(Path::new(""));
     let aside = swap_name(path).map_err(|e| named(path, e))?;
@@ -1711,15 +1759,15 @@ pub fn remove_if_unchanged_in(root: &Path, path: &Path, expected: &[u8]) -> io::
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(false),
         Err(e) => return Err(named(path, e)),
     }
-    let came_out = fs::read(&aside);
-    if matches!(&came_out, Ok(now) if now == expected) {
+    let looked = may_go(&aside);
+    if matches!(looked, Ok(true)) {
         fs::remove_file(&aside).map_err(|e| named(path, e))?;
         sync_dir(dir);
         return Ok(true);
     }
     // not ours to remove: back where it was, over nothing (a file saved at the name meanwhile stays, and this one is kept beside it)
     rename_noreplace(&aside, path).map_err(|e| named(path, io::Error::new(e.kind(), format!("{e}; the file that was there is kept as {}", aside.display()))))?;
-    came_out.map(|_| false).map_err(|e| named(path, e))
+    looked.map_err(|e| named(path, e))
 }
 
 /// The start of the name of a file that an exchange (`replace_if_unchanged_in`) put aside: it holds the new text before the exchange and

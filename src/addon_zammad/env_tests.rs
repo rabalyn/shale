@@ -115,7 +115,7 @@ fn tokens() -> Tokens {
 
 /// Polls until `f` gives a value (the search index follows a change a few seconds later).
 fn wait_until<T>(what: &str, mut f: impl FnMut() -> Option<T>) -> T {
-    let end = Instant::now() + Duration::from_secs(90);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     loop {
         if let Some(v) = f() {
             return v;
@@ -243,7 +243,7 @@ impl Drop for Scratch<'_> {
         // test would count it (this must not panic: it may run while another panic unwinds)
         let token = &self.zammad.tokens.admin;
         let _ = admin_call(token, "DELETE", &format!("/api/v1/tickets/{}", self.id), None);
-        let end = Instant::now() + Duration::from_secs(90);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while Instant::now() < end && admin_search(token, &format!("title:{SCRATCH_PREFIX}*")).is_ok_and(|ids| ids.contains(&self.id)) {
             std::thread::sleep(Duration::from_millis(500));
         }

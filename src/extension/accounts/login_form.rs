@@ -113,7 +113,8 @@ mod tests {
     }
 
     fn finish(f: &mut LoginForm) -> Option<Login> {
-        for _ in 0..600 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if let Some(l) = f.poll() {
                 return Some(l);
             }

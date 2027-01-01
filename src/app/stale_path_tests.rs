@@ -6,9 +6,9 @@ use std::path::Path;
 
 /// Wait, without a frame, until the job's write has reached the disk. The deadline only guards against a hang.
 fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let start = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while !done() {
-        assert!(start.elapsed() < std::time::Duration::from_secs(60), "never: {what}");
+        assert!(std::time::Instant::now() < end, "never: {what}");
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
 }

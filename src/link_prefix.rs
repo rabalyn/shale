@@ -610,11 +610,11 @@ impl Open {
                     search_field(ui, id, query);
                 }
                 if !self.listing.header.is_empty() {
-                    ui.label(RichText::new(&self.listing.header).small().color(p.muted));
+                    ui.label(RichText::new(&self.listing.header).color(p.muted));
                 }
                 clicked = self.draw_source_rows(ui, &mut over);
                 if let Some(hint) = &self.listing.hint {
-                    ui.label(RichText::new(hint).small().color(p.muted));
+                    ui.label(RichText::new(hint).color(p.muted));
                 }
                 used |= self.draw_rest(ui);
                 if !self.notes.is_empty() {
@@ -624,7 +624,7 @@ impl Open {
                     clicked = self.draw_row(ui, i, None, None, &mut over).or(clicked);
                 }
                 used |= self.draw_choice(ui);
-                ui.label(RichText::new(self.keys_line(ui.ctx())).small().color(p.faint));
+                ui.label(RichText::new(self.keys_line(ui.ctx())).color(p.faint));
                 self.width = ui.min_rect().width();
             });
         });

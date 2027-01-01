@@ -23,7 +23,7 @@ fn build_050_every_release_carries_the_guide_site_with_its_checksum_and_attestat
     // the job release: its name, the check of the files (two more than before), the attestation, its verification
     assert!(gh.contains(r#"echo "guidesite=shale-userguide-site-${LABEL}.tar.gz" >> "$GITHUB_OUTPUT""#));
     assert!(gh.contains("steps.files.outputs.keymap }} ${{ steps.files.outputs.guidesite }}"), "the release job does not check the file");
-    assert!(gh.contains(r#"test "$(ls | wc -l)" = 18"#), "the release holds eighteen files");
+    assert!(gh.contains(r#"test "$(ls | wc -l)" = 14"#), "the release holds fourteen files (BUILD-086)");
     assert!(gh.contains("release/${{ steps.files.outputs.guidesite }}\n") && gh.contains("release/${{ steps.files.outputs.guidesite }}.sha256\n"), "the file and its checksum are not attested");
     assert!(gh.contains(r#""$GUIDESITE" "$GUIDESITE.sha256"; do"#), "the file and its checksum are not verified against the attestation");
     assert_eq!(gh.matches("GUIDESITE: ${{ steps.files.outputs.guidesite }}").count(), 2, "the verify and publish steps do not know the file");
@@ -99,6 +99,9 @@ mod check {
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_DATA_HOME", dir.join("data"))
             .env("XDG_CACHE_HOME", dir.join("cache"))
+            .env("XDG_STATE_HOME", dir.join("state"))
+            // nor is a running Shale of this computer asked: its socket is in the session's runtime folder (CLI-015)
+            .env_remove("XDG_RUNTIME_DIR")
             .env("HOME", dir.join("home"))
             .env("TMPDIR", dir.join("tmp"))
             .output()
@@ -112,9 +115,12 @@ mod check {
         let out = run(&dir);
         let said = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
         assert!(out.status.success(), "{said}");
-        // the export drew the guide's diagrams, whose helper keeps fonts in its cache (MERM-021): that is the script's own,
-        // so the caller's cache (the person's, or the landing's sandbox) has no `shale` folder afterwards (DEV-047)
-        assert!(!dir.join("cache").join("shale").exists(), "the guide check wrote into the caller's cache");
+        // the export drew the guide's diagrams, whose helper keeps fonts in its cache (MERM-021), and it took the lock on the vault in
+        // the data folder: both are the script's own, so the caller's folders (the person's, or the landing's sandbox) have no
+        // `shale` folder afterwards (DEV-047)
+        for folder in ["cache", "data", "config", "state"] {
+            assert!(!dir.join(folder).join("shale").exists(), "the guide check wrote into the caller's {folder} folder");
+        }
         // without Hugo the check says so and passes (BUILD-018)
         if said.contains("hugo is not installed") {
             println!("skipping: hugo is not installed");

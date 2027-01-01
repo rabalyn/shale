@@ -8,11 +8,11 @@ use crate::fsutil;
 use serde_json::{Map, Value};
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR, INVALID_PARAMS, MAX_LINE, METHOD_NOT_FOUND, STATE_DAMAGED};
 use shale_source_protocol::validate::Validate;
-use shale_source_protocol::{DeviceState, DeviceStateReply, StateDecl, StateKind, STATE_PAGE};
+use shale_source_protocol::{DeviceState, DeviceStateReply, StateDecl, StateKind};
 use std::collections::BTreeMap;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// The most a page takes of a message line, which the rest of the reply shares.
@@ -52,11 +52,16 @@ pub struct DeviceStore {
     dir: PathBuf,
     /// How often a held lock is tried.
     tries: u32,
+    /// What a paged read left for its next page (EXT-621).
+    kept: Mutex<Option<pages::Rest>>,
 }
 
 // How often this thread paused for a held lock: a test of the window's calls counts none.
 #[cfg(test)]
 thread_local!(pub static LOCK_PAUSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+// How often this thread parsed a document's file.
+#[cfg(test)]
+thread_local!(static PARSES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
 
 type Entries = Map<String, Value>;
 
@@ -83,7 +88,7 @@ fn folder_name(account: Option<&str>, vault: Option<&str>) -> String {
 
 impl DeviceStore {
     pub fn new(data_root: &Path, id: &str, decls: &[StateDecl]) -> DeviceStore {
-        DeviceStore { old: None, data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id), tries: LOCK_TRIES }
+        DeviceStore { old: None, data_root: data_root.to_path_buf(), decls: decls.to_vec(), dir: data_root.join("shale").join(FOLDER).join(id), tries: LOCK_TRIES, kept: Mutex::new(None) }
     }
 
     pub fn with_old_files(self, old: Arc<dyn OldFiles>) -> DeviceStore {
@@ -110,6 +115,10 @@ impl DeviceStore {
     pub fn handle(&self, params: &Value) -> Result<Value, RpcError> {
         let op: DeviceState = serde_json::from_value(params.clone()).map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
         op.validate().map_err(|e| RpcError::new(INVALID_PARAMS, e.to_string()))?;
+        // a read that stopped half way is let go by anything else
+        if !matches!(op, DeviceState::Read { .. }) {
+            *self.kept() = None;
+        }
         let reply = match op {
             DeviceState::Read { account, vault, document, after } => {
                 self.taken_over(account.as_deref(), vault.as_deref(), &document)?;
@@ -166,33 +175,6 @@ impl DeviceStore {
             }
         }
         Err(internal("could not lock", &lock, &"another Shale holds it"))
-    }
-
-    fn read(&self, folder: &str, decl: &StateDecl, after: Option<&str>) -> Result<DeviceStateReply, RpcError> {
-        let (dir, _lock) = self.lock(folder)?;
-        let (entries, _) = load(&dir, decl)?;
-        let mut sorted: Vec<(String, Value)> = entries.into_iter().filter(|(k, _)| after.is_none_or(|a| k.as_str() > a)).collect();
-        sorted.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut reply = DeviceStateReply::default();
-        let mut size = 0;
-        let mut rest = sorted.into_iter().peekable();
-        while let Some((key, value)) = rest.next() {
-            let more = Value::from(key.as_str()).to_string().len() + value.to_string().len() + 2;
-            // a large entry after many small ones starts a page of its own: the reply is one message line
-            if size + more > PAGE_LINE {
-                if let Some((last, _)) = reply.entries.last_key_value() {
-                    reply.next = Some(last.clone());
-                    break;
-                }
-            }
-            size += more;
-            reply.entries.insert(key.clone(), value);
-            if size >= STATE_PAGE && rest.peek().is_some() {
-                reply.next = Some(key);
-                break;
-            }
-        }
-        Ok(reply)
     }
 
     /// The new document is the old one with `set` put and `remove` taken out.
@@ -458,6 +440,8 @@ fn look(dir: &Path, decl: &StateDecl) -> Result<Result<(Entries, bool), String>,
         return Err(damaged(&path, "is bigger than the manifest declares"));
     }
     let bytes = fsutil::read(&path).map_err(|e| internal("could not read", &path, &e))?;
+    #[cfg(test)]
+    PARSES.set(PARSES.get() + 1);
     let why = match serde_json::from_slice::<Value>(&bytes) {
         Ok(Value::Object(mut file)) => match file.get("format").and_then(Value::as_u64) {
             Some(f) if f > FORMAT => return Err(damaged(&path, "was written by a newer Shale")),
@@ -490,6 +474,8 @@ fn load(dir: &Path, decl: &StateDecl) -> Result<(Entries, bool), RpcError> {
     }
 }
 
+#[path = "device_state_pages.rs"]
+mod pages;
 #[path = "device_state_takeover.rs"]
 mod takeover;
 #[cfg(test)]

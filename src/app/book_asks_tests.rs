@@ -147,7 +147,7 @@ fn sync_152_a_folder_note_for_the_order_is_not_made_while_the_files_are_busy_and
     assert!(!w.root.join("Guide/Loose/Loose.md").exists(), "no note was made");
     assert!(d.book.as_ref().unwrap().order_changed(), "the dialog keeps the order");
     assert!(w.app.toasts.iter().any(|(m, _)| *m == crate::i18n::tr("templates-tree-busy")), "{:?}", w.app.toasts.iter().map(|t| &t.0).collect::<Vec<_>>());
-    assert_eq!(w.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    assert_eq!(w.app.sync.tree.waits_here(), 0, "the window did not wait for the lock");
     drop(held);
     // the break: take the `try_hold_sync_tree` out of `write_order` and the note is made under a lock that somebody else holds
     d.book.as_mut().unwrap().save_order_asked = true;

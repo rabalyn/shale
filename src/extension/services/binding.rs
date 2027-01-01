@@ -56,6 +56,8 @@ struct Open {
     account: Option<String>,
     /// The number of the binding it was sent under; 0 when no vault was bound (0 is never a bound number, so it is an earlier binding once a vault is open).
     binding: u64,
+    /// It asks for or clears the caches of the add-on (`usage`, `usage/clear`): nobody's run and no action, so a run waits for its short answer (EXT-412).
+    caches: bool,
 }
 
 /// What [`Works`] remembers, behind one lock, so a request is checked against runs, retentions and open requests in one look.
@@ -120,10 +122,19 @@ impl Works {
     /// A request is about to leave for the add-on (EXT-411): `account` is the account it names, `binding` the number of the bound binding (0 when none is
     /// bound). It is remembered until the returned [`Asked`] is dropped.
     pub fn ask(self: &Arc<Self>, account: Option<&str>, binding: u64) -> Asked {
+        self.remember(Open { account: account.map(str::to_string), binding, caches: false })
+    }
+
+    /// Like [`Works::ask`], for a request about the caches of the add-on, which names no account ([`Works::caches_open`]).
+    pub fn ask_caches(self: &Arc<Self>, binding: u64) -> Asked {
+        self.remember(Open { account: None, binding, caches: true })
+    }
+
+    fn remember(self: &Arc<Self>, open: Open) -> Asked {
         let mut table = lock(&self.table);
         table.last_open += 1;
         let key = table.last_open;
-        table.open.insert(key, Open { account: account.map(str::to_string), binding });
+        table.open.insert(key, open);
         Asked { works: Arc::clone(self), key }
     }
 
@@ -131,6 +142,11 @@ impl Works {
     /// request is of another binding. The request of an action of the person, a run or a retention counts alike: all of them are remembered until answered.
     pub fn other_open(&self, now: Option<u64>) -> bool {
         lock(&self.table).open.values().any(|o| Some(o.binding) != now)
+    }
+
+    /// Whether a request about the caches of the add-on is still open, whatever binding it was sent under (EXT-412).
+    pub fn caches_open(&self) -> bool {
+        lock(&self.table).open.values().any(|o| o.caches)
     }
 
     /// Whether a request of the services of `binding` is answered. `account` is the account the request names, none for one that names none.
@@ -270,6 +286,21 @@ mod tests {
         assert!(works.other_open(Some(b.number())));
         drop(early);
         assert!(!works.other_open(Some(b.number())) && !works.other_open(None));
+    }
+
+    // spec: EXT-412
+    #[test]
+    fn ext_412_only_an_open_request_about_the_caches_is_one_and_it_is_forgotten_with_its_answer() {
+        let works = Arc::new(Works::default());
+        let binding = Binding::default();
+        works.open(&binding);
+        let action = works.ask(None, binding.number());
+        assert!(!works.caches_open(), "an action that names no account is none");
+        let caches = works.ask_caches(binding.number());
+        assert!(works.caches_open() && !works.other_open(Some(binding.number())), "it is one of the bound binding");
+        drop(caches);
+        assert!(!works.caches_open());
+        drop(action);
     }
 
     // spec: EXT-411

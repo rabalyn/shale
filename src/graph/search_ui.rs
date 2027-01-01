@@ -8,6 +8,7 @@ use crate::search_all::query::Cache;
 use crate::search_all::DEBOUNCE;
 use crate::search_sources::Prefixes;
 use crate::theme;
+use crate::typed_ahead::After;
 use eframe::egui::{self, Response, RichText, Ui};
 use std::sync::Arc;
 
@@ -84,16 +85,16 @@ impl GraphView {
         let addon_off = !self.term.kind.is_empty() && !offers.iter().any(|o| o.addon == self.term.kind);
         let muted = theme::palette().muted;
         if let Some(reason) = judged.reason {
-            ui.label(RichText::new(reason).size(11.5).color(theme::palette().link_missing));
+            ui.label(RichText::new(reason).color(theme::palette().link_missing));
         }
         if addon_off {
-            ui.label(RichText::new(tr("graph-search-addon-off")).size(11.5).color(muted));
+            ui.label(RichText::new(tr("graph-search-addon-off")).color(muted));
         }
         if self.search.pending() {
             ui.add(crate::spinner::Spinner::new().size(12.0)).on_hover_text(tr("graph-search-searching"));
         }
         if self.search.active && self.search.partial {
-            ui.label(RichText::new(tr("graph-search-partial")).size(11.5).color(muted)).on_hover_text(tr("graph-search-partial-tip"));
+            ui.label(RichText::new(tr("graph-search-partial")).color(muted)).on_hover_text(tr("graph-search-partial-tip"));
         }
     }
 
@@ -112,7 +113,7 @@ impl GraphView {
         for (kind, label, letter) in choices {
             let on = shown == kind;
             let tip = if prefixed { tr("graph-search-kind-prefix-tip") } else { tr_args("graph-search-kind-tip", &[("kind", label.as_str()), ("letter", letter.as_str())]) };
-            let text = RichText::new(label).size(12.0).color(if on { theme::palette().text_strong } else { theme::palette().muted });
+            let text = RichText::new(label).color(if on { theme::palette().text_strong } else { theme::palette().muted });
             let resp = ui.add_enabled(!prefixed, egui::Button::new(text).selected(on)).on_hover_text(tip.clone()).on_disabled_hover_text(tip);
             if crate::clickable::pointer(resp).clicked() {
                 // the button that is on goes back to notes, as a click on a tab of the search does (NAV-052)
@@ -140,11 +141,16 @@ impl GraphView {
         if !free || !(resp.hovered() || resp.has_focus()) || egui::Popup::is_any_open(ui.ctx()) {
             return;
         }
-        let pressed = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Slash) | i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
-        if pressed {
+        // one press at a time: what follows the key belongs to the field (KEY-092)
+        crate::typed_ahead::in_order(ui.ctx(), || {
+            let pressed = ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Slash) | i.consume_key(egui::Modifiers::COMMAND, egui::Key::F));
+            if !pressed {
+                return After::GoOn;
+            }
             self.search.focus = true;
             ui.ctx().request_repaint();
-        }
+            After::Opened
+        });
     }
 
     /// The tooltip of the node `i` (LINK-082, LINK-052): the first lines of a hit that match, the found text marked and the heading above each; else the age of a note
@@ -196,7 +202,7 @@ fn tooltip(ui: &mut Ui, age: Option<&str>, lines: &[HitLine]) {
     }
     for hit in lines {
         if let Some(heading) = &hit.heading {
-            ui.label(RichText::new(heading).size(11.0).color(p.muted));
+            ui.label(RichText::new(heading).color(p.muted));
         }
         ui.label(crate::search_render::raw_job(&hit.line.text, &hit.line.marks, 12.0, p.text));
     }

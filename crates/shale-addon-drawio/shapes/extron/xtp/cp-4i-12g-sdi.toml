@@ -1,0 +1,96 @@
+format = 1
+name = "XTP CP 4i 12G-SDI"
+title = "XTP matrix input board"
+description = "Four SDI inputs, each with SDI and HDMI loop outputs."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "sdi"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-input-board"
+
+[[variants]]
+article = "70-1171-01"
+
+[[ports]]
+id = "sdi-in-1"
+kind = "sdi"
+dir = "in"
+side = "left"
+label = "SDI in 1"
+
+[[ports]]
+id = "sdi-loop-1"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI loop out 1"
+
+[[ports]]
+id = "hdmi-loop-1"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out 1"
+
+[[ports]]
+id = "sdi-in-2"
+kind = "sdi"
+dir = "in"
+side = "left"
+label = "SDI in 2"
+
+[[ports]]
+id = "sdi-loop-2"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI loop out 2"
+
+[[ports]]
+id = "hdmi-loop-2"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out 2"
+
+[[ports]]
+id = "sdi-in-3"
+kind = "sdi"
+dir = "in"
+side = "left"
+label = "SDI in 3"
+
+[[ports]]
+id = "sdi-loop-3"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI loop out 3"
+
+[[ports]]
+id = "hdmi-loop-3"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out 3"
+
+[[ports]]
+id = "sdi-in-4"
+kind = "sdi"
+dir = "in"
+side = "left"
+label = "SDI in 4"
+
+[[ports]]
+id = "sdi-loop-4"
+kind = "sdi"
+dir = "out"
+side = "right"
+label = "SDI loop out 4"
+
+[[ports]]
+id = "hdmi-loop-4"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out 4"

@@ -149,9 +149,9 @@ pub(crate) fn host(id: &'static str, script: &Arc<Script>, net: Option<Arc<NetSe
     Host::new(config, Box::new(InProcessLauncher::new(move |end| source(id, &script, end)))).expect("the host starts its thread")
 }
 
-/// Waits until `done` holds, up to a minute.
+/// Waits until `done` holds, at most the guard against a hang.
 pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -160,5 +160,5 @@ pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
 
 /// `invoke` with `params`, waiting for the answer.
 pub(crate) fn invoke(host: &Host, params: Value) -> Value {
-    host.request(methods::INVOKE, params).wait(Duration::from_secs(60)).expect("an answer in time").expect("the invoke is answered")
+    host.request(methods::INVOKE, params).wait(test_dir::HANG_GUARD).expect("an answer in time").expect("the invoke is answered")
 }

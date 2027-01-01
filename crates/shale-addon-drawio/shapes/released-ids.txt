@@ -1,0 +1,4 @@
+# The ids of the shipped shapes that were in a release, one per line (SHAPE-004). Written by scripts/make-release.sh
+# (scripts/released-shape-ids.sh); never remove a line: a drawing holds the id. A renamed shape keeps its old id as an
+# entry of `aliases` in its file. The check of the shipped sets (SHAPE-028) fails when an id here is no shape or alias.
+# released with: none

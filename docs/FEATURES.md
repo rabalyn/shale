@@ -14,7 +14,7 @@ section of Settings → Keybindings that holds them.
 - `[[Note]]` links are **blue** when the note exists and **red** when it doesn't. Click a blue
   link to open the note, or a red one to create it.
 - Pictures (`![[photo.png]]`), drawings (`![[Sketch.excalidraw]]`) and PDFs are shown inside the
-  editor. A PDF is drawn in the background within limits (PDF-045, PDF-048): `#page=N` draws that page alone, at most two documents render at a time, a document keeps at most 256 MB of pages and gets 60 s, and what is left out is said in a line. Pictures and videos have draggable edges and corners (the width goes into the link,
+  editor. A PDF is drawn in the background within limits (PDF-045, PDF-048): `#page=N` draws that page alone, at most two documents render at a time, a document keeps at most 256 MB of pages and gets 60 s, and what is left out is said in a line. The actions "Picture at the cursor: wider / narrower" resize them by keyboard. Pictures and videos have draggable edges and corners (the width goes into the link,
   `![[photo.png|300]]`), a round **100%** button for the natural size and a round fullscreen button.
   Every shown embed has its link as a one-line caption below it (the words of an alias,
   `![[photo.png|Sea at dusk]]`, else the file's link); a click on the caption opens the file.
@@ -186,7 +186,7 @@ section of Settings → Keybindings that holds them.
   of figures, tables, abbreviations and glossary, once each; the blocks `abbreviations` and `glossary`), **Part**
   (`thesis-part:` of a note of a book, or `{.abstract}` and the like on the heading) and **Captions** (`table-caption:`
   and `figure-caption:`); and **Formula…**, which opens the formula builder (EDIT-150) on the formula at the cursor or
-  the table cell being edited. Each button is a definable action with no default key.
+  the table cell being edited. Each button is a definable action with a default key (none on macOS); Insert, Part and Captions open as a list with the keyboard in it, as the Link menu does (Alt+Shift+K), also while the bar is not shown.
 
   ![The thesis bar with its Insert menu](userguide/z_media/screenshots/thesis-bar.webp)
 
@@ -394,6 +394,9 @@ section of Settings → Keybindings that holds them.
 
 ![The note menu](userguide/z_media/screenshots/more-menu.webp)
 
+- A large drawing exports to PDF in several pages at a chosen scale (A0 to A5, optional 10 mm overlap); the
+  dialog says beforehand how many pages come out. The sheets are cut between shapes and groups, empty ones are left
+  out and each says its place.
 - Export notes and drawings to PDF (paper size, margins, fonts and more in a dialog; tables become
   real grids with the header repeated across pages, or raw text lines with "Export plain text";
   embedded pictures, drawings, PDFs, the first frame of a video and the cover of a sound are
@@ -424,7 +427,7 @@ section of Settings → Keybindings that holds them.
   keys are optional and a bad value is ignored. The export dialog opens with the note's paper, margins,
   text size, title, contents and fonts filled in (and they can be changed there); the spacing, the
   alignment, the heading colour, weight and sizes are read from the note at export time. Word imports write them.
-  - `print-paper`: `A4`, `A5`, `Letter`, `Legal` or `<W>x<H>mm` (a width larger than the height is landscape)
+  - `print-paper`: `A3`, `A4`, `A5`, `Letter`, `Legal` or `<W>x<H>mm` (a width larger than the height is landscape)
   - `print-margins`: four numbers in mm, `top right bottom left`
   - `print-font`: `serif` (Liberation Serif, Times-compatible), `sans` (Ubuntu Light) or `mono` (Hack)
   - `print-font-sans`, `print-font-mono`, and `print-font` with a family name or a vault path to a font file: the built-in PDF sets the text, the headings (`print-font-sans`, else the text font) and the code in them, with the family's real bold and italic faces (a face it lacks is imitated, with a warning), embeds only the characters it uses and respects the font's licence; a missing font is a warning, never a failed export; a folder's book has one font, its top note's. The export dialog has three font fields (text, headings, code) that start with the note's values (a folder's: its top note's), offer the families the scan found in a list that takes any typed name, and say which font each value resolves to (or why it cannot be used); what they say is used for that export instead of the note's properties. Settings → Vault has the same three fields as the vault's default (`print_font*`) with the status of each value and a button *Look up fonts again*; the scan of the fonts is a background job. The LaTeX export uses them too (below)
@@ -644,13 +647,15 @@ section of Settings → Keybindings that holds them.
 
 ![An ER diagram](userguide/z_media/screenshots/diagram-er.webp)
 
+- **A shape library of a maker says so** (#1758): below its name the shape panel has a folded line **About these shapes** with the library's notice (trademarks, source of the data, independence from the maker), the source of the set and the maker's address, which opens only on a click; the tooltip of a shape names its source.
+- **A drawing names the makers of its shapes** (#1775; exports and publishing have the line unless *Notices of manufacturers* or `--no-notices` turns it off): while it holds a shape of a maker, a line below the canvas names each maker with the written-out address, then once whose the trademarks are. The name and address are kept in the drawing, so they are shown without the library too. A shape placed with an older Shale gets them from its library (installed, also switched off, or in the vault) on the canvas and in every export; where the library is not there, a sentence of its own says that the maker is not known. An address opens only on a click or Enter; **About these shapes** shows the full notices. Exports of the drawing (PDF, a note or board that shows it, LaTeX, website) have the same line as text below it, addresses as links; the switch **Notices of manufacturers** is on every time (`export site --no-notices` on the command line). Typst and Word exports draw no drawings.
 - **draw.io files are read by the draw.io add-on** (#1436, DIO-064, DIO-090 to DIO-097, ADR-0083): the add-on (`crates/shale-addon-drawio`, helper `shale-source-drawio`, not installed by default) claims `.drawio`, `.dio`, `.drawio.xml` (an export of draw.io's web editor), `.drawio.svg` and `.drawio.png`. It reads the file in a sandbox with no network and no access to the vault, turns each page into a drawing Shale paints (shapes, edges with their routes and arrow heads, labels, containers and swimlanes, pictures that are part of the file) and gives the texts and links of every page to the search. What it cannot draw (the shape libraries of draw.io, stencils) is shown as a box with its label and counted in a note of the page; a picture at a web address is never fetched. The add-on never writes, moves or removes a file; its pictures and display lists are made as new files in a folder of Shale's own. Windows runs the add-on in the program until the sandboxes are verified (#1046). A draw.io file opens in a **diagram tab** (#1438): the page is painted from the drawing the add-on made, with the page list, the layers and the pictures of the file, reloading it opens the file again. **A `.drawio`, `.dio` or `.drawio.xml` file can be changed there** (#1354, EXT-353 to EXT-367): move, resize, text, style, plain shapes, connectors, delete, undo and save, written by Shale through its one safe vault write after checking what the add-on returned; a change made meanwhile is kept and yours becomes a conflict copy. `.drawio.svg` and `.drawio.png` stay view only, and links in diagrams are not rewritten on a rename. **A new diagram** (#1640, EXT-513 to EXT-516) is made with **New draw.io diagram** (file list, folder menu, ribbon, command palette) or **Insert new draw.io diagram here** (a note's menu) while the add-on is on: the add-on makes an empty page, Shale writes it as a new file and opens it. The notes the add-on has about a page are sent with the page, but the tab does not show them yet (#1439). **Bringing one over** (#1641, EXT-518, EXT-519): importing or dropping a file a diagram format claims copies it into the media folder as it is and opens it; a plain `.xml` that holds a diagram stays text and offers **Open as diagram**, which opens a copy named `.drawio`.
 
 ## Tabs
 
 - Drag a tab left or right to reorder it; a marker shows where it will land. A click without
   moving still just selects the tab, and the ✕ or a middle click closes it.
-- Right-click a tab and choose **Pin tab** (or **Unpin tab**): pinned tabs move to the far left,
+- Right-click a tab (or press the menu key on it; the actions **Pin or unpin tab** and **Move tab left / right** do it for the open tab) and choose **Pin tab** (or **Unpin tab**): pinned tabs move to the far left,
   show a small pin and keep their order. Drag reorders pinned tabs among themselves and the
   others among themselves, never across the border. A pinned tab can still be closed. A pinned tab is
   never replaced: opening a note any way (an import, a link, a search result, the quick switcher, the
@@ -681,6 +686,8 @@ section of Settings → Keybindings that holds them.
 
 ## Fonts and text sizes
 
+- **Interface size** 80 to 200 % (Settings → Fonts, Ctrl and +/−, Ctrl and the mouse wheel; over a drawing,
+  graph or picture the wheel zooms that instead) makes the whole window larger or smaller and is kept on this computer.
 - Settings → Fonts sets the font and size of six areas: dialogs and menus, the raw markdown text of
   the editor, the rendered text (markdown preview and reading view), mail, calendar and feeds.
   The raw and the rendered text of the editor can have different fonts and sizes.
@@ -771,7 +778,8 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   (PAL-003); with an empty field the ones you used last come first, up to ten, then the rest by group. The list holds every
   **Global action** of the keymap with the key it has now (a key you changed shows, an action with no key shows none, PAL-002)
   and the commands that features add (a command can be limited to where it makes sense: a note is open, the editor has the
-  keyboard, text is selected, a folder is known, PAL-005).
+  keyboard, text is selected, a folder is known, PAL-005). While the editor has the keyboard it opens the Insert, Link and
+  thesis menus and the thesis buttons by name, also with the toolbar hidden (KEY-090).
 - **Keys** in the box (PAL-009): ↓ ↑ or Ctrl+J / Ctrl+K move by a line, Ctrl+Shift+J / Ctrl+Shift+K by a group, **Enter** runs the
   command and closes the box, **Esc** closes it, Ctrl+Shift+P again closes it too. They are the list-window actions of the
   Keybindings tab (`list.next`, `list.prev`, `list.next_group`, `list.prev_group`, `list.open`, `list.close`). The box is a
@@ -877,7 +885,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
   ![A table in the reading view](userguide/z_media/screenshots/table-reading.webp)
 
 - **Vim-style editing** (Settings → Vim, off by default): notes open in normal mode. h j k l, w b,
-  W B, 0 $, gg G move; `:12` jumps to line 12; `/text` searches and n / N go on; i a I A o O
+  W B, 0 $, Home End (and Ctrl+Home, Ctrl+End), gg G move; `:12` jumps to line 12; `/text` searches and n / N go on; i a I A o O
   start typing, Esc stops; x deletes a character; `dd` deletes the line (onto the clipboard,
   `p` puts it back below); a number before a motion or command repeats it (`3j`, `5w`, `2dd`,
   `3x`, `2p`, `d2w`, `2d3w`), and the status bar shows the keys typed so far; `d`, `c` and `y`
@@ -940,16 +948,39 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 ![A drawing with the style panel](userguide/z_media/screenshots/drawing.webp)
 
 - Hand-drawn style sketches, saved as standard `.excalidraw` files.
+- Going through a drawing by keyboard: once the board has the keyboard, arrow keys and Tab move a ring over the shapes and along
+  the cables, Enter selects and goes into a device or group, Space adds to the selection, Esc goes back a level, the menu key opens
+  the menu there, Shift+arrows, +, - and F move, zoom and fit the view, and a line names the keys that work now (#1804).
+- Styling by keyboard: Style… in the menu of a selection puts the keyboard into the style panel; Tab walks it, Esc goes back to the
+  drawing with the selection kept (#1804).
+- Moving and resizing by keyboard: the arrows move what is selected by 1 (Shift: 10), Ctrl or Cmd with an arrow resizes it from
+  its top left corner; cables follow, and a held key is one undo step (#1804).
+- Connecting by keyboard: `C` (Connect…, also in the menu) lists the ports of a device and then where the cable can go, fitting
+  and free ports first, with search; on a cable it moves one end (#1804).
+- New shapes by keyboard: choose a shape, arrow, line or text tool and press Enter; it goes on free room beside the selection
+  (#1804). Freehand drawing needs the pointer.
+- Copy, cut and paste within a drawing, between drawings, and from and to Excalidraw, with labels,
+  groups and pictures; a cut deletes only after the clipboard has the content.
+- A right-click menu on the drawing (also the menu key and Shift+F10): cut, copy, paste, duplicate, delete, group,
+  ungroup, select one of a group, to front or back, style, edit text, the two ends of a line or arrow,
+  select all, fit to view, coloured cables, undo and redo, each with its key. A click on a selected group goes one
+  level into it, but never into a device of the shape library (a double-click does).
+- A device of the shape library is a box with a picture of its kind, and a mark and tint that say whether it is a
+  source, in between, a sink or support.
+- A device of the shape library cannot be taken apart: Ungroup keeps its group, and a single part of it is not moved,
+  resized, deleted, copied or reordered by itself; its text and look can be changed.
 - Drawings of the Obsidian Excalidraw plugin (`.excalidraw.md`, compressed or not) open in the
   drawing editor too, and are saved in the plugin's own format, so Obsidian keeps reading them.
   Links like `[[Drawing.excalidraw]]` and embeds `![[Drawing.excalidraw]]` find them.
 - Links inside drawings: type `[[` in a label or text for note suggestions, `[[p ` for people
   and `[!` for the file picker, just like in notes. A shape or text with a link gets a small ↗
-  mark; click it (or Ctrl+click the shape) to open the note, Shift for a new tab.
+  mark; click it (or pick **Open link** in the right-click menu) to open the note, Shift+click on the mark for a new tab.
 - Links in drawings and canvases count like links in notes: the linked note lists the drawing
   under Backlinks, and the graph shows the connection. Renaming or moving a note updates the
   links in drawings and in canvases too (a canvas file node's path and the `[[links]]` in its text
-  cards and in the labels of its groups and arrows; nothing else in the canvas file changes, EDIT-190).
+  cards and in the labels of its groups and arrows; nothing else in the canvas file changes, EDIT-190). The
+  pictures of an Obsidian Excalidraw drawing (`.excalidraw.md`) are links too: renaming or moving one takes the
+  drawing's entry along, and the picture's backlinks list the drawing.
 - Pictures in drawings show up: pictures of Obsidian Excalidraw drawings (from the vault) and of
   excalidraw.com files (stored in the file), also in drawings embedded in notes and in PDF
   export.
@@ -957,13 +988,50 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - The style panel sets stroke and fill colours, fill style, stroke width, outline pattern,
   sloppiness, corners, label font, size, colour, background and alignment, opacity, and the
   order of shapes.
-- Double-click a shape, line or arrow to label it (Enter does the same for the selected one); the label of a line or arrow rides along in the middle of it when it moves. Lines and arrows snap to shapes and follow them when shapes move.
+- Double-click a shape, line or arrow to label it (Enter does the same for the selected one); the label of a line or arrow rides along in the middle of it when it moves. Lines and arrows snap to shapes and follow them when shapes move or are resized, also arrows made in Excalidraw or the Obsidian plugin. On a device from a shape set, an end takes the nearest port.
   Hold Shift to keep lines at 45° steps.
-- Select several shapes (Shift+click or a frame around them) and the whole selection gets one resize
+- **Straight cables** (#1790): hold Shift while you drag a shape, and it goes where its cable runs at a multiple of 45°. The
+  shape holds there until you pull clearly away, and a second cable can lock at the same time. *Straighten connection* (menu,
+  command palette, a key of your own) does the same by the least move, and slides on a short way to straighten a second cable.
+- **Curves and bends** (#1756): a line or arrow with round edges is drawn as a curve. A selected line or arrow shows its points;
+  drag one, or pull a new one out of a piece, with the mouse or with the keys. *Remove bends* makes the selected cables straight.
+- What is selected stands out along its own edge: a shape along its outline, a line or scribble
+  along its whole length, text and pictures around their frame; a group or device gets one frame
+  around the whole. A selected line or arrow lies above everything while it is selected, and the
+  ports it ends at are marked; a selected device shows its cables too, weaker. The file keeps its
+  order.
+- *Cables in one hue per kind of wiring* (the arrow beside *Coloured cables*, the menu or the
+  command palette): a shade of the kind's hue for each cable, read from the ports at its ends, with a
+  legend of the hues in use; the last choice is kept as a setting. Not every pair of hues can be told
+  apart by everybody, so the legend and the shades help. Settings → Drawings sets how a drawing
+  opens and the colour of each kind (nine named colours or your own as `#rrggbb`), with samples of
+  the shades and a hint when two kinds look alike; open drawings follow at once.
+- *Coloured cables* (a button at the lower left, or the command of the same name) shows every
+  cable, a line or arrow with an end on a port, in a colour of its own; cables at neighbouring
+  ports and cables that cross or run close differ. The file is not changed, a colour you set
+  yourself stays, and a PDF export has the colours while the switch is on.
+- Zoomed far out, a device from the shape library shows its picture and its name large in place of
+  the port texts; the file, clicks and exports stay as they are. *Signal way tints* (in the
+  right-click menu, the command palette and the settings) takes the tints of the devices away in the
+  view; their marks stay.
+- Select several shapes (Ctrl+click or Shift+click, Cmd on macOS, or a frame around them) and the whole selection gets one resize
   box: drag a corner to scale every shape, line, arrow, scribble and free text in it from the
   opposite corner (past it, the selection turns over); one undo takes it back. A single line or
-  arrow keeps its end handles.
+  arrow keeps its end handles. A device from the shape library and a picture keep their proportions
+  (Shift resizes them freely; other shapes keep theirs with Shift). No text of a device is stretched:
+  its ports stay round on their edges, and it stops where its smallest text would be under 4 points.
 - "Auto arrange" untangles a diagram; "Spread out" and "Pull together" change the spacing.
+- **Device shapes** (#1646): the draw.io add-on, not installed by default, brings libraries of devices with their ports: Extron, and
+  general shapes for IT, audio, lighting and building automation. Libraries of your own lie in `.shale/shapes` of the vault.
+- **Shape panel and picker** (#1722, SHAPE-018 to SHAPE-022): a panel at the right of the board lists the shapes of the shape
+  libraries as a tree (library, family, shape) with picture, name, description, ports and article number, with search and filters,
+  the shapes on the board, recent ones and favourites. A click or a drag puts a shape into the drawing; the key `I` opens the
+  search at the pointer. What is folded, starred or switched off is kept on this device. On the
+  board a run of alike ports has one heading and only numbers at its ports (SHAPE-102).
+- **Update shapes** (#1778, SHAPE-017, SHAPE-114 to SHAPE-119): devices that are already in a drawing take over the newer state of
+  their shape, only when you ask. A list says per device what changes, ports that are gone first; texts, elements and cables that
+  you made stay, ports keep their places, and the whole update is one undo step. It is used by keys alone. In the right-click menu
+  and the command palette.
 
 ### Obsidian canvases
 
@@ -986,7 +1054,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 
 - An add-on can declare a file format of diagrams (`[[file_formats]]` in its manifest, ADR-0083, EXT-340 to EXT-387). Its files open
   in a tab of their own (view only, unless the add-on and the kind of file allow changes; draw.io's `.drawio`, `.dio` and `.drawio.xml` do, see its entry above): the pages (tabs or a menu), zoom (buttons, **+**, **-**, **0**,
-  wheel, pinch), **Page up**/**Page down**, a layers menu for this tab, the add-on's notes (about the file, and apart those about the page shown), "Open in <program>" when the format
+  wheel, pinch), **Shift+arrows** to move the view, **Page up**/**Page down**, a layers menu for this tab, the add-on's notes (about the file, and apart those about the page shown), "Open in <program>" when the format
   names one, and Reload; the file is read again by itself when it changes on disk, keeping the page, the view and the layers.
 - Hover shows the tooltip and the link of a shape, a click follows the link: a page of the diagram, a web or mail address (the
   rules of a link in a note) or a note of the vault; never a path outside the vault. Pictures are decoded off the window's thread.
@@ -1071,7 +1139,7 @@ Every layer of every system as a picture is in [KEYMAP.md](KEYMAP.md); the same 
 - **Contact groups** (PPL-039 to PPL-046, #1314, #1183): a note in an address book with `type: group` or a `members` list of links to person notes
   is a group, not a person. A person's card lists their groups as links (PPL-040). **Insert group…** (command palette) and the question for
   people of a template (groups are listed marked "(group)") ask whether to insert the link or all its people, which is a **group block**
-  `> [!group] [[Team A]]` with a `> - [[Person]]` line for each member (PPL-041, PPL-042). When the members of a group change, or a member's
+  `> [!group] [[Team A]]` with a `> - [[Person]]` line for each member (PPL-041, PPL-042), with tick boxes if you choose them or the template line has one (PPL-080). Two groups of one name are listed with their address books. When the members of a group change, or a member's
   note really changes (not a `created`, `modified`, `updated` or `synced` stamp), the blocks in the notes that link to the group are marked:
   `~~[[Anna]]~~ (removed 2026-12-14)`, a green `(added …)` line at the end, a yellow `(changed …)` line, the word in the app's language, only the
   latest state per person (PPL-043 to PPL-045). Open notes change in their buffer as one undo step, closed ones are written in a background
@@ -1360,7 +1428,7 @@ The settings stay open until closed (✕, Esc or the ⋯ button; a click outside
   “Title”?"), and a copy of the event is kept in `calendar-trash` in the data folder. A CalDAV
   save or delete that cannot be sure the server still has what Shale read is refused.
 - **Attendees in the event dialog** (CAL-048 to CAL-052, #1306): New event and Edit event have an **Attendees** row of chips (a ✕ removes one). Typing suggests the people of
-  every address book by name and e-mail, as when you address a mail; **Enter or Tab** takes the highlighted one, and a name or address no book has becomes a
+  every address book by name and e-mail, as when you address a mail, and contact groups, which add all their people, told apart by their contact and not their name (CAL-060); **Enter or Tab** takes the highlighted one, and a name or address no book has becomes a
   **new** person (`Name <address>`, a bare address and a plain name all work). **Save** writes each attendee that has an address to the event (`ATTENDEE` with name,
   address and "no answer"), for local and CalDAV calendars, makes a person note for each new person in your own address book and tells you how many; with no own
   address book the event is saved and no notes are made, which the toast says. `{{event:attendees}}` then links all of them in a meeting note.
@@ -1530,7 +1598,7 @@ In a narrow sidebar the header wraps: the month name on its own line, the button
 ### Writing and sending (phase 3)
 
 - **Compose** with `c` (or the Compose button), **Reply** `r`, **Reply all** `Shift+R`, **Forward**
-  `Shift+F` (also buttons under the message, which also answer to Alt+R, Alt+A, Alt+F and, for the others, Alt+I, Alt+C, Alt+U, Alt+G, Alt+M, Alt+D (not on macOS, where you can bind them); hold Alt to see the letter underlined; `f` is still the flag key). Mail is plain text. To, Cc
+  `Shift+F` (also buttons under the message, which also answer to Alt+R, Alt+A, Alt+F and, for the others, Alt+I, Alt+C, Alt+U, Alt+G, Alt+M, Alt+D (not on macOS, where you can bind them); hold Alt to see each key on a badge at its button; `f` is still the flag key). Mail is plain text. To, Cc
   and Bcc complete from the addresses in your people notes and in the mail you already have (↑ ↓ move the mark,
   Enter, Tab or a click take it, Esc closes the list and keeps the text); the subject, the text and the attachments are below. Attach a file by its path,
   a file of the vault (also from the media folder) or a **note** (its markdown, as a `.md`
@@ -1904,7 +1972,7 @@ key or a passphrase, never looks a key up on the network by itself, and tells yo
 
 - **Pictures and videos open big in a viewer** over the tab (click one): fitted to the window, its description
   (alt text) below, **◀ ▶** or Left / Right to step through the post's pictures and videos, mouse wheel or
-  `+` `-` to zoom, **100%** / **Fit** (`0`), drag to pan, Esc or **Close** to leave. The full size file
+  `+` `-` to zoom, **100%** / **Fit** (`0`), drag or Shift+arrows to pan, Esc or **Close** to leave. The full size file
   comes through the background picture cache (spinner while it loads, a message when it fails);
   pictures behind a content warning stay closed until Show. **A video or GIF plays in the viewer** (SOC-076): the file
   is fetched into the same cache (https only, no login, at most 64 MB; a Bluesky video as its real file from the
@@ -2026,7 +2094,7 @@ a made-up university, Northfield University (`matrix.northfield.example`, login 
   before a yes cleans exactly that set; for the synced history its own question comes after it (CHAT-576). The settings and the guide list
   what cannot be reached. A note, copy or folder that the clean-up of the files could not clean or look through (a UTF-16 note
   that holds the message, an unreadable note, a folder that cannot be listed) is named in the same report and left as it is, and
-  a note in a single-byte encoding is cleaned in it (CHAT-578).
+  a note in a single-byte encoding is cleaned in it (CHAT-578). While a drive inside the vault is away, the saved file, the deletion and the clean-up of the history wait for it (CHAT-586).
 - **Settings → Add-ons → Matrix** signs in to Matrix accounts: type a user ID or a server, **Sign in** opens the
   browser (the password is typed there, never in Shale), the steps are shown, with the address as a link when the
   browser did not open, and **Cancel** (CHAT-151). The older single sign-on is under **Advanced**. Accounts come back
@@ -2182,6 +2250,21 @@ The **Immich add-on** (the helper `shale-source-immich`, #1586, ADR-0085) finds 
 - **Card** (IMM-007): file name, date, place, camera, lens, exposure, size, albums, people, tags and description. Coordinates are never shown.
 - **Accounts** (IMM-002, IMM-010): several servers, also below a path; an API key with `asset.read`, `asset.view` and, for originals, `asset.download`; **Check the account** names the version and what the key may do. The key is in the system keyring, and the add-on never sees it.
 
+## Shared lists
+
+An add-on with shared lists (today **KitchenOwl**, the helper `shale-source-kitchenowl`, ADR-0091) shows the lists of your accounts, such as the shopping lists of your household. Where the add-on can write (KitchenOwl can), entries are ticked off, put back, added and given another amount; no note or file of the vault is written.
+
+![Shared lists: the lists, the entries by section and the details](userguide/z_media/screenshots/shared-lists.webp)
+
+![Shared lists in the right sidebar beside a note](userguide/z_media/screenshots/shared-lists-side.webp)
+
+- **Where** (EXT-570): an icon in the ribbon for each such add-on that is on and has an account (the vault does not have to record the add-on), a tab, and a panel of the right sidebar that shows one list and works beside a note. The command palette opens both.
+- **The view**: accounts, groups and lists on the left; the entries by section with amount and who added them; the details of the chosen entry; what was bought recently in a section of its own; a filter by name; the web page of a list opens in the browser.
+- **By keyboard** (EXT-571): arrows (`j` / `k` too with Vim-style editing), Enter, `/` for the filter, Tab between the panes, Esc back, F5 refresh. The keys are listed in Settings -> Keybindings, can be changed there and are shown beside the buttons. **Show the shared lists** (`global.shared_lists`) has no default key.
+- **Changing** (EXT-598 to EXT-603): Space ticks off or puts back and goes to the next open entry, E changes the amount in the row, A adds (`2 l milk` or `milk, 2 l`), Ctrl+Z takes back, W opens what waits. A change is kept on this computer first and sent when the server can be reached; an entry says in words that it waits. When somebody else changed the same thing, both values are shown below the entry for you to decide. Removing an account with waiting changes names them first.
+- **When the server is asked** (EXT-566): only while a list is on the screen, every 30 s unless the add-on says otherwise, and on Refresh. Nothing at the start of Shale. The last state is kept on this computer only and shown without a connection.
+- **KitchenOwl** (KOW-012 to KOW-023): the address, a name and a long-lived token that you make in KitchenOwl; **Check the account** names the version, whose token it is and the households. The token is in the system keyring, and the add-on never sees it.
+
 ## Paperless-ngx: the server of a vault
 
 ![Settings → Add-ons → Paperless](userguide/z_media/screenshots/settings-paperless.webp)
@@ -2191,7 +2274,7 @@ The **Immich add-on** (the helper `shale-source-immich`, #1586, ADR-0085) finds 
 - **Link sources of add-ons** (EXT-431, EXT-435, EXT-436, EXT-448, #1584): an add-on that declares `[link_source]` has a letter of its own after `[[`. Its server is asked 300 ms after the last key, from 2 characters on, at most one request per account at a time; the list shows up to 8 finds, the accounts in turn, and up to 3 notes whose names begin with the typed text below them. A pick writes an ordinary web link; a find outside the account's server is dropped; answers stay in memory for 60 s.
 - **The card beside the list** (EXT-466 to EXT-469, #1625): while the list of a link source is open, the card of the highlighted find stands beside it (right of it, else left, else nowhere), never over the list or the line being written, and takes no focus or click. It is asked for after the highlight rested 300 ms, one request at a time, from the same cache as the card of a link. Moving the pointer over a row highlights it.
 - **Download from a link source** (EXT-441, EXT-447, EXT-449 to EXT-452, #1584): a picture found in the list of a link source can be saved into the media folder instead of linked (Download button, or Alt+Shift+L), in the size (original, 1024, 2048, 4096) and with or without the location chosen (Alt+Shift+S, Alt+Shift+G). The web link stands in the note until the file has arrived, one undo returns to it, the first download of an add-on per vault asks, the file is told by its content, never written over another and reused when the vault has it.
-- **`[[d ` completion** (DMS-031 to DMS-038, DMS-065, DMS-066, #969, #1615): after `[[`, the prefix and a blank (`[[d rechnung`) Shale searches the titles of the Paperless server, 250 ms after the last key and from two characters on, on a background worker. Several words are found in any order and words in quotes together; a word that is the name of a correspondent, document type or tag also finds by it, with the other words in the title (DMS-067, DMS-068, #1628). The documents found are listed under a "Paperless" header with their created date, correspondent and document type, eight in sight; every hit of the server is reached by scrolling or the arrow keys, 20 loaded at a time near the end, and the last line says how it stands; Enter or Tab (or a click) writes the plain Markdown link `[Title](https://paperless.example/documents/12/details)`, Esc closes the list. The last 32 queries are kept for a minute, so going back by one letter asks nothing; a late answer to an older query is dropped. An error is one muted line ("Paperless: token refused", "unreachable"), never a dialog. The plain `[[` completion and a vault without a server never send a request. Downloads, uploads and the recognition of the links come in the next steps of the epic (#870).
+- **`[[d ` completion** (DMS-031 to DMS-038, DMS-065, DMS-066, #969, #1615): after `[[`, the prefix and a blank (`[[d rechnung`) Shale searches the titles and then the full text of the Paperless server (DMS-070, `*` as a wildcard and Paperless' search syntax), 250 ms after the last key and from two characters on, on a background worker. Several words are found in any order and words in quotes together; a word that is the name of a correspondent, document type or tag also finds by it, with the other words in the title (DMS-067, DMS-068, #1628). The documents found are listed under a "Paperless" header with their created date, correspondent and document type, eight in sight; every hit of the server is reached by scrolling or the arrow keys, 20 loaded at a time near the end, and the last line says how it stands; Enter or Tab (or a click) writes the plain Markdown link `[Title](https://paperless.example/documents/12/details)`, Esc closes the list. The last 32 queries are kept for a minute, so going back by one letter asks nothing; a late answer to an older query is dropped. An error is one muted line ("Paperless: token refused", "unreachable"), never a dialog. The plain `[[` completion and a vault without a server never send a request. Downloads, uploads and the recognition of the links come in the next steps of the epic (#870).
 - **A picked document** (DMS-039 to DMS-047, DMS-063): the link or the download is chosen by the vault's default, a note's front matter key `paperless: link|download` and Alt+Shift+L (definable); a download keeps the Paperless link as its placeholder, fetches only the archived PDF (checked from its bytes, at most 100 MB, named from the title), asks once per vault whether Paperless files may be saved, writes it into the media folder, replaces the placeholder by the file's link with the Paperless link beside it, and records the origin in `.shale/paperless.json` (on git sync's ignore list and in its personal-data check); the same unchanged document is linked, not saved twice. The uploads come in the next steps of the epic (#870).
 - **Paperless links in notes** (DMS-057 to DMS-062, #972): a plain Markdown link `[Title](<base>/documents/<id>/details)` is recognised by the vault's base address and aliases (also without `/details`; scheme and host without regard to case; nothing else, so no request ever goes to another address). It opens in the system browser; a right click in the editor or the reading view offers Open, Download (the link is the placeholder of the download of a pick, with the consent of the first save; an alias link downloads from the base address) and Copy address; resting the pointer on it shows a preview (title, date, correspondent, type, tags) from one read of the document on a background task, kept for the session, and an unreachable server shows the link's own text and no error. **Settings → Add-ons → Paperless → Rewrite Paperless links…** (with aliases) shows the links of this note or of the vault that use an alias and, after a confirmation, turns them into links on the base address, skipping code and notes that changed meanwhile, each write an undoable note change. The reading view, the site export and the PDF exports treat these as ordinary external links.
 
@@ -2371,7 +2454,7 @@ Windows, for a program whose write folders are all temporary folders, Shale star
 git on a vault runs confined too (SEC-060), local steps and remote steps alike. A repository comes from outside, so a filter, an
 alias, a pager or a diff program in its settings runs in git's sandbox: a local step reads the system, git's own folders and your git
 settings and writes only the vault (with its history folder), a private temporary folder and `/dev/null`, with no network; a step
-that talks to a remote also reads `~/.ssh`, may add to `known_hosts` and connects to the remote's port (and 443 and 80 for LFS), or to
+that talks to a remote over ssh also reads `~/.ssh` and may add to `known_hosts` (a step over https gets nothing of it), and a step that talks to a remote connects to the remote's port (and 443 and 80 for LFS), or to
 any port when a proxy or a per-host ssh setting could send it elsewhere. Your environment (`GIT_SSH_COMMAND`, `SSH_AUTH_SOCK`,
 proxies) reaches git unchanged, and so do the credential helpers of your `PATH`. Of `/etc` git and curl read only the entries they use, never the folder (SEC-101): the loader's and the clock's files, the certificate stores for https, `gitconfig` and `gitattributes`, the system `ssh_config`, the known hosts and the account files for ssh, and for a Git LFS transfer alone also the files of the name lookup; a link inside a certificate folder to a certificate file elsewhere is followed, `SSL_CERT_FILE` and the certificate settings of your own git configuration (not the repository's; read only by steps that use https) name more, and a certificate failure on a system with no known certificate folder says where Shale looked.
 
@@ -2429,8 +2512,10 @@ mirror only (SEC-060, SEC-106; on Windows they connect to the mirror themselves)
 ## Command line
 
 - **`shale <group> <verb>`** (#662, ADR-0050, CLI-001 to CLI-009) runs an action without a window: `export pdf <note|folder> -o <file>`,
-  `export site <out>`, `publish site`, `vault check`, `update check`, `sync now` and `sync status`; `shale help [<command>]` shows them,
+  `export site <out>`, `publish site`, `vault check`, `update check`, `sync now`, `sync drop-folder` and `sync status`; `shale help [<command>]` shows them,
   all read from one table. `shale <folder>` and the window's own options (`--screenshot`, `--size`) are as before.
+  While a folder of the vault that is a drive or share of its own is away, nothing is written below it either, until it is back or
+  `sync drop-folder` says it is meant to go (DATA-064); a drive that no sync and no save kept by the file history has seen yet is not known.
   `--overlay keys` shows the keys pressed (the last five chips: chords and named keys, and what you type as one chip per run of typing that grows, the last 24 characters; the vim mode and the command as it builds) at the bottom right of the window, for recordings and screen sharing; pasted text is not shown, nothing while a password is typed (KEY-082 to KEY-086).
   The old `shale --export-pdf` and `shale export-site` still work for two releases and say what replaced them on stderr.
 - **More commands** (CLI-025, CLI-027, CLI-031 to CLI-033, CLI-036): `import files <files…> --folder <f> [--tag <t>]`,
@@ -2499,7 +2584,9 @@ mirror only (SEC-060, SEC-106; on Windows they connect to the mirror themselves)
   notification is shown (once per notification, a bundle once, never more than one in 3 seconds; only calendar reminders
   chime by default). **Do not disturb**, a box in the bell's list, Ctrl+Shift+A (definable) or a daily time window that may
   cross midnight (22:00 to 07:00), lists notifications without a banner or sound and puts a mark on the bell; calendar
-  reminders can break through. Settings → Notifications has the sound rows and the do-not-disturb section
+  reminders can break through. The bell's list opens right above the bell, is made larger or smaller by dragging its
+  top edge, free side or corner (or Shift with the arrows) and keeps that size on this computer; Ctrl+Shift+H opens it
+  with the keyboard in it (NOTIF-026). Settings → Notifications has the sound rows and the do-not-disturb section
   (NOTIF-121 to NOTIF-125, NOTIF-131 to NOTIF-137, NOTIF-141, NOTIF-142).
 - **System notifications** (#806): a notification also shows in your system's notification service (freedesktop D-Bus
   on Linux, a toast on Windows; macOS follows) while Shale's window does not have the focus; Settings →
@@ -2574,6 +2661,7 @@ mirror only (SEC-060, SEC-106; on Windows they connect to the mirror themselves)
   new one has run (on Windows `shale.exe.old` goes at the next start); a package-managed install (AUR `shale-bin`,
   `/usr/bin`) and a development build are never touched and only get a notice; a folder that cannot be written gets
   the command to run. The macOS and Windows installs are tested through their plans on Linux only (see the spec).
+  For now releases have no macOS or Windows files (ADR-0095): Shale there only announces a new version.
   Settings shows the version, how this copy was installed and why it cannot update itself where that is so.
 - **Release notes after an update** (#1095, UPD-031 to UPD-039, CFG-093): the first start of a new version opens a
   read-only **Release notes** tab with the notes of that version and of every version skipped on the way, newest
@@ -2612,7 +2700,7 @@ mirror only (SEC-060, SEC-106; on Windows they connect to the mirror themselves)
   with audio and video in Git LFS (not sent again when the server has them). It signs in as git sync does (a token through
   the keyring, one for each server and user, or an SSH key; the problems are told in the same words), refuses an address with
   a password or the one the vault syncs with, and asks before it replaces a branch that another vault published to
-  (`--take-over` on the command line). `shale publish site` does the same without a window. A recipe in the
+  (`--take-over` on the command line) or an earlier site by one without notes (`--without-notes`, SITE-109). `shale publish site` does the same without a window. A recipe in the
   user guide (a Forgejo Actions workflow, a post-receive hook) builds and serves the site on your own server; access control
   is the web server's.
 
@@ -2835,7 +2923,8 @@ mirror only (SEC-060, SEC-106; on Windows they connect to the mirror themselves)
   narrow window the same list is the **History** panel of the right sidebar (a clock icon, last in the default order;
   it is a panel like the outline: it can be moved, hidden and shown). The **×** of the column hides it
   (`history.show_panel`, remembered), **Show it here** in the sidebar panel or the ⋯ menu entry **History of this note**
-  shows it again. The list is read in the background and again after a new version or a sync.
+  shows it again. The list is read in the background and again after a new version or a sync. When it can't be read, the
+  panel says why, with a button **Try again**; it does not try again by itself.
   ![The history in the margin of a note](userguide/z_media/screenshots/history-margin.webp)
   ![The history as a panel of the right sidebar](userguide/z_media/screenshots/history-sidebar.webp)
 - **The list.** Grouped by day (Today, Yesterday, `12 Nov`), each version with "5 min ago" or its time, where it came from
@@ -2876,8 +2965,8 @@ Whatever runs longer than a moment says what it does, cannot be started twice an
   only when the work takes longer than a second, and stands still while the window is in the background, minimized or hidden.
 - **No double trigger.** The buttons that start the action (Sync now, Store pictures, PDFs and media with Git LFS, Move existing pictures and PDFs to Git LFS, Check names, Export) are off
   while it runs, and say why when you point at them; a key or the timer cannot start it a second time either.
-- **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (in the
-  row of the tabs; with panes side by side, of the rightmost one): a spinner and the text of the task, or "2 tasks running".
+- **The indicator.** While anything runs in the background, a small indicator sits in the top right of the editor pane (below
+  the tabs and the header, and over a note below its toolbars; with panes side by side, of the rightmost one): a spinner and the text of the task, or "2 tasks running".
   Point at it, or click it to keep it open (a second click closes it): it lists every task with how long it has run and **Cancel**
   where the work can stop. It disappears when nothing runs. The search in all notes (sidebar and picker) is listed as "Searching…" only
   when a query takes longer than two seconds (JOB-038, #622); Cancel stops it and the last list stays.
@@ -2919,8 +3008,10 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Ctrl+Shift+O | Go to a heading of the open note: a list window of its headings, found by typing a few letters; Enter jumps to the heading and closes the window, Esc closes it (nothing happens with no note open) |
 | Ctrl+Shift+T | Reopen the last closed tab of the focused pane, at its place and with its view (up to 20 closed tabs are kept in memory, none after a restart; nothing to reopen: nothing happens) |
 | Ctrl+E | Edit / reading view |
+| Ctrl++ / Ctrl+= / Ctrl+Shift++, Ctrl+− | Interface size: the whole window larger or smaller (also Ctrl and the mouse wheel; kept after a restart). Definable (Everywhere) |
 | Ctrl+, | Settings |
 | Ctrl+Shift+N | The capture menu: one key inserts a drop-in template or captures |
+| Ctrl+Shift+H | Notifications: open the list of the bell with the keyboard in it, or close it (definable) |
 | Ctrl+Shift+X / Ctrl+Shift+R / Ctrl+Shift+A | Notifications: the next unread one (cycles) / dismiss all / do not disturb on or off (definable; see Notifications) |
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard drawn with every shortcut, by system and layer of modifiers (a main-area tab, also the keyboard icon of the ribbon; the same keyboard is in Settings → Keybindings → Keyboard). Change on a key goes to its row. Definable (macOS: Cmd+Shift+Y) |
@@ -2948,10 +3039,13 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Alt+← / Alt+→ over a graph | With the pointer over the graph, the same keys and the mouse's back and forward buttons undo and redo the last change of the graph's filter instead of going back through the notes (LINK-055) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+Shift+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Image carousel, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
 | Alt+Shift+I | Insert menu (note view): the list of the toolbar's **Insert** button with the keyboard in it, also while the toolbar is hidden. Arrows or Ctrl+J / Ctrl+K move, Enter inserts, → opens the callouts and templates, ← goes back, typing narrows, Esc closes and leaves the note as it was |
+| Alt+Shift+K (no default key on macOS) | Link menu (note view, `note.link_menu`): the list of the toolbar's **Link** button with the keyboard in it, used like the Insert list |
+| Alt+Shift+T, Alt+Shift+P, Alt+Shift+C (no default keys on macOS) | The **Insert**, **Part** and **Captions** menus of the thesis bar (`note.thesis_insert`, `note.thesis_part`, `note.thesis_captions`) as a list with the keyboard in it, used like the Insert list; while the bar is not shown the list opens at the cursor. Part opens only where a part can be set, none of them in a table cell |
+| Alt+Shift+B, Alt+Shift+R, Alt+Shift+N, Alt+Shift+E (no default keys on macOS) | The other buttons of the thesis bar while it is shown: Insert citation (`note.cite`), Insert reference (`note.reference`), Label (`note.label`) and Formula… (`note.formula`, opens the formula builder) |
+| (no key) | Show or hide the thesis bar for this tab: `note.thesis_bar`, a definable action of the scope Note view with no default key |
 | Alt+Shift+L | Switch link and download for this pick (`note.link_download`, definable in Settings → Keybindings): in the list of Paperless documents and in the `[!` file picker of a note, a pick does the other one of the two |
 | Alt+Shift+S | Next size of the picture that is downloaded (`note.link_size`, definable in Settings → Keybindings): for this pick in the list of a link source |
 | Alt+Shift+G | Keep or remove the location of the picture that is downloaded (`note.link_location`, definable in Settings → Keybindings): for this pick in the list of a link source |
-| (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
 | Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
@@ -2963,7 +3057,7 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Page Down / Page Up | The editor: the cursor goes one page (the visible height less a line) down / up in the same column and the view scrolls with it; Shift extends the selection. A folded section is passed over and stays folded. In vim normal mode also Ctrl+F / Ctrl+B (whole page) and Ctrl+D / Ctrl+U (half a page), definable keymap actions that on Ctrl+B and Ctrl+F take the place of the sidebar and find keys there |
 | Ctrl+B or Alt+, / Alt+. | Show or hide the left sidebar (macOS: Cmd+B only) / the right sidebar |
-| Hold Alt | A small badge with its key appears at the corner of each of these buttons that has an Alt key (it follows a key you changed). On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
+| Hold Alt | A small badge with its key appears at the corner of each button that has an Alt key, in every view: these, the buttons of the open mail, and Back and Forward above a note (`←`, `→`). It follows a key you changed. On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
 | Ctrl+Tab (macOS: Cmd+Opt+6) | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back. In vim normal mode Ctrl+6 does the same (vim's Ctrl+^); it is the key of pane 6 everywhere else |
 | Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+Tab does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
 | Space … | A started key sequence (e.g. `Space f`) shows in the status bar and is dropped after 1.5 s without a key |
@@ -2972,8 +3066,10 @@ The user guide's [glossary](userguide/Glossary.md) lists every feature from A to
 | Space Space | Check or uncheck the task: in the editor (vim normal mode) the task on the cursor's line; in the reading view and the task list the task row under the pointer; a line without a task changes nothing and says so. Not in insert mode or a text field. Definable (Settings → Keybindings, Main views) |
 | Space b | In every main view (as Space f f): show the boards, the Kanban view of Boards (a main-area tab with a strip of every note that has `type: board`). Definable (Settings → Keybindings, Main views) |
 | Shift+L / Shift+H (also Alt+Shift+→ / Alt+Shift+←) | In the board view, with a card selected: move the card to the next / previous lane, like a drop below the pinned cards of that lane; the card stays selected. Definable (Settings → Keybindings, Boards: `board.card_next_lane`, `board.card_prev_lane`) |
+| ↑ / ↓, Home / End, PageUp / PageDown | In the shared lists (the tab or the panel of an add-on such as KitchenOwl has the keyboard): move (`j` / `k` too with Vim-style editing), first / last, a page. ← / → fold and unfold, Ctrl+↑ / Ctrl+↓ previous / next section, Enter open, / filter, Tab / Shift+Tab next / previous pane, Esc back, F5 refresh, o the web page, Shift+A the account, l choose a list, Space tick off or put back, E the amount, A add, Ctrl+Z take back, W waiting changes. Definable (Settings → Keybindings, Shared lists: `shared_lists.*`). *Show the shared lists* (`global.shared_lists`) has no default key |
 | ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+P) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows") |
-| Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
+| Alt+Enter | Follow the link under the cursor, as a click on it does, while the text of an editable note has the keyboard (the scope Editor). Definable (**Follow the link under the cursor**) |
+| Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Shift+arrows resize the preview, Alt+arrows move it, Esc closes). Definable, e.g. as Space P |
 | Alt+↑ / Alt+↓ | Move the current line |
 | Tab / Shift+Tab | Indent lists or change heading levels |
 | Shift+arrows | In a table cell edited in the grid: select a block of cells (formatting buttons and Delete / Backspace work on all of them; typing ends it) |
@@ -3005,7 +3101,7 @@ only while no text field has the keyboard. Every key can be changed in Settings 
 | m | Move to a folder |
 | c | Write a new mail |
 | r, Shift+R, Shift+F | Reply, reply all, forward |
-| Alt+I, Alt+C, Alt+R, Alt+A, Alt+F, Alt+U, Alt+G, Alt+M, Alt+D | The buttons of the open mail: Import to vault, Close, Reply, Reply all, Forward, Mark read / unread, Flag, Move…, Delete (the letter is underlined on the button while Alt is held; not on macOS, where Option+letter types characters: bind them in Settings → Keybindings) |
+| Alt+I, Alt+C, Alt+R, Alt+A, Alt+F, Alt+U, Alt+G, Alt+M, Alt+D | The buttons of the open mail: Import to vault, Close, Reply, Reply all, Forward, Mark read / unread, Flag, Move…, Delete (each button shows its key on a small badge while Alt is held; not on macOS, where Option+letter types characters: bind them in Settings → Keybindings) |
 | Ctrl+R | Sync, or cancel the sync |
 | a | Account settings |
 | Shift+L | Load the open message (or the list of a folder that is not synced) from the server |
@@ -3014,6 +3110,6 @@ only while no text field has the keyboard. Every key can be changed in Settings 
 | z | Take back a mail waiting in the outbox |
 | e | Edit: open the draft, or take a mail of the outbox that was not sent back into the editor |
 | Shift+S | Retry a mail of the outbox that was not sent (or send it again when it may have been sent) |
-| Menu, Shift+F10 | Open the menu of the message or draft under the cursor (↓ / ↑ or j / k, Enter, Esc) |
+| Menu, Shift+F10 | Open the menu of the focused or selected row (↓ / ↑, in mail also j / k; Enter, Esc) |
 | Shift+U | Show or hide the sent mails that are only on this computer (j / k, Enter = Upload again, d = Dismiss, Esc) |
 | Esc | Step back: close the message, clear the search, clear the marks, dismiss a message |

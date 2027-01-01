@@ -121,6 +121,22 @@ fn dms_014_the_title_search_asks_the_field_list_with_the_query_as_one_encoded_va
     assert_eq!(q, "/api/documents/?title_search=a%20b%26c%3Dd%2F..%2F%C3%A9&fields=id,title,created,correspondent,document_type,tags&page_size=20");
 }
 
+// spec: DMS-070, DMS-014
+// the break: in `search_full`, send `title_search=` in the place of `query=`
+#[test]
+fn dms_070_the_full_search_asks_the_same_fields_and_pages_with_the_query_as_one_value() {
+    let fake = with_root(|_| Response::json(200, &json!({"results": [{"id": 1, "title": "a"}], "next": null})));
+    let dir = test_dir::TestDir::new("dms-070");
+    let (c, _) = client_for(&fake, &dir);
+    assert_eq!(c.search_full("tag:a&b c*", 1).unwrap().items.len(), 1);
+    c.search_full("x", 2).unwrap();
+    let seen: Vec<String> = fake.requests().iter().map(|r| r.target.clone()).collect();
+    assert_eq!(
+        seen,
+        ["/api/documents/?query=tag%3Aa%26b%20c%2A&fields=id,title,created,correspondent,document_type,tags&page_size=20", "/api/documents/?query=x&fields=id,title,created,correspondent,document_type,tags&page_size=20&page=2"]
+    );
+}
+
 // spec: DMS-014
 #[test]
 fn dms_014_names_and_the_checksum_lookup_ask_for_their_fields_only_and_refuse_a_made_up_checksum() {

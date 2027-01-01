@@ -465,8 +465,9 @@ pub fn redact_block(io: &mut dyn NoteIo, rel: &Path, event_id: &str) -> io::Resu
     // **whenever the note was changed** what follows is done, also for a note that only quotes the message or only has its value in the check line (it has no block of it: the old body is empty);
     // an entry that was there before and a note that needs no change are what a crash left after the change of the note: what follows is done now, without the old text. Only a new entry
     // with nothing to change goes without it (the same deletion told again changes nothing twice)
-    if changed || !fresh {
-        purge::after_deletion(io, rel, event_id, before.as_deref().unwrap_or(""))?;
+    if (changed || !fresh) && purge::after_deletion(io, rel, event_id, before.as_deref().unwrap_or(""))? {
+        // a drive inside the vault is away: the deletion stays in the list until it was looked at with the drive (CHAT-586)
+        return Ok(if changed { Redacted::Changed } else { Redacted::Unchanged });
     }
     // everything was done: the deletion leaves the list (one that stays is only tried again, which does nothing twice)
     let _ = io.purge_store().and_then(|d| crate::git::purge::open::remove_for(&d, rel, event_id));

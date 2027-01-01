@@ -43,7 +43,7 @@ pub(crate) fn quick() -> Timing {
 }
 
 pub(crate) fn wait_for(what: &str, mut done: impl FnMut() -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !done() {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         std::thread::sleep(Duration::from_millis(5));
@@ -79,11 +79,11 @@ pub(crate) struct Script {
     pub(crate) features: Mutex<Vec<String>>,
     /// What `invoke` refuses for an action, one refusal (its message) each time, in order, before any answer is given.
     pub(crate) refusals: Mutex<std::collections::HashMap<String, std::collections::VecDeque<String>>>,
-    /// The methods whose request the add-on keeps without an answer (`sync`, `usage/prune`, `invoke`) until the test sends it [`RELEASE`] (or `tasks/cancel`), as the SDK's
+    /// The methods whose request the add-on keeps without an answer (`sync`, `usage/prune`, `usage`, `invoke`) until the test sends it [`RELEASE`] (or `tasks/cancel`), as the SDK's
     /// add-on does while it waits for its server: every other request but a ping and `tasks/cancel` is answered `busy: a run is going on` meanwhile (EXT-412).
     pub(crate) held: Mutex<Vec<String>>,
     /// What the add-on did with `sync` and `usage/prune`, in order: `start:<method>:<account>` when the request came, `end:<method>:<account>` when it was answered,
-    /// `busy:<method>` for a request that was refused because one was held. A held `invoke` writes only `end:invoke:<account>`, when it is answered.
+    /// `busy:<method>` for a request that was refused because one was held. A held `invoke` or `usage` writes only its `end:`, when it is answered.
     pub(crate) events: Mutex<Vec<String>>,
     /// While it holds a receiver, the next `invoke` waits for a message on it before it answers: a call that is running (EXT-390).
     pub(crate) gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
@@ -173,9 +173,9 @@ pub(crate) fn source(id: String, broken: Arc<AtomicBool>, script: Arc<Script>, m
                 script.events.lock().unwrap().push(format!("busy:{other}"));
                 Message::err(r.id, shale_source_protocol::framing::RpcError::new(shale_source_protocol::framing::INTERNAL_ERROR, "busy: a run is going on"))
             }
-            // an action that the add-on keeps without an answer, as it does while it waits for its server, until the test sends it [`RELEASE`]: no event is written for it
+            // an action, or the question for its caches, that the add-on keeps without an answer, as it does while it waits for its server, until the test sends it [`RELEASE`]: no event is written for it
             // except its end, and a pending `invoke` is not blocking, so the pings are answered (EXT-411, EXT-412)
-            methods::INVOKE if script.held.lock().unwrap().iter().any(|m| m == methods::INVOKE) => {
+            methods::INVOKE | methods::USAGE if script.held.lock().unwrap().contains(&r.method) => {
                 script.seen.lock().unwrap().push((r.method.clone(), r.params.clone()));
                 let account = r.params.get("account").and_then(Value::as_str).unwrap_or_default().to_string();
                 flying = Some((r.id, r.method.clone(), account));

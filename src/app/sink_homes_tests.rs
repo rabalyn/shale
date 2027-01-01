@@ -145,7 +145,7 @@ fn xwiki_148_an_open_note_moved_or_renamed_into_the_home_gets_false_in_the_file_
     for open in ["Work/Moved.md", "Work/Renamed Now.md", "Work/Typed.md", "Work/Dir/A.md"] {
         assert!(app.notes.contains_key(Path::new(open)), "{open} is still open, at its new place");
     }
-    assert_eq!(app.sync.tree.waits(), 0, "the window waited for no lock");
+    assert_eq!(app.sync.tree.waits_here(), 0, "the window waited for no lock");
     assert_eq!(app.sync.tree.takes() - takes, 4, "one hold for each move and rename");
     new_note::set_known(vec![]);
 }
@@ -166,7 +166,7 @@ fn xwiki_148_a_property_of_a_closed_note_is_not_written_while_another_holds_the_
     // the break: in `set_note_value_checked` take no lock for a closed note (call `set_note_value_held` with a guard of a lock of its own), or use `hold_sync_tree` for it (the window then waits: `waits()` is 1)
     let busy = app.set_note_property_checked(Path::new("Closed.md"), "moved-prop", Some("false"));
     assert!(busy.unwrap_err().contains("so the choice is not kept"));
-    assert_eq!(app.sync.tree.waits(), 0, "a closed note does not make the window wait");
+    assert_eq!(app.sync.tree.waits_here(), 0, "a closed note does not make the window wait");
     assert_eq!(folder_tree(&dir), before, "nothing was written while the sync held the lock");
     drop(sync);
     app.set_note_property_checked(Path::new("Closed.md"), "moved-prop", Some("false")).unwrap();

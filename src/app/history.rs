@@ -165,6 +165,9 @@ pub struct HistoryState {
     /// Tests: history runs in a window built without persistence.
     #[cfg(test)]
     pub(crate) on: bool,
+    /// Tests: how many reads of a note's versions were started (HIST-007).
+    #[cfg(test)]
+    pub(crate) version_reads: usize,
     /// Tests: each file whose first version was kept, and whether the tree lock was held by the caller at that moment (SYNC-013, EDIT-315).
     #[cfg(test)]
     pub(crate) kept_under_lock: Vec<(PathBuf, bool)>,
@@ -400,7 +403,13 @@ impl ShaleApp {
             move || repaint.request_repaint(),
         );
         match job {
-            Some(job) => self.history.query = Some(QueryJob { vault: root, query, job }),
+            Some(job) => {
+                #[cfg(test)]
+                {
+                    self.history.version_reads += usize::from(matches!(query, Query::Versions(_)));
+                }
+                self.history.query = Some(QueryJob { vault: root, query, job });
+            }
             None => self.history.queries.push_front(query), // the task is still listed: the next frame tries again
         }
     }
@@ -530,10 +539,15 @@ impl ShaleApp {
     }
 
     /// Every frame, in `history_tick`: the panel asks for the list of the note it shows, when it has
-    /// none or an old one (HIST-007).
+    /// none or an old one (HIST-007). A read that failed counts as the list of its note: it is asked for again only when
+    /// something changed (the note, the history), the person asks, or the panel is opened again (#1928).
     fn history_panel_tick(&mut self) {
-        let Some(want) = self.history.panel.want.take() else { return };
         let panel = &mut self.history.panel;
+        let Some(want) = panel.want.take() else {
+            // not drawn in the last frame: a list that could not be read is tried again when the panel is back
+            panel.stale |= panel.error.is_some();
+            return;
+        };
         if panel.loading || (panel.note.as_ref() == Some(&want) && !panel.stale) {
             return;
         }
@@ -548,9 +562,10 @@ impl ShaleApp {
             Ok(a) => a,
             Err(e) => {
                 match query {
-                    Query::Versions(_) => {
-                        self.history.panel.loading = false;
-                        self.history.panel.error = Some(e.clone());
+                    // said once, in the panel: no message beside it
+                    Query::Versions(rel) => {
+                        self.history.panel.failed(rel, format!("Could not read the history: {e}"));
+                        return;
                     }
                     Query::Deleted => {
                         self.history.deleted.loading = false;
@@ -743,6 +758,7 @@ impl ShaleApp {
         let Some(tree) = self.hold_sync_tree() else { return };
         let name = rel_to_string(rel);
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is, as for a text file (#1372, DATA-009)
+        self.hold_on_to_only_copy(rel);
         if self.is_dirty_at(rel) {
             return self.toast_note(format!("“{name}” has changes that are not saved, so it is not restored to the version"), rel.to_path_buf());
         }
@@ -778,6 +794,7 @@ impl ShaleApp {
             if let Err(why) = self.keep_original(&tree, rel, false) {
                 return self.toast_note(format!("{why}, so it is not restored to the version"), rel.to_path_buf());
             }
+            self.keep_outside_in_history(&tree, rel);
             let Some(v) = self.vault.as_mut() else { return };
             // the stamp of a note is over its text, in whatever encoding the file is
             let base = if crate::vault::kind_of(rel) == crate::vault::FileKind::Note {
@@ -823,6 +840,7 @@ impl ShaleApp {
         let Some(tree) = self.hold_sync_tree() else { return };
         let name = rel_to_string(rel);
         // typed since the flush before the restore, or not saved by it: the buffer is newer than the file and is kept as it is (DATA-009)
+        self.hold_on_to_only_copy(rel);
         if self.is_dirty_at(rel) {
             return self.toast_note(format!("“{name}” has changes that are not saved, so it is not restored to the version"), rel.to_path_buf());
         }
@@ -834,6 +852,9 @@ impl ShaleApp {
         if let Err(why) = self.keep_original(&tree, rel, false) {
             return self.toast_note(format!("{why}, so it is not restored to the version"), rel.to_path_buf());
         }
+        // (a version of another program that the history has now needs no second copy in the trash, DATA-047)
+        self.mark_outside_text(rel);
+        self.keep_outside_in_history(&tree, rel);
         let Some(v) = self.vault.as_mut() else { return };
         let abs = v.abs(rel);
         let base = crate::fsutil::read(&abs).map(|b| crate::vault::Stamp::of_bytes(&b)).unwrap_or_default();
@@ -843,7 +864,7 @@ impl ShaleApp {
             Err(e) => return self.toast_note(format!("Could not restore “{name}”: {e}"), rel.to_path_buf()),
         }
         if let Some(tab) = self.text_tabs.get_mut(rel) {
-            tab.take_disk(&abs);
+            tab.take_own_write(&abs);
         }
         let at = self.history.panel.versions.iter().find(|v| v.commit == commit).map(|v| format!(" of {}", when(v.time))).unwrap_or_default();
         self.say(crate::messages::Message::new(format!("Restored “{name}” to the version{at}")).open(crate::messages::Target::Note(rel.to_path_buf())));
@@ -895,13 +916,86 @@ impl ShaleApp {
         }
     }
 
+    /// Keep the version of `rel` that another program wrote in the file history, before a save replaces it (DATA-047). The mark goes only
+    /// when the history then holds the very bytes of the file (a repository that converts line ends commits other ones); in every other
+    /// case it stays, and the save of the vault puts the bytes in the trash. True: the file was marked.
+    pub(crate) fn keep_outside_in_history(&mut self, tree: &TreeGuard, rel: &Path) -> bool {
+        // (not `as_mut`: a mutable borrow of the vault counts as a change of the index)
+        if !self.vault.as_ref().is_some_and(|v| v.outside.is_marked(rel)) {
+            return false;
+        }
+        if !self.history_active() || self.program_end.runs_no_git() {
+            return true;
+        }
+        let Some((git, root, hist, _)) = self.history_job_data() else { return true };
+        let Ok(repo) = history::locate_held(tree, &git, &root, &hist) else { return true };
+        let abs = root.join(rel);
+        let held = history_holds_disk(&repo, &abs, rel) || (matches!(self.history_keep_original(tree, rel), Original::Kept) && history_holds_disk(&repo, &abs, rel));
+        if let Some(v) = self.vault.as_ref().filter(|_| held) {
+            v.outside.kept(rel);
+        }
+        true
+    }
+
+    /// Before the buffer of the note `rel` is saved: a file that is not the text its undo history ended with when it was read was changed
+    /// while Shale was closed, one whose history does not say that its version is kept may hold another program's, and a marked file is
+    /// kept in the history (DATA-047). True: the file was marked.
+    pub(crate) fn keep_outside_of_note(&mut self, tree: &TreeGuard, rel: &Path) -> bool {
+        let Some(base) = self.notes.get(rel).filter(|d| d.dirty && d.unreadable.is_none()).map(|d| d.base) else { return false };
+        if let Some((start, unkept)) = self.undo.of(rel).take_start() {
+            if let Some(v) = self.vault.as_ref() {
+                if unkept {
+                    v.outside.mark(rel);
+                }
+                v.outside.taken(rel, start, base);
+            }
+        }
+        self.keep_outside_in_history(tree, rel)
+    }
+
+    /// What the buffer of the text file `rel` took from disk becomes a mark of the vault.
+    fn mark_outside_text(&mut self, rel: &Path) {
+        if let (Some(doc), Some(v)) = (self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()), self.vault.as_ref()) {
+            if std::mem::take(&mut doc.outside) {
+                v.outside.mark(rel);
+            }
+        }
+    }
+
+    /// [`Self::keep_outside_in_history`] before a save of the text file `rel`. True: the file is marked, so the version on disk is kept as
+    /// one of another program and not a second time as the original (EDIT-315).
+    pub(crate) fn keep_outside_of_text(&mut self, tree: &TreeGuard, rel: &Path) -> bool {
+        if !self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty) {
+            return false;
+        }
+        self.mark_outside_text(rel);
+        if !self.vault.as_ref().is_some_and(|v| v.outside.is_marked(rel)) {
+            return false;
+        }
+        if let Some(doc) = self.text_tabs.get_mut(rel).and_then(|t| t.doc.as_mut()) {
+            doc.original_kept = true;
+        }
+        self.keep_outside_in_history(tree, rel);
+        true
+    }
+
+    /// Say where the versions of other programs went that neither the history nor the trash took (DATA-047).
+    pub(crate) fn tell_outside_copies(&mut self) {
+        for (rel, copy) in self.vault.as_ref().map(|v| v.outside.take_copies()).unwrap_or_default() {
+            let (name, copy) = (rel_to_string(&rel), rel_to_string(&copy));
+            let text = format!("“{name}”: the version another program wrote could not be put in the history or the trash, so it is kept as “{copy}”.");
+            self.say(crate::messages::Message::new(text).link(&copy, crate::messages::Target::Note((&copy).into())));
+        }
+    }
+
     /// Write a deleted note back (SYNC-040): at its path, or at a free name when that is taken.
     fn history_apply_restore_deleted(&mut self, d: &Deleted, original: &[u8]) {
         let Some(tree) = self.hold_sync_tree() else { return };
         let Some(v) = self.vault.as_mut() else { return };
         let target = if v.abs(&d.path).symlink_metadata().is_ok() { history::restored_name(&d.path, |p| v.abs(p).symlink_metadata().is_ok()) } else { d.path.clone() };
         let abs = v.abs(&target);
-        let written = tree.covers(&v.root).and_then(|()| abs.parent().map_or(Ok(()), std::fs::create_dir_all)).and_then(|()| crate::fsutil::create_new(&abs, original));
+        let written =
+            tree.covers(&v.root).and_then(|()| crate::vault::write_path(&v.root, &abs)).and_then(|_| abs.parent().map_or(Ok(()), |d| crate::fsutil::make_dirs_in(&v.root, d))).and_then(|()| crate::fsutil::create_new(&abs, original));
         if let Err(e) = written {
             self.toast(format!("Could not restore “{}”: {e}", rel_to_string(&d.path)));
             return;
@@ -1064,6 +1158,8 @@ mod history_non_utf8_tests;
 mod history_tests;
 #[cfg(test)]
 mod history_ui_tests;
+#[cfg(test)]
+mod outside_tests;
 #[cfg(test)]
 mod restore_failure_tests;
 

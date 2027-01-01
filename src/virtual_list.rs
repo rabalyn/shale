@@ -27,10 +27,17 @@ impl RowHeights {
     /// list goes in. All rows are drawn while a selection is made in the list (TXT-005).
     pub fn show(&mut self, ui: &mut Ui, n: usize, estimate: f32, row: impl FnMut(&mut Ui, usize)) {
         let id = ui.make_persistent_id("rows");
-        self.show_as(ui, id, n, estimate, row);
+        self.show_as(ui, n, estimate, |i| id.with(i), row);
     }
 
-    fn show_as(&mut self, ui: &mut Ui, id: Id, n: usize, estimate: f32, mut row: impl FnMut(&mut Ui, usize)) {
+    /// [`RowHeights::show`] for a list whose rows move when others come or go above them: `key` names a row wherever it
+    /// stands, so that the keyboard stays on its control (UX-002). No two rows have the same key.
+    pub fn show_keyed(&mut self, ui: &mut Ui, n: usize, estimate: f32, key: impl Fn(usize) -> Id, row: impl FnMut(&mut Ui, usize)) {
+        let id = ui.make_persistent_id("rows");
+        self.show_as(ui, n, estimate, |i| id.with(key(i)), row);
+    }
+
+    fn show_as(&mut self, ui: &mut Ui, n: usize, estimate: f32, scope: impl Fn(usize) -> Id, mut row: impl FnMut(&mut Ui, usize)) {
         self.heights.resize(n, 0.0);
         let gap = ui.spacing().item_spacing.y;
         let top = ui.cursor().min.y;
@@ -61,7 +68,7 @@ impl RowHeights {
             if at - end > 0.0 {
                 ui.add_space(at - end);
             }
-            let shown = ui.scope_builder(UiBuilder::new().scope_id(id.with(i)), |ui| row(ui, i));
+            let shown = ui.scope_builder(UiBuilder::new().scope_id(scope(i)), |ui| row(ui, i));
             let rect = shown.response.rect;
             let height = rect.height() + gap;
             if top + at + taken <= clip.min.y {
@@ -105,7 +112,7 @@ impl RowLists {
     /// [`RowHeights::show`] for the list `name` of this place.
     pub fn show(&mut self, ui: &mut Ui, name: &str, n: usize, estimate: f32, row: impl FnMut(&mut Ui, usize)) {
         let id = ui.make_persistent_id(("rows", name));
-        self.0.entry(id).or_default().show_as(ui, id, n, estimate, row);
+        self.0.entry(id).or_default().show_as(ui, n, estimate, |i| id.with(i), row);
     }
 }
 

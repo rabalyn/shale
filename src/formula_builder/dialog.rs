@@ -262,7 +262,7 @@ fn tile(ui: &mut Ui, tile_size: Vec2, label: &str, picture: &str, size: f32) -> 
             paint::paint(ui.painter(), &f, Pos2::new(rect.center().x - s.x / 2.0, rect.center().y - s.y / 2.0 + f.layout.ascent), color);
         }
         Err(_) => {
-            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, egui::FontId::proportional(11.0), color);
+            ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, crate::theme::mark_font(), color);
         }
     }
     resp.on_hover_text(label).clicked()

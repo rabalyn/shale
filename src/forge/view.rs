@@ -10,6 +10,7 @@ use super::nav;
 use super::state::ForgeState;
 use super::text::line;
 use super::*;
+use crate::clickable::ComboBoxPointer;
 use crate::i18n::tr;
 use crate::theme;
 use crate::tree_kit;
@@ -37,8 +38,23 @@ pub enum Ask {
     Favourite { account: String, repo: String, on: bool },
 }
 
+/// Where a forge view is drawn: two panes may show one at the same time, and each has its own ids and keys (FRG-315).
+#[derive(Debug, Clone, Copy)]
+pub struct Place {
+    /// The number of the pane.
+    pub pane: usize,
+    /// Is it the pane with the focus: only that one reads the keys of the list and of a command that leads here.
+    pub focused: bool,
+}
+
+impl Place {
+    /// The only view of a window.
+    pub const ONLY: Place = Place { pane: 0, focused: true };
+}
+
 /// What the view reads and keeps of the window.
 pub struct Env<'a> {
+    pub place: Place,
     /// The open vault: the folds are its own.
     pub vault: Option<&'a Path>,
     /// The folds of the trees of the vault (EXT-122).
@@ -58,6 +74,7 @@ pub fn title(r: Option<&ForgeRef>) -> String {
 /// The tab of list `r` (none: not chosen yet).
 pub fn show(ui: &mut Ui, st: &mut ForgeState, r: Option<&ForgeRef>, env: &mut Env) -> Vec<Ask> {
     st.rects.clear();
+    st.place = env.place;
     let mut asks = Vec::new();
     let chosen = r.filter(|r| st.account(&r.account).is_some());
     if st.accounts.is_empty() {
@@ -143,9 +160,9 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
     let pal = theme::palette();
     let account = st.account(&r.account).map(|a| (a.entry.name.clone(), a.entry.kind)).unwrap_or_default();
     ui.horizontal(|ui| {
-        let heading = ui.label(RichText::new(title(Some(r))).strong().size(15.0));
+        let heading = ui.label(RichText::new(title(Some(r))).strong().size(theme::subheading_size()));
         st.rects.push(("forge:heading".into(), heading.rect));
-        let whose = ui.label(RichText::new(format!("{} ({})", account.0, account.1.label())).color(pal.muted).size(12.5));
+        let whose = ui.label(RichText::new(format!("{} ({})", account.0, account.1.label())).color(pal.muted));
         st.rects.push(("forge:heading-account".into(), whose.rect));
     });
     if r.kind == ItemKind::Commit {
@@ -163,7 +180,7 @@ fn with_account(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef, asks: &mut Vec<A
             detail::show(ui, st, &key, asks);
         }
         Some(key) => {
-            let pane = egui::Panel::right(egui::Id::unique(("forge-detail-pane", r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
+            let pane = egui::Panel::right(egui::Id::unique(("forge-detail-pane", st.place.pane, r.account.as_str(), r.repo.as_str(), r.kind))).resizable(true).default_size(width * 0.45).size_range(280.0..=(width * 0.7)).show(ui, |ui| {
                 // Reserve the panel's allotted space and clip overflow without propagating the child's minimum size.
                 let area = ui.available_rect_before_wrap();
                 let mut content = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -190,7 +207,7 @@ fn branch_picker(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
     let current = active.as_deref().map_or_else(|| default.clone(), line);
     ui.horizontal(|ui| {
         let label = ui.label(tr("forge-branch-label"));
-        let picker = egui::ComboBox::from_id_salt(("forge-branch", r)).width(210.0).truncate().selected_text(&current).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_ui(ui, |ui| {
+        let picker = egui::ComboBox::from_id_salt(("forge-branch", r)).width(210.0).truncate().selected_text(&current).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show_pointer_staying_open(ui, |ui| {
             let option = ui.selectable_label(active.is_none(), &default);
             st.rects.push(("forge:branch:default".into(), option.rect));
             if option.clicked() {

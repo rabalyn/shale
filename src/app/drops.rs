@@ -7,7 +7,7 @@ use crate::import::dialog::{ImportAction, ImportDialog};
 use crate::import::{self, Item};
 use crate::theme;
 use crate::vault::rel_to_string;
-use eframe::egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, Stroke, Ui, Vec2};
+use eframe::egui::{self, Color32, CornerRadius, Pos2, Rect, Stroke, Ui, Vec2};
 use std::path::{Path, PathBuf};
 
 /// The key under which the Import dialog asks the file picker for files (IMP-075).
@@ -446,7 +446,7 @@ impl ShaleApp {
                     }
                 }
                 let opts = import::Options { reuse: d.proved.take().unwrap_or_default(), ..opts };
-                let import::Imported { notes: made, files, linked, reused, errors, touched } = import::import(&tree, v, &d.items, &opts);
+                let import::Imported { notes: made, files, linked, reused, errors, touched, waiting_clips } = import::import(&tree, v, &d.items, &opts);
                 // the open buffers of the neighbours show the line that was written, unless they hold unsaved edits (#1372)
                 for c in &touched {
                     self.reload_buffer(c);
@@ -457,8 +457,8 @@ impl ShaleApp {
                     return false;
                 }
                 self.history_imported(&made, &touched);
-                // the web pages of the spool that this dialog was for are done (CLIP-073)
-                self.clip_dialog_done(&d.items);
+                // the web pages of the spool that this dialog was for are done, but for one that became no note (CLIP-073)
+                self.clip_dialog_done(&d.items, &waiting_clips);
                 if d.link_on {
                     if let Some(note) = d.link_into.clone() {
                         self.add_links(&note, &made, &files, &linked, &reused, Some(&tree));
@@ -863,7 +863,7 @@ impl ShaleApp {
     pub(crate) fn paint_hint_text(&self, ctx: &egui::Context, p: Pos2, text: &str) {
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("drop-hint")));
         let text = text.to_string();
-        let galley = painter.layout_no_wrap(text, FontId::proportional(13.0), theme::palette().text_strong);
+        let galley = painter.layout_no_wrap(text, theme::body_font(), theme::palette().text_strong);
         let r = Rect::from_min_size(p + Vec2::new(16.0, 12.0), galley.size() + Vec2::new(16.0, 10.0));
         painter.rect_filled(r, CornerRadius::same(6), theme::palette().bg_secondary);
         painter.rect_stroke(r, CornerRadius::same(6), Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Inside);

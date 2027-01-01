@@ -11,7 +11,7 @@ description = "Seeds the Matrix test stack (rabalyn/shale#757): users, encrypted
 [dependencies]
 anyhow = "1"
 clap = { version = "4", features = ["derive", "env"] }
-matrix-sdk = { version = "0.20", default-features = false, features = ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] }
+matrix-sdk = { version = "0.20.1", default-features = false, features = ["e2e-encryption", "sqlite", "rustls-aws-lc-rs"] }
 reqwest = { version = "0.13", default-features = false, features = ["rustls", "json", "form"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

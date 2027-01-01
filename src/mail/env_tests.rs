@@ -246,7 +246,7 @@ fn mail_env_job_021_a_sync_of_the_stack_is_a_task_and_a_stop_leaves_a_sound_inde
     let rx = start(store.clone(), "alice".into(), "Alice".into(), Arc::new(EnvConnector { auth: auth.clone() }), opts, cancel, task);
     // Cancel (the registry's) as soon as the first batch is reported
     let mut summary = None;
-    while let Ok(e) = rx.recv_timeout(Duration::from_secs(120)) {
+    while let Ok(e) = rx.recv_timeout(test_dir::HANG_GUARD) {
         match e {
             Progress::Folder { .. } => {
                 if let Some(t) = busy.info(&MAIL_SYNC.with("alice")) {
@@ -267,7 +267,7 @@ fn mail_env_job_021_a_sync_of_the_stack_is_a_task_and_a_stop_leaves_a_sound_inde
     // the next sync continues normally and brings everything
     let (task, cancel) = begin();
     let rx = start(store.clone(), "alice".into(), "Alice".into(), Arc::new(EnvConnector { auth }), SyncOptions::default(), cancel, task);
-    let done = std::iter::from_fn(|| rx.recv_timeout(Duration::from_secs(120)).ok()).find_map(|e| if let Progress::Finished(s) = e { Some(s) } else { None }).expect("the sync ends");
+    let done = std::iter::from_fn(|| rx.recv_timeout(test_dir::HANG_GUARD).ok()).find_map(|e| if let Progress::Finished(s) = e { Some(s) } else { None }).expect("the sync ends");
     assert!(!done.cancelled && done.errors.is_empty(), "{done:?}");
     assert_eq!(store.reader().unwrap().count_messages().unwrap(), 11);
 }
@@ -697,7 +697,8 @@ fn send_end_to_end(acct: &MailAccount, smtp: EnvSmtp, imap: EnvConnector, tag: &
 
     // what arrived in the sink (Mailpit gets it from Dovecot's submission service)
     let mut got = vec![];
-    for _ in 0..40 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         got = sink_messages();
         if !got.is_empty() {
             break;
@@ -882,7 +883,8 @@ fn crypto_end_to_end(std: crate::config::CryptoStandard, tag: &str) {
 
     // what the sink got from Dovecot's submission service: our message, byte for byte after the servers' own lines
     let mut got = vec![];
-    for _ in 0..40 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         got = sink_messages();
         if !got.is_empty() {
             break;
@@ -1202,9 +1204,9 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     assert!(busy.list().is_empty(), "the task ended with the job");
     let queued = ob.list(Some(&acct.id)).iter().filter(|i| i.state == crate::mail::outbox::State::Queued).count();
     assert_eq!(queued, 1, "the second mail waits in the Outbox");
-    let t0 = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while sink_count(&tag) < 1 {
-        assert!(t0.elapsed() < Duration::from_secs(30), "the first mail never reached the sink");
+        assert!(std::time::Instant::now() < end, "the first mail never reached the sink");
         std::thread::sleep(Duration::from_millis(200));
     }
     assert_eq!(sink_count(&tag), 1, "the mail on its way arrived once, the other did not go");
@@ -1212,7 +1214,7 @@ fn mail_env_job_031_a_send_to_the_stack_is_a_task_and_cancel_leaves_the_rest_que
     let r = crate::mail::send::send_due(&ob, &store, &acct, &smtp, now, &std::sync::atomic::AtomicBool::new(false));
     assert_eq!((r.sent.len(), r.cancelled), (1, false), "{r:?}");
     while sink_count(&tag) < 2 {
-        assert!(t0.elapsed() < Duration::from_secs(60), "the second mail never reached the sink");
+        assert!(std::time::Instant::now() < end, "the second mail never reached the sink");
         std::thread::sleep(Duration::from_millis(200));
     }
     clean_sent(&acct.user, "Shale job031 test");

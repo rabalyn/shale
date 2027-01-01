@@ -9,10 +9,10 @@ use super::item::{age, Item, StateType};
 use super::model::{self, Branch, Child, Kind, Tree};
 use crate::addon_ui::filters::draw::Request;
 use crate::theme;
+pub use crate::tree_kit::row_h;
 use crate::tree_kit::MAX_SHOWN;
-pub use crate::tree_kit::ROW_H;
 pub(crate) use crate::tree_kit::{elided, paint_arrow, INDENT};
-use eframe::egui::{self, CornerRadius, FontId, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
+use eframe::egui::{self, CornerRadius, Pos2, Sense, Stroke, Ui, Vec2, WidgetInfo};
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -256,7 +256,7 @@ fn apply_keys(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Str
 /// The height of the part of the tree that scrolls to the selected row, or none when it is in view already.
 fn offset_for(st: &TreeUi) -> Option<f32> {
     let row = st.selected_row().filter(|_| st.scroll_to)?;
-    let (top, bottom) = (row as f32 * ROW_H, (row + 1) as f32 * ROW_H);
+    let (top, bottom) = (row as f32 * row_h(), (row + 1) as f32 * row_h());
     if st.height <= 0.0 {
         return None;
     }
@@ -334,8 +334,8 @@ enum Hit {
 }
 
 fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selected, focused): (bool, bool), (request, menu): (&mut Option<Request>, &mut Option<Menu>)) -> (egui::Response, Option<Hit>) {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-    let resp = crate::clickable::pointer(resp);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::click());
+    let resp = crate::clickable::ringed(ui, resp);
     let pal = theme::palette();
     if selected {
         ui.painter().rect_filled(rect, CornerRadius::same(4), pal.bg_active);
@@ -353,18 +353,18 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selec
             let br: &Branch = &b.tree.branches[i];
             let open = !p.words.is_empty() || folds.is_open(br);
             paint_arrow(ui, Pos2::new(x + 6.0, mid), open);
-            let cg = painter.layout_no_wrap(br.counts.short(p.typed), FontId::proportional(12.0), pal.muted);
+            let cg = painter.layout_no_wrap(br.counts.short(p.typed), theme::mark_font(), pal.muted);
             let (label_span, count_span) = branch_cols(x + 16.0, rect.max.x - 8.0, cg.size().x);
             if let Some((cx, _)) = count_span {
                 painter.galley(Pos2::new(cx, mid - cg.size().y / 2.0), cg, pal.muted);
             }
             let color = if br.kind == Kind::Account { pal.text_strong } else { pal.text };
-            if let Some(g) = elided(&painter, &br.label, FontId::proportional(13.5), color, label_span.1 - label_span.0) {
+            if let Some(g) = elided(&painter, &br.label, theme::body_font(), color, label_span.1 - label_span.0) {
                 painter.galley(Pos2::new(label_span.0, mid - g.size().y / 2.0), g, color);
             }
             // a group can be the only one shown (EXT-124)
             if let Some(path) = &br.group {
-                resp.context_menu(|ui| {
+                crate::clickable::menu_key::context_menu(&resp, selected && focused, |ui| {
                     if crate::clickable::pointer(ui.button("Only this group")).clicked() {
                         *request = Some(Request::OnlyGroup(path.clone()));
                         ui.close();
@@ -382,22 +382,22 @@ fn draw_row(ui: &mut Ui, row: &Vis, b: &Built, folds: &Folds, p: &Params, (selec
             let color = if ty == StateType::Open || ty == StateType::Unknown { pal.text } else { pal.muted };
             paint_mark(ui, Pos2::new(x + 7.0, mid), ty, color);
             let age_text = it.fields.date.and_then(|d| age(&d, p.today)).unwrap_or_default();
-            let ag = painter.layout_no_wrap(age_text, FontId::proportional(12.0), pal.muted);
-            let state_w = painter.layout_no_wrap(it.fields.state.chars().take(MAX_SHOWN).collect(), FontId::proportional(12.0), pal.muted).size().x;
+            let ag = painter.layout_no_wrap(age_text, theme::mark_font(), pal.muted);
+            let state_w = painter.layout_no_wrap(it.fields.state.chars().take(MAX_SHOWN).collect(), theme::mark_font(), pal.muted).size().x;
             let cols = item_cols(x + 20.0, rect.max.x - 8.0, ag.size().x, state_w);
             if let Some((ax, _)) = cols.age {
                 painter.galley(Pos2::new(ax, mid - ag.size().y / 2.0), ag, pal.muted);
             }
             if let Some((sx0, sx1)) = cols.state {
-                if let Some(sg) = elided(&painter, &it.fields.state, FontId::proportional(12.0), pal.muted, sx1 - sx0) {
+                if let Some(sg) = elided(&painter, &it.fields.state, theme::body_font(), pal.muted, sx1 - sx0) {
                     painter.galley(Pos2::new(sx0, mid - sg.size().y / 2.0), sg, pal.muted);
                 }
             }
-            if let Some(tg) = elided(&painter, &it.title, FontId::proportional(13.5), color, cols.title.1 - cols.title.0) {
+            if let Some(tg) = elided(&painter, &it.title, theme::body_font(), color, cols.title.1 - cols.title.0) {
                 painter.galley(Pos2::new(cols.title.0, mid - tg.size().y / 2.0), tg, color);
             }
             // the same two ways to open an item as the button of the pane has (EXT-123, EXT-125)
-            resp.context_menu(|ui| {
+            crate::clickable::menu_key::context_menu(&resp, selected && focused, |ui| {
                 if crate::clickable::pointer(ui.button(format!("Open {} as note", p.family))).clicked() {
                     *menu = Some(Menu::AsNote(it.rel.clone()));
                     ui.close();
@@ -467,7 +467,7 @@ pub fn show(ui: &mut Ui, st: &mut TreeUi, p: &Params, store: &mut BTreeMap<Strin
             // (the rows are laid out one under the other without a gap: the height of a row is all `show_rows` counts with)
             ui.spacing_mut().item_spacing.y = 0.0;
             let folds = &st.folds;
-            area_ui.show_rows(ui, ROW_H, b.rows.len(), |ui, range| {
+            area_ui.show_rows(ui, row_h(), b.rows.len(), |ui, range| {
                 #[cfg(test)]
                 {
                     seen = range.clone();

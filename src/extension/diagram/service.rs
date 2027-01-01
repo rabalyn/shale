@@ -376,6 +376,31 @@ pub struct Opening {
 pub struct Diagrams {
     pub(super) shared: Arc<Shared>,
     workers: Mutex<HashMap<String, Sender<Command>>>,
+    /// The workers' threads, which a test joins before it removes their folders.
+    #[cfg(test)]
+    threads: WorkerThreads,
+}
+
+/// See [`Diagrams::worker_threads`].
+#[cfg(test)]
+#[derive(Clone, Default)]
+pub(crate) struct WorkerThreads(Arc<Mutex<Vec<RunningWorker>>>);
+
+/// The thread of a worker, and what tells it to stop.
+#[cfg(test)]
+type RunningWorker = (std::thread::JoinHandle<()>, Sender<Command>);
+
+#[cfg(test)]
+impl WorkerThreads {
+    /// Ends the workers and waits for their threads. They are told to stop: the page source of the embeds, which is one for the process, may still hold a sender,
+    /// so a worker would not end by itself when the window is gone.
+    pub(crate) fn stop(&self) {
+        let threads = std::mem::take(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()));
+        for (thread, tx) in threads {
+            let _ = tx.send(Command::Stop);
+            let _ = thread.join();
+        }
+    }
 }
 
 impl Diagrams {
@@ -393,7 +418,12 @@ impl Diagrams {
             next: AtomicU64::new(1),
             swept: AtomicBool::new(false),
         };
-        Diagrams { shared: Arc::new(shared), workers: Mutex::new(HashMap::new()) }
+        Diagrams {
+            shared: Arc::new(shared),
+            workers: Mutex::new(HashMap::new()),
+            #[cfg(test)]
+            threads: WorkerThreads::default(),
+        }
     }
 
     /// The service with the launchers of this system, as the engines have them.
@@ -461,6 +491,12 @@ impl Diagrams {
         }
     }
 
+    /// The threads of the workers, kept by a test that waits for them after the service is gone.
+    #[cfg(test)]
+    pub(crate) fn worker_threads(&self) -> WorkerThreads {
+        self.threads.clone()
+    }
+
     /// The worker of `addon` that is stopped, for a test: its sender, which a test polls until the thread is gone.
     #[cfg(test)]
     pub(super) fn stop_worker(&self, addon: &str) -> Sender<Command> {
@@ -480,7 +516,11 @@ impl Diagrams {
         let (tx, rx) = channel();
         let worker = Worker::new(Arc::clone(&self.shared), rx);
         // (a thread that cannot be started drops the channel's reader: the next send fails and the worker is replaced once more)
-        let _ = std::thread::Builder::new().name("diagram-worker".into()).spawn(move || worker.run());
+        let spawned = std::thread::Builder::new().name("diagram-worker".into()).spawn(move || worker.run());
+        #[cfg(test)]
+        self.threads.0.lock().unwrap_or_else(|e| e.into_inner()).extend(spawned.map(|thread| (thread, tx.clone())));
+        #[cfg(not(test))]
+        let _ = spawned;
         self.workers.lock().unwrap_or_else(|e| e.into_inner()).insert(addon.to_string(), tx.clone());
         tx
     }

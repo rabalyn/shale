@@ -96,6 +96,10 @@ impl ShaleApp {
     fn take_search_focus(&mut self, ui: &mut Ui, id: egui::Id) {
         if std::mem::take(&mut self.search.focus) {
             crate::field_select::select_all(ui.ctx(), id, self.search.query.chars().count());
+            // what is typed behind the key waits for the box (KEY-092); a box that has the keyboard already needs none
+            if !ui.ctx().memory(|m| m.has_focus(id)) {
+                crate::typed_ahead::opened(ui.ctx());
+            }
             ui.ctx().memory_mut(|m| m.request_focus(id));
         }
     }
@@ -127,7 +131,7 @@ impl ShaleApp {
     }
 
     pub(crate) fn search_panel(&mut self, ui: &mut Ui) {
-        ui.label(egui::RichText::new("Search").size(13.0).color(theme::palette().muted));
+        ui.label(egui::RichText::new("Search").color(theme::palette().muted));
         let id = egui::Id::unique("search-input");
         self.take_search_focus(ui, id);
         // ↓ in the box goes into the result list (checked before the box sees the key)
@@ -315,7 +319,7 @@ impl ShaleApp {
                 }
             };
             if !hint.is_empty() {
-                ui.label(muted(hint).size(12.0));
+                ui.label(muted(hint));
             }
         }
         let rendered = self.search_rendered();
@@ -329,7 +333,8 @@ impl ShaleApp {
         }
         let scroll = std::mem::take(&mut self.search.scroll);
         let headers = search_all::group_headers(hits, search_all::SIDEBAR_GROUP_LIMIT);
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        // (never higher than the room that is left: under a tall form it would paint over what is below the sidebar)
+        egui::ScrollArea::vertical().auto_shrink([false, false]).min_scrolled_height(24.0).show(ui, |ui| {
             let (mut group, mut file) = ("", None::<&Path>);
             self.social.hit_rects.clear();
             let mut posts = 0;
@@ -338,7 +343,7 @@ impl ShaleApp {
                     group = h.group;
                     file = None;
                     if let Some((_, text)) = headers.iter().find(|(g, _)| *g == group) {
-                        ui.label(muted(text).size(12.0));
+                        ui.label(muted(text));
                     }
                 }
                 let resp = match &h.action {
@@ -369,16 +374,16 @@ impl ShaleApp {
                         ui.add_space(4.0);
                         row(ui, |ui| {
                             ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().text_strong })).wrap());
-                            ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
+                            ui.add(egui::Label::new(egui::RichText::new(&h.detail).color(theme::palette().muted)).truncate());
                         })
                     }
                     a if a.is_open_source(crate::open_sources::OpenOp::MAIL_MESSAGE) => row(ui, |ui| {
                         ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().text_strong })).truncate());
-                        ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.0).color(theme::palette().muted)).truncate());
+                        ui.add(egui::Label::new(egui::RichText::new(&h.detail).color(theme::palette().muted)).truncate());
                     }),
                     _ => {
                         let resp = row(ui, |ui| {
-                            ui.add(egui::Label::new(egui::RichText::new(&h.detail).size(12.5).color(theme::palette().text_strong)).truncate());
+                            ui.add(egui::Label::new(egui::RichText::new(&h.detail).color(theme::palette().text_strong)).truncate());
                             ui.add(egui::Label::new(h.job(Look { rendered: false, size: 12.5, raw_colour: theme::palette().muted })).wrap());
                         });
                         // the rows of posts, for the tests that click them
@@ -428,7 +433,7 @@ mod tests {
     }
     /// Frames until the worker has answered (QUERY-014): the list of the sidebar comes from another thread.
     fn wait(frame: &mut dyn FnMut(&mut ShaleApp, Vec<Event>), app: &mut ShaleApp) {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while app.search.results.is_pending() {
             assert!(std::time::Instant::now() < end, "the worker never answered");
             std::thread::sleep(std::time::Duration::from_millis(2));

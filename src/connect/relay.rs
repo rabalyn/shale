@@ -376,7 +376,7 @@ mod tests {
         /// Waits until the relay has read the clock a few times more: its loop ran again and saw the time as it is now.
         fn wait_for_looks(&self) {
             let target = self.reads.load(Ordering::SeqCst) + 3;
-            let end = Instant::now() + Duration::from_secs(60);
+            let end = Instant::now() + test_dir::HANG_GUARD;
             while self.reads.load(Ordering::SeqCst) < target {
                 assert!(Instant::now() < end, "the relay does not look at the clock");
                 std::thread::sleep(Duration::from_millis(2));
@@ -407,7 +407,7 @@ mod tests {
     /// The reason of the limit that ended the relay.
     fn limited(rx: &Receiver<Event>) -> String {
         loop {
-            match rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+            match rx.recv_timeout(test_dir::HANG_GUARD).unwrap() {
                 Event::Limited(why) => return why,
                 Event::Closed => panic!("closed without a limit"),
                 _ => {}
@@ -421,7 +421,7 @@ mod tests {
     fn data(rx: &Receiver<Event>, n: usize) -> Vec<u8> {
         let mut got = Vec::new();
         while got.len() < n {
-            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+            match rx.recv_timeout(test_dir::HANG_GUARD).unwrap() {
                 Event::Data(d) => got.extend(d),
                 Event::Wrote(_) => {}
                 Event::Closed | Event::Limited(_) => break,
@@ -448,7 +448,7 @@ mod tests {
         assert!(!relay.is_finished());
         relay.close();
         loop {
-            if rx.recv_timeout(Duration::from_secs(20)).unwrap() == Event::Closed {
+            if rx.recv_timeout(test_dir::HANG_GUARD).unwrap() == Event::Closed {
                 break;
             }
         }
@@ -466,7 +466,7 @@ mod tests {
         relay.write(vec![b'b'; 24]).unwrap();
         let mut wrote = 0;
         while wrote < 1024 {
-            if let Event::Wrote(n) = rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+            if let Event::Wrote(n) = rx.recv_timeout(test_dir::HANG_GUARD).unwrap() {
                 wrote += n;
             }
         }
@@ -482,7 +482,7 @@ mod tests {
         let (relay, rx) = relay_to(port);
         relay.go();
         assert_eq!(data(&rx, 5), b"bye\r\n");
-        assert_eq!(rx.recv_timeout(Duration::from_secs(20)).unwrap(), Event::Closed);
+        assert_eq!(rx.recv_timeout(test_dir::HANG_GUARD).unwrap(), Event::Closed);
         relay.join();
         server.join().unwrap();
     }
@@ -583,7 +583,7 @@ mod tests {
         relay.write(bytes.to_vec()).unwrap();
         let mut wrote = 0;
         while wrote < bytes.len() {
-            if let Event::Wrote(n) = rx.recv_timeout(Duration::from_secs(60)).unwrap() {
+            if let Event::Wrote(n) = rx.recv_timeout(test_dir::HANG_GUARD).unwrap() {
                 wrote += n;
             }
         }

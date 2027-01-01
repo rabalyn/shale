@@ -1,0 +1,344 @@
+format = 1
+name = "Patch panel, 24 ports"
+description = "Passive panel: fixed cabling behind, patch cables in front."
+role = "patch-panel"
+way = "support"
+keywords = ["network", "cabling"]
+source = "General shape, not a product"
+body = "rack-1u"
+
+[[ports]]
+id = "back-1"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 1"
+
+[[ports]]
+id = "back-2"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 2"
+
+[[ports]]
+id = "back-3"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 3"
+
+[[ports]]
+id = "back-4"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 4"
+
+[[ports]]
+id = "back-5"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 5"
+
+[[ports]]
+id = "back-6"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 6"
+
+[[ports]]
+id = "back-7"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 7"
+
+[[ports]]
+id = "back-8"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 8"
+
+[[ports]]
+id = "back-9"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 9"
+
+[[ports]]
+id = "back-10"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 10"
+
+[[ports]]
+id = "back-11"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 11"
+
+[[ports]]
+id = "back-12"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 12"
+
+[[ports]]
+id = "back-13"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 13"
+
+[[ports]]
+id = "back-14"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 14"
+
+[[ports]]
+id = "back-15"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 15"
+
+[[ports]]
+id = "back-16"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 16"
+
+[[ports]]
+id = "back-17"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 17"
+
+[[ports]]
+id = "back-18"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 18"
+
+[[ports]]
+id = "back-19"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 19"
+
+[[ports]]
+id = "back-20"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 20"
+
+[[ports]]
+id = "back-21"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 21"
+
+[[ports]]
+id = "back-22"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 22"
+
+[[ports]]
+id = "back-23"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 23"
+
+[[ports]]
+id = "back-24"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "Back 24"
+
+[[ports]]
+id = "front-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 1"
+
+[[ports]]
+id = "front-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 2"
+
+[[ports]]
+id = "front-3"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 3"
+
+[[ports]]
+id = "front-4"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 4"
+
+[[ports]]
+id = "front-5"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 5"
+
+[[ports]]
+id = "front-6"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 6"
+
+[[ports]]
+id = "front-7"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 7"
+
+[[ports]]
+id = "front-8"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 8"
+
+[[ports]]
+id = "front-9"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 9"
+
+[[ports]]
+id = "front-10"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 10"
+
+[[ports]]
+id = "front-11"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 11"
+
+[[ports]]
+id = "front-12"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 12"
+
+[[ports]]
+id = "front-13"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 13"
+
+[[ports]]
+id = "front-14"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 14"
+
+[[ports]]
+id = "front-15"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 15"
+
+[[ports]]
+id = "front-16"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 16"
+
+[[ports]]
+id = "front-17"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 17"
+
+[[ports]]
+id = "front-18"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 18"
+
+[[ports]]
+id = "front-19"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 19"
+
+[[ports]]
+id = "front-20"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 20"
+
+[[ports]]
+id = "front-21"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 21"
+
+[[ports]]
+id = "front-22"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 22"
+
+[[ports]]
+id = "front-23"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 23"
+
+[[ports]]
+id = "front-24"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Front 24"

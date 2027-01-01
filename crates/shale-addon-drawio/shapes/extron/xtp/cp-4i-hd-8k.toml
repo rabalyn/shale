@@ -1,0 +1,96 @@
+format = 1
+name = "XTP II CP 4i HD 8K"
+title = "XTP II matrix input board"
+description = "Four HDMI inputs with analog stereo audio and four 12 V outputs."
+role = "board"
+way = "between"
+keywords = ["xtp", "board"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-input-board"
+
+[[variants]]
+article = "70-1262-01"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "power-out-1"
+kind = "power"
+dir = "out"
+side = "bottom"
+label = "12 V out 1"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "power-out-2"
+kind = "power"
+dir = "out"
+side = "bottom"
+label = "12 V out 2"
+
+[[ports]]
+id = "hdmi-in-3"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 3"
+
+[[ports]]
+id = "power-out-3"
+kind = "power"
+dir = "out"
+side = "bottom"
+label = "12 V out 3"
+
+[[ports]]
+id = "hdmi-in-4"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 4"
+
+[[ports]]
+id = "power-out-4"
+kind = "power"
+dir = "out"
+side = "bottom"
+label = "12 V out 4"
+
+[[ports]]
+id = "audio-in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "audio-in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 2"
+
+[[ports]]
+id = "audio-in-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 3"
+
+[[ports]]
+id = "audio-in-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 4"

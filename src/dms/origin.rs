@@ -73,7 +73,7 @@ pub fn record(tree: &TreeGuard, root: &Path, origin: Origin) -> std::io::Result<
         files.push(origin.clone());
         let bytes = serde_json::to_vec_pretty(&Store { version: 1, files }).map_err(std::io::Error::other)?;
         if let Some(dir) = p.parent() {
-            std::fs::create_dir_all(dir)?;
+            crate::fsutil::make_dirs_in(root, dir)?;
         }
         match crate::vault::write_file_bytes(tree, root, &rel, read.as_deref(), &bytes)? {
             crate::vault::BytesWrite::Written => return Ok(()),

@@ -90,8 +90,8 @@ and you cannot start it twice by accident.
 
 # The indicator at the top right
 
-While anything runs in the background, a small indicator sits at the top right of the editor, in the
-row of the tabs. With several panes it is at the right of the rightmost one.
+While anything runs in the background, a small indicator sits at the top right of the editor, below the
+tabs and the header, and over a note below its toolbars. With several panes it is at the right of the rightmost one.
 
 - With one task it shows the spinner and its text; with several, "2 tasks running".
 - **Point at it**, or **click it** to keep it open (click again to close it): it lists every task with

@@ -6,9 +6,11 @@
 
 pub mod dialogs;
 pub mod edit;
+mod keys;
 
-use crate::format_bar::{caret, separator, text_galley, text_tool, tool, Label, BUTTON};
-use crate::key_badges::Badges;
+use crate::format_bar::key_list::KeyList;
+use crate::format_bar::{caret, key_hover_of, separator, text_galley, text_tool, tool, Label, BUTTON};
+use crate::key_badges::{Badges, Face};
 use crate::keys::Action;
 use crate::theme;
 use edit::{CaptionAt, Floats, Insertion, Op, Part};
@@ -71,17 +73,20 @@ pub struct TopNote<'a> {
     pub text: &'a str,
 }
 
-/// How the buttons are drawn: their scale and the Alt keys to show while Alt is held (KEY-016).
+/// How the buttons are drawn: their scale, the Alt keys to show while Alt is held (KEY-016) and the keys bound now.
 #[derive(Clone, Copy)]
 pub struct Look<'a> {
     pub badges: &'a Badges,
     pub scale: f32,
+    pub keys: &'a crate::note_entries::Keys,
+    /// the note's editor: the list of a key stands over it
+    pub editor: egui::Id,
 }
 
-/// The bar's own state: the menu a key asked to open and the width of last frame (it is drawn centred).
+/// The bar's own state: the list a key opened and the width of last frame (it is drawn centred).
 #[derive(Default)]
 pub struct ThesisBar {
-    open_request: Option<Menu>,
+    by_keys: Option<KeyList<Menu>>,
     width: f32,
 }
 
@@ -95,11 +100,13 @@ fn menu_tool(ui: &mut Ui, s: f32, label: &str, tip: &str, enabled: bool) -> egui
     })
 }
 
-/// A popup under a menu button, opened by a click or by `open_now` (its key); the entry the person chose.
-fn popup<T>(ui: &mut Ui, resp: &egui::Response, open_now: bool, content: impl FnOnce(&mut Ui) -> Option<T>) -> Option<T> {
-    if open_now {
-        egui::Popup::toggle_id(ui.ctx(), egui::Popup::default_response_id(resp));
-    }
+/// Where the word of a [`menu_tool`] ends, for its badge (KEY-016): the caret is after it.
+fn menu_face(s: f32) -> Face {
+    Face::Text { pad: 18.0 * s }
+}
+
+/// A popup under a menu button, opened by a click; the entry the person chose.
+fn popup<T>(resp: &egui::Response, content: impl FnOnce(&mut Ui) -> Option<T>) -> Option<T> {
     let mut out = None;
     egui::Popup::from_toggle_button_response(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClick).show(|ui| {
         ui.set_min_width(170.0);
@@ -136,11 +143,6 @@ fn insertion_row(ui: &mut Ui, row: Insertion, enabled: bool) -> bool {
 }
 
 impl ThesisBar {
-    /// Open the menu of a button in the next frame (its key, KEY-015).
-    pub fn open(&mut self, menu: Menu) {
-        self.open_request = Some(menu);
-    }
-
     /// Draw the bar centred under the formatting toolbar; returns what a click asked for.
     pub fn show(&mut self, ui: &mut Ui, info: &Info, look: Look) -> Option<Request> {
         let full = ui.available_width();
@@ -149,7 +151,8 @@ impl ThesisBar {
             ui.add_space(pad);
             self.frame(ui, info, look)
         });
-        let (size, req) = frame.inner;
+        let (size, req, menus) = frame.inner;
+        let req = self.keys_under(ui, info, look, &menus).or(req);
         let width = if size.y > BUTTON * look.scale * 1.5 { full } else { size.x };
         if (width - self.width).abs() > 0.5 {
             self.width = width;
@@ -158,9 +161,10 @@ impl ThesisBar {
         req
     }
 
-    fn frame(&mut self, ui: &mut Ui, info: &Info, look: Look) -> (Vec2, Option<Request>) {
+    /// The bar itself: its size, what a click asked for, and the three menu buttons.
+    fn frame(&mut self, ui: &mut Ui, info: &Info, look: Look) -> (Vec2, Option<Request>, Vec<egui::Response>) {
         let mut out = None;
-        let open = self.open_request.take();
+        let mut menus = Vec::new();
         let (s, cell) = (look.scale, info.cell);
         let resp = egui::Frame::new().fill(theme::palette().bg_secondary).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(6, 3)).show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
@@ -172,6 +176,7 @@ impl ThesisBar {
                     if enabled {
                         look.badges.paint(ui, r.rect, action);
                     }
+                    let r = key_hover_of(r, look.keys, action);
                     r.clicked().then_some(req)
                 };
                 asks.push(button(ui, "[@]", mono, !cell, "Insert citation: pick a key of the bibliography ([@key])", Action::NoteCite, Request::Cite));
@@ -182,10 +187,12 @@ impl ThesisBar {
                 // Insert: the markers and the blocks
                 let r = menu_tool(ui, s, "Insert", "Insert a marker or a block of the thesis", !cell);
                 if !cell {
-                    look.badges.paint(ui, r.rect, Action::NoteMarkers);
+                    look.badges.paint_on(ui, r.rect, menu_face(s), Action::NoteMarkers);
                 }
+                let r = key_hover_of(r, look.keys, Action::NoteMarkers);
+                menus.push(r.clone());
                 let note = info.note;
-                asks.push(popup(ui, &r, open == Some(Menu::Insert) && !cell, |ui| {
+                asks.push(popup(&r, |ui| {
                     let mut pick = None;
                     for row in Insertion::menu() {
                         let Some(row) = row else {
@@ -206,10 +213,12 @@ impl ThesisBar {
                 let applies = !cell && edit::part_applies(note, info.sel.clone(), info.in_book);
                 let r = menu_tool(ui, s, "Part", "Part of the thesis: abstract, declaration, preface, appendix, chapter", applies);
                 if applies {
-                    look.badges.paint(ui, r.rect, Action::NotePart);
+                    look.badges.paint_on(ui, r.rect, menu_face(s), Action::NotePart);
                 }
+                let r = key_hover_of(r, look.keys, Action::NotePart);
+                menus.push(r.clone());
                 let in_book = info.in_book;
-                asks.push(popup(ui, &r, open == Some(Menu::Part) && applies, |ui| {
+                asks.push(popup(&r, |ui| {
                     let mut pick = None;
                     for part in Part::ALL {
                         if entry(ui, part.label(), true, false) {
@@ -225,13 +234,15 @@ impl ThesisBar {
                 };
                 let r = menu_tool(ui, s, "Captions", &tip, !cell);
                 if !cell {
-                    look.badges.paint(ui, r.rect, Action::NoteCaptions);
+                    look.badges.paint_on(ui, r.rect, menu_face(s), Action::NoteCaptions);
                 }
+                let r = key_hover_of(r, look.keys, Action::NoteCaptions);
+                menus.push(r.clone());
                 let (caption_text, top_name) = (info.captions_in.map_or(note, |t| t.text), info.captions_in.map(|t| t.name));
-                asks.push(popup(ui, &r, open == Some(Menu::Captions) && !cell, |ui| {
+                asks.push(popup(&r, |ui| {
                     let mut pick = None;
                     if let Some(name) = top_name {
-                        ui.label(egui::RichText::new(format!("in {name}, the top note of the book")).small().color(theme::palette().muted));
+                        ui.label(egui::RichText::new(format!("in {name}, the top note of the book")).color(theme::palette().muted));
                     }
                     for (floats, name) in [(Floats::Tables, "Table"), (Floats::Figures, "Figure")] {
                         let now = edit::caption_at(caption_text, floats);
@@ -252,6 +263,6 @@ impl ThesisBar {
                 out = asks.into_iter().flatten().next();
             });
         });
-        (resp.response.rect.size(), out)
+        (resp.response.rect.size(), out, menus)
     }
 }

@@ -1,0 +1,55 @@
+format = 1
+name = "NAV SD 101"
+title = "AV-over-IP scaling decoder, 1G"
+description = "Takes a NAV stream from the network and shows it over HDMI."
+role = "decoder"
+keywords = ["nav", "av over ip", "decoder"]
+source = "Specifications NAV SD 101, 5503-D6; NAV system brochure rev. D1 (article number)"
+body = "box"
+
+[[variants]]
+article = "60-1525-14"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "nav-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "NAV 1G LAN (PoE+)"
+protocol = "NAV"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR"
+modes = ["ir"]
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

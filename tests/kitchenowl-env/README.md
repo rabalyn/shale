@@ -1,7 +1,7 @@
 # KitchenOwl test environment
 
-KitchenOwl 0.9.1 (one container with SQLite), pinned by tag and digest, on `http://127.0.0.1:18145`, limited to 1 GB of memory. No
-test suite uses it yet. All data is invented, and the stack never talks to anybody's own KitchenOwl.
+KitchenOwl 0.9.1 (one container with SQLite), pinned by tag and digest, on `http://127.0.0.1:18145`, limited to 1 GB of memory. The suite
+`kitchenowl_env` (below) uses it. All data is invented, and the stack never talks to anybody's own KitchenOwl.
 
 ```sh
 tests/kitchenowl-env/kitchenowl-env.sh up       # start and seed
@@ -9,6 +9,49 @@ tests/kitchenowl-env/kitchenowl-env.sh seed     # add what is missing, make the 
 tests/kitchenowl-env/kitchenowl-env.sh down     # stop; the data stays
 tests/kitchenowl-env/kitchenowl-env.sh reset    # remove the container, the volume and the tokens
 ```
+
+## The suite `kitchenowl_env`
+
+It has two parts (DEV-243). `crates/shale-addon-kitchenowl/tests/env.rs`: the add-on's code, in the test's process, reads this stack through a stand-in
+for the host that lets only `GET` and the writing forms of the add-on's manifest to this address through, with the tokens below.
+It expects the data of the seed; the cases that write (KOW-024 to KOW-026) put back what they change.
+`src/link_env_tests/kitchenowl_env.rs`: the real helper `shale-source-kitchenowl`, started by the real host, with the window's source of
+shared lists; a small proxy (`switch.rs`) cuts the connection or loses an answer. Each case that writes makes a household of its own for
+Anna and Ben and takes it away again.
+
+`.forgejo/scripts/env-tests.sh` runs it (suite `kitchenowl_env`) when the add-on,
+the host's side of shared lists or this folder changed; by hand:
+
+```sh
+tests/kitchenowl-env/kitchenowl-env.sh up
+cargo test -p shale-addon-kitchenowl --test env -- --ignored kitchenowl_env --test-threads=1
+cargo build -p shale-addon-kitchenowl && cargo test -p shale -- --ignored kitchenowl_env --test-threads=1
+tests/kitchenowl-env/kitchenowl-env.sh reset
+```
+
+## Side by side with the official app
+
+`side_by_side.py` leads through KOW-011 (#1794): Anna works in Shale, Ben in the web version of the official app, on the same lists. It
+says what each does next, cuts the connection or loses an answer where a step needs it, and after each step compares everything the server
+holds, field by field, with what may have changed, and Shale's writing requests with those the step allows. 18 steps: `side_by_side.py
+list`. It covers what Shale can change today (add, tick off, put back, amount); pictures, categories and recipes come with their steps.
+
+```sh
+tests/kitchenowl-env/kitchenowl-env.sh reset && tests/kitchenowl-env/kitchenowl-env.sh up   # the steps expect the seed's data
+cd tests/kitchenowl-env
+python3 side_by_side.py relay &                                   # http://localhost:18146, between Shale and the server
+sh side-by-side-shale.sh <target folder>/debug/shale &            # Anna's Shale, with a profile and a pretend keyring of its own
+python3 side_by_side.py start
+python3 side_by_side.py next                                      # again and again; --play does Ben's part without the app
+./kitchenowl-env.sh reset                                         # at the end; the relay and Shale are stopped before
+```
+
+Before `start`: in Shale switch on the KitchenOwl add-on, add an account with the address `http://localhost:18146` and the token
+`KITCHENOWL_ANNA` of `.work/tokens.env`, and press "Check the account"; open `http://localhost:18145` in a browser and sign in as `ben`.
+A run with the app comes first, a run with `--play` shows that the requests sent for Ben do the same. The report is
+`.work/side/report.txt`; keep it before `reset`, which removes `.work`. `next` compares for up to 90 seconds, since Shale asks every 30.
+
+The program itself is tested without a server: `python3 side_by_side_test.py`.
 
 ## Accounts
 

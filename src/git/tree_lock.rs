@@ -335,7 +335,11 @@ impl TreeGuard {
     /// that writes in `root` and was given the guard of another vault, or of none, writes nothing (SYNC-145). Never a panic.
     pub fn covers(&self, root: &Path) -> io::Result<()> {
         if self.0.is_for(root) {
-            return Ok(());
+            // the folder of the vault must still be there: a write must not make it again (DATA-050)
+            return match self.0 .0.scope {
+                Scope::Vault(_) => crate::vault::place::check(root),
+                _ => Ok(()),
+            };
         }
         Err(io::Error::other(format!("Nothing was written: the files in {} are not the ones this lock is held for.", root.display())))
     }

@@ -72,13 +72,13 @@ impl T {
     /// everything below moves down by then, so a click on a place read before that misses.
     fn open_sync_settings(&mut self) {
         self.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.hl.frames(&mut self.app, 1);
             if self.app.sync.managed.detection.is_some() {
                 break;
             }
-            assert!(t.elapsed() < Duration::from_secs(60), "the look for git did not end");
+            assert!(Instant::now() < end, "the look for git did not end");
             std::thread::sleep(Duration::from_millis(10));
         }
         self.hl.frames(&mut self.app, 3);
@@ -97,7 +97,7 @@ impl T {
 
     /// Frames until no job and no test sync runs.
     fn settle(&mut self) {
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.hl.frames(&mut self.app, 1);
             let idle = self.app.sync.setup.wizard.as_ref().is_none_or(|w| !w.busy()) && !self.app.sync.running();
@@ -105,7 +105,7 @@ impl T {
                 self.hl.frames(&mut self.app, 3);
                 return;
             }
-            assert!(t.elapsed() < Duration::from_secs(60), "the job did not end");
+            assert!(Instant::now() < end, "the job did not end");
             std::thread::sleep(Duration::from_millis(10));
         }
     }
@@ -395,11 +395,11 @@ fn sync_080_a_failed_test_sync_says_the_diagnosis_and_links_the_guide_section() 
     assert!(t.shows("ssh-add in a terminal"), "{:?}", t.painted());
     t.click("How to fix this (opens the user guide)");
     let want = guide.join(format!("userguide-{}", env!("CARGO_PKG_VERSION")));
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.vault.as_ref().map(|v| v.root.clone()) != Some(want.clone()) {
         t.hl.frames(&mut t.app, 1);
         std::thread::sleep(Duration::from_millis(10));
-        assert!(start.elapsed() < Duration::from_secs(60), "the guide did not open");
+        assert!(Instant::now() < end, "the guide did not open");
     }
     assert!(t.app.sync.setup.wizard.is_none(), "the wizard of the vault that was left is closed");
     let open: Vec<_> = t.app.tabbar.tabs.iter().filter_map(|x| x.view.path().map(Path::to_path_buf)).collect();
@@ -725,9 +725,9 @@ fn sync_062_a_vault_with_git_inside_a_cloud_folder_is_warned_and_offered_the_mov
     t.hl.frames(&mut t.app, 3);
     assert!(t.has_button("Move the repository out"), "{:?}", t.painted());
     t.click("Move the repository out");
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.setup.moveout.running() {
-        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(10));
         t.hl.frames(&mut t.app, 1);
     }
@@ -764,9 +764,9 @@ fn sync_061_the_detection_runs_in_a_job_when_the_page_is_shown_for_a_new_vault()
     t.app.sync.setup.forget_vault();
     std::fs::create_dir_all(t.vault.join(".stfolder")).unwrap();
     t.app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::SYNC));
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.setup.findings(&t.vault).is_empty() {
-        assert!(start.elapsed() < Duration::from_secs(30), "no finding");
+        assert!(Instant::now() < end, "no finding");
         t.hl.frames(&mut t.app, 1);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -866,9 +866,9 @@ fn sync_072_advanced_connect_moves_a_local_history_in_a_job_and_syncs() {
     t.hl.frames(&mut t.app, 3);
     t.click("Connect");
     // a job: it runs beside the frames, and nothing of the history starts beside it
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.setup.joining.job.is_some() || t.app.sync.running() {
-        assert!(start.elapsed() < Duration::from_secs(60), "the connection did not end");
+        assert!(Instant::now() < end, "the connection did not end");
         t.hl.frames(&mut t.app, 1);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -966,9 +966,9 @@ fn job_027_the_detection_is_a_quiet_task_and_waits_while_its_task_is_listed() {
     drop(held);
     t.app.sync.setup.detect_for(&t.vault, &ctx, &t.app.busy);
     assert!(t.app.sync.setup.detect.job.is_some() && t.app.sync.setup.detect.for_vault.as_deref() == Some(t.vault.as_path()));
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.setup.detect.job.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(Instant::now() < end);
         t.app.sync.setup.poll_detect();
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -995,9 +995,9 @@ fn job_027_moving_the_repository_out_is_a_task_that_cannot_stop_and_its_button_i
     t.app.start_moveout();
     assert_eq!(t.app.busy.list().len(), 1, "a second move is not started");
     std::fs::write(&gate, "").unwrap();
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.setup.moveout.running() {
-        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(10));
         t.hl.frames(&mut t.app, 1);
     }
@@ -1024,9 +1024,9 @@ fn job_027_advanced_connect_is_a_task_with_its_text_and_its_button_is_off_while_
     t.app.start_join(t.vault.clone(), "elsewhere".into());
     assert_eq!(t.app.busy.list().len(), 1, "a second connection is not started");
     std::fs::write(&gate, "").unwrap();
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.sync.setup.joining.job.is_some() || t.app.sync.running() {
-        assert!(start.elapsed() < Duration::from_secs(60));
+        assert!(Instant::now() < end);
         t.hl.frames(&mut t.app, 1);
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -1067,9 +1067,9 @@ fn job_010_closing_the_wizard_stops_its_call_at_the_next_safe_point_and_keeps_no
     assert!(t.app.sync.setup.wizard.is_none(), "the dialog is closed");
     assert!(t.app.busy.info(&super::WIZARD_CALL).is_some_and(|i| i.id == task.id && i.cancelling), "the task stays listed, stopping");
     gate.store(true, Ordering::SeqCst);
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while t.app.busy.is_running(&super::WIZARD_CALL) {
-        assert!(start.elapsed() < Duration::from_secs(30));
+        assert!(Instant::now() < end);
         std::thread::sleep(Duration::from_millis(10));
     }
     let host = base.trim_start_matches("http://").to_string();

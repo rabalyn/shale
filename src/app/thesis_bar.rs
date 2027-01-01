@@ -99,19 +99,48 @@ impl ShaleApp {
             self.toggle_thesis_bar();
             return;
         }
-        if tab.reading || !self.thesis_bar_shown(&rel, active) {
+        if tab.reading {
             return;
         }
-        let cell = tab.editor.in_cell();
-        let editor = &mut self.tabbar.tabs[active].editor;
+        // a menu's list opens at the cursor while the bar is not shown
+        let menu = match a {
+            K::NoteMarkers => Some(Menu::Insert),
+            K::NotePart => Some(Menu::Part),
+            K::NoteCaptions => Some(Menu::Captions),
+            _ => None,
+        };
+        if let Some(menu) = menu {
+            let in_book = self.thesis_book(&rel).is_some();
+            let ctx = self.ctx.clone();
+            if let (Some(ctx), Some(doc)) = (ctx, self.notes.get(&rel).filter(|d| d.unreadable.is_none())) {
+                self.tabbar.tabs[active].editor.key_thesis_menu(&ctx, menu, &doc.text, in_book);
+            }
+            return;
+        }
+        if self.thesis_bar_shown(&rel, active) {
+            self.thesis_press(&rel, a);
+        }
+    }
+
+    /// Citation, Reference, Label or Formula… chosen by name in the command palette: asked for, so the bar need not be shown (KEY-090).
+    pub(crate) fn thesis_chosen(&mut self, a: crate::keys::Action) {
+        let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) else { return };
+        tab.editor.close_insert_keys();
+        let View::Note(rel) = tab.view.clone() else { return };
+        if !tab.reading {
+            self.thesis_press(&rel, a);
+        }
+    }
+
+    /// What the buttons Citation, Reference, Label and Formula… do in the open note; all but Formula are off in a table cell.
+    fn thesis_press(&mut self, rel: &Path, a: crate::keys::Action) {
+        use crate::keys::Action as K;
+        let cell = self.tabbar.tabs[self.tabbar.active].editor.in_cell();
         match a {
-            K::NoteMarkers => editor.key_thesis_menu(Menu::Insert),
-            K::NotePart => editor.key_thesis_menu(Menu::Part),
-            K::NoteCaptions => editor.key_thesis_menu(Menu::Captions),
-            K::NoteFormula => self.thesis_request(&rel, Request::Formula),
-            K::NoteCite if !cell => self.thesis_request(&rel, Request::Cite),
-            K::NoteReference if !cell => self.thesis_request(&rel, Request::Reference),
-            K::NoteLabel if !cell => self.thesis_request(&rel, Request::Label),
+            K::NoteFormula => self.thesis_request(rel, Request::Formula),
+            K::NoteCite if !cell => self.thesis_request(rel, Request::Cite),
+            K::NoteReference if !cell => self.thesis_request(rel, Request::Reference),
+            K::NoteLabel if !cell => self.thesis_request(rel, Request::Label),
             _ => {}
         }
     }

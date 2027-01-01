@@ -346,9 +346,10 @@ pub fn load(vault_root: &std::path::Path) -> Option<TagWords> {
 }
 
 pub fn save(vault_root: &std::path::Path, tw: &TagWords) -> std::io::Result<()> {
+    crate::vault::place::check(vault_root)?;
     let p = file_in(vault_root);
     if let Some(d) = p.parent() {
-        std::fs::create_dir_all(d)?;
+        crate::fsutil::make_dirs_in(vault_root, d)?;
     }
     crate::fsutil::write_atomic_in(vault_root, &p, serde_json::to_string_pretty(tw).unwrap_or_default().as_bytes())
 }
@@ -547,10 +548,10 @@ mod tests {
         let (v, d) = vault_with_notes("memory");
         let busy = Busy::default();
         let mut learner = TagLearner::new();
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         learner.tick(Some(&v), &busy, None);
         while busy.is_running(&TAG_LEARNING) {
-            assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
+            assert!(std::time::Instant::now() < end, "learning ends");
             assert!(learner.tick(Some(&v), &busy, None).is_empty());
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -578,9 +579,9 @@ mod tests {
         assert_eq!(busy.list_at(info.started + LISTED_AFTER).iter().map(|t| t.label.as_str()).collect::<Vec<_>>(), ["Learning the words of the tags…"]);
         // one at a time
         assert!(busy.begin(TAG_LEARNING, "again").is_none());
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while busy.is_running(&TAG_LEARNING) {
-            assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
+            assert!(std::time::Instant::now() < end, "learning ends");
             assert!(learner.tick(Some(&v), &busy, None).is_empty());
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -677,10 +678,10 @@ mod tests {
         let (busy, tree) = (Busy::default(), crate::git::TreeLock::for_vault(&d));
         let other = tree.try_hold().unwrap();
         let mut learner = TagLearner::new();
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         learner.tick(Some(&v), &busy, Some(&tree));
         while busy.is_running(&TAG_LEARNING) {
-            assert!(start.elapsed() < Duration::from_secs(20), "learning ends");
+            assert!(std::time::Instant::now() < end, "learning ends");
             learner.tick(Some(&v), &busy, Some(&tree));
             std::thread::sleep(Duration::from_millis(2));
         }

@@ -189,7 +189,7 @@ mod tests {
     }
 
     fn wait_for(c: &MediaCache, account: &str, key: &MediaKey) -> MediaState {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             let (s, _) = c.lookup(account, key);
             if s != MediaState::Loading || Instant::now() > end {

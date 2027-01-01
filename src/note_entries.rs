@@ -101,7 +101,9 @@ pub fn actions() -> impl Iterator<Item = Action> {
             Action::NoteChangeType,
             Action::NoteGroup,
             Action::NoteInsertMenu,
+            Action::NoteLinkMenu,
         ])
+        .chain([Action::NoteMarkers, Action::NotePart, Action::NoteCaptions])
         .chain([Action::NoteFormula, Action::NoteCite, Action::NoteReference, Action::NoteLabel, Action::NoteCopyCode, Action::LinkDownload])
 }
 

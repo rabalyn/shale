@@ -897,12 +897,15 @@ impl Fx {
         self.hl.frames(&mut self.app, 3);
     }
 
-    /// The badges one frame draws with these modifiers held: the text and the place of each.
+    /// The badges one frame draws with these modifiers held: the text and the place of each. A badge is told by its size
+    /// and its strong colour: the status bar has text of the same size (`theme::mark_font`), in another colour.
     fn badges(&mut self, mods: Modifiers) -> Vec<(String, Pos2)> {
         fn walk(s: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
             match s {
                 egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|sec| sec.format.font_id.size == crate::key_badges::FONT_SIZE) => out.push((t.galley.text().to_string(), t.pos)),
+                egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|sec| sec.format.font_id.size == crate::key_badges::FONT_SIZE && sec.format.color == crate::theme::palette().text_strong) => {
+                    out.push((t.galley.text().to_string(), t.pos))
+                }
                 _ => {}
             }
         }
@@ -1404,7 +1407,8 @@ impl Fx {
     /// Read the `.bib` files the open note asks for.
     fn read_bibliography(&mut self) {
         let ctx = self.hl.ctx().clone();
-        for _ in 0..1000 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             self.app.bib_tick(&ctx);
             if !self.app.bib.running() {
                 break;
@@ -1497,15 +1501,28 @@ fn edit_130_the_thesis_bar_is_off_by_default_each_of_the_ways_shows_it_and_no_fo
 
 // spec: EDIT-130, EDIT-131, EDIT-150, KEY-015
 #[test]
-fn edit_130_the_thesis_actions_are_definable_and_have_no_default_key() {
+fn edit_130_the_thesis_actions_are_definable_and_all_but_the_toggle_have_a_default_key() {
     let linux = crate::keys::Keymap::for_os(false);
     for id in ["note.cite", "note.reference", "note.label", "note.thesis_insert", "note.thesis_part", "note.thesis_captions", "note.formula", "note.thesis_bar"] {
         let def = crate::keys::defs().find(|d| d.id == id).unwrap_or_else(|| panic!("{id} is a definable action"));
         assert_eq!(def.scope, crate::keys::Scope::NoteView, "{id}");
-        assert!(linux.bindings(def.action).is_empty(), "{id} has no default key");
+        assert_eq!(linux.bindings(def.action).is_empty(), id == "note.thesis_bar", "{id}");
         assert!(def.action.is_thesis_button());
     }
     assert!(!crate::keys::Action::NoteBold.is_thesis_button());
+}
+
+// spec: KEY-090, EDIT-492
+#[test]
+fn edit_492_an_arrow_takes_over_an_open_menu_of_the_thesis_bar() {
+    let note = "---\nlatex-template: book\n---\ntwo\n";
+    for menu in [INSERT_MENU, CAPTIONS_MENU] {
+        let mut fx = Fx::new("edit-492-thesis-over", note);
+        fx.click(menu);
+        assert!(!fx.editor().insert_keys_open());
+        fx.press(egui::Key::ArrowDown, NONE);
+        assert!(fx.editor().insert_keys_open(), "{menu}");
+    }
 }
 
 // spec: EDIT-131
@@ -1695,15 +1712,11 @@ fn edit_150_in_a_table_cell_the_formula_button_acts_on_the_cell_and_the_other_th
 
 // spec: EDIT-150, KEY-015
 #[test]
-fn edit_150_the_formula_action_has_no_default_key_and_opens_the_builder_when_bound() {
+fn edit_150_the_formula_key_opens_the_builder_while_the_bar_is_shown() {
     let mut fx = Fx::new("thesis-formula-key", "one two\n");
-    assert!(crate::keys::Keymap::for_os(false).bindings(crate::keys::Action::NoteFormula).is_empty(), "no default key");
     fx.app.cfg.thesis_toolbar = true;
     fx.hl.frames(&mut fx.app, 3);
-    fx.alt_key(Key::Z, "z");
-    assert!(fx.app.modal.is_none(), "nothing happens while no key is bound");
-    fx.app.keymap.set(crate::keys::Action::NoteFormula, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
-    fx.alt_key(Key::Z, "z");
+    fx.press(Key::E, Modifiers::ALT | Modifiers::SHIFT);
     assert!(fx.modal_is(|m| matches!(m, crate::app::Modal::Formula(_))), "the key does what the button does");
 }
 
@@ -2599,4 +2612,212 @@ fn edit_492_in_a_table_cell_the_list_passes_over_its_grey_entries_and_says_why()
     fx.hl.click(&mut fx.app, at + egui::Vec2::new(4.0, 6.0), PointerButton::Primary);
     assert!(fx.editor().insert_keys_open(), "a click on a grey row does nothing");
     assert_eq!(fx.text(), before);
+}
+
+// spec: KEY-016, KEY-090
+#[test]
+fn key_016_the_insert_button_shows_one_badge_the_lists_key_before_the_callout_menus() {
+    let mut fx = Fx::new("badge-insert", "one two three\n");
+    let button = fx.hl.find_label(&mut fx.app, "Insert");
+    let at_button = |fx: &mut Fx| fx.badges(Modifiers::ALT).into_iter().filter(|(_, p)| button.expand(8.0).contains(*p)).map(|(t, _)| t).collect::<Vec<_>>();
+    assert_eq!(at_button(&mut fx), vec!["\u{21e7}I".to_string()]);
+    fx.app.keymap.set(crate::keys::Action::NoteCallout, crate::keys::Binding::parse("Alt+Z").unwrap()).unwrap();
+    assert_eq!(at_button(&mut fx), vec!["\u{21e7}I".to_string()], "both have a key: one badge, the list's");
+    fx.app.keymap.clear(crate::keys::Action::NoteInsertMenu);
+    assert_eq!(at_button(&mut fx), vec!["Z".to_string()], "the callout menu's key when the list has none");
+}
+
+/// The buttons with an Alt key that the note view shows with the thesis bar and a history to go through; each must draw its badge.
+const DRAWN_HERE: [crate::keys::Action; 30] = {
+    use crate::keys::Action as A;
+    [
+        A::Back,
+        A::Forward,
+        A::SidebarLeft,
+        A::SidebarRight,
+        A::NoteBold,
+        A::NoteItalic,
+        A::NoteStrike,
+        A::NoteBullet,
+        A::NoteNumbered,
+        A::NoteTask,
+        A::NoteQuote,
+        A::NoteHighlightColour,
+        A::NoteFontColour,
+        A::NoteHighlightPalette,
+        A::NoteFontPalette,
+        A::NoteHeading,
+        A::NoteLinkMenu,
+        A::NoteInsertMenu,
+        A::NoteReading,
+        A::NotePreview,
+        A::NoteMenu,
+        A::NoteNewTab,
+        A::NoteCite,
+        A::NoteReference,
+        A::NoteLabel,
+        A::NoteMarkers,
+        A::NotePart,
+        A::NoteCaptions,
+        A::NoteFormula,
+        A::RibbonSlot1,
+    ]
+};
+
+// spec: KEY-016
+#[test]
+fn key_016_every_action_with_an_alt_key_has_a_badge_or_a_stated_reason_for_none() {
+    use crate::keys::Action as A;
+    // buttons a person can add to the toolbar (drawn like the others, `Look::badge`)
+    let added = [A::NoteHighlight, A::NoteCode, A::NoteClear];
+    // no button: entries of a menu (the key is written there), link and card commands
+    let no_button = [
+        A::NoteCodeBlock,
+        A::NoteRule,
+        A::NotePageBreak,
+        A::NoteTable,
+        A::NoteWikiLink,
+        A::NoteWebLink,
+        A::NoteEmbed,
+        A::NoteCarousel,
+        A::LinkDownload,
+        A::LinkSize,
+        A::LinkLocation,
+        A::NoteFollowLink,
+        A::BoardCardNextLane,
+        A::BoardCardPrevLane,
+    ];
+    let linux = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
+    let listed: Vec<A> = DRAWN_HERE.iter().chain(&added).chain(&no_button).chain(&crate::mail::keys::BUTTON_KEYS).chain(&crate::keys::RIBBON_SLOTS).copied().collect();
+    let missing: Vec<A> = crate::keys::defs().map(|d| d.action).filter(|a| linux.alt_badge(*a).is_some() && !listed.contains(a)).collect();
+    assert!(missing.is_empty(), "give the button of each of these its badge (`Badges::paint`) and list it here, or say why it has none: {missing:?}");
+}
+
+// spec: KEY-016
+#[test]
+fn key_016_every_button_of_the_note_view_with_an_alt_key_shows_it_on_a_badge() {
+    let mut fx = Fx::with_files("badge-every", "# Title\n\nbody\n", &[("Other.md", "# Title\n\nbody\n")]);
+    fx.app.cfg.thesis_toolbar = true;
+    // a place behind and one ahead, for Back and Forward
+    fx.app.open(Path::new("Other.md"), false);
+    fx.hl.frames(&mut fx.app, 2);
+    fx.app.open(Path::new(NOTE), false);
+    fx.hl.frames(&mut fx.app, 2);
+    fx.alt_key(Key::ArrowLeft, "");
+    fx.hl.frames(&mut fx.app, 3);
+    // the cursor in a heading without a label: the Label button is on
+    fx.select(2, 2);
+    let texts: Vec<String> = fx.badges(Modifiers::ALT).into_iter().map(|(t, _)| t).collect();
+    for a in DRAWN_HERE {
+        let want = fx.app.keymap.alt_badge(a).unwrap();
+        assert!(texts.contains(&want), "{a:?}: no badge {want}: {texts:?}");
+    }
+}
+
+/// Where the box of the task indicator is: the smallest filled rectangle that holds its text (the text of the one task, or how
+/// many run: a slow machine may still list a job of the start beside the held ones).
+fn indicator_box(fx: &Fx, one: &str) -> egui::Rect {
+    let (_, at) = fx.hl.text.iter().find(|(t, _)| t == one || t.ends_with(" tasks running")).cloned().unwrap_or_else(|| panic!("the indicator is painted: {:?}", fx.hl.text));
+    fx.hl.rects.iter().map(|(r, _)| *r).filter(|r| r.contains(at) && r.width() < 600.0).min_by(|a, b| a.area().total_cmp(&b.area())).expect("the box of the indicator")
+}
+
+/// A held background task, listed at once.
+fn hold(fx: &mut Fx, key: &'static str, label: &str) -> crate::busy::Task {
+    let task = fx.app.busy.begin(crate::busy::Key::new(key), label).expect("the key is free");
+    fx.hl.frames(&mut fx.app, 3);
+    task
+}
+
+// spec: JOB-042
+// the break: in layout.rs `panes_ui`, anchor the indicator of the single pane at `area.right_top()` again, without `below_bars`
+#[test]
+fn job_042_the_more_menu_opens_under_a_running_task_and_the_indicator_meets_no_button_of_the_toolbar() {
+    let one = "Learning the words of the tags…";
+    let buttons = [
+        tip(Cmd::Bold),
+        tip(Cmd::Italic),
+        tip(Cmd::Strike),
+        colour_tip(false, "#FFFF00"),
+        "Highlight colours…".into(),
+        colour_tip(true, "#E53E3E"),
+        "Font colours…".into(),
+        heading_tip(),
+        tip(Cmd::Bullet),
+        tip(Cmd::Numbered),
+        tip(Cmd::Task),
+        tip(Cmd::Quote),
+        "Link to".into(),
+        "Insert".into(),
+        "More buttons".into(),
+    ];
+    for width in [1000.0, 1500.0] {
+        for count in [1, 2] {
+            let mut fx = Fx::new(&format!("ind-menu-{width}-{count}"), "one two three\n");
+            fx.hl.set_size(egui::vec2(width, 900.0));
+            let _first = hold(&mut fx, "test-first", one);
+            let _second = (count == 2).then(|| hold(&mut fx, "test-second", "Syncing with git…"));
+            let found: Vec<egui::Rect> = buttons.iter().filter_map(|label| fx.hl.try_label(&mut fx.app, label)).collect();
+            assert!(found.len() > 2, "buttons of the toolbar were found: {found:?}");
+            let shown = indicator_box(&fx, one);
+            for button in &found {
+                assert!(!shown.intersects(*button), "the indicator {shown:?} covers {button:?} ({width}, {count} tasks)");
+            }
+            fx.click("More buttons");
+            assert!(fx.has(&tip(Cmd::Highlight)), "the menu opened ({width}, {count} tasks)");
+            fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(egui::pos2(5.0, 5.0))]);
+            fx.hl.frames(&mut fx.app, 3);
+            assert!(!fx.hl.text.iter().any(|(t, _)| t.ends_with(" s")), "the list of tasks was not pinned open ({width}, {count} tasks): {:?}", fx.hl.text);
+        }
+    }
+}
+
+// spec: JOB-042
+// the break: in layout.rs `note_bars`, set `end = ui.cursor().min.y` right after `ui.add_space(2.0)`, so the space counts as a bar
+#[test]
+fn job_042_without_bars_over_the_text_the_indicator_is_where_it_is_over_any_view() {
+    let one = "Syncing with git…";
+    let mut fx = Fx::new("ind-nobars", "one two three\n");
+    let _task = hold(&mut fx, "test-first", one);
+    let with_toolbar = indicator_box(&fx, one).min.y;
+    fx.app.cfg.format_toolbar = false;
+    fx.hl.frames(&mut fx.app, 3);
+    let toolbar_off = indicator_box(&fx, one).min.y;
+    fx.app.cfg.format_toolbar = true;
+    fx.app.tabbar.tabs[fx.app.tabbar.active].reading = true;
+    fx.hl.frames(&mut fx.app, 3);
+    let reading = indicator_box(&fx, one).min.y;
+    fx.app.show_view(crate::app::View::Unlinked, false);
+    fx.hl.frames(&mut fx.app, 3);
+    let no_note = indicator_box(&fx, one).min.y;
+    assert!((toolbar_off - no_note).abs() < 0.5, "toolbar off: {toolbar_off}, no note: {no_note}");
+    assert!((reading - no_note).abs() < 0.5, "reading view: {reading}, no note: {no_note}");
+    assert!(with_toolbar > no_note + 20.0, "below the toolbar: {with_toolbar}, no note: {no_note}");
+}
+
+// spec: JOB-042
+// the break: in layout.rs `panes_ui`, anchor the indicator of the single pane at `area.right_top()` again, without `below_bars`
+#[test]
+fn job_042_the_indicator_is_below_the_find_bar_and_moves_in_the_frame_that_shows_the_toolbar() {
+    let one = "Syncing with git…";
+    let mut fx = Fx::new("ind-find", "one two three\n");
+    let _task = hold(&mut fx, "test-first", one);
+    let ctx = fx.hl.ctx().clone();
+    let text = fx.text();
+    fx.app.tabbar.tabs[fx.app.tabbar.active].editor.open_find(&ctx, &text);
+    fx.hl.frames(&mut fx.app, 3);
+    let field = fx.hl.ctx().read_response(crate::find_bar::field_id(fx.editor_id())).expect("the find field is drawn").rect;
+    let shown = indicator_box(&fx, one);
+    assert!(shown.min.y > field.max.y, "below the find bar: indicator {shown:?}, field {field:?}");
+
+    let mut fx = Fx::new("ind-frame", "one two three\n");
+    fx.app.cfg.format_toolbar = false;
+    let _task = hold(&mut fx, "test-first", one);
+    let without = indicator_box(&fx, one).min.y;
+    fx.app.cfg.format_toolbar = true;
+    fx.hl.frame(&mut fx.app, vec![]);
+    let first = indicator_box(&fx, one).min.y;
+    fx.hl.frames(&mut fx.app, 3);
+    let later = indicator_box(&fx, one).min.y;
+    assert!(later > without + 20.0, "below the toolbar: {later}, without it: {without}");
+    assert!((first - later).abs() < 0.5, "at its place in the first frame: {first}, later {later}");
 }

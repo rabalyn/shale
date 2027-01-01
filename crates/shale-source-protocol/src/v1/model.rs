@@ -169,6 +169,9 @@ pub struct Manifest {
     /// The note templates of the add-on (EXT-127, TOML `[[templates]]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub templates: Vec<TemplateDecl>,
+    /// The shape sets the add-on ships as package data (SHAPE-001, TOML `[[shape_sets]]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shape_sets: Vec<super::shapes::ShapeSetDecl>,
     /// The catalogue of template sets the add-on ships as package data (EXT-272, TOML `[catalogue]`); an older host ignores the table.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalogue: Option<super::catalogue::CatalogueDecl>,
@@ -189,6 +192,15 @@ pub struct Manifest {
     /// The note types of the add-on, as data only (EXT-157, TOML `[[note_types]]`): the host checks every entry and skips the bad ones (EXT-158).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub note_types: Vec<super::note_types::NoteTypeDecl>,
+    /// The languages of the add-on's own files `i18n/<tag>.ftl` in its package (feature `texts`, EXT-581); an older host ignores it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages: Vec<String>,
+    /// The add-on's shared lists (feature `shared-lists`, EXT-561, TOML `[shared_lists]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shared_lists: Option<super::shared_lists::SharedListsDecl>,
+    /// The pictures the add-on's entries name (EXT-572, TOML `[icon_pack]`); an older host ignores the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon_pack: Option<super::shared_lists::IconPackDecl>,
 }
 
 fn text_or_nothing<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
@@ -500,12 +512,16 @@ pub(crate) mod fixtures {
             engines: vec![],
             file_formats: vec![],
             templates: vec![],
+            shape_sets: vec![],
             catalogue: None,
             links: vec![],
             default_enabled: false,
             icon: None,
             name: None,
             note_types: vec![],
+            languages: vec![],
+            shared_lists: None,
+            icon_pack: None,
         }
     }
 }

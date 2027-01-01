@@ -24,10 +24,10 @@ fn refresh_counts_again_and_a_changed_setting_prunes_that_cache_after_it_settled
     app.usage.saved = Some(Err("old count".into()));
     assert!(!app.usage_ask(Ask::Refresh), "the dialog stays open");
     assert!(app.usage.saved.is_none(), "counting again: the old numbers are gone until the new ones are in");
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while app.usage.saved.is_none() {
         app.usage_tick();
-        assert!(start.elapsed() < Duration::from_secs(40), "the count did not end");
+        assert!(Instant::now() < end, "the count did not end");
         std::thread::sleep(Duration::from_millis(10));
     }
     assert!(matches!(app.usage.saved, Some(Ok(_))));
@@ -48,10 +48,10 @@ fn chat_426_a_clear_of_a_matrix_media_cache_goes_to_the_client_once_and_its_answ
     assert!(!app.usage_ask(Ask::ClearMatrixMedia("m1".into())), "the dialog stays open");
     assert!(app.usage.busy.info(&crate::data_usage::DataUsage::matrix_key("m1")).is_some(), "the task is listed until the client answers");
     app.usage_ask(Ask::ClearMatrixMedia("m1".into()));
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while said(&app).is_empty() {
         app.chat_tick(&ctx);
-        assert!(start.elapsed() < Duration::from_secs(20), "the client did not answer");
+        assert!(Instant::now() < end, "the client did not answer");
         std::thread::sleep(Duration::from_millis(5));
     }
     assert_eq!(said(&app), ["Matrix media cache of m1 cleared: 0 bytes freed."], "told once, although it was asked twice");
@@ -68,9 +68,9 @@ fn a_finished_picture_cache_clear_or_prune_makes_the_window_forget_the_pictures_
     for kind in [Kind::Clear, Kind::Prune] {
         let images = crate::image_cache::ImageCache::new(&ctx, d.join("pictures"));
         assert_eq!(images.get(url), None);
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !images.failed(url) {
-            assert!(start.elapsed() < Duration::from_secs(40), "the address was not refused");
+            assert!(Instant::now() < end, "the address was not refused");
             std::thread::sleep(Duration::from_millis(10));
         }
         app.social.images = Some(images);
@@ -147,10 +147,10 @@ fn the_dialog_counts_the_outside_media_of_the_open_vault_and_again_after_a_refre
     std::fs::write(d.join("Clips.md"), "![[@Videos/a.mp4]]\n\n[[@Videos/gone.mp4]]\n").unwrap();
     app.vault.as_mut().unwrap().rescan();
     let wait = |app: &mut ShaleApp| {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while app.usage.saved.is_none() {
             app.usage_tick();
-            assert!(start.elapsed() < Duration::from_secs(40), "the count did not end");
+            assert!(Instant::now() < end, "the count did not end");
             std::thread::sleep(Duration::from_millis(10));
         }
     };
@@ -179,10 +179,10 @@ fn job_016_the_rebuild_of_the_mail_index_is_a_task_that_cancel_stops_and_a_later
     let (mut app, d) = test_app("usage-mail-task");
     app.ctx = Some(egui::Context::default());
     let cfg = app.cfg.clone();
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while app.mail.ready_store().is_none() {
         app.mail.tick(&cfg, true);
-        assert!(start.elapsed() < Duration::from_secs(40), "the store opens");
+        assert!(Instant::now() < end, "the store opens");
         std::thread::sleep(Duration::from_millis(10));
     }
     let store = app.mail.ready_store().unwrap();
@@ -195,10 +195,10 @@ fn job_016_the_rebuild_of_the_mail_index_is_a_task_that_cancel_stops_and_a_later
     let count = |store: &crate::mail::store::MailStore| store.reader().unwrap().count_messages().unwrap();
     assert_eq!(count(&store), 3);
     let wait_for_the_end = |app: &mut ShaleApp| {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while app.usage.running(CacheId::MAIL_INDEX) {
             app.usage_tick();
-            assert!(start.elapsed() < Duration::from_secs(40), "the rebuild ends");
+            assert!(Instant::now() < end, "the rebuild ends");
             std::thread::sleep(Duration::from_millis(10));
         }
     };

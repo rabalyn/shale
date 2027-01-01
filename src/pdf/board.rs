@@ -153,6 +153,8 @@ pub(super) fn draw_pages(w: &mut Writer, vault: &Vault, board: &Resolved) -> Dra
     let top = w.top + BAND;
     let room = ph - w.bottom - top - LANE_HEAD - PAD;
     let mut drawn = Drawn { first: 0, cards: Vec::new() };
+    // whose shapes the drawings of the cards show, and where the lowest card of the last page ends
+    let (mut shapes, mut page, mut low) = (crate::shapes::makers::Drawn::default(), 0, top);
     let mut first = true;
     let groups: Vec<&[crate::board::LaneView]> = if board.lanes.is_empty() { vec![&[]] } else { board.lanes.chunks(per_group).collect() };
     for (g, group) in groups.iter().enumerate() {
@@ -161,7 +163,8 @@ pub(super) fn draw_pages(w: &mut Writer, vault: &Vault, board: &Resolved) -> Dra
         let pages = spreads.iter().map(Vec::len).max().unwrap_or(1);
         let mut taken = vec![0usize; columns.len()];
         for p in 0..pages {
-            let page = w.sized_page(pw, ph, first);
+            page = w.sized_page(pw, ph, first);
+            low = top;
             if first {
                 drawn.first = page;
                 first = false;
@@ -190,18 +193,31 @@ pub(super) fn draw_pages(w: &mut Writer, vault: &Vault, board: &Resolved) -> Dra
                 }
                 let count = spreads[i].get(p).copied().unwrap_or(0);
                 for c in &columns[i][taken[i]..taken[i] + count] {
-                    draw_card(w, vault, page, [x, y, column], c);
+                    shapes.add(draw_card(w, vault, page, [x, y, column], c));
                     drawn.cards.push((page, [x, y, column, c.height], c.card.rel.clone()));
                     y += c.height + PAD;
+                    low = low.max(y);
                 }
                 taken[i] += count;
             }
         }
     }
+    // once for the whole board, at its end
+    let mut rest = w.opts.credits(shapes, width);
+    while !rest.is_empty() {
+        if low > top && low + rest.height() > ph - w.bottom {
+            page = w.sized_page(pw, ph, false);
+            low = top;
+        }
+        let part = rest.take(ph - w.bottom - low);
+        part.draw(w.doc.page(page), w.left, low, false);
+        low += part.height();
+    }
     drawn
 }
 
-fn draw_card(w: &mut Writer, vault: &Vault, page: usize, [x, y, width]: [f32; 3], c: &Boxed) {
+fn draw_card(w: &mut Writer, vault: &Vault, page: usize, [x, y, width]: [f32; 3], c: &Boxed) -> crate::shapes::makers::Drawn {
+    let mut shapes = crate::shapes::makers::Drawn::default();
     // the pictures of a drawing are part of the document before the page uses them
     let pictures = c.scene.as_ref().map(|s| add_pictures(&mut w.doc, &crate::drawing::pictures::images(s, vault, &c.card.rel)));
     let pg = w.doc.page(page);
@@ -213,7 +229,7 @@ fn draw_card(w: &mut Writer, vault: &Vault, page: usize, [x, y, width]: [f32; 3]
     }
     if let (Some(scene), Some(pictures)) = (&c.scene, &pictures) {
         base += 2.0;
-        draw_scene(pg, scene, [x + PAD, base, width - 2.0 * PAD, THUMB], false, Some(Rgba(255, 255, 255, 255)), pictures);
+        shapes = draw_scene(pg, scene, [x + PAD, base, width - 2.0 * PAD, THUMB], false, Some(Rgba(255, 255, 255, 255)), pictures);
         base += THUMB + 2.0;
     }
     if !c.chips.is_empty() {
@@ -223,4 +239,5 @@ fn draw_card(w: &mut Writer, vault: &Vault, page: usize, [x, y, width]: [f32; 3]
         base += CHIP_SIZE * 1.3;
         pg.text(TextStyle::plain(FontKind::Sans, CHIP_SIZE, GREY), x + PAD, base - CHIP_SIZE * 0.3, line);
     }
+    shapes
 }

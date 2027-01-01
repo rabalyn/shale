@@ -311,8 +311,16 @@ fn sec_071_curl_gets_the_proxy_of_the_broker_socket_and_never_a_resolved_address
         ("/run/shale-broker/1-0/s.sock", "socks5h://localhost/run/shale-broker/1-0/s.sock")
     };
     let args = proxy_args(Path::new(socket));
-    assert_eq!(args, ["--proxy", url, "--noproxy", ""], "socks5h: the broker resolves the name; an empty list: no_proxy cannot keep a host from it");
+    assert_eq!(args[..4], ["--proxy", url, "--noproxy", ""], "socks5h: the broker resolves the name; an empty list: no_proxy cannot keep a host from it");
     assert!(!args.iter().any(|a| a.contains("resolve")), "{args:?}");
+}
+
+// spec: SEC-107
+#[test]
+fn sec_107_every_curl_of_the_broker_is_told_about_withdrawn_certificates_on_windows_only() {
+    let want: &[&str] = if cfg!(windows) { &["--ssl-revoke-best-effort"] } else { &[] };
+    assert_eq!(proxy_args(Path::new("s.sock"))[4..], *want);
+    assert_eq!(crate::pdf::tex::tool_policy::download_args(Path::new("s.sock"), "https://example.org/").contains("--ssl-revoke-best-effort"), cfg!(windows));
 }
 
 // spec: SEC-071
@@ -420,6 +428,44 @@ fn sec_071_a_confined_curl_reaches_a_listed_host_through_the_broker_and_nothing_
     assert!(!run_brokered(&mut cmd).status.success(), "no connection of its own");
 }
 
+/// Who may open the null device, as the text of its descriptor (SDDL): git ends when its sandbox may not (`AC` is every AppContainer, #1575).
+#[cfg(windows)]
+fn null_device_access() -> String {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::{LocalFree, ERROR_SUCCESS};
+    use windows_sys::Win32::Security::Authorization::{ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo, SDDL_REVISION_1, SE_FILE_OBJECT};
+    use windows_sys::Win32::Security::{DACL_SECURITY_INFORMATION, LABEL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR};
+    let what = DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION;
+    let device = std::fs::File::open("NUL").unwrap();
+    let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+    let null = std::ptr::null_mut;
+    // SAFETY: `device` is an open handle; the output is a live local, freed below
+    let code = unsafe { GetSecurityInfo(device.as_raw_handle().cast(), SE_FILE_OBJECT, what, null(), null(), std::ptr::null_mut(), std::ptr::null_mut(), &mut descriptor) };
+    if code != ERROR_SUCCESS {
+        return format!("not read: {}", std::io::Error::from_raw_os_error(code as i32));
+    }
+    let (mut text, mut len) = (std::ptr::null_mut(), 0u32);
+    // SAFETY: a valid descriptor from the call above; the text is freed below, after `len` units of it were copied
+    unsafe {
+        let said = if ConvertSecurityDescriptorToStringSecurityDescriptorW(descriptor, SDDL_REVISION_1, what, &mut text, &mut len) == 0 {
+            format!("not read: {}", std::io::Error::last_os_error())
+        } else {
+            let said = String::from_utf16_lossy(std::slice::from_raw_parts(text, len as usize)).trim_end_matches('\0').to_string();
+            LocalFree(text.cast());
+            said
+        };
+        LocalFree(descriptor.cast());
+        said
+    }
+}
+
+// spec: SEC-071
+#[cfg(windows)]
+#[test]
+fn sec_071_the_access_to_the_null_device_can_be_told() {
+    assert!(null_device_access().starts_with("D:"), "{}", null_device_access());
+}
+
 // spec: SEC-071, SEC-072
 #[cfg(windows)]
 #[test]
@@ -443,7 +489,7 @@ fn sec_071_a_confined_git_reaches_a_listed_host_through_the_broker_and_nothing_e
     };
     // the pretend server is no git server: the request arriving is what counts
     let said = ask(listed, listed);
-    assert!(listed_asked.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the listed host is reached through the broker: {said}");
+    assert!(listed_asked.load(std::sync::atomic::Ordering::SeqCst) >= 1, "the listed host is reached through the broker: {said}\nthe null device: {}", null_device_access());
     let said = ask(other, listed);
     assert_eq!(other_asked.load(std::sync::atomic::Ordering::SeqCst), 0, "a host the grant does not list is refused by the broker: {said}");
 }
@@ -475,5 +521,24 @@ fn sec_103_the_socket_path_is_percent_encoded_and_decodes_to_itself() {
         for url in [true, false] {
             assert_eq!(url_path_of(&format!("/home/{name}/s.sock"), url, false), format!("/home/{as_url}/s.sock"), "{name}");
         }
+    }
+}
+
+// spec: SYNC-250, SEC-105
+#[test]
+fn sync_250_the_answer_to_an_upload_is_thrown_away_without_the_null_device_where_curl_can() {
+    for windows in [true, false] {
+        let new = Discard::for_version(windows, Some([8, 16, 0])).unwrap();
+        assert_eq!((new.args(0), new.folder()), (vec!["--out-null".into()], None));
+    }
+    for version in [Some([8, 15, 9]), None] {
+        assert_eq!(Discard::for_version(false, version).unwrap().args(3), ["-o", "/dev/null"]);
+        let old = Discard::for_version(true, version).unwrap();
+        let folder = old.folder().expect("a folder of the run's own").to_path_buf();
+        assert_eq!(old.args(3), [OsString::from("-o"), folder.join("answer-3").into()]);
+        assert_ne!(old.args(3), old.args(4), "transfers that run side by side do not share a file");
+        std::fs::write(folder.join("answer-3"), "an answer").unwrap();
+        drop(old);
+        assert!(!folder.exists(), "removed with the run");
     }
 }

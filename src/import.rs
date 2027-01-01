@@ -1078,6 +1078,8 @@ pub struct Imported {
     pub errors: Vec<String>,
     /// the notes that were not new but got a `previous` / `next` line (IMP-070)
     pub touched: Vec<PathBuf>,
+    /// the spool files of the ticked web pages that became no note (`errors` says why): the only copy of such a page, so they must stay (CLIP-073)
+    pub waiting_clips: Vec<PathBuf>,
 }
 
 /// The file name a media item is saved under: the title, with the extension of the original name, for a diagram its whole claimed suffix (EXT-519).
@@ -1356,7 +1358,16 @@ pub fn import(tree: &crate::git::TreeGuard, vault: &mut Vault, items: &[Item], o
     }
     // the index is written once the import is done (IMP-100)
     let _ = media::dedup::flush(&root);
-    Imported { notes: made, files, linked, reused, errors, touched }
+    Imported { notes: made, files, linked, reused, errors, touched, waiting_clips: waiting_clips(items, &new_paths) }
+}
+
+/// The spool files of the ticked web pages of `items` that have no note in `notes` (the note of each item, in the same order).
+fn waiting_clips(items: &[Item], notes: &[Option<PathBuf>]) -> Vec<PathBuf> {
+    let clip = |i: &Item| match &i.source {
+        Source::Clip { file, .. } if i.include => Some(file.clone()),
+        _ => None,
+    };
+    items.iter().zip(notes).filter(|(_, note)| note.is_none()).filter_map(|(i, _)| clip(i)).collect()
 }
 
 /// The contact notes of the people of an item that are ticked (made when needed) and the links to them, each once.

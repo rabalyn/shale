@@ -3,13 +3,15 @@
 //! The drawing and the dragging are in `sidebar_ui.rs`.
 
 use crate::app::RightPanel;
-use crate::config::{Config, RightViewCfg, SidebarCfg};
+use crate::config::{Config, SidebarCfg};
 use crate::layout::Icon;
 use crate::panel_sources::PanelSource;
 use crate::registry::{leak_str, Key, Registry};
 use crate::sidebar_sources::{sources, stored_id, SidebarSource, SidebarSourceDesc};
 use std::collections::HashSet;
 use std::sync::OnceLock;
+
+mod away;
 
 /// Something that has an icon in a menubar.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -261,6 +263,15 @@ pub const EQUAL: u32 = 1000;
 /// What a stored weight is kept between.
 const MIN_WEIGHT: u32 = 50;
 const MAX_WEIGHT: u32 = 100_000;
+/// The weight of a view as the settings give it: 0 is the equal share.
+fn share(stored: u32) -> u32 {
+    if stored == 0 {
+        EQUAL
+    } else {
+        stored.clamp(MIN_WEIGHT, MAX_WEIGHT)
+    }
+}
+
 /// The smallest height of a view of the right sidebar, in points (LAY-012).
 pub const MIN_VIEW_H: f32 = 80.0;
 
@@ -339,12 +350,19 @@ pub struct Layout {
     pub views: Vec<View>,
     /// icons the user removed; they are in no menubar until restored (LAY-013)
     pub hidden: Vec<Item>,
+    /// the places of panel icons of add-ons that are not registered now (EXT-620)
+    away: Vec<away::Away>,
 }
 
 impl Default for Layout {
     fn default() -> Self {
         let panels: Vec<Item> = Item::all().into_iter().filter(|i| i.is_panel()).collect();
-        Layout { ribbon: Item::all().into_iter().filter(|i| !i.is_panel() && !i.hidden_by_default()).collect(), views: vec![View::new(panels.clone(), panels[0])], hidden: Item::all().into_iter().filter(|i| i.hidden_by_default()).collect() }
+        Layout {
+            ribbon: Item::all().into_iter().filter(|i| !i.is_panel() && !i.hidden_by_default()).collect(),
+            views: vec![View::new(panels.clone(), panels[0])],
+            hidden: Item::all().into_iter().filter(|i| i.hidden_by_default()).collect(),
+            away: vec![],
+        }
     }
 }
 
@@ -364,8 +382,7 @@ impl Layout {
             let icons: Vec<Item> = v.icons.iter().filter_map(|id| Item::from_id(id)).filter(|i| i.fits_right() && seen.insert((*i, i.is_movable()))).inspect(|i| _ = placed.insert(*i)).collect();
             if let Some(first) = icons.first().copied() {
                 let active = Item::from_id(&v.active).filter(|a| icons.contains(a)).unwrap_or(first);
-                let weight = if v.weight == 0 { EQUAL } else { v.weight.clamp(MIN_WEIGHT, MAX_WEIGHT) };
-                views.push(View { icons, active, weight });
+                views.push(View { icons, active, weight: share(v.weight) });
             }
         }
         let mut ribbon: Vec<Item> = cfg.sidebars.ribbon.iter().filter_map(|id| Item::from_id(id)).filter(|i| seen.insert((*i, false))).inspect(|i| _ = placed.insert(*i)).collect();
@@ -380,13 +397,14 @@ impl Layout {
                 (true, None) => views.push(View::new(vec![item], item)),
             }
         }
-        Layout { ribbon, views, hidden }
+        let mut layout = Layout { ribbon, views, hidden, away: vec![] };
+        layout.keep_unknown(&cfg.sidebars);
+        layout
     }
 
     /// Write the layout into the settings.
     pub fn store(&self, cfg: &mut Config) {
-        let ids = |v: &[Item]| v.iter().map(|i| i.id().to_string()).collect();
-        cfg.sidebars = SidebarCfg { ribbon: ids(&self.ribbon), right: self.views.iter().map(|v| RightViewCfg { icons: ids(&v.icons), active: v.active.id().to_string(), weight: v.weight }).collect(), hidden: ids(&self.hidden) };
+        cfg.sidebars = self.full();
     }
 
     fn in_ribbon(&self, item: Item) -> Option<usize> {
@@ -539,29 +557,25 @@ impl Layout {
     }
 
     /// The panels of add-ons, which come and go while the app runs (EXT-090): a panel in `live` that is in no menubar and is not
-    /// hidden joins the last view; a panel that is not registered any more leaves the views (a hidden icon stays hidden, so it is
-    /// there again when the add-on is). Whether the layout changed.
+    /// hidden goes to the place that is kept for it (EXT-620), else to the end of the last view; a panel that is not registered any
+    /// more leaves the menubars and its place is kept (a hidden icon stays hidden). Whether the layout changed.
     pub fn sync_live_panels(&mut self, live: &[RightPanel]) -> bool {
-        let mut changed = false;
-        for v in &mut self.views {
-            let before = v.icons.len();
-            v.icons.retain(|i| !matches!(i, Item::Panel(RightPanel::Source(p)) if !p.is_registered()));
-            changed |= v.icons.len() != before;
-            if !v.icons.contains(&v.active) {
-                if let Some(first) = v.icons.first() {
-                    v.active = *first;
-                }
-            }
+        let shown = self.ribbon.iter().chain(self.views.iter().flat_map(|v| &v.icons));
+        let gone: Vec<Item> = shown.copied().filter(|i| matches!(i, Item::Panel(RightPanel::Source(p)) if !p.is_registered())).collect();
+        let mut changed = !gone.is_empty();
+        if changed {
+            self.put_away(&gone);
         }
-        self.views.retain(|v| !v.icons.is_empty());
         for panel in live {
             let item = Item::Panel(*panel);
-            if self.on_right(item) || self.hidden.contains(&item) {
+            if self.on_left(item) || self.on_right(item) || self.hidden.contains(&item) {
                 continue;
             }
-            match self.views.last_mut() {
-                Some(v) => v.icons.push(item),
-                None => self.views.push(View::new(vec![item], item)),
+            if !self.bring_back(item) {
+                match self.views.last_mut() {
+                    Some(v) => v.icons.push(item),
+                    None => self.views.push(View::new(vec![item], item)),
+                }
             }
             changed = true;
         }
@@ -584,6 +598,7 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::RightViewCfg;
     use RightPanel::*;
 
     fn p(x: RightPanel) -> Item {
@@ -601,7 +616,7 @@ mod tests {
     }
 
     fn two_views() -> Layout {
-        Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], hidden: Layout::default().hidden }
+        Layout { ribbon: Layout::default().ribbon, views: vec![view(&[Backlinks, Outline]), view(&[Outgoing, LocalGraph, RightPanel::CALENDAR, History, Thread, FocusTimer])], hidden: Layout::default().hidden, away: vec![] }
     }
 
     /// What is hidden besides the Chat and Forges icons, which are hidden until an account is added (CHAT-109, FRG-132).
@@ -706,7 +721,7 @@ mod tests {
     // spec: LAY-007
     #[test]
     fn lay_007_the_last_icon_leaving_a_view_removes_the_view() {
-        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline, Outgoing]), view(&[RightPanel::CALENDAR])], hidden: vec![] };
+        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline, Outgoing]), view(&[RightPanel::CALENDAR])], hidden: vec![], away: vec![] };
         // the first view's only icon goes to the third view: the view is gone and the indexes shift
         mv(&mut l, p(Backlinks), Dest::Bar { view: 2, at: 1 }).unwrap();
         assert_eq!(l.views, vec![view(&[Outline, Outgoing]), View::new(vec![p(RightPanel::CALENDAR), p(Backlinks)], p(Backlinks))]);
@@ -715,14 +730,14 @@ mod tests {
         mv(&mut l, p(RightPanel::CALENDAR), Dest::Ribbon(0)).unwrap();
         assert_eq!(l.views, vec![view(&[Outline, Outgoing])]);
         // an only icon dropped on its own bar or beside its own view: no change
-        let mut one = Layout { ribbon: vec![], views: vec![view(&[RightPanel::CALENDAR])], hidden: vec![] };
+        let mut one = Layout { ribbon: vec![], views: vec![view(&[RightPanel::CALENDAR])], hidden: vec![], away: vec![] };
         let before = one.clone();
         mv(&mut one, p(RightPanel::CALENDAR), Dest::Bar { view: 0, at: 0 }).unwrap();
         mv(&mut one, p(RightPanel::CALENDAR), Dest::NewView { at: 1 }).unwrap();
         mv(&mut one, p(RightPanel::CALENDAR), Dest::NewView { at: 0 }).unwrap();
         assert_eq!(one, before);
         // no view at all is a valid layout, and a drop makes the first one
-        let mut none = Layout { ribbon: vec![p(Outline)], views: vec![], hidden: vec![] };
+        let mut none = Layout { ribbon: vec![p(Outline)], views: vec![], hidden: vec![], away: vec![] };
         mv(&mut none, p(Outline), Dest::NewView { at: 0 }).unwrap();
         assert_eq!((none.ribbon.len(), none.views), (0, vec![view(&[Outline])]));
     }
@@ -734,11 +749,11 @@ mod tests {
         mv(&mut l, p(RightPanel::CALENDAR), Dest::NewView { at: 1 }).unwrap();
         assert_eq!(l.views, vec![view(&[Backlinks, Outline]), view(&[RightPanel::CALENDAR]), view(&[Outgoing, LocalGraph, History, Thread, FocusTimer])]);
         // from a view that disappears above the place: the place shifts up with the stack
-        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline]), view(&[RightPanel::CALENDAR])], hidden: vec![] };
+        let mut l = Layout { ribbon: vec![], views: vec![view(&[Backlinks]), view(&[Outline]), view(&[RightPanel::CALENDAR])], hidden: vec![], away: vec![] };
         mv(&mut l, p(Backlinks), Dest::NewView { at: 3 }).unwrap();
         assert_eq!(l.views, vec![view(&[Outline]), view(&[RightPanel::CALENDAR]), view(&[Backlinks])]);
         // from the ribbon
-        let mut l = Layout { ribbon: vec![p(Outline)], views: vec![view(&[Backlinks])], hidden: vec![] };
+        let mut l = Layout { ribbon: vec![p(Outline)], views: vec![view(&[Backlinks])], hidden: vec![], away: vec![] };
         mv(&mut l, p(Outline), Dest::NewView { at: 0 }).unwrap();
         assert_eq!((l.ribbon.len(), l.views), (0, vec![view(&[Outline]), view(&[Backlinks])]));
     }
@@ -749,7 +764,7 @@ mod tests {
         assert!(l.show_panel(RightPanel::CALENDAR));
         assert_eq!(l.views[1].active, p(RightPanel::CALENDAR));
         assert_eq!(l.views[0].active, p(Backlinks), "the other view keeps its panel");
-        let mut none = Layout { ribbon: vec![p(Outline)], views: vec![], hidden: vec![] };
+        let mut none = Layout { ribbon: vec![p(Outline)], views: vec![], hidden: vec![], away: vec![] };
         assert!(!none.show_panel(Outline), "a panel in the ribbon is in no view");
     }
 
@@ -815,7 +830,7 @@ mod tests {
         assert_eq!(l.views[0].icons.last(), Some(&p(Backlinks)));
         assert!(!l.restore(Item::MAIL), "it is not hidden any more");
         // with no view a restored panel makes one
-        let mut none = Layout { ribbon: vec![], views: vec![], hidden: vec![p(Outline)] };
+        let mut none = Layout { ribbon: vec![], views: vec![], hidden: vec![p(Outline)], away: vec![] };
         assert!(none.restore(p(Outline)));
         assert_eq!(none.views, vec![view(&[Outline])]);
         // an icon that is in a menubar is not hidden, whatever the file says
@@ -875,7 +890,7 @@ mod tests {
         assert!(!l.on_right(Item::Files));
         assert_eq!(l.views, two_views().views);
         // the last icon of a view going back removes the view
-        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Tags).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Tags], Item::Tags)], hidden: Layout::default().hidden };
+        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Tags).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Tags], Item::Tags)], hidden: Layout::default().hidden, away: vec![] };
         l.apply(Item::Tags, Dest::Ribbon(0), Side::Right, Mode::Move).unwrap();
         assert_eq!((l.views.len(), l.ribbon[0]), (1, Item::Tags));
         // a copy dragged to the ribbon, where the view already is: the copy is just taken out of the view (Move), or nothing happens (Copy)
@@ -887,7 +902,8 @@ mod tests {
         l.apply(Item::Files, Dest::Ribbon(5), Side::Right, Mode::Move).unwrap();
         assert_eq!(l, two_views());
         // a copy to the ribbon from a view: both stay
-        let mut l = Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Search).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Search], Item::Search)], hidden: Layout::default().hidden };
+        let mut l =
+            Layout { ribbon: Layout::default().ribbon.into_iter().filter(|i| *i != Item::Search).collect(), views: vec![view(&[Backlinks]), View::new(vec![Item::Search], Item::Search)], hidden: Layout::default().hidden, away: vec![] };
         l.apply(Item::Search, Dest::Ribbon(1), Side::Right, Mode::Copy).unwrap();
         assert_eq!((l.ribbon[1], l.on_right(Item::Search)), (Item::Search, true));
     }

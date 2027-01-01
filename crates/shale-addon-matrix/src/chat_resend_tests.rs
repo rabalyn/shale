@@ -408,7 +408,7 @@ fn chat_583_the_loop_tells_the_window_the_question() {
         }));
         signals.send(Signal::Connected).unwrap();
         // (only a guard against a hang)
-        let update = tokio::time::timeout(Duration::from_secs(60), window.recv()).await.expect("no question came").expect("the loop ended");
+        let update = tokio::time::timeout(test_dir::HANG_GUARD, window.recv()).await.expect("no question came").expect("the loop ended");
         assert!(matches!(update, ChatUpdate::Held { ref room, count: 1, set } if room == "!a" && set != 0), "{update:?}");
         running.abort();
     });

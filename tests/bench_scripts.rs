@@ -127,7 +127,8 @@ fn build_035_land_sh_checks_the_benchmark_feature() {
     let tests = land.find("cargo_test_locked --locked --features bench bench::").unwrap();
     assert!(clippy < gate && gate < tests);
     assert!(land[..clippy].lines().last().unwrap().trim_start().starts_with("s "), "clippy is gated");
-    assert!(land[gate - 40..gate].contains("\"$RELEASE\" = yes"));
+    // the answer of the script is read whole before it is used (#1837), so the condition stands after the call
+    assert!(land[gate..tests].contains("if [ \"$RELEASE\" = yes ] || [ \"$bench_wanted\" = yes ]; then"));
     assert!(land.contains("-- SKIPPED (the change touches neither the benchmark harness nor its features)"));
     // and CI checks every tag with the feature too
     let ci = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join(".forgejo/workflows/ci.yml")).unwrap();

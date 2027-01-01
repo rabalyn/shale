@@ -466,8 +466,9 @@ impl ShaleApp {
         }
     }
 
-    /// [`Self::groups_finish`] without the messages: the notes that failed, with the reason.
-    fn groups_apply(&mut self, done: update::Done) -> Vec<(PathBuf, String)> {
+    /// [`Self::groups_finish`] without the messages: the notes that failed, with the reason. A buffer that is the only copy of its text is held by
+    /// [`ShaleApp::hold_on_to_only_copy`].
+    pub(super) fn groups_apply(&mut self, done: update::Done) -> Vec<(PathBuf, String)> {
         #[cfg(test)]
         {
             self.history.groups.totals.read += done.read;
@@ -478,6 +479,7 @@ impl ShaleApp {
                 v.index_written(rel, text);
             }
             self.history.note_saved(rel);
+            self.hold_on_to_only_copy(rel);
             if let Some(doc) = self.notes.get_mut(rel).filter(|d| !d.dirty) {
                 doc.reload_dropping_edits(text.clone(), None);
             }

@@ -10,18 +10,21 @@ use eframe::egui::{self, PointerButton};
 
 const DARK: &str = "Dark drawing canvas";
 const CANVAS: &str = "Convert Obsidian canvases to editable drawings when opening them (instead of asking)";
+const CABLES: &str = "How a drawing opens";
+const OWN: &str = "Each cable in its own colour";
+const TINTS: &str = "Signal way tints in drawings";
 const BUTTON: &str = "Drawing settings";
 
-struct W {
-    app: ShaleApp,
-    hl: Headless,
+pub(super) struct W {
+    pub(super) app: ShaleApp,
+    pub(super) hl: Headless,
     _dir: test_dir::TestDir,
     _fixture_dir: test_dir::TestDir,
 }
 
 impl W {
     /// A window on an empty vault with the add-on `paper`, whose manifest has `tail` added, and Settings on `tab`.
-    fn new(tag: &str, tail: &str, tab: SettingsTab) -> W {
+    pub(super) fn new(tag: &str, tail: &str, tab: SettingsTab) -> W {
         let dir = test_dir::TestDir::new(&format!("drawings-settings-{tag}"));
         std::fs::write(dir.join("A.md"), "# A\n").unwrap();
         let mut app = ShaleApp::build(Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
@@ -36,17 +39,17 @@ impl W {
         W { app, hl, _dir: dir, _fixture_dir: fixture_dir }
     }
 
-    fn open(&mut self, tab: SettingsTab) {
+    pub(super) fn open(&mut self, tab: SettingsTab) {
         self.app.open_settings(tab);
         self.hl.frames(&mut self.app, 4);
     }
 
-    fn shows(&mut self, text: &str) -> bool {
+    pub(super) fn shows(&mut self, text: &str) -> bool {
         self.hl.frames(&mut self.app, 3);
         self.hl.text.iter().any(|(t, _)| t == text)
     }
 
-    fn click(&mut self, label: &str) {
+    pub(super) fn click(&mut self, label: &str) {
         let r = self.hl.labels(&mut self.app, label).into_iter().next().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
         self.hl.frames(&mut self.app, 3);
@@ -59,7 +62,7 @@ impl W {
         }
     }
 
-    fn written(&self) -> String {
+    pub(super) fn written(&self) -> String {
         to_toml_with(&self.app.cfg, &self.app.addons_app.settings.registry())
     }
 }
@@ -68,18 +71,18 @@ impl W {
 #[test]
 fn cfg_098_the_settings_of_drawings_are_on_their_page_and_the_search_finds_them() {
     let keymap = crate::keys::Keymap::from_overrides_for(&Default::default(), false);
-    for (words, id) in [("dark drawing canvas", "appearance.dark_canvas"), ("convert obsidian canvases", "editor.auto_convert_canvas")] {
+    for (words, id) in [("dark drawing canvas", "appearance.dark_canvas"), ("convert obsidian canvases", "editor.auto_convert_canvas"), ("coloured cables", "editor.cable_colours"), ("signal way tints", "appearance.signal_tints")] {
         let hits = registry::search(words, &keymap, &[]);
         let hit = hits.iter().find(|h| h.id == id).unwrap_or_else(|| panic!("{words:?} finds {id}"));
         assert_eq!(hit.tab, SettingsTab::Drawings, "{words:?}");
     }
     let mut w = W::new("cfg098-page", "", SettingsTab::Drawings);
-    for text in [DARK, CANVAS] {
+    for text in [DARK, CANVAS, CABLES, TINTS] {
         assert!(w.shows(text), "{text:?} on Drawings: {:?}", w.hl.text);
     }
     for tab in [SettingsTab::Appearance, SettingsTab::Editor] {
         w.open(tab);
-        assert!(!w.shows(DARK) && !w.shows(CANVAS), "{tab:?}: {:?}", w.hl.text);
+        assert!(![DARK, CANVAS, CABLES, TINTS].iter().any(|t| w.shows(t)), "{tab:?}: {:?}", w.hl.text);
     }
     // the settings are changed on the new page
     w.open(SettingsTab::Drawings);
@@ -87,6 +90,10 @@ fn cfg_098_the_settings_of_drawings_are_on_their_page_and_the_search_finds_them(
     w.click(DARK);
     w.click(CANVAS);
     assert_eq!((w.app.cfg.interface.dark_canvas, w.app.cfg.auto_convert_canvas), (!before.0, !before.1));
+    let before = (w.app.cfg.interface.cable_colours, w.app.cfg.interface.signal_tints);
+    w.click(OWN);
+    w.click(TINTS);
+    assert_eq!((w.app.cfg.interface.cable_colours, w.app.cfg.interface.signal_tints), (!before.0, !before.1));
 }
 
 // spec: CFG-098

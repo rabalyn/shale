@@ -54,9 +54,12 @@ fn retry_one(io: &mut dyn NoteIo, dir: &Path, entry: &Entry) -> io::Result<()> {
         return Ok(());
     }
     // it goes when nobody holds the message undeleted: what follows the change of the note is done once more, without the old text (a crash or a failed queue after the change leaves
-    // the note clean and the rest undone): the copies, the trash, the undo steps and the queue; the saved file of the message is not found again
+    // the note clean and the rest undone): the copies, the trash, the undo steps and the queue; the saved file of the message is not found again,
+    // but for one that was left because a drive was away, which the entry names (CHAT-586)
     if let Some(rel) = rel.as_deref().or(holders.found.first().map(PathBuf::as_path)).filter(|r| !cleaned.iter().any(|c| c == r)) {
-        purge::after_deletion(io, rel, &entry.event_id, "")?;
+        if purge::after_deletion(io, rel, &entry.event_id, "")? {
+            return Ok(());
+        }
     }
     remove(dir, entry)
 }

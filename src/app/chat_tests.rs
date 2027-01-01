@@ -13,7 +13,7 @@ fn demo_chat(id: &str, room: &str) -> ChatRef {
 }
 
 fn tick_until_rooms(app: &mut ShaleApp, ctx: &Context) {
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !app.chat.accounts.iter().all(|a| a.rooms.loaded) && Instant::now() < end {
         app.chat_tick(ctx);
         std::thread::sleep(Duration::from_millis(5));
@@ -261,7 +261,7 @@ fn chat_543_the_ask_for_a_favourite_goes_to_the_source_and_the_list_reports_the_
     assert_eq!(is_favourite(&app), Some(false));
     app.chat_ask(crate::chat::view::Ask::Favourite(dev, true));
     assert!(app.chat.accounts[0].favourite_saving.contains_key(fake::DEV), "Saving… until the list reports it");
-    let end = Instant::now() + Duration::from_secs(10);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while is_favourite(&app) != Some(true) && Instant::now() < end {
         app.chat_tick(&ctx);
         std::thread::sleep(Duration::from_millis(5));

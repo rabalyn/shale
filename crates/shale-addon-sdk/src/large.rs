@@ -1,6 +1,6 @@
 //! A big answer the host kept for its add-on (feature `http-read`, EXT-110): read from the start in the host's chunks until `eof`, then
 //! the size and the SHA-256 the host announced are checked, so a body that is cut or changed on the way is an error and never half an
-//! answer. For every add-on that takes such answers (CalDAV, the forge).
+//! answer. For every add-on that takes such answers (CalDAV, the forge, KitchenOwl).
 
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
@@ -9,7 +9,7 @@ use shale_source_protocol::{HttpChunk, HttpRead, LargeBody};
 /// Why a big answer was not read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LargeError {
-    /// It is bigger than the add-on takes; nothing of it was read.
+    /// It is bigger than the add-on takes; only its last byte was asked for, so that the host lets it go.
     OverLimit,
     /// A chunk could not be read, or the whole is not what the host announced, in words.
     Failed(String),
@@ -22,6 +22,8 @@ fn failed(words: &str) -> LargeError {
 /// The whole body of `large`, at most `limit` bytes. `read` asks the host for one chunk (`http/read`); its error is the host's words.
 pub fn read_large(large: &LargeBody, limit: u64, mut read: impl FnMut(&HttpRead) -> Result<HttpChunk, String>) -> Result<Vec<u8>, LargeError> {
     if large.size > limit {
+        // the host drops an answer when its end was read (EXT-110): what this one read gives does not matter. `size` is at least 1
+        let _ = read(&HttpRead { handle: large.handle, offset: large.size - 1 });
         return Err(LargeError::OverLimit);
     }
     let mut body: Vec<u8> = Vec::with_capacity(large.size as usize);

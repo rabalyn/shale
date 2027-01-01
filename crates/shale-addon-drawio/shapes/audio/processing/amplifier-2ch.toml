@@ -1,0 +1,42 @@
+format = 1
+name = "Amplifier, 2 channels"
+description = "Drives two loudspeaker lines."
+role = "amplifier"
+keywords = ["power amp"]
+source = "General shape, not a product"
+body = "rack-1u"
+
+[[ports]]
+id = "in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 2"
+
+[[ports]]
+id = "speaker-1"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Speaker out 1"
+
+[[ports]]
+id = "speaker-2"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Speaker out 2"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

@@ -19,10 +19,10 @@
 //! standard input and output. Windows has the same broker over its own Unix sockets ([`afunix`], ADR-0065 amendment "Windows proven").
 
 #[cfg(windows)]
-mod afunix;
+pub(crate) mod afunix;
 mod endpoint;
 pub use endpoint::max_dir_bytes;
-mod peer;
+pub(crate) mod peer;
 mod session;
 mod sni;
 mod socks;

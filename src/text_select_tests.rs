@@ -402,3 +402,252 @@ fn txt_012_the_tab_key_stops_in_the_reading_view_only_at_what_can_be_clicked() {
     let link = s.rect("see Other");
     assert!(stops.iter().any(|r| r.rect.contains(link.center())), "the line with the link is a stop");
 }
+
+fn key(s: &mut Screen, key: egui::Key, modifiers: Modifiers) {
+    s.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
+    s.frame(vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }]);
+    s.frame(Vec::new());
+}
+
+fn start(s: &mut Screen) {
+    super::text_cursor(&s.ctx, None, vec![(egui::Key::F9, Modifiers::NONE)]);
+    s.settle();
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_the_text_cursor_copies_what_the_pointer_copies_of_the_same_range() {
+    let (_d, v) = note_vault();
+    let acts = Default::default();
+    let text = "# A heading\n\nfirst paragraph, with words\n\n- one item\n\nthe end";
+    let mut s = reading(&v, text, &acts);
+    let (from, to) = across(&s, "A heading", "the end");
+    s.drag(from, to);
+    let dragged = s.copy().expect("something is copied");
+    s.click(Pos2::new(690.0, 490.0));
+    start(&mut s);
+    assert_eq!(s.copy(), None, "a caret alone selects nothing");
+    for _ in 0..8 {
+        key(&mut s, egui::Key::ArrowDown, Modifiers::SHIFT);
+    }
+    key(&mut s, egui::Key::End, Modifiers::SHIFT);
+    assert_eq!(s.copy(), Some(dragged));
+    // by word, within the first block
+    for _ in 0..8 {
+        key(&mut s, egui::Key::ArrowUp, Modifiers::NONE);
+    }
+    key(&mut s, egui::Key::Home, Modifiers::NONE);
+    key(&mut s, egui::Key::ArrowRight, Modifiers { ctrl: true, command: true, shift: true, ..Default::default() });
+    assert_eq!(s.copy().as_deref().map(str::trim_end), Some("A"));
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_tab_reaches_a_link_enter_follows_it_and_the_keys_are_left_alone_outside_the_mode() {
+    let (_d, v) = note_vault();
+    let acts = std::cell::RefCell::new(Vec::new());
+    let mut s = reading(&v, "first words\n\nsee [[Other]] for more", &acts);
+    let down = |s: &mut Screen| {
+        s.frame(vec![Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+        let seen = s.ctx.input(|i| i.key_pressed(egui::Key::ArrowDown));
+        s.frame(Vec::new());
+        seen
+    };
+    assert!(down(&mut s), "without the mode the key is the view's");
+    start(&mut s);
+    assert!(!down(&mut s), "the mode takes it");
+    key(&mut s, egui::Key::Escape, Modifiers::NONE);
+    assert!(down(&mut s), "Esc ends the mode");
+    start(&mut s);
+    key(&mut s, egui::Key::Tab, Modifiers::NONE);
+    key(&mut s, egui::Key::Enter, Modifiers::NONE);
+    s.settle();
+    assert_eq!(*acts.borrow(), ["Other"]);
+    assert!(down(&mut s), "following a link ends the mode");
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_the_mode_ends_when_the_text_changes() {
+    let text = std::cell::RefCell::new("some words".to_string());
+    let mut s = Screen::new(|ui| {
+        super::region(ui, egui::Id::unique("changing"), |ui| {
+            super::label(ui, egui::Label::new(text.borrow().clone()));
+        });
+    });
+    start(&mut s);
+    key(&mut s, egui::Key::End, Modifiers::SHIFT);
+    assert_eq!(s.copy().as_deref(), Some("some words"));
+    *text.borrow_mut() = "other words".to_string();
+    s.settle();
+    assert_eq!(s.copy(), None);
+    s.frame(vec![Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE }]);
+    assert!(s.ctx.input(|i| i.key_pressed(egui::Key::ArrowDown)));
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_a_dialog_that_opens_takes_enter_and_no_link_is_followed() {
+    let (_d, v) = note_vault();
+    let acts = std::cell::RefCell::new(Vec::new());
+    let (open, deleted) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let (mut scenes, media) = (reader::SceneCache::default(), crate::media::MediaPlayer::default());
+    let mut s = Screen::new(|ui| {
+        let action = reader::show(ui, "see [[Other]]", &v, Path::new("Note.md"), &mut reader::Caches { scenes: &mut scenes, media: &media }, (15.0, true), &reader::Extras::default());
+        if let Some(ReaderAction::OpenLink { target, .. }) = action {
+            acts.borrow_mut().push(target);
+        }
+        if open.get() {
+            egui::Modal::new(egui::Id::unique("delete-ask")).show(ui.ctx(), |ui| {
+                let button = ui.button("Delete");
+                if ui.memory(|m| m.focused()).is_none() {
+                    button.request_focus();
+                }
+                if button.clicked() {
+                    deleted.set(true);
+                }
+            });
+        }
+    });
+    start(&mut s);
+    key(&mut s, egui::Key::Tab, Modifiers::NONE);
+    open.set(true);
+    s.settle();
+    key(&mut s, egui::Key::Enter, Modifiers::NONE);
+    s.settle();
+    assert!(deleted.get(), "Enter is the dialog's");
+    assert!(acts.borrow().is_empty(), "{:?}", acts.borrow());
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_enter_on_a_link_that_is_scrolled_out_of_sight_clicks_nothing() {
+    let (_d, v) = note_vault();
+    let acts = std::cell::RefCell::new(Vec::new());
+    let above = std::cell::Cell::new(0);
+    let text = format!("see [[Other]]\n\n{}", "more words\n\n".repeat(60));
+    let (mut scenes, media) = (reader::SceneCache::default(), crate::media::MediaPlayer::default());
+    let mut s = Screen::new(|ui| {
+        // what is above the text, and where a link that was scrolled up would be
+        if ui.add_sized([700.0, 100.0], egui::Button::new("toolbar")).clicked() {
+            above.set(above.get() + 1);
+        }
+        // (as wide as the window: shrunk to its short lines, the wheel below would miss it)
+        egui::ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let action = reader::show(ui, &text, &v, Path::new("Note.md"), &mut reader::Caches { scenes: &mut scenes, media: &media }, (15.0, true), &reader::Extras::default());
+            if let Some(ReaderAction::OpenLink { target, .. }) = action {
+                acts.borrow_mut().push(target);
+            }
+        });
+    });
+    start(&mut s);
+    key(&mut s, egui::Key::Tab, Modifiers::NONE);
+    s.settle();
+    let link = s.rect("see Other").center().y;
+    s.frame(vec![Event::PointerMoved(Pos2::new(300.0, 300.0))]);
+    s.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: Vec2::new(0.0, 50.0 - link), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel }]);
+    for _ in 0..60 {
+        s.frame(Vec::new());
+    }
+    assert!(s.painted.iter().all(|(t, r)| !t.contains("Other") || r.center().y < 100.0), "the link is scrolled out of sight: {:?}", s.painted);
+    s.frame(vec![Event::PointerGone]);
+    key(&mut s, egui::Key::Enter, Modifiers::NONE);
+    assert_eq!(above.get(), 0, "nothing above the text is clicked");
+    assert!(acts.borrow().is_empty(), "{:?}", acts.borrow());
+    // the caret was scrolled to: the next Enter follows the link
+    for _ in 0..60 {
+        s.frame(Vec::new());
+    }
+    key(&mut s, egui::Key::Enter, Modifiers::NONE);
+    s.settle();
+    assert_eq!(above.get(), 0);
+    assert_eq!(*acts.borrow(), ["Other"]);
+}
+
+// spec: TXT-013
+#[test]
+fn txt_013_the_menu_that_the_cursor_opens_has_the_keyboard() {
+    let (_d, v) = note_vault();
+    let acts = Default::default();
+    let mut s = reading(&v, "see [[Other]] for more", &acts);
+    start(&mut s);
+    key(&mut s, egui::Key::Tab, Modifiers::NONE);
+    key(&mut s, egui::Key::F9, Modifiers::NONE);
+    s.settle();
+    let focused = s.ctx.memory(|m| m.focused()).and_then(|id| s.ctx.read_response(id)).expect("an entry has the keyboard");
+    // (Copy is greyed out: nothing is selected)
+    assert!(focused.rect.contains(s.rect("Select all").center()), "{:?}", focused.rect);
+    key(&mut s, egui::Key::Enter, Modifiers::NONE);
+    s.settle();
+    assert_eq!(s.copy().as_deref(), Some("see Other for more"), "Enter chose the entry");
+}
+
+/// The reading view of two lines, with a notice while `notice` is set and `over` drawn above it while `cover` is set.
+fn under_notice<'a>(v: &'a Vault, notice: &'a std::cell::Cell<bool>, cover: &'a std::cell::Cell<bool>, over: fn(&egui::Context)) -> Screen<'a> {
+    let (mut scenes, media) = (reader::SceneCache::default(), crate::media::MediaPlayer::default());
+    Screen::new(move |ui| {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            reader::show(ui, "first line\n\nsecond line", v, Path::new("Note.md"), &mut reader::Caches { scenes: &mut scenes, media: &media }, (15.0, true), &reader::Extras::default());
+        });
+        let ctx = ui.ctx().clone();
+        if notice.get() {
+            crate::notice_stack::notice(&ctx, "test", crate::notice_stack::Look::Plain, |ui| {
+                ui.label("a notice");
+            });
+        }
+        if cover.get() {
+            over(&ctx);
+        }
+    })
+}
+
+/// The first line, selected with the text cursor from where it is at its start.
+fn first_line(s: &mut Screen) -> Option<String> {
+    key(s, egui::Key::Home, Modifiers::NONE);
+    key(s, egui::Key::End, Modifiers::SHIFT);
+    s.copy()
+}
+
+// spec: CFG-105, TXT-013
+#[test]
+fn cfg_105_a_notice_that_comes_and_goes_leaves_the_text_cursor() {
+    let (_d, v) = note_vault();
+    let (notice, cover) = (std::cell::Cell::new(false), std::cell::Cell::new(false));
+    let mut s = under_notice(&v, &notice, &cover, |_| {});
+    start(&mut s);
+    assert_eq!(first_line(&mut s).as_deref(), Some("first line"));
+    // the break: take `!crate::notice_stack::is_notice(ctx, *l)` out of `layers` in caret.rs
+    notice.set(true);
+    s.settle();
+    assert_eq!(first_line(&mut s).as_deref(), Some("first line"), "the notice appeared");
+    notice.set(false);
+    s.settle();
+    assert_eq!(first_line(&mut s).as_deref(), Some("first line"), "the notice went away");
+}
+
+// spec: CFG-105, TXT-013
+#[test]
+fn cfg_105_a_window_a_menu_and_a_dialog_still_end_the_text_cursor_beside_a_notice() {
+    let (_d, v) = note_vault();
+    let window: fn(&egui::Context) = |ctx| {
+        egui::Window::new("A window").show(ctx, |ui| ui.label("in a window"));
+    };
+    let menu: fn(&egui::Context) = |ctx| {
+        egui::Area::new(egui::Id::unique("a-menu")).order(egui::Order::Foreground).fixed_pos(Pos2::new(300.0, 300.0)).show(ctx, |ui| ui.button("Rename"));
+    };
+    let dialog: fn(&egui::Context) = |ctx| {
+        crate::dialog::Dialog::new("a-dialog", "A dialog").show(ctx, |ui| {
+            ui.label("in a dialog");
+        });
+    };
+    // the break: leave `Order::Middle` out of `layers` in caret.rs (the window then goes unseen)
+    for (name, over) in [("window", window), ("menu", menu), ("dialog", dialog)] {
+        let (notice, cover) = (std::cell::Cell::new(true), std::cell::Cell::new(false));
+        let mut s = under_notice(&v, &notice, &cover, over);
+        start(&mut s);
+        assert_eq!(first_line(&mut s).as_deref(), Some("first line"), "{name}: the cursor is on");
+        cover.set(true);
+        s.settle();
+        assert_eq!(first_line(&mut s), None, "{name}");
+    }
+}

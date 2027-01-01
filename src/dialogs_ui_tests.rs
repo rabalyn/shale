@@ -14,10 +14,10 @@ use std::time::{Duration, Instant};
 
 /// Run frames until `done` holds (jobs run in the background; no fixed waits).
 fn until(p: &mut P, show: Show, what: &str, done: impl Fn(&P) -> bool) {
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !done(p) {
         p.frame(show, vec![]);
-        assert!(start.elapsed() < Duration::from_secs(40), "timed out waiting for: {what}");
+        assert!(Instant::now() < end, "timed out waiting for: {what}");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -1504,6 +1504,70 @@ fn cal_048_a_chip_is_removed_with_its_cross_and_what_is_typed_when_saving_is_not
     until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
     assert_eq!(stored(&src)[0].attendees, ["Hans Müller <hans@arch.example>", "Eva Neu <eva@example.org>"]);
     assert!(p.dir.join("Adressbuch").join("Eva Neu.md").exists() && !p.dir.join("Adressbuch").join("Max Muster.md").exists());
+}
+
+// spec: CAL-060
+#[test]
+fn cal_060_a_group_is_picked_with_the_keyboard_and_save_writes_its_members_with_an_address() {
+    // the break: in `event_people` give no `groups`
+    let (mut p, src, _dir) = with_people("evt-people-group");
+    std::fs::write(p.dir.join("Adressbuch").join("Carl.md"), "---\ntype: person\n---\n\n# Carl\n").unwrap();
+    std::fs::write(p.dir.join("Adressbuch").join("Planners.md"), "---\ntype: group\nmembers:\n  - \"[[Hans Müller]]\"\n  - \"[[Carl]]\"\n---\n").unwrap();
+    p.app.vault.as_mut().unwrap().rescan();
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Planning");
+    invite(&mut p, "planners");
+    assert_eq!(chips(&p), [("Hans Müller".to_string(), "hans@arch.example".to_string(), false), ("Carl".to_string(), String::new(), false)]);
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    assert_eq!(stored(&src)[0].attendees, ["Hans Müller <hans@arch.example>"]);
+}
+
+// spec: CAL-060
+#[test]
+fn cal_060_a_group_member_gets_the_address_of_the_properties_and_not_one_that_the_text_mentions() {
+    // the break: in `own_addresses` give every address of the note as the person's
+    let (mut p, src, _dir) = with_people("evt-people-mentioned");
+    let book = p.dir.join("Adressbuch");
+    for (name, own) in [("Ann", "office@x.example"), ("Bob", "office@x.example")] {
+        std::fs::write(book.join(format!("{name}.md")), format!("---\ntype: person\nemail: \"{own}\"\n---\n\nIntroduced by carol@example.org\n")).unwrap();
+    }
+    std::fs::write(book.join("Planners.md"), "---\ntype: group\nmembers:\n  - \"[[Ann]]\"\n  - \"[[Bob]]\"\n  - \"[[Berta Frei]]\"\n---\n").unwrap();
+    p.app.vault.as_mut().unwrap().rescan();
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Planning");
+    invite(&mut p, "planners");
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    // Berta's note has her address in the text only, as older notes do
+    assert_eq!(stored(&src)[0].attendees, ["Ann <office@x.example>", "Berta Frei <berta@amt.example>"]);
+}
+
+// spec: CAL-060
+#[test]
+fn cal_060_save_writes_the_addresses_of_two_contacts_of_one_name_from_two_books() {
+    // the break: in `holder` also match a chip by the member's name
+    use crate::vault_state::AddressBook;
+    let (mut p, src, _dir) = with_people("evt-people-namesakes");
+    std::fs::create_dir_all(p.dir.join("Work")).unwrap();
+    for (folder, address) in [("Adressbuch", "anna@home.example"), ("Work", "anna@work.example")] {
+        std::fs::write(p.dir.join(folder).join("Anna.md"), format!("---\ntype: person\nemail: \"{address}\"\n---\n")).unwrap();
+    }
+    // each link by its path: both notes are called Anna
+    std::fs::write(p.dir.join("Adressbuch").join("Planners.md"), "---\ntype: group\nmembers:\n  - \"[[Adressbuch/Anna]]\"\n  - \"[[Work/Anna]]\"\n---\n").unwrap();
+    let book = |name: &str, folder: &str| AddressBook { name: name.into(), folder: folder.into(), ..Default::default() };
+    p.app.vdata.settings.address_books = vec![book("Home", "Adressbuch"), book("Work", "Work")];
+    p.app.vault.as_mut().unwrap().rescan();
+    p.app.calendar_action(crate::calendar::ui::CalAction::NewEventAt(START));
+    p.look(Show::Modals);
+    p.type_text(Show::Modals, "Planning");
+    invite(&mut p, "planners");
+    assert_eq!(chips(&p).len(), 2);
+    p.click(Show::Modals, "Save");
+    until(&mut p, Show::Modals, "the event is saved", |p| p.app.modal.is_none());
+    assert_eq!(stored(&src)[0].attendees, ["Anna <anna@home.example>", "Anna <anna@work.example>"]);
 }
 
 // spec: CAL-052

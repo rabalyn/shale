@@ -1,0 +1,104 @@
+format = 1
+name = "XTP CP 4i Fiber 4K MM"
+title = "XTP matrix input board"
+description = "Four fibre XTP inputs (multimode), one fibre per port (simplex LC)."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "fibre"]
+source = "XTP II systems brochure rev. G6 (article number, connectors); the maker's product page of the 4K fibre boards (connector type)"
+fits = "xtp-ii-input-board"
+
+[[variants]]
+article = "70-985-01"
+
+[[ports]]
+id = "xtp-in-1"
+kind = "fibre-mm"
+dir = "in"
+side = "left"
+label = "XTP in 1 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 1"
+
+[[ports]]
+id = "rs232-ir-1"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 1 over fibre"
+modes = ["ir"]
+
+[[ports]]
+id = "xtp-in-2"
+kind = "fibre-mm"
+dir = "in"
+side = "left"
+label = "XTP in 2 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 2"
+
+[[ports]]
+id = "rs232-ir-2"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 2 over fibre"
+modes = ["ir"]
+
+[[ports]]
+id = "xtp-in-3"
+kind = "fibre-mm"
+dir = "in"
+side = "left"
+label = "XTP in 3 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "lan-3"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 3"
+
+[[ports]]
+id = "rs232-ir-3"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 3 over fibre"
+modes = ["ir"]
+
+[[ports]]
+id = "xtp-in-4"
+kind = "fibre-mm"
+dir = "in"
+side = "left"
+label = "XTP in 4 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "lan-4"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 4"
+
+[[ports]]
+id = "rs232-ir-4"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR 4 over fibre"
+modes = ["ir"]

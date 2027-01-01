@@ -23,7 +23,12 @@ use crate::ui_text::short;
 use eframe::egui::{self, text::LayoutJob, Color32, Pos2, Rect, RichText, Sense, Stroke, Ui, Vec2};
 
 /// The height of a post row, in points: the author line and two lines of text.
-pub(crate) const ROW_H: f32 = 64.0;
+const ROW_H: f32 = 64.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+pub(crate) fn row_h() -> f32 {
+    crate::fonts::px(ROW_H)
+}
 /// The longest the text of a post is cut to before the two lines cut it again.
 const TEXT_CHARS: usize = 200;
 
@@ -132,7 +137,7 @@ impl SocialPane {
         let mut clicked = None;
         let now = crate::time::now();
         ui.spacing_mut().item_spacing.y = 0.0;
-        let out = egui::ScrollArea::vertical().id_salt(("feeds-pane-list", &key.0, &key.1)).auto_shrink([false, false]).show_rows(ui, ROW_H, t.posts.len(), |ui, range| {
+        let out = egui::ScrollArea::vertical().id_salt(("feeds-pane-list", &key.0, &key.1)).auto_shrink([false, false]).show_rows(ui, row_h(), t.posts.len(), |ui, range| {
             for i in range {
                 let p = &t.posts[i];
                 let r = post_row(ui, p, now);
@@ -174,8 +179,9 @@ fn row_text(p: &Post) -> String {
 
 /// One post as a row: the author and the age, the pictures on the right, two lines of text.
 fn post_row(ui: &mut Ui, p: &Post, now: i64) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    crate::clickable::focus_ring(ui, &resp);
     let pal = theme::palette();
     let painter = ui.painter_at(rect);
     if resp.hovered() {
@@ -186,29 +192,29 @@ fn post_row(ui: &mut Ui, p: &Post, now: i64) -> egui::Response {
     let mut right = rect.max.x - 8.0;
     let words = media_words(p);
     if !words.is_empty() {
-        let g = painter.layout_no_wrap(words, crate::fonts::font(11.0), pal.muted);
+        let g = painter.layout_no_wrap(words, theme::mark_font(), pal.muted);
         right -= g.size().x;
-        painter.galley(Pos2::new(right, rect.min.y + 8.0), g, Color32::WHITE);
+        painter.galley(Pos2::new(right, rect.min.y + crate::fonts::px(8.0)), g, Color32::WHITE);
         right -= 8.0;
     }
     // the author, the age, and who boosted it
     let mut head = LayoutJob::default();
     head.wrap.max_width = (right - x0).max(20.0);
     head.wrap.max_rows = 1;
-    let fmt = |size: f32, color: Color32| egui::TextFormat { font_id: crate::fonts::font(size), color, ..Default::default() };
-    head.append(p.author.name(), 0.0, fmt(13.0, pal.text_strong));
+    let fmt = |color: Color32| egui::TextFormat { font_id: theme::body_font(), color, ..Default::default() };
+    head.append(p.author.name(), 0.0, fmt(pal.text_strong));
     let age = age_text(p.created_at, now);
     if !age.is_empty() {
-        head.append(&format!("  {age}"), 0.0, fmt(12.0, pal.muted));
+        head.append(&format!("  {age}"), 0.0, fmt(pal.muted));
     }
     if let Some(b) = &p.reposted_by {
-        head.append(&format!("  🔁 {}", b.name()), 0.0, fmt(12.0, pal.faint));
+        head.append(&format!("  🔁 {}", b.name()), 0.0, fmt(pal.faint));
     }
     let g = painter.layout_job(head);
-    painter.galley(Pos2::new(x0, rect.min.y + 6.0), g, Color32::WHITE);
-    let mut body = LayoutJob::simple(row_text(p), crate::fonts::font(12.5), pal.text, (rect.max.x - 8.0 - x0).max(20.0));
+    painter.galley(Pos2::new(x0, rect.min.y + crate::fonts::px(6.0)), g, Color32::WHITE);
+    let mut body = LayoutJob::simple(row_text(p), theme::body_font(), pal.text, (rect.max.x - 8.0 - x0).max(20.0));
     body.wrap.max_rows = 2;
     let g = painter.layout_job(body);
-    painter.galley(Pos2::new(x0, rect.min.y + 26.0), g, Color32::WHITE);
+    painter.galley(Pos2::new(x0, rect.min.y + crate::fonts::px(26.0)), g, Color32::WHITE);
     resp
 }

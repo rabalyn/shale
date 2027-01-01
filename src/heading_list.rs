@@ -6,7 +6,7 @@ use crate::app::muted;
 use crate::dialog::Dialog;
 use crate::keys::Keymap;
 use crate::picker::ListKeys;
-use eframe::egui::{self, Context, FontId};
+use eframe::egui::{self, Context};
 
 /// A heading of the note: its line (from 0), its level and its title.
 #[derive(Debug, PartialEq, Eq)]
@@ -33,7 +33,7 @@ pub struct Outcome {
 pub fn show(ctx: &Context, text: &str, query: &mut String, sel: &mut usize, keymap: &Keymap) -> Outcome {
     let mut out = Outcome { keep: true, jump: None };
     let resp = Dialog::new("go-to-heading", "Go to a heading").width(520.0).show(ctx, |ui| {
-        let r = ui.add(egui::TextEdit::singleline(query).hint_text("Heading…").desired_width(f32::INFINITY).font(FontId::proportional(16.0)));
+        let r = ui.add(egui::TextEdit::singleline(query).hint_text("Heading…").desired_width(f32::INFINITY).font(crate::theme::body_font()));
         r.request_focus();
         let items = list(text, query);
         let keys = ListKeys::take(ui, keymap);
@@ -48,7 +48,7 @@ pub fn show(ctx: &Context, text: &str, query: &mut String, sel: &mut usize, keym
         if items.is_empty() {
             ui.label(muted("No heading"));
         }
-        crate::theme::prose(ui, muted(ListKeys::hint(keymap)).size(11.5));
+        crate::theme::prose(ui, muted(ListKeys::hint(keymap)));
         if let Some(p) = pick {
             out.jump = Some(items[p].line);
             out.keep = false;

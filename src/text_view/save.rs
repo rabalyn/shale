@@ -55,7 +55,7 @@ impl ShaleApp {
                 let first = doc.save_error.as_deref() != Some(m.as_str());
                 doc.save_error = Some(m.clone());
                 doc.retry.failed(doc.last_edit, crate::scheduler::now());
-                first.then_some(m).map(crate::messages::Message::new)
+                (first && !crate::vault::place::is_gone(&e)).then_some(m).map(crate::messages::Message::new)
             }
         };
         if let Some(abs) = reload {
@@ -70,6 +70,7 @@ impl ShaleApp {
         if let Some(m) = msg {
             self.say(m);
         }
+        self.tell_outside_copies();
         if let Some(original) = kept {
             self.toast_note(format!("“{name}” is saved as UTF-8. The original is kept as “{}” in the trash", rel_to_string(&original)), rel.to_path_buf());
         }
@@ -79,6 +80,10 @@ impl ShaleApp {
     /// the history; when the history cannot hold it (busy, an error, or it leaves the file out, #1403) the bytes go to the trash instead, and when that
     /// fails too the person is told and the save goes on: what was typed is never held back. Settled once, so that it does not come back at every autosave.
     fn keep_original_of(&mut self, tree: &crate::git::TreeGuard, rel: &Path) {
+        // a version from another program is kept the other way, and once: the original is that version
+        if self.keep_outside_of_text(tree, rel) {
+            return;
+        }
         if !self.text_tabs.get(rel).and_then(|t| t.doc.as_ref()).is_some_and(|d| d.dirty && !d.original_kept) {
             return;
         }

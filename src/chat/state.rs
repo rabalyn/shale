@@ -1251,7 +1251,8 @@ mod tests {
         s.push(ChatUpdate::Media { key: key.clone(), result: Ok(b"%PDF-bytes".to_vec()) });
         st.poll();
         let mut state = MediaState::Loading;
-        for _ in 0..500 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             state = st.media_state(&id, &key);
             if state != MediaState::Loading {
                 break;
@@ -1408,7 +1409,7 @@ mod tests {
         st.sync_accounts(&[real.clone(), demo.clone()]);
         assert_eq!(st.accounts.iter().map(|a| a.entry.id.as_str()).collect::<Vec<_>>(), [real.id.as_str(), demo.id.as_str()], "the settings' order");
         assert_eq!(st.account(&real.id).unwrap().sync(), SyncState::Error(no_client().into()));
-        let end = std::time::Instant::now() + Duration::from_secs(10);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !st.account(&demo.id).unwrap().rooms.loaded && std::time::Instant::now() < end {
             st.poll();
             std::thread::sleep(Duration::from_millis(5));

@@ -150,13 +150,13 @@ pub fn show(ui: &mut Ui, item: &TimelineItem, cx: &mut Cx) {
                     ui.painter().line_segment([r.left_center(), r.right_center()], Stroke::new(1.0, pal.border));
                 };
                 line(ui);
-                ui.label(RichText::new(day_label(*ts)).size(12.0).color(pal.muted));
+                ui.label(RichText::new(day_label(*ts)).color(pal.muted));
                 line(ui);
             });
         }
         TimelineItem::Event(e) => match &e.content {
             Content::State(text) => {
-                ui.label(RichText::new(text).size(12.0).color(pal.faint));
+                ui.label(RichText::new(text).color(pal.faint));
             }
             _ => message(ui, e, cx),
         },
@@ -211,11 +211,10 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     ui.spacing_mut().item_spacing.y = 3.0;
                     ui.horizontal(|ui| {
                         crate::text_select::label(ui, egui::Label::new(RichText::new(&e.sender.name).bold().color(if e.own { pal.accent } else { name_colour(&e.sender) })));
-                        crate::text_select::label(ui, egui::Label::new(RichText::new(stamp(e.ts)).size(11.5).color(pal.faint))).on_hover_text(full_time(e.ts));
+                        crate::text_select::label(ui, egui::Label::new(RichText::new(stamp(e.ts)).color(pal.faint))).on_hover_text(full_time(e.ts));
                         // a message that cannot be vouched for says so (SEC-052)
                         if let (Some(badge), Some(why)) = (e.shield.badge(), e.shield.words()) {
-                            let r =
-                                egui::Frame::new().fill(pal.warn_bg).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(5, 0)).show(ui, |ui| ui.label(RichText::new(format!("⚠ {badge}")).size(11.0).color(pal.warn)));
+                            let r = egui::Frame::new().fill(pal.warn_bg).corner_radius(CornerRadius::same(6)).inner_margin(egui::Margin::symmetric(5, 0)).show(ui, |ui| ui.label(RichText::new(format!("⚠ {badge}")).small().color(pal.warn)));
                             cx.out.rects.push((format!("shield:{}", e.event_id), r.response.rect));
                             r.response.on_hover_text(why);
                         }
@@ -228,7 +227,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                         body(ui, e, cx);
                     });
                     if cx.deleting.contains_key(&e.event_id) && !matches!(e.content, Content::Redacted) {
-                        let l = ui.label(RichText::new("Deleting…").size(12.0).color(pal.faint));
+                        let l = ui.label(RichText::new("Deleting…").color(pal.faint));
                         cx.out.rects.push((format!("deleting:{}", e.event_id), l.rect));
                     }
                     if let Some(state) = &e.send {
@@ -240,11 +239,11 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     if !e.reactions.is_empty() {
                         ui.horizontal_wrapped(|ui| {
                             for r in &e.reactions {
-                                let text = RichText::new(format!("{} {}", r.key, r.senders.len())).size(12.5);
+                                let text = RichText::new(format!("{} {}", r.key, r.senders.len()));
                                 let chip = egui::Frame::new().fill(if r.own { pal.highlight_bg } else { pal.faint_bg }).corner_radius(CornerRadius::same(8)).inner_margin(egui::Margin::symmetric(6, 1)).show(ui, |ui| ui.label(text));
                                 // a click toggles the account's own reaction, with the chip's own key (CHAT-537)
                                 let chip = ui.interact(chip.response.rect, ui.make_persistent_id(("reaction", &e.event_id, &r.key)), Sense::click());
-                                let chip = crate::clickable::pointer(chip).on_hover_text(r.senders.join(", "));
+                                let chip = crate::clickable::ringed(ui, chip).on_hover_text(r.senders.join(", "));
                                 cx.out.rects.push((format!("reaction:{}:{}", e.event_id, r.key), chip.rect));
                                 if chip.clicked() && e.send.is_none() {
                                     cx.out.react.push((cx.timeline.clone(), e.event_id.clone(), r.key.clone()));
@@ -255,7 +254,7 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                     if let (Some(th), false) = (&e.thread, cx.in_thread) {
                         let n = th.reply_count;
                         let label = format!("{n} {} · {}: {}", if n == 1 { "reply" } else { "replies" }, th.latest_sender, th.latest_preview);
-                        let r = ui.add(egui::Button::new(RichText::new(label).size(12.5).color(pal.link)).frame(false));
+                        let r = ui.add(egui::Button::new(RichText::new(label).color(pal.link)).frame(false));
                         let r = crate::clickable::pointer(r);
                         cx.out.rects.push((format!("thread:{}", e.event_id), r.rect));
                         if r.clicked() {
@@ -271,12 +270,21 @@ fn message(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
     if resp.container_clicked() && ui.input(|i| i.modifiers.shift) && !cx.in_thread && e.send.is_none() {
         cx.out.archive.push(super::archive::ui::Act::Extend(e.event_id.clone()));
     }
+    // the message takes the keyboard (Tab, the arrows), so that the menu key opens what a right click opens (UX-003)
+    let keys = ui.interact(resp.rect, text_region.with("keys"), Sense::focusable_noninteractive());
+    if keys.has_focus() {
+        crate::text_select::has_keyboard(ui.ctx(), text_region);
+    }
+    if keys.gained_focus() {
+        keys.scroll_to_me(None);
+    }
+    crate::clickable::focus_ring(ui, &keys);
     let (start, in_thread, selected) = (cx.start, cx.in_thread, cx.selected);
     // the quick row and the picker of a message the pointer is on (CHAT-537)
     if reactable(e) {
         hover_bar(ui, e, resp.rect, cx);
     }
-    resp.container_context_menu(|ui| {
+    crate::clickable::menu_key::container_context_menu(&resp, &keys, |ui| {
         // Copy and Select all for the text of the message (TXT-003, TXT-009)
         if crate::text_select::entries(ui, text_region) {
             ui.close();
@@ -398,14 +406,14 @@ fn send_line(ui: &mut Ui, e: &EventItem, state: &SendState, cx: &mut Cx) {
                     SendState::Sending => "Sending…".to_string(),
                     _ => "Waiting for the connection…".to_string(),
                 };
-                let l = ui.label(RichText::new(text).size(12.0).color(pal.faint));
+                let l = ui.label(RichText::new(text).color(pal.faint));
                 cx.out.rects.push((format!("send-state:{id}"), l.rect));
                 if button(ui, "cancel", "Cancel", cx.out) {
                     cx.out.cancel.push(id.clone());
                 }
             }
             SendState::Failed { why, identities } => {
-                let l = ui.label(RichText::new(format!("Not sent: {why}")).size(12.0).color(pal.link_missing));
+                let l = ui.label(RichText::new(format!("Not sent: {why}")).color(pal.link_missing));
                 cx.out.rects.push((format!("send-state:{id}"), l.rect));
                 if button(ui, "retry", "Retry", cx.out) {
                     cx.out.retry.push(id.clone());
@@ -445,7 +453,7 @@ fn change_line(ui: &mut Ui, e: &EventItem, change: &Change, cx: &mut Cx) {
     ui.horizontal_wrapped(|ui| match &change.state {
         SendState::Failed { why, identities } => {
             let words = if edit { format!("Edit not saved: {why}") } else { format!("Not deleted: {why}") };
-            let l = ui.label(RichText::new(words).size(12.0).color(pal.link_missing));
+            let l = ui.label(RichText::new(words).color(pal.link_missing));
             cx.out.rects.push((format!("change-state:{id}"), l.rect));
             let retry = crate::clickable::pointer(ui.small_button("Retry"));
             cx.out.rects.push((format!("change-retry:{id}"), retry.rect));
@@ -467,7 +475,7 @@ fn change_line(ui: &mut Ui, e: &EventItem, change: &Change, cx: &mut Cx) {
                 (false, SendState::Waiting) => "Waiting for the connection to delete…",
                 (false, _) => "Deleting…",
             };
-            let l = ui.label(RichText::new(words).size(12.0).color(pal.faint));
+            let l = ui.label(RichText::new(words).color(pal.faint));
             cx.out.rects.push((format!("change-state:{id}"), l.rect));
         }
     });
@@ -481,7 +489,7 @@ fn reply_quote(ui: &mut Ui, r: &ReplyTo) {
     };
     egui::Frame::new().inner_margin(egui::Margin { left: 8, right: 0, top: 0, bottom: 0 }).show(ui, |ui| {
         let bar = ui.cursor().min;
-        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("↩ {text}")).size(12.5).color(pal.muted)).wrap());
+        crate::text_select::label(ui, egui::Label::new(RichText::new(format!("↩ {text}")).color(pal.muted)).wrap());
         let h = ui.min_rect().max.y - bar.y;
         ui.painter().line_segment([egui::pos2(bar.x - 4.0, bar.y), egui::pos2(bar.x - 4.0, bar.y + h)], Stroke::new(2.0, pal.border));
     });
@@ -530,7 +538,7 @@ fn body(ui: &mut Ui, e: &EventItem, cx: &mut Cx) {
                 (None, _) => text(ui, m, pal.text),
             }
             if m.edited {
-                crate::text_select::label(ui, egui::Label::new(RichText::new("(edited)").size(11.5).color(pal.faint)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new("(edited)").color(pal.faint)));
             }
         }
     }
@@ -712,7 +720,7 @@ fn file_controls(ui: &mut Ui, cx: &mut Cx, a: &Attachment, event_id: &str) {
     let large = a.size >= LARGE_FILE;
     let size = crate::media::download::size_text(a.size);
     ui.horizontal(|ui| {
-        crate::text_select::label(ui, egui::Label::new(RichText::new(if large { format!("Large file, {size}") } else { size }).size(12.0).color(if large { pal.warn } else { pal.muted })));
+        crate::text_select::label(ui, egui::Label::new(RichText::new(if large { format!("Large file, {size}") } else { size }).color(if large { pal.warn } else { pal.muted })));
         match cx.media.peek(cx.account, &a.source) {
             Some(MediaState::Ready) => {
                 let r = crate::clickable::pointer(ui.small_button("Save to…"));
@@ -723,10 +731,10 @@ fn file_controls(ui: &mut Ui, cx: &mut Cx, a: &Attachment, event_id: &str) {
             }
             Some(MediaState::Loading) => {
                 ui.add(crate::spinner::Spinner::new().size(12.0));
-                crate::text_select::label(ui, egui::Label::new(RichText::new("Downloading…").size(12.0).color(pal.muted)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new("Downloading…").color(pal.muted)));
             }
             Some(MediaState::Failed(why)) => {
-                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Download failed: {why}")).size(12.0).color(pal.link_missing)));
+                crate::text_select::label(ui, egui::Label::new(RichText::new(format!("Download failed: {why}")).color(pal.link_missing)));
                 let r = crate::clickable::pointer(ui.small_button("Retry"));
                 cx.out.rects.push((format!("download:{event_id}"), r.rect));
                 if r.clicked() {

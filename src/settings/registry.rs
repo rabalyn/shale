@@ -80,6 +80,8 @@ pub const ENTRIES: &[Entry] = &[
     e("editor.new_notes_next_to_current", Editor, "Create notes from red links next to the current note", &["new_notes_next_to_current"], "broken link vault root folder"),
     e("editor.update_links_on_rename", Editor, "Update links in other notes when renaming", &["update_links_on_rename"], "rename move"),
     e("editor.auto_convert_canvas", Drawings, "Convert Obsidian canvases to editable drawings", &["auto_convert_canvas"], "canvas excalidraw drawing"),
+    e("editor.cable_colours", Drawings, "Coloured cables of a drawing", &["cable_colours", "cable_colours_by_kind"], "cable colour color hue kind wiring drawing legend"),
+    e("drawings.cable_hues", Drawings, "Colours of the cable kinds", &["cable_hues"], "cable colour color hue kind wiring picture network fibre audio control usb power legend reset own"),
     e("editor.format_toolbar", Editor, "Show formatting toolbar", &["format_toolbar"], "buttons bold italic"),
     e("editor.thesis_toolbar", Editor, "Show thesis toolbar", &["thesis_toolbar"], "citation reference label bibliography formula second row"),
     e("editor.toolbar_size", Editor, "Toolbar button size", &["toolbar_size"], "formatting toolbar scale"),
@@ -99,11 +101,13 @@ pub const ENTRIES: &[Entry] = &[
     e("appearance.readable_width", Appearance, "Readable line length", &["readable_width"], "column width text"),
     e("appearance.language", Appearance, "Language", &["language"], "sprache deutsch english translation locale i18n"),
     e("appearance.dark_canvas", Drawings, "Dark drawing canvas", &["dark_canvas"], "drawings background"),
+    e("appearance.signal_tints", Drawings, "Signal way tints in drawings", &["signal_tints"], "shapes devices source sink colour color background"),
     e("appearance.properties_editor", Appearance, "Properties in the editor", &["properties_in_editor"], "front matter folded card raw"),
     e("appearance.properties_card_lines", Appearance, "Longest properties card", &["properties_card_lines"], "front matter card lines height scroll clip"),
     e("appearance.properties_reader", Appearance, "Properties in the reading view", &["properties_in_reader"], "front matter folded card raw"),
     e("appearance.inline_images", Appearance, "Show embedded images and players inside the editor", &["inline_images"], "pictures media"),
     e("appearance.play_button", Appearance, "Play button over the artwork of a sound or video", &["media_play_button_opacity"], "opacity media player"),
+    e("fonts.interface_size", Fonts, "Interface size", &["interface_size"], "zoom scale larger smaller whole window percent"),
     e("fonts.same", Fonts, "Use the same font and size everywhere", &["fonts.same_everywhere"], "one font all areas"),
     e("fonts.all", Fonts, "Font and size (all areas)", &["fonts.all"], "family text size points").or("fonts.same"),
     e("fonts.ui", Fonts, "Font: dialogs and menus", &["fonts.ui"], "family text size points sidebars").or("fonts.same"),
@@ -208,6 +212,7 @@ pub const ENTRIES: &[Entry] = &[
     e("notifications.tasks", Notifications, "Notifications of tasks due", &["notifications.tasks.enabled", "notifications.tasks.min_minutes"], "tasks due today overdue bell banner how often quiet minutes"),
     e("notifications.timer", Notifications, "Notifications of the focus timer", &["notifications.timer.enabled", "notifications.timer.min_minutes"], "focus timer pomodoro phase end break bell banner how often quiet minutes"),
     e("notifications.feeds", Notifications, "Notifications of feeds", &["notifications.feeds.enabled", "notifications.feeds.min_minutes"], "feeds mastodon bluesky mentions replies new posts bell banner how often quiet minutes"),
+    e("notifications.popup_size", Notifications, "Size of the bell's window", &["notifications.popup_width", "notifications.popup_height"], "bell list window popup size width height resize drag notifications"),
     e("notifications.message_seconds", Notifications, "How long messages stay", &["notifications.message_seconds"], "messages toast popup corner card banner seconds duration time until closed disappear read again"),
     e("notifications.system", Notifications, "System notifications", &["notifications.system"], "system desktop operating system notification center toast banner background focus window click off always macos windows linux freedesktop"),
     e(
@@ -265,6 +270,7 @@ pub const NOT_IN_THE_DIALOG: &[(&str, &str)] = &[
     ("search.advanced", "the Advanced switch of the filter form of the search: the form saves the last choice"),
     ("vaults", "the known vaults: the start screen and the vault menu"),
     ("addons_move_yes", "the vaults whose source folders may move: the question when a vault is opened, and Move now in Settings → Vault"),
+    ("shared_lists_side", "the list of shared lists the side bar shows: chosen in the panel itself"),
     ("show_left", "the left panel is toggled in the window"),
     ("show_right", "the right sidebar is toggled in the window"),
     ("forge_icon_placed", "set by Shale when the Forges icon is first brought to the ribbon (FRG-301)"),
@@ -311,6 +317,19 @@ pub struct Extra {
     pub tab: SettingsTab,
     pub label: String,
     pub help: String,
+    /// More words that find it and are never shown: the same texts in English (LANG-028); empty for none.
+    pub also: String,
+}
+
+/// Gives each row the words of the same row made from the English texts of its add-on (LANG-028). Both lists are made by
+/// the same code from one manifest, so row meets row.
+pub fn with_english(mut rows: Vec<Extra>, english: Vec<Extra>) -> Vec<Extra> {
+    for (row, en) in rows.iter_mut().zip(english) {
+        if row.id == en.id && (row.label != en.label || row.help != en.help) {
+            row.also = format!("{} {}", en.label, en.help);
+        }
+    }
+    rows
 }
 
 /// The anchor of an action's row on the Keybindings tab.
@@ -405,7 +424,7 @@ pub fn search(query: &str, keymap: &Keymap, extras: &[Extra]) -> Vec<Hit> {
         })
         .collect();
     hits.extend(extras.iter().filter_map(|x| {
-        let i = Indexed { label: x.label.to_lowercase(), words: String::new(), help: x.help.to_lowercase(), tab: x.tab.label().to_lowercase() };
+        let i = Indexed { label: x.label.to_lowercase(), words: x.also.to_lowercase(), help: x.help.to_lowercase(), tab: x.tab.label().to_lowercase() };
         let score = terms.iter().try_fold(0, |sum, t| term_score(&i, t).map(|s| sum + s))?;
         Some(Hit { id: x.id.clone(), tab: x.tab, label: x.label.clone(), keys: None, action: None, score })
     }));

@@ -1,0 +1,58 @@
+format = 1
+name = "Dimmer"
+description = "Dims mains loads under DMX control."
+role = "other"
+picture = "dimmer"
+way = "support"
+keywords = ["dmx"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dmx-in"
+kind = "dmx"
+dir = "in"
+side = "left"
+label = "DMX in"
+
+[[ports]]
+id = "dmx-thru"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "Thru"
+
+[[ports]]
+id = "load-1"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Load 1"
+
+[[ports]]
+id = "load-2"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Load 2"
+
+[[ports]]
+id = "load-3"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Load 3"
+
+[[ports]]
+id = "load-4"
+kind = "power"
+dir = "out"
+side = "right"
+label = "Load 4"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

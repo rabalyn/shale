@@ -1,0 +1,4 @@
+### Internal
+
+- **The KitchenOwl add-on is tested against a real KitchenOwl** (#1779, #1781): a new suite, `kitchenowl_env`, lets the add-on's code read the KitchenOwl 0.9.1 of `tests/kitchenowl-env/` through a stand-in that only lets it ask. It checks the account, a revoked token, the households and lists, the entries with their amounts and pictures, a household the person is not in, how often the server is asked, and that nothing on the server changed. The landing script runs it when the add-on or its test server changed.
+- **The KitchenOwl suite also runs the real add-on program behind the real host** (#1794): what the window shows, each change of the person and taking it back, somebody else's change in between, a change that waits without a connection and over a restart, an answer that is lost, and a household with 2,000 things. A change of the host's side of shared lists names the suite too.

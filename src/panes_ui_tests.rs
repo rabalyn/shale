@@ -889,3 +889,126 @@ fn ext_065_the_tabs_of_feeds_and_chat_are_saved_in_the_fields_they_always_had() 
     let text = serde_json::to_string(tabs).unwrap();
     assert!(text.contains("\"feed\":{") && text.contains("\"chat\":{") && !text.contains("shale/"), "{text}");
 }
+
+// spec: NAV-011, UX-002
+#[test]
+fn nav_011_the_sidebar_key_reaches_the_tag_list() {
+    use crate::find_bar_ui_tests::Fx;
+    let mut fx = Fx::new("tag-keys", "text\n");
+    let second = fx.app.vault.as_ref().unwrap().all_tags()[1].0.clone();
+    fx.app.side.left = crate::app::LeftPanel::Tags;
+    fx.app.focus_sidebar(fx.hl.ctx());
+    fx.frames(3);
+    fx.press(eframe::egui::Key::ArrowDown, eframe::egui::Modifiers::NONE);
+    fx.press(eframe::egui::Key::Enter, eframe::egui::Modifiers::NONE);
+    fx.frames(3);
+    assert!(fx.app.side.left == crate::app::LeftPanel::Search);
+    assert_eq!(fx.app.search.query, format!("#{second}"));
+}
+
+// spec: NAV-011, UX-002
+#[test]
+fn nav_011_an_action_puts_the_keyboard_into_the_right_sidebar() {
+    use crate::find_bar_ui_tests::Fx;
+    let mut fx = Fx::new("right-keys", "text\n");
+    fx.app.cfg.show_right = false;
+    fx.app.keymap.set(crate::keys::Action::FocusRightSidebar, crate::keys::Binding::parse("F7").unwrap()).unwrap();
+    fx.press(eframe::egui::Key::F7, eframe::egui::Modifiers::NONE);
+    fx.frames(3);
+    let focused = fx.hl.ctx().memory(|m| m.focused()).expect("something has the keyboard");
+    let at = fx.hl.ctx().read_response(focused).expect("it is drawn").rect;
+    assert!(fx.app.side.right_rect.unwrap().contains(at.center()), "{at:?}");
+}
+
+// spec: LAY-018, UX-002
+#[test]
+fn lay_018_actions_change_the_widths_of_sidebars_and_panes() {
+    use crate::find_bar_ui_tests::Fx;
+    use crate::keys::Action;
+    let mut fx = Fx::new("size-keys", "text\n");
+    fx.app.cfg.show_left = true;
+    for (action, key) in [(Action::SidebarLeftWider, "F7"), (Action::PaneWider, "F8")] {
+        fx.app.keymap.set(action, crate::keys::Binding::parse(key).unwrap()).unwrap();
+    }
+    let before = fx.app.cfg.widths.left_sidebar_width.unwrap_or(260);
+    fx.press(eframe::egui::Key::F7, eframe::egui::Modifiers::NONE);
+    fx.frames(3);
+    assert_eq!(fx.app.cfg.widths.left_sidebar_width, Some(before + 20));
+    fx.app.open_tab_in_split_right(0);
+    fx.frames(3);
+    let width = |fx: &Fx| fx.app.panes.rects[fx.app.panes.focused].width();
+    let narrow = width(&fx);
+    fx.press(eframe::egui::Key::F8, eframe::egui::Modifiers::NONE);
+    fx.frames(3);
+    assert!(width(&fx) > narrow + 10.0, "{narrow} -> {}", width(&fx));
+}
+
+// spec: EDIT-052
+#[test]
+fn edit_052_the_actions_ask_the_editor_for_a_new_width() {
+    use crate::find_bar_ui_tests::Fx;
+    use crate::keys::Action;
+    let mut fx = Fx::new("picture-keys", "text\n");
+    for (action, want) in [(Action::PictureWider, 50.0), (Action::PictureNarrower, -50.0)] {
+        fx.app.resize_action(action);
+        assert_eq!(fx.app.tabbar.tabs[fx.app.tabbar.active].editor.width_step.map(|w| w.0), Some(want));
+    }
+}
+
+// spec: EDIT-052
+#[test]
+fn edit_052_a_new_width_is_one_undo_step_and_is_never_kept_for_later() {
+    use crate::keys::Action;
+    let dir = test_dir::TestDir::new("picture-width");
+    let written = "intro\n![[pic.png]]\nafter";
+    std::fs::write(dir.join("A.md"), written).unwrap();
+    image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(dir.join("pic.png")).unwrap();
+    let mut app = crate::app::ShaleApp::build(crate::app::Options { screenshot: None, vault: Some(dir.to_path_buf()), view: None, keys: None }, false);
+    app.open(std::path::Path::new("A.md"), false);
+    app.focus_editor();
+    let mut hl = crate::ui_test_support::Headless::new();
+    let mut settle = |app: &mut crate::app::ShaleApp| {
+        hl.frames(app, 4);
+        let looks = crate::media::look::Looks::of(hl.ctx());
+        looks.settle_with(|| hl.frames(app, 1));
+        hl.frames(app, 2);
+    };
+    let text = |app: &crate::app::ShaleApp| app.notes[std::path::Path::new("A.md")].text.to_string();
+    settle(&mut app);
+    let at = app.tabbar.active;
+    // the cursor at 7 is in the link all the time, so a request that is kept would change the width
+    let id = app.tabbar.tabs[at].editor.id;
+    let ctx = app.ctx.clone().unwrap();
+    app.tabbar.tabs[at].editor.set_selection(&ctx, eframe::egui::text::CCursorRange::one(eframe::egui::text::CCursor::new(7)));
+    // asked in the reading view, or for a note that cannot be read: nothing, also not later
+    app.tabbar.tabs[at].reading = true;
+    settle(&mut app);
+    app.resize_action(Action::PictureWider);
+    app.tabbar.tabs[at].reading = false;
+    settle(&mut app);
+    app.notes.get_mut(std::path::Path::new("A.md")).unwrap().unreadable = Some("test".into());
+    app.resize_action(Action::PictureWider);
+    app.notes.get_mut(std::path::Path::new("A.md")).unwrap().unreadable = None;
+    settle(&mut app);
+    // asked of an editor that is not drawn in the next frame: dropped
+    app.resize_action(Action::PictureWider);
+    app.tabbar.tabs[at].reading = true;
+    settle(&mut app);
+    app.tabbar.tabs[at].reading = false;
+    settle(&mut app);
+    assert_eq!(text(&app), written);
+    // the cursor is in the link, so the text shows where the picture was: the key still changes its width
+    app.tabbar.tabs[at].editor.set_selection(&ctx, eframe::egui::text::CCursorRange::one(eframe::egui::text::CCursor::new(7)));
+    ctx.memory_mut(|m| m.request_focus(id));
+    app.resize_action(Action::PictureWider);
+    settle(&mut app);
+    assert_eq!(text(&app), "intro\n![[pic.png|250]]\nafter");
+    // one Ctrl+Z takes it back
+    let mut undone = text(&app);
+    assert!(app.undo.of(std::path::Path::new("A.md")).undo(&mut undone).is_some());
+    assert_eq!(undone, written);
+    // again from the new width, the cursor still in the link
+    app.resize_action(Action::PictureWider);
+    settle(&mut app);
+    assert_eq!(text(&app), "intro\n![[pic.png|300]]\nafter");
+}

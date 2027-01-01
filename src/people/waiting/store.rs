@@ -200,7 +200,8 @@ pub fn identity_id(source: Option<&str>, account: Option<&str>, id: Option<&str>
     })
 }
 
-/// The `.waiting/` folders of the books `books` of the vault at `root`, read. No link is followed.
+/// The `.waiting/` folders of the books `books` of the vault at `root`, read. No link is followed; the hidden file that an interrupted save left beside a waiting
+/// file is no second value (DATA-022).
 pub fn read_all(root: &Path, books: &[String]) -> Contents {
     let mut out = Contents::default();
     for book in books {
@@ -211,7 +212,8 @@ pub fn read_all(root: &Path, books: &[String]) -> Contents {
             continue;
         }
         let Ok(entries) = std::fs::read_dir(root.join(&dir)) else { continue };
-        let mut names: Vec<std::ffi::OsString> = entries.filter_map(|e| e.ok()).map(|e| e.file_name()).filter(|n| Path::new(n).extension().is_some_and(|e| e == "json")).collect();
+        let is_value = |n: &std::ffi::OsString| Path::new(n).extension().is_some_and(|e| e == "json") && !shale_fsio::is_save_leftover(&n.to_string_lossy());
+        let mut names: Vec<std::ffi::OsString> = entries.filter_map(|e| e.ok()).map(|e| e.file_name()).filter(is_value).collect();
         names.sort();
         if names.len() > MAX_FILES {
             out.problems.push((dir.clone(), Problem::TooMany));
@@ -299,6 +301,12 @@ fn render(record: &Record, book: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
+/// The name of a waiting file with the random hex digits `random`. The letter in front keeps the check before a push, which looks at names too, from
+/// taking digits at the start for a phone number (`00…`, #1838).
+pub(crate) fn file_name(random: &str) -> String {
+    format!("w{random}.json")
+}
+
 /// Write the new waiting file of `record` into the book `book` and give its vault path. A record that could not be read back (a value that no
 /// answer may write, a file that is too large) is an error, so the caller keeps the value another way.
 pub fn add(tree: &TreeGuard, root: &Path, book: &Path, record: &Record) -> io::Result<(PathBuf, Vec<u8>)> {
@@ -307,7 +315,7 @@ pub fn add(tree: &TreeGuard, root: &Path, book: &Path, record: &Record) -> io::R
     if bytes.len() > MAX_FILE || parse(&bytes, book).ok().as_ref() != Some(record) {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "the value cannot be kept as a waiting value"));
     }
-    let file = book.join(DIR).join(format!("{}.json", crate::random::random_hex(16)));
+    let file = book.join(DIR).join(file_name(&crate::random::random_hex(16)));
     put(root, &file, &bytes)?;
     Ok((file, bytes))
 }
@@ -315,7 +323,7 @@ pub fn add(tree: &TreeGuard, root: &Path, book: &Path, record: &Record) -> io::R
 /// Make the file `file` (vault relative) with `bytes`; never replaces one.
 fn put(root: &Path, file: &Path, bytes: &[u8]) -> io::Result<()> {
     let dir = vault::write_path(root, &root.join(file.parent().unwrap_or(Path::new(""))))?;
-    std::fs::create_dir_all(dir)?;
+    crate::fsutil::make_dirs_in(root, &dir)?;
     let abs = vault::write_path(root, &root.join(file))?;
     fsutil::create_new(&abs, bytes)
 }

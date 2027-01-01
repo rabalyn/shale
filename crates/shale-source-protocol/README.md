@@ -17,6 +17,8 @@ rules: [`docs/spec/addon-api.md`](../../docs/spec/addon-api.md) (EXT-003 to EXT-
   and the sync params' vault id, zone and confirmation (EXT-094 to EXT-105).
 - `feature::DEVICE_STATE` (`device-state`, EXT-485 to EXT-488, #1395): `device/state`, documents the host keeps on this computer
   for an add-on (`DeviceState`: read, write, forget, clear_cache, size), declared by the manifest's `[[state]]`.
+- `feature::SHARED_LISTS_WRITE` (`shared-lists-write`, EXT-593 to EXT-597, #1797): `lists/write` makes one change and `lists/look` only reads its value of now (for an `add`, `done` and the look may name the `entry` they are about; optional, so older add-ons and hosts work as before); the manifest names
+  every form of request that may write in `[[shared_lists.write]]`, and the host lets one such request out for each change.
 - `feature::SYNC_PENDING` (`sync-pending`, EXT-289, #1390): `SyncParams::pending`, the proposals (`PendingProposal`: family and id, never a text) that the host accepted
   and has not written yet. An add-on that lists the feature proposes each of them again at this run whatever its sync point says; the host drops the entries
   that a clean run did not get proposed again. An add-on that does not list it is never sent the field.

@@ -257,3 +257,15 @@ fn tpl_066_a_registered_source_is_listed_by_shipped_after_the_program_s_own_and_
     unregister("reg-test");
     assert_eq!(shipped().len(), own);
 }
+
+// spec: DATA-064, TPL-022
+#[test]
+fn data_064_no_copy_of_a_template_is_made_on_a_drive_that_is_away() {
+    // the break: `abs_checked_in` without `drives::refuse_write`
+    let d = test_dir::TestDir::new("template-drive");
+    crate::git::drives::testing::away_drive(&d, "templates");
+    let fake = Fake::new(&[("add/hello", "Add-on", "---\ntemplate:\n  name: Hello\n---\nHello\n")]);
+    let e = fake.copy(crate::git::TreeGuard::shared_test(), &d, "add/hello").unwrap_err();
+    assert!(e.to_string().contains("is away now"), "{e}");
+    assert_eq!(std::fs::read_dir(d.join("templates")).unwrap().count(), 0);
+}

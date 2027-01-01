@@ -698,20 +698,20 @@ fn edit_044_the_vim_cursor_combos_open_only_while_vim_mode_is_on() {
 /// The labels of Settings until one starts with `text` (a background job answers after a moment).
 /// The wait ends by the clock, not by a count of frames: on a loaded machine a frame takes long.
 fn labels_until(p: &mut P, text: &str) -> Vec<String> {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
     loop {
         let shown = shown_labels(p);
         if shown.iter().any(|s| s.starts_with(text)) {
             return shown;
         }
-        assert!(std::time::Instant::now() < deadline, "no label starting with {text:?} after 60 s in {shown:?}");
+        assert!(std::time::Instant::now() < deadline, "no label starting with {text:?} within the hang guard in {shown:?}");
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
 /// Frames until the job of the vault check is done and its answer is taken in (the page keeps showing the last answer while a new check runs).
 fn wait_for_vault_check(p: &mut P) {
-    crate::ui_test_support::settle_within(std::time::Duration::from_secs(60), || {
+    crate::ui_test_support::settle_within(test_dir::HANG_GUARD, || {
         p.frame(Show::Modals, vec![]);
         if p.app.vault_check.running() {
             vec!["the vault check"]
@@ -815,7 +815,8 @@ fn cfg_079_the_vault_tab_has_the_bibliography_setting_and_says_what_the_file_and
     p.app.vdata.settings.bibliography = "refs.bib".into();
     p.app.open(std::path::Path::new("Thesis.md"), true);
     let ctx = p.ctx.clone();
-    for _ in 0..1000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         p.app.bib_tick(&ctx);
         if !p.app.bib.running() {
             break;
@@ -830,10 +831,10 @@ fn cfg_079_the_vault_tab_has_the_bibliography_setting_and_says_what_the_file_and
 
 /// Frames of the Vault tab until the font scan has been taken in.
 fn wait_for_font_scan(p: &mut P) {
-    let start = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while p.app.font_scan.running() || !p.app.font_scan.catalogue().system_ready {
         p.look(Show::Modals);
-        assert!(start.elapsed() < std::time::Duration::from_secs(40), "the font scan ends");
+        assert!(std::time::Instant::now() < end, "the font scan ends");
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     p.look(Show::Modals);
@@ -1216,7 +1217,7 @@ fn dev_020_the_help_button_in_settings_opens_the_user_guide_as_the_vault() {
     assert!(p.app.modal.is_none(), "Settings closes");
     // the guide is read in the background (NET-019)
     // (this harness draws only the dialogs: it takes in the vault itself)
-    crate::ui_test_support::settle_within(std::time::Duration::from_secs(60), || {
+    crate::ui_test_support::settle_within(test_dir::HANG_GUARD, || {
         p.frame(Show::Modals, vec![]);
         p.app.vault_load_tick(&p.ctx);
         if p.app.vault_load.is_loading() {
@@ -1299,9 +1300,9 @@ fn job_012_the_vault_check_shows_what_it_does_is_off_while_it_runs_and_cancel_st
     p.look(Show::Modals);
     // a check that waits until it is cancelled
     p.app.start_vault_check_with(|_, cancel| {
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !cancel.is_cancelled() {
-            assert!(start.elapsed().as_secs() < 30, "Cancel reached the check");
+            assert!(std::time::Instant::now() < end, "Cancel reached the check");
             std::thread::sleep(std::time::Duration::from_millis(2));
         }
         Err(std::io::ErrorKind::Interrupted.into())
@@ -1590,7 +1591,7 @@ fn vault_050_a_file_manager_that_cannot_be_started_ends_in_a_toast_without_block
     p.app.actions.push(Action::RevealInFileBrowser(PathBuf::from("Notes and links.md")));
     p.app.process_actions();
     assert_eq!(shown.shown().len(), 1);
-    let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let until = std::time::Instant::now() + test_dir::HANG_GUARD;
     while p.app.toasts.is_empty() && std::time::Instant::now() < until {
         p.app.outside_open_tick();
         std::thread::sleep(std::time::Duration::from_millis(10));
@@ -1639,7 +1640,8 @@ fn dms_025_the_paperless_tab_saves_the_server_in_the_vault_and_the_token_in_the_
     p.app.dms.form.as_mut().unwrap().token = crate::secret::Secret::new("tok-fake");
     p.click(Show::Modals, "Test connection");
     let mut done = false;
-    for _ in 0..200 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if p.shows(Show::Modals, "The token may read documents (3 found).") {
             done = true;
             break;
@@ -1704,11 +1706,10 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     p.click(Show::Modals, "Allow");
     assert!(p.app.modal.is_none());
     assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
-    let mut ticks = 0;
-    while !p.app.dms.downloads.is_empty() && ticks < 400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !p.app.dms.downloads.is_empty() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(25));
         p.app.dms_tick(&ctx);
-        ticks += 1;
     }
     assert!(p.app.dms.downloads.is_empty(), "the download ended");
     // the link became the file (DMS-040), with the source next to it (DMS-042)
@@ -1734,7 +1735,8 @@ fn dms_040_a_picked_document_is_a_link_that_becomes_the_saved_file_once_the_pers
     // a note that says `paperless: link` keeps the link although the vault downloads (DMS-039)
     let seen = p.app.notes.get(note).unwrap().text.clone();
     p.app.edit_note_text(note, &seen, |t| Some(format!("---\npaperless: link\n---\n{t}")));
-    for _ in 0..400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if p.app.dms.downloads.is_empty() {
             break;
         }
@@ -1769,11 +1771,10 @@ fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written
     let media = |root: &std::path::Path| std::fs::read_dir(root.join("z_media")).map(|d| d.flatten().map(|e| e.file_name()).collect::<std::collections::BTreeSet<_>>()).ok();
     let media_before = media(p.app.vault.as_ref().unwrap().root.as_path());
     let held = p.app.sync.tree.try_hold().expect("a new window has the lock free");
-    let mut ticks = 0;
-    while p.app.dms.arrived.is_empty() && ticks < 400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while p.app.dms.arrived.is_empty() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(25));
         p.app.dms_tick(&ctx);
-        ticks += 1;
     }
     let root = p.app.vault.as_ref().unwrap().root.clone();
     // the break: take the `try_hold_sync_tree` out of `dms_arrived`, so the file is written at once
@@ -1782,7 +1783,7 @@ fn sync_147_a_download_that_arrives_while_the_files_are_busy_is_kept_and_written
     assert!(crate::dms::origin::load(&root).is_empty(), "nothing was recorded");
     assert!(p.app.notes.get(note).unwrap().text.contains(&format!("{link}\n")), "the note keeps its link");
     assert_eq!(media(&root), media_before, "nothing was made in the media folder");
-    assert_eq!(p.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    assert_eq!(p.app.sync.tree.waits_here(), 0, "the window did not wait for the lock");
     drop(held);
     p.app.dms_tick(&ctx);
     assert!(p.app.dms.arrived.is_empty(), "written in the next frame");
@@ -1812,7 +1813,8 @@ fn dms_040_a_download_that_fails_leaves_the_link_and_says_why() {
     crate::secrets::paperless_save(&fake.address(), &crate::secret::Secret::new("tok"));
     let before = p.app.notes.get(note).unwrap().text.clone();
     p.app.dms_pick(3, "Brief", note, link, false, &ctx);
-    for _ in 0..400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if p.app.dms.downloads.is_empty() {
             break;
         }
@@ -1843,7 +1845,8 @@ fn paperless_download(tag: &str, text: &str) -> (P, crate::dms::fake_server::Fak
 #[cfg(unix)]
 fn paperless_done(p: &mut P) {
     let ctx = p.ctx.clone();
-    for _ in 0..400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if p.app.dms.downloads.is_empty() {
             break;
         }
@@ -1980,11 +1983,10 @@ fn dms_058_the_menu_items_open_copy_and_download_with_the_link_in_the_note_as_th
     assert!(matches!(&p.app.modal, Some(Modal::PaperlessConsent { id: 7, title, link: l, .. }) if title == "Rechnung" && *l == link), "{:?}", p.app.modal.is_some());
     p.click(Show::Modals, "Allow");
     assert_eq!(p.app.dms.downloads.len(), 1, "the download runs");
-    let mut ticks = 0;
-    while !p.app.dms.downloads.is_empty() && ticks < 400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !p.app.dms.downloads.is_empty() && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(25));
         p.app.dms_tick(&ctx);
-        ticks += 1;
     }
     assert!(p.app.dms.downloads.is_empty(), "the download ended");
     // the link of the note, whatever address it used, became the file with the source on the server's base address beside it
@@ -2021,11 +2023,10 @@ fn dms_059_a_hover_reads_the_document_once_on_a_task_with_the_token_and_shows_no
     let url = format!("{}/documents/7/details", fake.address());
     let doc = links::recognise_in(&ctx, &url).expect("the server's own link");
     assert_eq!(links::peek_in(&ctx, &doc), Peek::Loading);
-    let mut ticks = 0;
-    while !matches!(p.app.dms.previews.shared.peek(7), Some(Peek::Ready(_) | Peek::Failed)) && ticks < 400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !matches!(p.app.dms.previews.shared.peek(7), Some(Peek::Ready(_) | Peek::Failed)) && std::time::Instant::now() < end {
         std::thread::sleep(std::time::Duration::from_millis(25));
         p.app.dms_tick(&ctx);
-        ticks += 1;
     }
     match links::peek_in(&ctx, &doc) {
         Peek::Ready(preview) => assert_eq!((preview.title.as_str(), preview.detail().as_str()), ("Rechnung Mars", "2026-03-01 · Muller")),
@@ -2067,7 +2068,8 @@ fn upload_fake(duplicate: std::sync::Arc<std::sync::atomic::AtomicBool>) -> crat
 /// Frames of the app until the uploads that run have ended or a question has come up, bounded.
 fn finish_uploads(p: &mut P) {
     let ctx = p.ctx.clone();
-    for _ in 0..800 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if p.app.dms.uploads.is_empty() && p.app.dms.asks.is_empty() {
             return;
         }
@@ -2202,7 +2204,8 @@ fn dms_049_the_details_dialog_fills_its_lists_from_the_server_and_sends_what_was
     crate::dms::consent::give(&root).unwrap();
     p.app.dms_upload(std::path::Path::new("Scan.pdf"), true, None, &ctx);
     assert!(p.shows(Show::Modals, "Upload “Scan.pdf” to Paperless") && p.shows(Show::Modals, "Title") && p.shows(Show::Modals, "Date"));
-    for _ in 0..800 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if details_form(&mut p).lists.is_some() {
             break;
         }

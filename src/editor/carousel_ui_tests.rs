@@ -154,7 +154,8 @@ fn edit_144_any_other_quote_keeps_its_images_and_the_slides_are_slides_again_wit
 
 /// Frames until `done` holds (a PDF is rendered on a worker): the editor's frames, the last one's painted texts.
 fn until(h: &mut Harness, ed: &mut NoteEditor, text: &mut String, v: &Vault, done: impl Fn(&Harness) -> bool) {
-    for _ in 0..400 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         h.frame(ed, text, v, Path::new("Welcome.md"), vec![]);
         if done(h) {
             return;

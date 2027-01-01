@@ -10,7 +10,7 @@
 //! job's thread). Without a link, or while the add-on is off or not installed, a calendar of an add-on says so in words and loses nothing (EXT-187).
 
 use super::reschedule::content;
-use super::{local_read, local_update, Loaded, CHANGED_IN_FILE};
+use super::{in_vault, local_read, local_update, Loaded, CHANGED_IN_FILE};
 use crate::busy::Cancel;
 use crate::calendar::ics::{self, Event};
 use serde_json::{json, Value};
@@ -54,6 +54,12 @@ pub(crate) trait CalendarBackend: Send + Sync {
     /// Writes an event: `parts` is the event first and the other parts of its series, `in_place` says it is already in the calendar and is replaced,
     /// `before` is the event's parts as they were loaded (CAL-016). The address and the new version of the event, when they are known.
     fn write(&self, parts: &[Event], in_place: bool, before: &[Event]) -> Result<Written, String>;
+
+    /// Whether the calendar has `parts` after [`write`](Self::write) took them: asked before a move removes the event from the calendar it came from
+    /// (CAL-062). A server's answer to the write is its word for it.
+    fn holds(&self, _parts: &[Event]) -> Result<(), String> {
+        Ok(())
+    }
 
     /// Removes an event; `series` is every loaded part of it, which a server without versions must still have (CAL-016).
     fn remove(&self, e: &Event, series: &[Event]) -> Result<(), String>;
@@ -115,6 +121,21 @@ impl CalendarBackend for Local {
             Ok(Some(evs))
         })
         .map(|()| None)
+    }
+
+    /// The file is read back, and the vault it is in must still be there and the same one after that read.
+    fn holds(&self, parts: &[Event]) -> Result<(), String> {
+        let Some(e) = parts.first() else { return Ok(()) };
+        let mut here = local_read(&self.file)?;
+        here.retain(|x| x.uid == e.uid);
+        if let Some(root) = self.vault.as_deref().filter(|v| in_vault(&self.file, Some(v))) {
+            crate::vault::place::check(root).map_err(|e| e.to_string())?;
+        }
+        // compared with what a reader makes of the event as it is written
+        if content(&here) != content(&ics::parse_ics(&ics::to_ics("", parts))) {
+            return Err(format!("{} does not hold it as it was saved", self.file.display()));
+        }
+        Ok(())
     }
 
     /// The event is removed only while the file still holds what was loaded of it (`series`); a change meanwhile is refused (CAL-053).

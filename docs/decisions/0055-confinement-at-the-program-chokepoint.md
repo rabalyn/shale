@@ -302,3 +302,18 @@ The policies of this decision give every program the system folders, `/etc` amon
 narrowed: they read the named entries of `/etc` that they use and not the folder (SEC-101, ADR-0065 amendment of the
 same date). The other programs (pandoc, ffmpeg, gpg, the TeX tools, extension programs) keep the system folders as
 decided here.
+
+## Amendment 2026-12-30: the permissions of a run belong to a capability, not to the container (#1807)
+
+A run's entries in the access lists of Windows named the container's own SID. Windows refuses a file whose list names one
+container to every program at the low integrity level, also when the list allows it to the person. Shale's connection broker is
+Shale's program at that level, and a git that signs in to a server may read Shale's program (it is the sign-in helper), so no other
+run with a broker could start until the sync was over.
+
+The entries now name **a capability of Shale's own for that profile** (`<profile>.Access`), which the start puts into the program's
+token beside the capabilities for the network. Who gets in is the same as before: only a program that a process with the
+person's rights starts with that very identity, and such a process could name the profile as well. Each profile has its own, so
+extensions stay apart (EXT-078), and a folder that an extension keeps (EXT-068) stays with the container's own SID.
+
+Not chosen: opening Shale's program to all app packages (wider than needed), a copy of Shale's whole program for
+each run (time and disk space at every sync), and trying again (a sync can take minutes).

@@ -128,11 +128,12 @@ impl ShaleApp {
                     ui.set_width(ui.available_width());
                     let who = row.who.trim();
                     let head = if who.is_empty() { row.date_key.clone() } else { format!("{}  ·  {who}", row.date_key) };
-                    ui.add(egui::Label::new(egui::RichText::new(head).size(11.5).color(p.muted)).truncate());
-                    let title = egui::RichText::new(title).size(13.5).color(if current { p.text_strong } else { p.link });
+                    ui.add(egui::Label::new(egui::RichText::new(head).color(p.muted)).truncate());
+                    let title = egui::RichText::new(title).color(if current { p.text_strong } else { p.link });
                     ui.add(egui::Label::new(if current { title.strong() } else { title }).truncate());
                 });
                 let resp = ui.interact(frame.response.rect, ui.scope_id().with(("thread-row", k)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(crate::vault::rel_to_string(&row.rel));
+                crate::clickable::focus_ring(ui, &resp);
                 if resp.clicked() && !current {
                     open = Some(row.rel.clone());
                 }

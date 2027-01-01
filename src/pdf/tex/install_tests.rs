@@ -441,7 +441,8 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let env = env(&data, &repo);
         let job = std::thread::spawn(move || install(&env, &h, &|| {}));
         let mut seen = None;
-        for _ in 0..1200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             let p = handle.progress();
             if p.stage == Stage::Base && p.done == 1 {
                 seen = Some(p);
@@ -464,7 +465,8 @@ wr("$dir/bin/$plat/biber", "#!/bin/sh\nexit 0\n");
         let env = env(&data, &repo);
         let started = std::time::Instant::now();
         let job = std::thread::spawn(move || install(&env, &h, &|| {}));
-        for _ in 0..1200 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if handle.progress().stage == Stage::Base && handle.progress().done == 1 {
                 break;
             }

@@ -63,6 +63,8 @@ mod cycle_tests;
 #[cfg(test)]
 mod decisions_tests;
 #[cfg(test)]
+mod drives_tests;
+#[cfg(test)]
 mod env_support_tests;
 #[cfg(test)]
 mod foreign_tests;

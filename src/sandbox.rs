@@ -14,7 +14,7 @@
 //! policy's folders are refused; reads and the network are not confined); see ADR-0055 "AppContainer (SEC-B14)".
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 #[cfg(any(windows, test))]
@@ -24,12 +24,16 @@ pub mod confine_exec;
 #[cfg(windows)]
 pub mod container;
 pub mod curl;
+#[cfg(windows)]
+mod dacl;
 #[cfg(target_os = "linux")]
 pub(crate) mod hide;
 pub mod notice;
 #[cfg(unix)]
 mod overlay;
 pub mod policies;
+#[cfg(windows)]
+mod run_copies;
 #[cfg(target_os = "linux")]
 mod seccomp;
 #[cfg(any(windows, test))]
@@ -61,6 +65,9 @@ pub struct Policy {
     /// the Windows AppContainer reads it: there the program gets the right to connect to this one socket file and runs in the
     /// container with no network capability, where any other socket keeps it at the low integrity level (#1250)
     pub broker_endpoint: Option<PathBuf>,
+    /// the socket file of Shale's askpass channel for a git that may ask for a login (SEC-122); it is in `unix_sockets` too. As for the
+    /// broker's endpoint, only the Windows AppContainer reads it
+    pub askpass_endpoint: Option<PathBuf>,
     /// the unix sockets (or the folders below which) it may also make and listen on, besides connecting to them: the agent
     /// that GnuPG starts in the sandbox of one `gpg` run (a throw-away home, or a person's home that has no agent yet) binds
     /// its sockets there and accepts on them. Only the macOS profile needs it named (`network-bind`, `network-inbound`; Linux
@@ -83,6 +90,10 @@ pub struct Policy {
     /// and `privateNetworkClientServer` or the low integrity level; Linux and macOS ignore it (their confinement
     /// names ports, not networks)
     pub target: Target,
+    /// read folders outside the temporary folder that Shale itself names for this one run (SEC-121): the object folder of the vault's
+    /// repository, for the git of a transfer. The Windows AppContainer gets a read permission on such a folder until the run ends
+    /// (`appcontainer::lent_refusal`); the other systems grant it through `read`, where it is too
+    pub lent: Vec<PathBuf>,
     /// write folders (they are also in `write`) that Shale made for this program and that keep a permission of the Windows
     /// AppContainer's SID for good, instead of getting a label or a permission that comes off when the run ends (EXT-068):
     /// the data folder of an extension, `<data>/shale/addons/<id>`, exactly (`appcontainer::kept_refusal`). Only Windows
@@ -156,6 +167,19 @@ impl Support {
             (_, _, why) => format!("partly confined ({}; {})", self.how, why.unwrap_or("no reason given")),
         }
     }
+}
+
+/// The files below `dir` that a run cannot read although its policy names `dir`: on Windows the ones that have a name outside `dir` too
+/// (hard links), which get no permission because it would count for the other name as well. The other systems go by the path: none.
+#[cfg(windows)]
+pub fn unreadable_below(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
+    dacl::shared_outside(dir)
+}
+
+/// See the Windows one.
+#[cfg(not(windows))]
+pub fn unreadable_below(_: &Path) -> std::io::Result<Vec<PathBuf>> {
+    Ok(vec![])
 }
 
 /// What this system can do (SEC-061). Looked at once per run of Shale.

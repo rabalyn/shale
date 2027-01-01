@@ -142,7 +142,8 @@ fn chat_008_every_check_and_every_release_build_covers_the_add_on_with_the_works
     let land = read("scripts/land.sh");
     assert!(land.contains("cargo clippy -q --all-targets --locked -- -D warnings"), "clippy of the whole workspace, the Matrix add-on's crate with it");
     assert!(!land.contains("--no-default-features"), "there is no build without the Matrix client to check any more");
-    assert!(land.contains("cargo_test_locked --release --locked ||"), "a release landing tests the release build");
+    assert!(land.contains("cargo test -q --release --locked --no-fail-fast"), "a release landing tests the release build");
+    assert!(land.contains("release_steps || return 1"), "in the steps of #1908");
     assert!(!land.contains("--features matrix"), "there is no such feature");
     let cross = read("scripts/cross-check.sh");
     assert!(!cross.contains("--no-default-features") && !cross.contains("no matrix"), "one clippy per target");
@@ -151,20 +152,18 @@ fn chat_008_every_check_and_every_release_build_covers_the_add_on_with_the_works
     }
     let build = read(".github/workflows/build.yml");
     assert_eq!(build.matches("run: cargo build --profile dist --locked\n").count(), 3, "Linux, macOS and Windows");
-    // the tests of macOS and Windows of both workflows are compiled for the whole workspace by tests.yml
+    // the tests of every system in both workflows are compiled for the whole workspace by tests.yml
     let tests = read(".github/workflows/tests.yml");
-    assert!(tests.contains("run: cargo nextest archive --release --locked --profile github --archive-file tests.tar.zst\n"), "macOS and Windows");
-    assert_eq!(build.matches("uses: ./.github/workflows/tests.yml\n").count(), 2, "macOS and Windows");
+    assert!(tests.contains("run: cargo nextest archive --release --locked --profile github --archive-file tests.tar.zst\n"), "every system");
+    assert_eq!(build.matches("uses: ./.github/workflows/tests.yml\n").count(), 4, "Linux x86_64 and arm64, macOS, Windows");
     let check = read(".github/workflows/main-check.yml");
-    assert_eq!(check.matches("run: cargo build --release --locked\n").count(), 1, "Linux");
-    assert!(check.contains("run: cargo test --release --locked --no-run\n"));
-    assert_eq!(check.matches("uses: ./.github/workflows/tests.yml\n").count(), 2, "macOS and Windows");
+    assert_eq!(check.matches("uses: ./.github/workflows/tests.yml\n").count(), 4, "Linux x86_64 and arm64, macOS, Windows");
     let ci = read(".forgejo/workflows/ci.yml");
     for step in ["cargo clippy --all-targets --locked -- -D warnings", "cargo build --release --locked", "cargo test --release --locked", "bash scripts/coverage-check.sh"] {
         assert!(ci.contains(step), "{step}");
     }
     assert!(!ci.contains("--no-default-features"), "no clippy without the Matrix client");
-    assert!(read("scripts/coverage-check.sh").contains("cargo llvm-cov --locked --lcov"), "the coverage job measures through the script");
+    assert!(read("scripts/coverage-check.sh").contains("cargo test --locked --tests"), "the coverage job measures through the script");
     for file in [&build, &check, &tests, &ci] {
         assert!(!file.contains("--features matrix"), "there is no such feature");
     }

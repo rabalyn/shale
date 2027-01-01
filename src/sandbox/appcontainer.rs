@@ -398,10 +398,10 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
         }
         add(&mut grants, real, true, tree);
     }
-    // the broker's socket (#1250): connecting needs `FILE_WRITE_DATA` on the socket file and nothing of its folder; the broker made it
+    // the broker's socket (#1250), and that of the askpass channel (SEC-122): connecting needs `FILE_WRITE_DATA` on the socket file and nothing of its folder; the broker made it
     // as this user in Shale's private folder, so its permissions can be changed (a socket file is a reparse point, which the check of
     // `can_grant` does not open), and a grant that fails all the same stops the run in the trampoline
-    if let Some(endpoint) = &policy.broker_endpoint {
+    for endpoint in own_sockets(policy) {
         add(&mut grants, endpoint.clone(), true, false);
     }
     let exe_real = resolve(exe).unwrap_or_else(|| exe.to_path_buf());
@@ -414,6 +414,7 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     // the program's own folder is read as a whole, unless the system's folders already let every AppContainer read it
     let mut reads: Vec<PathBuf> = exe_real.parent().map(Path::to_path_buf).into_iter().collect();
     reads.extend(meaningful(&policy.read).iter().filter(|r| (f.exists)(r)).filter_map(|r| resolve(r)));
+    let lent: Vec<PathBuf> = policy.lent.iter().filter_map(|l| resolve(l)).collect();
     for real in reads {
         let covered = system(&real) || grants.iter().any(|g| g.tree && under(&real, &g.path)) || kept_real.iter().any(|k| under(&real, k));
         if covered {
@@ -424,6 +425,11 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
                 return cannot_grant(&real);
             }
             add(&mut grants, real, false, false);
+        } else if lent.contains(&real) {
+            if let Some(why) = lent_refusal(&real, profile) {
+                return Mode::LowIntegrity { why };
+            }
+            add(&mut grants, real, false, true);
         } else if below_strictly(&real, f.temp) || install.contains(&real) {
             let refusal = if below_strictly(&real, f.temp) {
                 too_broad(&real, profile).then(|| format!("it needs to read {}, a folder that holds too much of the person's to give a permission on it", real.display()))
@@ -444,6 +450,18 @@ pub fn decide(policy: &Policy, f: &Facts) -> Mode {
     Mode::AppContainer { grants, capabilities: capabilities(policy) }
 }
 
+/// The sockets of Shale's own that a run may connect to from the container: of its connection broker and of the askpass channel.
+fn own_sockets(policy: &Policy) -> impl Iterator<Item = &PathBuf> {
+    policy.broker_endpoint.iter().chain(&policy.askpass_endpoint)
+}
+
+/// Why the folder `path` of [`Policy::lent`] gets no permission, when it gets none (SEC-121): it must be the object folder of a git
+/// repository (named `objects`, with `HEAD` beside it), which holds only what git made, and no broad folder.
+fn lent_refusal(path: &Path, profile: &Path) -> Option<String> {
+    let objects = path.file_name().is_some_and(|n| n.eq_ignore_ascii_case("objects")) && path.parent().is_some_and(|p| p.join("HEAD").is_file());
+    (!objects || too_broad(path, profile)).then(|| format!("{} is not the object folder of a git repository, so it gets no permission", path.display()))
+}
+
 /// Why a run of `exe` under `policy` cannot be in the container, when it cannot for the program or for what the policy asks of the
 /// network and the desktop: a shim, the gnupg programs, a script, the desktop, a daemon's socket, a loopback server, any port.
 fn program_refusal(policy: &Policy, exe: &Path, f: &Facts) -> Option<String> {
@@ -459,7 +477,7 @@ fn program_refusal(policy: &Policy, exe: &Path, f: &Facts) -> Option<String> {
     if policy.desktop {
         return Some("it uses the desktop (the screen), which an AppContainer has no access to".to_string());
     }
-    if policy.unix_sockets.iter().any(|s| Some(s) != policy.broker_endpoint.as_ref()) {
+    if policy.unix_sockets.iter().any(|s| !own_sockets(policy).any(|own| own == s)) {
         return Some("it talks to a daemon of the person (an agent), whose socket on Windows is a loopback connection that an AppContainer cannot make".to_string());
     }
     if policy.network && policy.target == Target::Loopback {

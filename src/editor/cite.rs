@@ -152,7 +152,7 @@ pub(crate) fn peek_ui(ui: &mut Ui, mark: &CiteMark, view: &View, actions: bool) 
             if let Some(entry) = view.bib.entry(key) {
                 ui.label(egui::RichText::new(format::summary(entry)).color(palette.text));
                 if !entry.kind.is_empty() {
-                    ui.label(egui::RichText::new(&entry.kind).small().color(palette.faint));
+                    ui.label(egui::RichText::new(&entry.kind).color(palette.faint));
                 }
             }
         }

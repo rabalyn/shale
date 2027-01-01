@@ -103,7 +103,8 @@ impl T {
     /// (raba/shale#308).
     pub(super) fn wait_for_job(&mut self) {
         let busy = |app: &ShaleApp| app.tex.task.is_some() || app.tex.detecting.is_some();
-        for _ in 0..3000 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             self.hl.frames(&mut self.app, 1);
             if !busy(&self.app) {
                 // a frame of the page may start the look for TeX: then wait for that as well
@@ -276,7 +277,7 @@ fn the_progress_of_a_running_install_is_shown_and_cancel_asks_the_job_to_stop() 
     tx.send(Ok(Notice::new("The update is done.", true))).unwrap();
     t.wait_for_job();
     assert!(t.shows("The update is done."), "{:?}", t.painted());
-    assert!(t.app.tex.task.is_none() && t.app.busy.list().is_empty());
+    assert!(t.app.tex.task.is_none() && !t.app.busy.is_running(&super::settings_ui::TEX_JOB));
 }
 
 /// A tree where the managed TeX Live would be, with a file in it and one beside it.
@@ -373,7 +374,8 @@ fn the_page_looks_for_a_tex_by_itself_when_it_is_shown_for_the_first_time() {
     let _addons = crate::extension::app::testkit::install_first_party(&mut app, "first-look", &["latex"]);
     app.open_settings(SettingsTab::Addon(crate::settings::addon_tabs::LATEX));
     let mut hl = Headless::new();
-    for _ in 0..3000 {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         hl.frames(&mut app, 1);
         if app.tex.detection.is_some() {
             break;
@@ -399,15 +401,18 @@ mod fake {
         f.put("log.last", "ok\n");
         let gate = f.hold();
         let mut t = T::new("job035-test", found(Ok(f.engine()), Err("not installed"), None));
+        // another listed task, as a job of the start is on a slow machine (DEV-130)
+        // the break: count the whole list instead of asking for the key
+        let _other = t.app.busy.begin(crate::busy::Key::new("another-job"), "Another job…").expect("nothing else has this key");
         t.click("Test");
         let task = t.app.busy.info(&super::super::settings_ui::TEX_JOB).expect("the test is a task");
         assert_eq!((task.label.as_str(), task.cancellable), ("Compiling the test document…", false));
         assert!(t.shows("Compiling the test document…") && !t.shows("Cancel"), "{:?}", t.painted());
         t.click("Test");
-        assert_eq!(t.app.busy.list().len(), 1, "a second test is not started");
+        assert_eq!(t.app.busy.info(&super::super::settings_ui::TEX_JOB).map(|i| i.id), Some(task.id), "a second test is not started");
         std::fs::write(&gate, "").unwrap();
         t.wait_for_job();
-        assert!(t.app.busy.list().is_empty());
+        assert!(!t.app.busy.is_running(&super::super::settings_ui::TEX_JOB));
         assert!(t.app.tex.notice.clone().expect("a notice").ok);
     }
 
@@ -446,7 +451,7 @@ fn job_029_a_removal_is_a_task_that_cannot_stop() {
     assert!(t.app.busy.begin(super::settings_ui::TEX_JOB, "again").is_none(), "no second job beside it");
     drop(tx);
     t.wait_for_job();
-    assert!(t.app.busy.list().is_empty());
+    assert!(!t.app.busy.is_running(&super::settings_ui::TEX_JOB));
 }
 
 // spec: TEX-002, TEX-003
@@ -476,10 +481,10 @@ fn the_look_for_tex_is_a_task_that_ends_with_the_look_and_never_runs_twice() {
     assert_eq!((info.label.as_str(), info.cancellable), (TEX_PROBE_TEXT, false));
     assert!(t.app.tex.detection.is_none(), "the old answer is gone while it looks again");
     t.app.tex.check_again(&ctx);
-    assert_eq!(t.app.busy.list().len(), 1, "a second look does not start next to the first");
-    let start = std::time::Instant::now();
+    assert_eq!(t.app.busy.info(&TEX_PROBE).map(|i| i.id), Some(info.id), "a second look does not start next to the first");
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while t.app.tex.detecting.is_some() {
-        assert!(start.elapsed() < Duration::from_secs(60), "the look ends");
+        assert!(std::time::Instant::now() < end, "the look ends");
         t.app.tex.poll(&ctx);
         std::thread::sleep(Duration::from_millis(5));
     }

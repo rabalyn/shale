@@ -11,24 +11,35 @@ N=0
 # independent of the caller's environment: run inside a coverage measurement, the stand-in cargo would delete the real profile data.
 # Everything coverage-check.sh or the stand-in cargo reads is unset; the tests set what they need themselves.
 unset CARGO_TARGET_DIR CARGO_LLVM_COV_TARGET_DIR CARGO_LLVM_COV_BUILD_DIR COVERAGE_TARGET_DIR LLVM_PROFILE_FILE CARGO_LLVM_COV CARGO_LLVM_COV_SHOW_ENV \
-  RUSTC_WRAPPER RUSTFLAGS COVERAGE_RUNNER FAKE_NO_LLVMCOV FAKE_LCOV COVERAGE_RECORD
+  RUSTC_WRAPPER RUSTFLAGS COVERAGE_RUNNER FAKE_NO_LLVMCOV FAKE_FAIL_BUILD FAKE_FAIL_CLEAN FAKE_LCOV COVERAGE_RECORD
 export GIT_CONFIG_GLOBAL="$TMP/gitconfig"
 git config --global user.email t@example.com
 git config --global user.name test
 git config --global commit.gpgsign false
 git config --global init.defaultBranch main
 
+# the stand-in cargo also takes the `build` and `test` of `run` (BUILD-084); FAKE_FAIL_BUILD makes the build fail
 # the stand-in cargo behaves like cargo-llvm-cov 0.9.1 where it matters here: `show-env` names the target folder as it is (no subfolder) and
-# a profile file `<workspace>-%p-%28m.profraw` in it; a measurement run (`--locked --lcov …`, `--locked --no-report`) works in
-# `<target>/llvm-cov-target`, removes old profile data first unless --no-report (or --no-clean) is given, and leaves a profile file there;
-# `report` reads every `*.profraw` of CARGO_LLVM_COV_TARGET_DIR, else of `<target>/llvm-cov-target`, and fails when there is none
+# a profile file `<workspace>-%p-%28m.profraw` in it; `clean --workspace` removes old profile data and the programs
+# (here the files of `debug/`) of that folder, and fails with FAKE_FAIL_CLEAN; `report` reads every `*.profraw` of CARGO_LLVM_COV_TARGET_DIR,
+# else of `<target>/llvm-cov-target`, fails when there is none, and counts an old program (`debug/old-*`) that is there as lines never run
 mkdir "$TMP/bin"
 cat > "$TMP/bin/cargo" <<'CARGO'
 #!/bin/sh
 echo "$*" >> "$FAKE_LOG"
+base=${CARGO_TARGET_DIR:-target}
+# `build` and `test` of `run`, only in the environment of show-env (else nothing would be instrumented): the test leaves a profile file
+case "$1" in
+  build | test)
+    [ -n "${RUSTFLAGS:-}" ] || { echo "cargo $1 without the instrumented environment" >&2; exit 9; }
+    echo "$1 in $base" >> "$FAKE_LOG.dirs"
+    mkdir -p "$base"
+    if [ "$1" = build ] && [ -n "${FAKE_FAIL_BUILD:-}" ]; then echo "build broke" >&2; exit 101; fi
+    [ "$1" != test ] || touch "$base/shale-1.profraw"
+    exit 0 ;;
+esac
 [ "$1" = llvm-cov ] || { echo "unexpected cargo $*" >&2; exit 9; }
 shift
-base=${CARGO_TARGET_DIR:-target}
 case "$1" in
   --version) [ -z "${FAKE_NO_LLVMCOV:-}" ] || { echo "error: no such command: llvm-cov" >&2; exit 101; }; echo "cargo-llvm-cov 0.9.1" ;;
   show-env)
@@ -42,21 +53,16 @@ case "$1" in
     ls "$dir"/*.profraw > /dev/null 2>&1 || { echo "error: failed to merge profile data: not found *.profraw files in $dir" >&2; exit 1; }
     out=""
     while [ $# -gt 0 ]; do [ "$1" = --output-path ] && out=$2; shift; done
-    if [ -n "$out" ]; then cp "$FAKE_LCOV" "$out"; else echo "table of the coverage per file"; fi ;;
-  *)
-    dir=$base/llvm-cov-target
-    mkdir -p "$dir"
-    clean=yes
-    out=""
-    prev=""
-    for a in "$@"; do
-      case $a in --no-report | --no-clean) clean=no ;; esac
-      [ "$prev" = --output-path ] && out=$a
-      prev=$a
-    done
-    [ "$clean" = no ] || rm -f "$dir"/*.profraw "$dir"/*.profdata
-    touch "$dir/shale-1.profraw"
-    [ -z "$out" ] || cp "$FAKE_LCOV" "$out" ;;
+    if [ -z "$out" ]; then echo "table of the coverage per file"; exit 0; fi
+    cp "$FAKE_LCOV" "$out"
+    for old in "$dir"/debug/old-*; do
+      [ ! -e "$old" ] || printf 'SF:src/gone.rs\nLF:10000\nLH:0\nend_of_record\n' >> "$out"
+    done ;;
+  clean)
+    [ -z "${FAKE_FAIL_CLEAN:-}" ] || { echo "error: clean broke" >&2; exit 101; }
+    dir=${CARGO_LLVM_COV_TARGET_DIR:-$base}
+    rm -rf "$dir"/*.profraw "$dir"/*.profdata "$dir/debug" ;;
+  *) echo "unexpected cargo llvm-cov $*" >&2; exit 9 ;;
 esac
 CARGO
 chmod +x "$TMP/bin/cargo"
@@ -99,7 +105,15 @@ expect "dev_128: no record before any check" 1 "no passed coverage check is reco
 lcov 8000
 expect "dev_128: a total above the limit passes and prints total, limit and distance" 0 "distance to the limit: +20.52" run
 check "dev_128: the pass is recorded" '[ "$(records)" = 1 ]'
-check "dev_128: the measurement runs the tests and the reports with the ignore regex of #1121" 'grep -Fq "llvm-cov --locked --lcov --output-path lcov.info" "$FAKE_LOG" && ! grep -Fq -- "--no-report" "$FAKE_LOG" && [ "$(grep -c -- "--ignore-filename-regex _tests/" "$FAKE_LOG")" = 2 ]'
+check "dev_128: the two reports of the measurement have the ignore regex of #1121" '[ "$(grep -c -- "--ignore-filename-regex _tests/" "$FAKE_LOG")" = 2 ] && grep -Fq "llvm-cov report --lcov --output-path lcov.info" "$FAKE_LOG"'
+# spec: BUILD-084: clean, then the programs on their own, then the tests, then the report; one of each, and no `cargo llvm-cov` run of its own
+steps() { grep -v -e '^llvm-cov --version' -e '^llvm-cov show-env' "$FAKE_LOG" | sed 's/ --ignore-filename-regex.*//; s/ --output-path.*//' | paste -sd,; }
+check "dev_128: run cleans, builds the programs, then runs the tests, then reports (BUILD-084)" \
+  '[ "$(steps)" = "llvm-cov clean --workspace,build --locked --bins --examples,test --locked --tests,llvm-cov report --lcov,llvm-cov report" ]'
+check "dev_128: build and tests work in llvm-cov-target, the folder of cargo llvm-cov" '[ "$(paste -sd, "$FAKE_LOG.dirs")" = "build in $TMP/work/target/llvm-cov-target,test in $TMP/work/target/llvm-cov-target" ]'
+: > "$FAKE_LOG"
+FAKE_FAIL_BUILD=1 bash scripts/coverage-check.sh run > /dev/null 2>&1
+check "dev_128: a failing build of the programs ends the check before any test and records nothing" '[ "$(records)" = 1 ] && ! grep -q "^test " "$FAKE_LOG"'
 expect "dev_128: the passed record is found for the same code" 0 "coverage check passed for this code" passed
 lcov 5000
 expect "dev_128: a total below the limit fails and names the worst files" 1 "uncovered lines  src/big.rs" run
@@ -140,7 +154,7 @@ expect "dev_128: require-tool says so as well" 3 "cargo-llvm-cov is missing" req
 expect "dev_128: with-env needs the tool too" 3 "cargo-llvm-cov is missing" with-env -- true
 unset FAKE_NO_LLVMCOV
 
-# `run` cleans old profile data first, as the plain `cargo llvm-cov` of the CI job does (not with --no-report, which would mix in old data)
+# `run` cleans old profile data first, so old data is not mixed into the total
 lcov 8000
 mkdir -p tgt/llvm-cov-target
 touch tgt/llvm-cov-target/old-run.profraw
@@ -159,6 +173,26 @@ export COVERAGE_TARGET_DIR="$TMP/tgt"
 expect "dev_128: report --in-env finds the data that with-env made and checks the ratchet" 1 "Limit: 69.50 %" report --in-env --lcov "$TMP/out.lcov"
 check "dev_128: report writes the lcov file it was given" '[ -s "$TMP/out.lcov" ]'
 expect "dev_128: a report outside the environment looks in llvm-cov-target and finds nothing" 1 "not found *.profraw files in $TMP/tgt/llvm-cov-target" report --lcov "$TMP/out2.lcov"
+
+# spec: DEV-128 (#1907): the programs of an earlier build count into the report; --clean removes them, --fresh keeps them
+old_program() { mkdir -p "$TMP/tgt/debug" && touch "$TMP/tgt/debug/old-program"; }
+lcov 8000
+old_program
+bash scripts/coverage-check.sh with-env --fresh -- sh -c 'touch "${LLVM_PROFILE_FILE%/*}/made.profraw"' > /dev/null 2>&1
+# the break: run the clean of `--clean` for `--fresh` as well, in with-env of coverage-check.sh
+check "dev_128: with-env --fresh keeps the programs" '[ -e "$TMP/tgt/debug/old-program" ]'
+expect "dev_128: an old program in the folder lowers the total" 1 "uncovered lines  src/gone.rs" report --in-env --lcov "$TMP/out.lcov"
+: > "$FAKE_LOG"
+OUT=$(bash scripts/coverage-check.sh with-env --clean -- sh -c '[ ! -e "$CARGO_TARGET_DIR/debug/old-program" ] && echo cleaned-first; touch "${LLVM_PROFILE_FILE%/*}/made.profraw"' 2>&1)
+# the break: drop the `cargo llvm-cov clean --workspace` line of with-env in coverage-check.sh
+check "dev_128: with-env --clean cleans the workspace once, before the command" 'printf "%s" "$OUT" | grep -Fq cleaned-first && [ "$(grep -c "^llvm-cov clean --workspace$" "$FAKE_LOG")" = 1 ]'
+# the break: the same
+expect "dev_128: an old program does not change the total after with-env --clean" 0 "distance to the limit: +10.52" report --in-env --lcov "$TMP/out.lcov"
+export FAKE_FAIL_CLEAN=1
+# the break: append `|| true` to the clean of with-env in coverage-check.sh
+expect "dev_128: a failing clean ends the check with its error" 101 "clean broke" with-env --clean -- touch "$TMP/ran"
+check "dev_128: ...and the command does not run" '[ ! -e "$TMP/ran" ]'
+unset FAKE_FAIL_CLEAN
 unset COVERAGE_TARGET_DIR
 expect "dev_128: an unknown subcommand is a bad call" 2 "usage:" nonsense
 
