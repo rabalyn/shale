@@ -1516,12 +1516,16 @@ fn docx_009_no_part_of_the_word_file_names_the_temporary_folder_or_what_shale_to
     let bib = "@book{meier2020, author = {Meier, Anna}, title = {Alpha}, date = {2020}, publisher = {P}}\n";
     let cited = "---\nbibliography: refs.bib\ncitation-style: apa\n---\nSee [@meier2020].\n";
     let drawn = "```mermaid\nflowchart LR\n    A[Write] --> B[Done]\n```\n";
-    let (vault, dir) = vault("docxexp-paths", &[("Plain.md", "Text.\n"), ("Cited.md", cited), ("Drawn.md", drawn), ("refs.bib", bib)]);
+    let dir = temp_dir("paths");
+    for (name, text) in [("Plain.md", "Text.\n"), ("Cited.md", cited), ("Drawn.md", drawn), ("refs.bib", bib)] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let vault = Vault::open(&dir).unwrap();
     // where the export's work folder is made (`work_dir`), and the vault
     let temp = crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir);
     let places: Vec<String> = [temp.as_path(), &*dir].iter().flat_map(|p| [p.display().to_string(), p.display().to_string().replace('\\', "/")]).collect();
     for (note, text) in [("Plain.md", "Text.\n"), ("Cited.md", cited), ("Drawn.md", drawn)] {
-        let job = Job::new(pandoc.clone(), &vault, Path::new(note), text, None, Include::PLAIN);
+        let job = Job::new(pandoc.clone(), &vault, Path::new(note), text, None, false, true);
         let bytes = export_valid(&job);
         let package = Package::read(&bytes).unwrap();
         assert_eq!(package.names().any(|n| n.ends_with(".png")), note == "Drawn.md", "{note}: the diagram is a picture");
