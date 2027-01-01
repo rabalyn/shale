@@ -262,6 +262,11 @@ impl Windowed {
         self.derived.web_links(&t.blocks, text, range)
     }
 
+    /// The text the table follows: after a frame, the note as it was drawn.
+    pub(super) fn text(&self) -> &str {
+        self.table.as_ref().map_or("", |t| t.shadow.as_str())
+    }
+
     pub(super) fn blocks(&self) -> &NoteBlocks {
         &self.table.as_ref().expect("the table follows the text of every frame").blocks
     }

@@ -1,5 +1,5 @@
 //! Places and texts that the editor keeps from one frame to the next, when the note is another one by then: the undo points of the text box
-//! (EDIT-508, #1987).
+//! (EDIT-508, #1987) and what was asked for the next frame (EDIT-509, #1986).
 
 use super::tests::{vault_for_tests, Harness};
 use super::*;
@@ -84,4 +84,55 @@ fn edit_508_the_undo_points_of_a_text_box_go_when_either_end_of_its_part_of_the_
     // the break: in `place_box` leave out the comparison of `tail`
     ed.place_box(&ctx, part(5), 5, 9);
     assert!(!has_points(&ed), "the part ends elsewhere, and starts where it did");
+}
+
+const STAMP: &str = "---\ncreated: 2026-01-01\n---\n";
+
+// spec: EDIT-509
+#[test]
+fn edit_509_a_dropped_link_follows_the_properties_a_save_adds_and_goes_nowhere_in_a_changed_note() {
+    let mut r = Rig::new("drop-stale", false);
+    let mut text = "first\nsecond\n".to_string();
+    r.frame("A.md", &mut text, vec![]);
+    r.ed.insert_links(Some(6), "[[Plan]]".into());
+    text.insert_str(0, STAMP);
+    // the break: in `apply_links` take the char index in `text` as it is now
+    r.frame("A.md", &mut text, vec![]);
+    assert_eq!(text, format!("{STAMP}first\n[[Plan]]second\n"));
+    r.ed.insert_links(Some(40), "[[Plan]]".into());
+    text.push_str("more\n");
+    let now = text.clone();
+    let said = r.frame("A.md", &mut text, vec![]);
+    assert_eq!(text, now);
+    assert!(matches!(said, Some(EditorAction::Say(why)) if why == crate::i18n::tr("insert-changed")));
+}
+
+// spec: EDIT-509
+#[test]
+fn edit_509_a_template_replaces_only_what_it_was_started_on() {
+    let seen = "first\nsecond\n";
+    // only the properties changed: the selection it replaces is found behind them
+    let mut r = Rig::new("template-stale", false);
+    let mut text = seen.to_string();
+    r.frame("A.md", &mut text, vec![]);
+    r.ed.insert_template((Path::new("A.md"), seen), 6..12, "other".into(), 5);
+    text.insert_str(0, STAMP);
+    // the break: in `apply_template` use `replace` as it is
+    r.frame("A.md", &mut text, vec![]);
+    assert_eq!(text, format!("{STAMP}first\nother\n"));
+    // the properties are to be replaced and are others now, or the text changed: nothing is written, and it says so
+    for (front, before, after) in [(Some((0, "---\na: 1\n---\n".to_string())), STAMP, ""), (None, "", "more\n")] {
+        let mut text = seen.to_string();
+        let mut r = Rig::new("template-refused", false);
+        r.frame("A.md", &mut text, vec![]);
+        match front {
+            Some(front) => r.ed.insert_template_merged((Path::new("A.md"), seen), 6..12, "other".into(), 5, front),
+            None => r.ed.insert_template((Path::new("A.md"), seen), 6..12, "other".into(), 5),
+        }
+        text = format!("{before}{text}{after}");
+        let now = text.clone();
+        let said = r.frame("A.md", &mut text, vec![]);
+        assert_eq!(text, now);
+        assert!(matches!(said, Some(EditorAction::Say(why)) if why == crate::i18n::tr("insert-changed")));
+    }
 }

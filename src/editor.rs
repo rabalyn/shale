@@ -101,6 +101,15 @@ struct TemplateEdit {
     cursor: usize,
     /// how many bytes the note's front matter takes now, and the one that replaces it
     front: Option<(usize, String)>,
+    /// the note as it was when the places above were taken
+    seen: String,
+}
+
+/// Links to put into the text at the start of the next frame (EDIT-210).
+struct LinkEdit {
+    /// the char index, in the text of this frame, they go to, with that text; none: the cursor
+    at: Option<(usize, String)>,
+    links: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -702,6 +711,16 @@ fn front_matter_extent(text: &str) -> (String, usize) {
     (text[..at].to_string(), text.len() - at)
 }
 
+/// The byte of `now` that the byte `at` of `seen` is: the same one in the same text, moved with the body when only the properties above it changed
+/// (a save stamps them), none in any other text (EDIT-509).
+fn carried(seen: &str, now: &str, at: usize) -> Option<usize> {
+    if seen == now {
+        return Some(at);
+    }
+    let (old, new) = (front_matter_extent(seen).0.len(), front_matter_extent(now).0.len());
+    (at >= old && seen[old..] == now[new..]).then(|| at - old + new)
+}
+
 fn moving_first(moving: usize, other: usize) -> CCursorRange {
     CCursorRange { primary: CCursor::new(moving), secondary: CCursor::new(other), h_pos: None }
 }
@@ -1202,11 +1221,13 @@ pub struct NoteEditor {
     thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
     /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
     formula_request: Option<crate::formula_builder::Edit>,
-    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
-    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
-    link_request: Option<(Option<usize>, String)>,
+    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame; one undo step
+    /// (EDIT-210, EDIT-214, EDIT-217)
+    link_request: Option<LinkEdit>,
     /// A template's text to put into the note at the start of the next frame; one undo step (TPL-012, TPL-080)
     template_request: Option<TemplateEdit>,
+    /// Why a request of the last frame was not done, for a message (EDIT-509)
+    refused: Option<String>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1345,6 +1366,7 @@ impl NoteEditor {
             formula_request: None,
             link_request: None,
             template_request: None,
+            refused: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
@@ -1726,19 +1748,19 @@ impl NoteEditor {
 
     /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
     pub fn insert_links(&mut self, at: Option<usize>, links: String) {
-        self.link_request = Some((at, links));
+        self.link_request = Some(LinkEdit { at: at.map(|at| (at, self.win.text().to_string())), links });
     }
 
     /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
-    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
-    pub fn insert_template(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize) {
-        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None });
+    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012). `seen` is the note `replace` was taken from.
+    pub fn insert_template(&mut self, (rel, seen): (&Path, &str), replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None, seen: seen.to_string() });
     }
 
     /// [`insert_template`](Self::insert_template) that also replaces the first `front` bytes of the note (its front matter) with the new
     /// front matter, as the same undo step (TPL-080). `replace` is a range of the note as it is, and lies behind the front matter.
-    pub fn insert_template_merged(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
-        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front) });
+    pub fn insert_template_merged(&mut self, (rel, seen): (&Path, &str), replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front), seen: seen.to_string() });
     }
 
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
@@ -1752,10 +1774,20 @@ impl NoteEditor {
         self.view.as_ref().map(|v| (v.galley().clone(), v.pos()))
     }
 
-    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
-    fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
+    /// Insert the links at their place (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214). A note that changed
+    /// since the drop takes them only when the place is certain (EDIT-509).
+    fn apply_links(&mut self, ui: &Ui, text: &mut String, LinkEdit { at, links }: &LinkEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
+        let byte = match at {
+            None => self.selection_bytes(ui.ctx(), text).end,
+            Some((c, seen)) => match carried(seen, text, markdown::char_to_byte(seen, *c)) {
+                Some(byte) => byte,
+                None => {
+                    self.refused = Some(crate::i18n::tr("insert-changed"));
+                    return false;
+                }
+            },
+        };
         let links = markdown::fit_to_row(text, byte, links);
         let Some(new) = crate::file_drag::links::insert_at(text, byte, &links) else { return false };
         let end = byte + new.len() - text.len();
@@ -1767,11 +1799,17 @@ impl NoteEditor {
         true
     }
 
-    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
-    /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
+    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` and the cursor stands `cursor` bytes into it. A note that
+    /// changed since the request takes it only when nothing but the properties changed and they are not to be replaced (EDIT-509).
     fn apply_template(&mut self, ui: &Ui, text: &mut String, req: TemplateEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let TemplateEdit { replace, text: ins, cursor, front, rel: _ } = req;
+        let TemplateEdit { replace, text: ins, cursor, front, seen, rel: _ } = req;
+        let place = if front.is_some() && *text != seen { None } else { carried(&seen, text, replace.start).zip(carried(&seen, text, replace.end)) };
+        let Some((start, end)) = place else {
+            self.refused = Some(crate::i18n::tr("insert-changed"));
+            return false;
+        };
+        let replace = start..end;
         // the front matter that is replaced is at the top: the text goes behind it
         let (old_front, new_front) = front.map_or((0, String::new()), |(n, f)| (n.min(text.len()), f));
         let fits = old_front <= replace.start && replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
@@ -2699,6 +2737,9 @@ impl NoteEditor {
         self.do_pages(ui, text);
         changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
+        if let Some(why) = self.refused.take() {
+            action = Some(EditorAction::Say(why));
+        }
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {

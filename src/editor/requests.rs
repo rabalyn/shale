@@ -57,8 +57,8 @@ impl NoteEditor {
                 changed = true;
             }
         }
-        if let Some((at, links)) = self.link_request.take() {
-            if self.apply_links(ui, text, at, &links, undo.of(rel)) {
+        if let Some(req) = self.link_request.take() {
+            if self.apply_links(ui, text, &req, undo.of(rel)) {
                 changed = true;
             }
         }
