@@ -7111,3 +7111,26 @@ fn mail_264_a_menu_key_as_the_answer_arrives_loses_nothing_typed_before_it() {
     });
     w.until("the text is in To", |a| a.mail.compose.as_ref().is_some_and(|c| c.draft.to == "b"));
 }
+
+// spec: EDIT-511
+#[test]
+fn edit_511_ctrl_z_in_a_mail_brings_back_no_text_of_the_mail_written_before() {
+    let (mut w, _smtp) = compose_world("undo-other-mail", 0);
+    w.press_text(Key::C, Modifiers::NONE, "c");
+    w.typ("mail:compose:subject", "SUBJECT ONE");
+    w.typ("mail:compose:body", "TEXT ONE");
+    let first = w.app.mail.compose.as_ref().unwrap().draft.clone();
+    let mut second = first.clone();
+    (second.id, second.subject, second.body) = ("second".into(), "Two".into(), "text two".into());
+    w.app.mail.compose = Some(crate::mail::compose_ui::Compose::from_saved(second, 0));
+    w.frame(vec![]);
+    // the break: in `compose_area` leave out `forget_undo_of_the_last`
+    for field in ["mail:compose:subject", "mail:compose:body"] {
+        w.click(field);
+        for _ in 0..3 {
+            w.press(Key::Z, Modifiers::COMMAND);
+        }
+    }
+    let draft = &w.app.mail.compose.as_ref().unwrap().draft;
+    assert_eq!((draft.subject.as_str(), draft.body.as_str()), ("Two", "text two"));
+}

@@ -537,3 +537,30 @@ fn data_036_a_capture_handed_in_does_not_take_over_the_box_of_the_palette_that_a
     assert!(app.palette.is_open() && app.palette.open.as_ref().unwrap().text == "name-typed-1509", "the question is still open with its text");
     assert!(matches!(app.modal, Some(Modal::Palette)));
 }
+
+// spec: EDIT-511
+#[test]
+fn edit_511_ctrl_z_in_the_capture_window_brings_back_no_text_of_the_capture_before() {
+    use eframe::egui::{Context, Event, Key, Modifiers, RawInput};
+    let ctx = Context::default();
+    let mut time = 0.0;
+    let mut frame = |w: &mut Window, events: Vec<Event>| {
+        time += 0.05;
+        let mut out = ctx.run_ui(RawInput { time: Some(time), events, ..Default::default() }, |ui| {
+            crate::overlay::begin_frame(ui.ctx());
+            w.show(ui.ctx(), None);
+        });
+        out.textures_delta.clear();
+    };
+    let rel = Path::new("Tasks.md");
+    let (mut one, mut two) = (window(rel, "text one"), window(rel, "text two"));
+    (0..4).for_each(|_| frame(&mut one, vec![]));
+    frame(&mut one, vec![Event::Text("typed ".into())]);
+    assert_eq!(one.text, "typed text one", "the box has the keyboard");
+    (0..4).for_each(|_| frame(&mut two, vec![]));
+    // the break: in `Window::show` leave out `set_undoer`
+    for _ in 0..3 {
+        frame(&mut two, vec![Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
+    }
+    assert_eq!(two.text, "text two");
+}

@@ -67,7 +67,7 @@ base and shared, never another feature.
 ## Windows, dialogs, pickers and keys
 
 - `dialog` the `Dialog` window every dialog goes through (movable, resizable, scrolls, modal dim, Esc and close); use it for a dialog, never `egui::Window::new`.
-- `field_select` selects all the text of a one-line field (the palette, the search box, a lane rename, the find bar) through one function; use it instead of loading and storing a `TextEditState` yourself.
+- `field_select` selects all the text of a one-line field (the palette, the search box, a lane rename, the find bar) through one function; use it instead of loading and storing a `TextEditState` yourself. `forget_undo` drops what a box would undo to: call it when a box with a fixed id gets the text of another thing (EDIT-511).
 - `file_picker` one file and folder picker for the whole app (`ask` with a key, `take` the answer on a later frame); use it whenever you need a path from the person.
 - `picker` the picker window (text field, filtered hits, keyboard) over a `Source`; use it for a quick-open style list of choices.
 - `interface_size` the size of the whole window in percent (egui zoom) and the wheel with Ctrl; a view that zooms its own content calls `claim_wheel` while it has the pointer.
