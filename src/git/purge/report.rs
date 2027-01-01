@@ -87,7 +87,7 @@ impl Reason {
             Reason::UnknownQuote => "it quotes a message with the same id from a note that is not known to be the same",
             Reason::QuoteKept => "it quotes the message with its text, which a rewrite from another device does not change",
             Reason::Unclear => "its check line cannot be read for sure, so what the person wrote below the message is not cleaned",
-            Reason::KeptByGit => "git still keeps an old version of it after the clean-up (a stash, an annotated tag, a pack that is kept, git's index or a commit outside of the branches holds it, or a part of the repository is missing)",
+            Reason::KeptByGit => "git still keeps an old version of it after the clean-up (a stash, an annotated tag, a pack that is kept, git's index or a commit outside of the branches holds it, a part of the repository is missing, or git is older than 2.47)",
             Reason::NotRead => "it could not be read, so it is not known whether the deleted text is in it",
             Reason::NotChanged => "it could not be changed or removed, so what was deleted may still be in it",
             Reason::FolderUnlisted => "this folder could not be listed or is not connected, so the notes in it were not looked through",

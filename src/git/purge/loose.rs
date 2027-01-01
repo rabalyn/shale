@@ -119,10 +119,19 @@ fn remove_unnamed(repo: &Repo, tree: &TreeGuard, found: &[(String, String)]) -> 
 }
 
 /// The blobs that nothing in the repository names, as git says it: it starts at the refs, the reflogs, and the index and `HEAD` of every worktree, and leaves out what any other
-/// object names, whether that one is reached or not. None: git found a part of the repository that is missing or cannot be read, so it is not known.
+/// object names, whether that one is reached or not. None: git found a part of the repository that is missing or cannot be read, or it is too old to be asked, so it is not known.
 fn unnamed(repo: &Repo) -> Result<Option<HashSet<String>>, String> {
+    if !sees_all(repo.git.version().as_deref()) {
+        return Ok(None);
+    }
     let out = repo.run(&os(&["fsck", "--connectivity-only", "--dangling", "--no-progress"]))?;
     Ok(out.ok.then(|| String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.strip_prefix("dangling blob ")).map(String::from).collect()))
+}
+
+/// Whether the git of this version looks at the index of every worktree. An older one knew only its own, and a local vault may be used with one: it is asked from the version on that the
+/// connections need too.
+fn sees_all(version: Option<&str>) -> bool {
+    version.is_some_and(|v| crate::sandbox::policies::git::check_version_text(v).is_ok())
 }
 
 /// An error while a git program works on the index of the repository or of one of its worktrees: what it added is not in the index yet.
@@ -156,5 +165,20 @@ fn remove(_tree: &TreeGuard, file: &Path) -> Result<(), String> {
     match std::fs::remove_file(file) {
         Err(e) if e.kind() != ErrorKind::NotFound => Err(format!("an old version in the repository could not be removed: {e}")),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // spec: CHAT-590
+    #[test]
+    fn chat_590_an_old_git_is_not_asked_what_nothing_names() {
+        // the break: in `sees_all` say yes for every version
+        assert!(sees_all(Some("git version 2.47.0")) && sees_all(Some("git version 2.98.1")));
+        for old in [Some("git version 2.39.5"), Some("git version 2.46.9"), Some("no version"), None] {
+            assert!(!sees_all(old), "{old:?}");
+        }
     }
 }
