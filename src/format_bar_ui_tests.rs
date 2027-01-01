@@ -3292,3 +3292,68 @@ fn edit_512_a_table_button_does_nothing_when_the_table_changed_before_it_was_don
     assert_eq!(fx.text(), now);
     assert!(fx.told(&crate::i18n::tr("table-changed-nothing")), "{:?}", fx.app.toasts);
 }
+
+const OTHER: &str = "Other.md";
+const OTHER_TEXT: &str = "other\n\n| C | D |\n|---|---|\n| one two | y |\n";
+
+impl Fx {
+    /// [`Fx::typed_into_cell`], with a second note that has a table too.
+    fn typed_beside_another_note(tag: &str) -> Fx {
+        let mut fx = Fx::with_files(tag, CELLS, &[(OTHER, OTHER_TEXT)]);
+        fx.app.cfg.live_preview = true;
+        fx.hl.frames(&mut fx.app, 4);
+        fx.edit_cell("one two");
+        fx.type_text("!");
+        assert!(fx.text().contains("| one two! |"), "{}", fx.text());
+        fx
+    }
+
+    /// Open the other note in the same tab, as what asks for the keyboard does, and see that it is left as it is.
+    fn open_other(&mut self) {
+        self.app.open_new_note(Path::new(OTHER), false);
+        self.hl.frames(&mut self.app, 4);
+        assert!(self.editor().editing_cell().is_none(), "no cell is edited");
+        assert!(self.has_focus(), "the text box has the keyboard");
+        assert_eq!(self.app.notes.get(Path::new(OTHER)).unwrap().text.as_str(), OTHER_TEXT);
+    }
+}
+
+// spec: EDIT-512, EDIT-021
+// Break: treat another note as a change from outside: a message that is not true, and the keyboard the note asked for is taken away.
+#[test]
+fn edit_512_another_note_in_the_tab_ends_the_editing_without_a_word_and_keeps_the_keyboard() {
+    let mut fx = Fx::typed_beside_another_note("grid-follow-other");
+    fx.open_other();
+    assert!(fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+    let mut text = fx.text();
+    fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut text);
+    assert_eq!(text, CELLS);
+}
+
+// spec: EDIT-512
+// Break: drop what was not written without a word, or write it: the key is lost unnoticed, or lands in the other note's table.
+#[test]
+fn edit_512_a_key_typed_as_another_note_opens_is_named_and_not_written() {
+    let mut fx = Fx::typed_beside_another_note("grid-follow-other-key");
+    fx.hl.frame(&mut fx.app, vec![Event::Text("?".into())]);
+    fx.open_other();
+    assert!(!fx.text().contains('?'), "{}", fx.text());
+    let said = crate::i18n::tr_args("table-left-typed", &[("text", "one two!?")]);
+    assert!(fx.told(&said), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512
+// Break: do not tell the editor of the rename: the renamed note counts as another one and the editing ends.
+#[test]
+fn edit_512_a_rename_of_the_note_leaves_the_editing_alone() {
+    let mut fx = Fx::table("grid-follow-rename");
+    fx.edit_cell("one two");
+    fx.type_text("!");
+    fx._tree = None;
+    fx.app.rename(Path::new(NOTE), "Renamed").unwrap();
+    fx.hl.frames(&mut fx.app, 3);
+    fx.type_text("?");
+    let text = fx.app.notes.get(Path::new("Renamed.md")).unwrap().text.clone();
+    assert!(text.contains("| one two!? | x |"), "{}", text.as_str());
+    assert!(fx.editor().editing_cell().is_some() && !fx.told(&crate::i18n::tr("table-changed-ended")), "{:?}", fx.app.toasts);
+}

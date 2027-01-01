@@ -3422,6 +3422,7 @@ impl ShaleApp {
         // the folds of the moved notes follow (EDIT-079)
         for t in self.all_tabs_mut() {
             t.editor.fold.moved(remap);
+            t.editor.note_moved(&remap);
         }
         // (asked first: the folds of a note that does not move stay, #1397; a stale entry at a target is replaced)
         let folds = &mut self.vdata.state.folds;

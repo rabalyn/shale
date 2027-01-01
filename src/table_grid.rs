@@ -105,6 +105,8 @@ pub struct TableGrid {
     pub menu_open: bool,
     /// what the person has to be told about a change that ended the editing or was not done (EDIT-512)
     pub said: Option<String>,
+    /// the new path of the note the editor drew, when it was renamed or moved since (EDIT-512)
+    pub moved: Option<std::path::PathBuf>,
 }
 
 /// What [`TableGrid::follow`] dropped.

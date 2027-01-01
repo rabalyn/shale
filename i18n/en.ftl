@@ -1470,6 +1470,7 @@ place-in-properties = Nothing was inserted: the place is in the properties at th
 table-changed-ended = The table was changed elsewhere, so editing the cell ended.
 table-changed-typed = The table was changed elsewhere, so editing the cell ended. This text was not written: { $text }
 table-changed-nothing = The table was changed elsewhere, so nothing was done.
+table-left-typed = Another note was opened, so this text was not written into the table: { $text }
 export-tree-busy = Nothing was written: the file is in the vault, whose files are in use by a sync or a save. Export or save again in a moment
 paperless-remove-hover = Forgets the address, and the token once the settings are saved (it stays in the keyring while another vault uses the same server). Links and downloaded files in notes stay.
 paperless-token-kept-uses = The Paperless token stays in the system keyring: the vault { $vault } uses the same server.
