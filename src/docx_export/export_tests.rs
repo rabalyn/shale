@@ -1506,6 +1506,34 @@ fn the_title_block_the_import_writes_is_words_title_and_subtitle() {
     }
 }
 
+// ---------------------------------------------------------------- DOCX-009: nothing of this computer in the file
+
+// spec: DOCX-009
+#[test]
+fn docx_009_no_part_of_the_word_file_names_the_temporary_folder_or_what_shale_told_pandoc() {
+    let Some(pandoc) = real_pandoc() else { return };
+    let _in_process = crate::mermaid::export::InProcess::on();
+    let bib = "@book{meier2020, author = {Meier, Anna}, title = {Alpha}, date = {2020}, publisher = {P}}\n";
+    let cited = "---\nbibliography: refs.bib\ncitation-style: apa\n---\nSee [@meier2020].\n";
+    let drawn = "```mermaid\nflowchart LR\n    A[Write] --> B[Done]\n```\n";
+    let (vault, dir) = vault("docxexp-paths", &[("Plain.md", "Text.\n"), ("Cited.md", cited), ("Drawn.md", drawn), ("refs.bib", bib)]);
+    // where the export's work folder is made (`work_dir`), and the vault
+    let temp = crate::userdirs::runtime_dir().unwrap_or_else(crate::userdirs::temp_dir);
+    let places: Vec<String> = [temp.as_path(), &*dir].iter().flat_map(|p| [p.display().to_string(), p.display().to_string().replace('\\', "/")]).collect();
+    for (note, text) in [("Plain.md", "Text.\n"), ("Cited.md", cited), ("Drawn.md", drawn)] {
+        let job = Job::new(pandoc.clone(), &vault, Path::new(note), text, None, Include::PLAIN);
+        let bytes = export_valid(&job);
+        let package = Package::read(&bytes).unwrap();
+        assert_eq!(package.names().any(|n| n.ends_with(".png")), note == "Drawn.md", "{note}: the diagram is a picture");
+        for name in package.names().filter(|n| n.ends_with(".xml") || n.ends_with(".rels")) {
+            let xml = package.text(name).unwrap();
+            for word in ["shale-tex-", "shale-thesis", "shale-text-width", "custom.xml"].into_iter().chain(places.iter().map(String::as_str)) {
+                assert!(!xml.contains(word), "{note}: {name} holds {word}: {xml}");
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- EDIT-186: images from the web
 
 // spec: EDIT-186, DOCX-023
