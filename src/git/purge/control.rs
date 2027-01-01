@@ -70,6 +70,8 @@ pub(crate) enum Point {
     Looked,
     /// a synced purge: the push went through, nothing is finished yet
     Pushed,
+    /// git said which blobs nothing in the repository names, none of them is removed yet (CHAT-590)
+    Unnamed,
 }
 
 /// Tests: the error that makes a run end as if the program had died there (nothing is cleaned up).

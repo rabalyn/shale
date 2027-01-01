@@ -529,6 +529,8 @@ history folder) and it removes the note last. If Shale is closed or the computer
 searches again: it never leaves a half-moved history behind and never says "clean" while the old text is still in the repository. **Cancel** in the corner indicator stops the run
 while it searches and builds: nothing is changed and the deleted messages stay queued; once the branches are about to move, it can no longer be stopped. Old versions that git keeps
 for a stash, an annotated tag or a pack that is kept are named in the report by the note they belong to.
+In a vault with its own git repository, git can also hold a copy of a chat note that no commit names. Shale removes that copy from the `.git` folder when nothing in the repository
+uses it. A copy that a stash, git's staging area or a commit you lost still uses stays, and the report names it, so you can still get that commit back.
 **A version that only git's staging area holds** (you ran `git add` on a note and then edited it again, so the staged text is in no commit and no file) would be lost by the clean-up,
 which makes the staging area follow the branch. So when Shale finds such a version in your vault's own `.git` it **changes nothing**, names the files in the message and leaves the deleted
 messages queued: **commit those files first** (`git commit`), and the next run goes on. Do not unstage them with `git restore --staged`: that throws the staged version away, which is the one thing that exists nowhere else. The message says where the run stands: before anything moved it says that nothing was changed; a run that was cut off after the branches moved says that they have moved already and that its note stays, so the next run finishes the clean-up once you committed.

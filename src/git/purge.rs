@@ -27,6 +27,7 @@ pub mod earlier_disk;
 pub mod earlier_state;
 pub mod earlier_words;
 mod local;
+mod loose;
 mod objects;
 pub mod open;
 mod recovery;
@@ -1025,10 +1026,20 @@ fn run_checked(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction],
     Ok(Outcome::Left { paths: refused, remains, rest: Box::new(out) })
 }
 
-/// The store of held-back files (SYNC-249) loses the same as the vault's own history. It has no remote, so it needs no consent.
+/// The store of held-back files (SYNC-249) loses the same as the vault's own history, and so does what lies in the vault's own repository outside of every history (CHAT-590). Neither has a
+/// remote, so they need no consent.
 fn held_too(repo: &Repo, opts: &Options, tree: &TreeLock, reds: &[Redaction], cancel: &Cancel, out: Outcome, remains: &mut Vec<Remain>) -> Result<Outcome, String> {
     // (a run that waits for consent changes nothing; the one with it cleans both)
-    let held = super::history::held::find(repo).filter(|_| !matches!(out, Outcome::NeedsConsent(_)));
+    if matches!(out, Outcome::NeedsConsent(_)) {
+        return Ok(out);
+    }
+    let held = super::history::held::find(repo);
+    // (before the store is cleaned: it says what the files of the deletions were, also to the run after one that was cut off here)
+    if repo.git_dir.is_none() {
+        // (a history that was rewritten already is never said to be stopped with nothing changed)
+        let _watch = matches!(out, Outcome::Clean).then(|| control::watch(cancel));
+        merge_remains(remains, &loose::sweep(repo, held.as_ref(), tree, reds)?);
+    }
     let Some(held) = held else { return Ok(out) };
     let (there, more) = run_usable(&held, opts, tree, reds, &Consent::No, cancel, None)?;
     merge_remains(remains, &more);

@@ -953,6 +953,71 @@ mod tests {
         assert!(purge::pending(&dir).is_empty() && repo.run_for_test(&["rev-list", "--all"]) != before);
     }
 
+    /// A vault with a repository of its own that Shale uses, whose history holds the deleted message, with the deletion in the queue.
+    fn own_repo_scene(tag: &str) -> (ShaleApp, test_dir::TestDir, history::Repo, PathBuf) {
+        let (mut app, d) = test_app(tag);
+        app.sync.git = hermetic();
+        app.cfg.chat_hold_hours = 0;
+        let root = d.to_path_buf();
+        app.sync.git.ok(&root, &["init", "--quiet"].map(std::ffi::OsStr::new)).unwrap();
+        crate::git::known::trust(&root).unwrap();
+        let repo = history::locate(&app.sync.git, &root, &app.usage.places.history).unwrap();
+        assert!(repo.git_dir.is_none(), "the vault's own repository");
+        std::fs::create_dir_all(root.join(NOTE).parent().unwrap()).unwrap();
+        for text in [note(false), note(true)] {
+            std::fs::write(root.join(NOTE), text).unwrap();
+            history::snapshot(&repo, &app.sync_options(), &Request::new(Reason::Save, vec![PathBuf::from(NOTE)]), &app.sync.tree, Duration::from_secs(5)).unwrap();
+        }
+        let dir = purge::store_dir(&root).unwrap();
+        purge::queue(&dir, red()).unwrap();
+        (app, d, repo, dir)
+    }
+
+    fn holds_secret(repo: &history::Repo) -> bool {
+        repo.run_for_test(&["cat-file", "--batch-all-objects", "--batch"]).contains("hunter2")
+    }
+
+    /// Writes `text` into the repository as `git add` does, with no commit and no index that names it; returns its id.
+    fn write_loose(root: &Path, repo: &history::Repo, text: &str) -> String {
+        std::fs::write(root.join("loose.txt"), text).unwrap();
+        let id = repo.run_for_test(&["hash-object", "-w", "loose.txt"]).trim().to_string();
+        std::fs::remove_file(root.join("loose.txt")).unwrap();
+        id
+    }
+
+    // spec: CHAT-590
+    #[test]
+    fn chat_590_what_git_add_left_of_a_deleted_message_goes_and_everything_else_that_no_commit_names_stays() {
+        // the break: take the call of `loose::sweep` out of `purge::held_too`: the run says Purged and the text is still in `.git`
+        let (app, d, repo, dir) = own_repo_scene("purge-own-loose");
+        let root = d.to_path_buf();
+        // a version that only the add of a sync wrote: neither history has it
+        write_loose(&root, &repo, &note(true).replace("hello", "hello again"));
+        // (the break for this one: remove every blob that no ref reaches) what the person may want to get back, and a version of the note without the message's text
+        let mine = write_loose(&root, &repo, "my lost words\n");
+        let clean = write_loose(&root, &repo, &crate::note_rules::redact(&note(true).replace("hello", "hello once more"), EVENT).unwrap());
+        assert!(holds_secret(&repo));
+        let out = run_job(&app.sync.git, &root, &app.usage.places.history, &app.sync_options(), &app.sync.tree, false);
+        assert!(matches!(out, Ok(Outcome::Purged { .. })), "{out:?}");
+        assert!(purge::pending(&dir).is_empty() && !holds_secret(&repo));
+        for id in [mine, clean] {
+            assert_eq!(repo.run_for_test(&["cat-file", "-t", &id]).trim(), "blob", "it stays");
+        }
+    }
+
+    // spec: CHAT-590, CHAT-571
+    #[test]
+    fn chat_590_what_git_has_in_a_pack_is_said_and_not_called_done() {
+        // the break: in `loose::sweep` leave out the second `outside` and say nothing of `found`: the outcome is Purged without a word of what is left
+        let (app, d, repo, _dir) = own_repo_scene("purge-own-packed");
+        let root = d.to_path_buf();
+        repo.run_for_test(&["repack", "-a", "-d", "-k", "-q"]);
+        let out = run_job(&app.sync.git, &root, &app.usage.places.history, &app.sync_options(), &app.sync.tree, false);
+        assert!(holds_secret(&repo), "the pack is not touched");
+        let Ok(Outcome::Left { remains, .. }) = &out else { panic!("left: {out:?}") };
+        assert!(remains.iter().any(|r| r.note == NOTE && r.reason == purge::Reason::KeptByGit), "{remains:?}");
+    }
+
     // spec: CHAT-586, CHAT-448
     #[test]
     fn chat_586_a_yes_to_the_synced_history_pushes_nothing_while_a_drive_is_away() {
