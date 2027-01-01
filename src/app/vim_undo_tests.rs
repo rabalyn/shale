@@ -167,7 +167,7 @@ fn edit_511_ctrl_z_in_the_title_field_does_not_rename_the_note_to_the_one_shown_
     focus(&mut w);
     w.open("B.md");
     focus(&mut w);
-    // the break: in `layout.rs` leave out `forget_undo` of the title field
+    // the break: in `title_follows` leave out `forget_undo`
     w.undo();
     assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].title_buf, "B");
     w.hl.tap(&mut w.app, Key::Enter, Modifiers::NONE);

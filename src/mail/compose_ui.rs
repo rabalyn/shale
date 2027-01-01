@@ -646,6 +646,9 @@ impl MailView {
 
     /// The compose view, after what a paste offers was taken: files and pictures are copied into the vault and attached (MEDIA-033).
     pub(super) fn compose_area(&mut self, ui: &mut Ui, cfg: &Config, body: Rect, rects: &mut Vec<(String, Rect)>) -> ComposeOut {
+        if let Some(c) = self.compose.as_mut() {
+            c.forget_undo_of_the_last(ui.ctx());
+        }
         self.paste_attachments(ui.ctx(), body);
         self.compose_view(ui, cfg, body, rects)
     }
@@ -685,7 +688,6 @@ impl MailView {
         let away_title = self.compose.as_ref().filter(|c| !accounts.iter().any(|a| a.0 == c.draft.account)).map(|c| format!("Not in the settings: {}", self.account_title(&c.draft.account)));
         let have_vault = self.vault.is_some();
         let Some(c) = self.compose.as_mut() else { return out };
-        c.forget_undo_of_the_last(ui.ctx());
         ui.painter().line_segment([body.left_top(), body.right_top()], egui::Stroke::new(1.0, theme::palette().border));
         ui.scope_builder(UiBuilder::new().max_rect(body.shrink2(Vec2::new(18.0, 10.0))), |ui| {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));

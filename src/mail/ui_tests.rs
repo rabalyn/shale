@@ -7124,7 +7124,7 @@ fn edit_511_ctrl_z_in_a_mail_brings_back_no_text_of_the_mail_written_before() {
     (second.id, second.subject, second.body) = ("second".into(), "Two".into(), "text two".into());
     w.app.mail.compose = Some(crate::mail::compose_ui::Compose::from_saved(second, 0));
     w.frame(vec![]);
-    // the break: in `compose_view` leave out `forget_undo_of_the_last`
+    // the break: in `compose_area` leave out `forget_undo_of_the_last`
     for field in ["mail:compose:subject", "mail:compose:body"] {
         w.click(field);
         for _ in 0..3 {
