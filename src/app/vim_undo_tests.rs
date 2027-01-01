@@ -177,3 +177,30 @@ fn edit_511_ctrl_z_in_the_title_field_does_not_rename_the_note_to_the_one_shown_
     names.sort();
     assert_eq!(names, ["A.md", "B.md"]);
 }
+
+// spec: EDIT-508
+#[test]
+fn edit_508_after_ctrl_z_in_normal_mode_the_next_command_acts_on_the_line_that_came_back() {
+    let mut w = W::new("cursor", true, "one\ntwo\nthree\n", "b\n");
+    w.type_text("dd");
+    assert_eq!(w.text("A.md"), "two\nthree\n");
+    w.undo();
+    assert_eq!(w.text("A.md"), "one\ntwo\nthree\n");
+    // the break: in `typing_history` leave out the filter of the cursor, so it goes behind the text that came back
+    w.type_text("dd");
+    assert_eq!(w.text("A.md"), "two\nthree\n", "the same line, not the one below");
+}
+
+// spec: EDIT-508
+#[test]
+fn edit_508_a_half_typed_command_does_not_go_on_after_ctrl_z() {
+    let mut w = W::new("pending", true, "one\ntwo\nthree\n", "b\n");
+    w.type_text("dd");
+    w.type_text("d");
+    w.undo();
+    // the break: in `typing_history` leave out `drop_pending`
+    w.type_text("d");
+    assert_eq!(w.text("A.md"), "one\ntwo\nthree\n", "one `d` is no command");
+    w.type_text("d");
+    assert_eq!(w.text("A.md"), "two\nthree\n", "two are");
+}
