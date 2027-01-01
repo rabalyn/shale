@@ -60,6 +60,17 @@ pub(super) struct Scope {
     ids: Vec<Vec<Identity>>,
 }
 
+impl Scope {
+    /// What the search of another history of the same vault knows, for the same targets.
+    pub(super) fn join(&mut self, other: Scope) {
+        for (mine, theirs) in self.ids.iter_mut().zip(other.ids) {
+            for i in theirs {
+                push_identity(mine, i);
+            }
+        }
+    }
+}
+
 /// A version that a deletion changes or reads, shown to the caller of [`scan`] while its text is at hand: its path, its blob, its text and the deletions (places in
 /// `Targets::deletions`) that apply to it.
 pub(super) struct Visit<'a> {
@@ -216,6 +227,8 @@ struct Run<'a> {
     fixed: Fixed,
     /// where the cleaned text of a changed version is written at once (`hash-object -w`) so that none is kept in memory; None: only the key is kept
     store: Option<&'a super::Repo>,
+    /// what is stored is on the disk for sure before the run goes on: the blob it was made from is removed without a commit that holds the new one (CHAT-590)
+    durable: bool,
     /// the first error of the store
     err: Option<String>,
     /// the versions that were looked at and are of the deletions or change (indexes into the walk's versions)
@@ -238,7 +251,36 @@ struct Run<'a> {
     touched: BTreeSet<(usize, String)>,
 }
 
-impl Run<'_> {
+impl<'a> Run<'a> {
+    fn new(t: &'a Targets<'a>, scope: &'a Scope, store: Option<&'a super::Repo>, visit: &'a mut dyn FnMut(&Visit<'_>)) -> Run<'a> {
+        let names = vec![BTreeSet::new(); t.deletions.len()];
+        let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
+        for (d, del) in t.deletions.iter().enumerate() {
+            for id in &del.ids {
+                by_id.entry(id.clone()).or_default().push(d);
+            }
+        }
+        Run {
+            t,
+            scope,
+            fixed: HashMap::new(),
+            store,
+            durable: false,
+            err: None,
+            matched: HashSet::new(),
+            unclear: BTreeMap::new(),
+            remains: BTreeMap::new(),
+            visit,
+            pass: Pass::First,
+            names,
+            later: BTreeSet::new(),
+            decisive: HashSet::new(),
+            by_id,
+            quoting: BTreeSet::new(),
+            touched: BTreeSet::new(),
+        }
+    }
+
     fn remain(&mut self, v: &NoteVersion, reason: Reason) {
         self.remains.entry((v.path.clone(), reason)).or_default().insert(v.oid.clone());
     }
@@ -459,7 +501,9 @@ impl Run<'_> {
         #[cfg(test)]
         HELD.with(|h| h.set(h.get().max(bytes.len())));
         let Some(repo) = self.store else { return String::new() };
-        match super::check_cancel().and_then(|()| super::exec_ok(repo, &["hash-object", "-w", "--stdin"], &[], Some(bytes))) {
+        // (git does not force a loose object to the disk unless it is told to)
+        let args: &[&str] = if self.durable { &["-c", "core.fsync=loose-object", "hash-object", "-w", "--stdin"] } else { &["hash-object", "-w", "--stdin"] };
+        match super::check_cancel().and_then(|()| super::exec_ok(repo, args, &[], Some(bytes))) {
             Ok(o) => super::text_of(&o),
             Err(e) => {
                 self.err.get_or_insert(e);
@@ -510,6 +554,38 @@ impl Run<'_> {
     }
 }
 
+/// Of the blobs `ids`, which no history holds (CHAT-590), those that hold something of the deletions: the blob, the note of the deletion as a person reads it (a blob has no name of its
+/// own), and why it cannot be said for sure that it is the deleted message (None: it is, and everything of it is understood). The rules are those of a version in the history, only that
+/// no path is known. What the person wrote beside the message is kept: the cleaned text is written into the repository first, as the rewrite of a history does. A blob above the limit
+/// is not read, as no note is that large.
+pub(super) fn judge_loose(repo: &super::Repo, t: &Targets, scope: &Scope, ids: &[String]) -> Result<Vec<(String, String, Option<Reason>)>, String> {
+    let mut found = vec![];
+    if t.deletions.iter().all(|d| d.ids.is_empty()) {
+        return Ok(found);
+    }
+    let mut unseen = |_: &Visit<'_>| {};
+    let mut run = Run::new(t, scope, Some(repo), &mut unseen);
+    // (a blob without a name makes no name of a note known, so there is no later look)
+    run.pass = Pass::Second;
+    run.durable = true;
+    objects::stream_blobs(repo, ids, limit(), &mut |blob: &Obj| {
+        let hits = run.mentions(&blob.content);
+        let Some(hit) = hits.iter().find(|h| !h.ids.is_empty()) else { return Ok(()) };
+        run.judge(0, &NoteVersion { path: vec![], oid: blob.oid.clone(), mode: "100644" }, &blob.content, &hits);
+        if let Some(e) = run.err.take() {
+            return Err(e);
+        }
+        let note = t.deletions[hit.d].paths.first().map(|p| String::from_utf8_lossy(p).into_owned()).unwrap_or_default();
+        let (unsure, cleaned) = (std::mem::take(&mut run.remains), std::mem::take(&mut run.fixed));
+        if unsure.is_empty() && !cleaned.is_empty() {
+            found.push((blob.oid.clone(), note.clone(), None));
+        }
+        found.extend(unsure.into_keys().map(|(_, why)| (blob.oid.clone(), note.clone(), Some(why))));
+        Ok(())
+    })?;
+    Ok(found)
+}
+
 /// The remains as a person reads them: the name of the note, the number of versions, the reason.
 fn remains_of(raw: BTreeMap<(Vec<u8>, Reason), BTreeSet<String>>) -> Vec<Remain> {
     raw.into_iter().map(|((path, reason), blobs)| Remain { note: String::from_utf8_lossy(&path).into_owned(), versions: blobs.len(), reason }).collect()
@@ -548,31 +624,7 @@ pub(super) fn scan_with(repo: &super::Repo, t: &Targets, tips: &[String], scope:
     let mut commits: Vec<Seen> = list_commits(repo, tips)?.into_iter().map(|(sha, parents)| Seen { sha, parents, notes: vec![], files: vec![] }).collect();
     let shas: Vec<String> = commits.iter().map(|c| c.sha.clone()).collect();
     let file_blobs = fill_files(repo, t, &shas, &mut commits)?;
-    let names = vec![BTreeSet::new(); t.deletions.len()];
-    let mut by_id: HashMap<String, Vec<usize>> = HashMap::new();
-    for (d, del) in t.deletions.iter().enumerate() {
-        for id in &del.ids {
-            by_id.entry(id.clone()).or_default().push(d);
-        }
-    }
-    let mut run = Run {
-        t,
-        scope,
-        fixed: HashMap::new(),
-        store: store.then_some(repo),
-        err: None,
-        matched: HashSet::new(),
-        unclear: BTreeMap::new(),
-        remains: BTreeMap::new(),
-        visit,
-        pass: Pass::First,
-        names,
-        later: BTreeSet::new(),
-        decisive: HashSet::new(),
-        by_id,
-        quoting: BTreeSet::new(),
-        touched: BTreeSet::new(),
-    };
+    let mut run = Run::new(t, scope, store.then_some(repo), visit);
     let walk = if t.deletions.is_empty() { None } else { Some(objects::walk_notes(repo, &shas)?) };
     if let Some(walk) = &walk {
         let mut by_oid: HashMap<String, Vec<u32>> = HashMap::new();
