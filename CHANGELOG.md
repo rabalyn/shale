@@ -1074,6 +1074,7 @@ its section from this file.
 
 ### Internal
 
+- The light checks of a tag pass on the small ARM runner too: what needs podman, X11 or x86 is checked on the owner's computer only (#1814).
 - **The cut rule of the editor's blocks is one scan, and a block table for the windowed editor** (#399, ADR-0035 step 3, part A): `block_cuts::CutScan` is the single rule that cuts a note into blocks (it reads a text line by line and asks ahead at each opener whether it is closed), used by the editor's format (`format::cuts`) and by the new block table (`note_blocks`, not yet used by the editor), which keeps each block's size, name and height and updates only the blocks an edit touches. The format of the editor reads the same cuts as before for every text (EDIT-230 to EDIT-237).
 - The Firefox test environment of the web clipper no longer runs the script that presses a save button a second time when its page was replaced; only scripts that read are run again (#872).
 - The coverage check of the release job runs locally first: `scripts/coverage-check.sh` measures like the CI job (which now calls it) and prints the total, the limit, the distance and the files with the most uncovered lines; `scripts/land.sh` measures in the same test run for every change of Rust code and fails below the limit; `make-tag.sh` and `make-release.sh` make no tag without a passed check of the same code (#979)

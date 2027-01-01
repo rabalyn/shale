@@ -416,7 +416,8 @@ check "shape_004: the first release writes all shape ids, in the release commit"
 check "forge_042: ...and the check of the release tag takes the added ids" 'bash scripts/tested-here.sh check v0.4.0 >/dev/null'
 check "the tag message names the version" '[ "$(git tag -l --format="%(contents:subject)" v0.4.0)" = "Shale 0.4.0" ]'
 # the size report builds with rustc's default linker whatever the caller set (BUILD-045)
-if [ "$(uname -s)" = Linux ]; then
+# (on x86_64 only, the one system a release is made for: BUILD-086; the Forgejo runner is arm64 and has no lld)
+if [ "$(uname -sm)" = "Linux x86_64" ]; then
   mkdir -p "$TMP/fake-cargo"
   printf '#!/bin/sh\nenv > "%s"\nexit 1\n' "$TMP/cargo-env" > "$TMP/fake-cargo/cargo"
   chmod +x "$TMP/fake-cargo/cargo"

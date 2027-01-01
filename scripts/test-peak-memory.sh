@@ -22,8 +22,10 @@ pid=$(cat "$W/state/pid")
 OUT=$(bash "$S" report 2>&1); rc=$?
 check "the largest compiler and the sum of all at one moment are the peaks, other programs do not count" '[ "$rc" = 0 ] && printf "%s" "$OUT" | grep -Fq "largest compiler 2.0 GB, all compilers together 3.5 GB, the machine has "'
 check "the line is in the job summary too" 'grep -Fq "largest compiler 2.0 GB" "$W/summary"'
-sleep 0.3
-check "the report stops the sampler" '! kill -0 "$pid" 2>/dev/null'
+# ended, or a zombie: the first process of a container may reap none (the Forgejo runner)
+ended() { ! kill -0 "$pid" 2>/dev/null || grep -q '^State:[[:space:]]*Z' "/proc/$pid/status" 2>/dev/null; }
+for _ in $(seq 1 100); do ended && break; sleep 0.1; done
+check "the report stops the sampler" ended
 
 PEAK_MEMORY_PS=false bash "$S" start
 sleep 0.3
