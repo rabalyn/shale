@@ -7,6 +7,8 @@
 //! (opening it for the cursor, closing it when the cursor moves, carrying out an [`Outcome`]) is
 //! `app/link_preview.rs`.
 
+mod place;
+
 use crate::editor::EditorAction;
 use crate::http_curl;
 use crate::link_card;
@@ -510,6 +512,8 @@ pub enum Content {
         text: String,
         /// the numbers of its headings by line of `text` (LINK-014); none when numbering is off
         numbers: std::collections::HashMap<usize, String>,
+        /// the note `text` was taken from: a place of `text` is found in the note with it (EDIT-507)
+        source: place::Source,
     },
     /// no such note (Enter creates it)
     Missing(String),
@@ -559,7 +563,7 @@ pub fn content_for(ctx: &egui::Context, target: &Target, vault: &Vault, note_tex
             let (start, shown) = from_heading(&text, heading.as_deref());
             // the numbers are those of the whole note, also when the preview starts at a heading; a note of a book has the book's (BOOK-025)
             let numbers = reader::Extras::numbers_with(&text, numbered, book_numbers(&rel).as_deref()).into_iter().filter_map(|(l, n)| l.checked_sub(start).map(|l| (l, n))).collect();
-            Content::Note { text: shown, numbers, rel }
+            Content::Note { text: shown, numbers, rel, source: place::Source { note: text, start } }
         }
         Some(FileKind::Drawing) => Content::File { rel, kind: "Drawing" },
         // a file that a usable format of an add-on claims is a diagram, also `a.x.svg` (EXT-388)
@@ -856,11 +860,15 @@ impl LinkPreview {
         let area = egui::ScrollArea::vertical().min_scrolled_height(shown).max_height(shown).auto_shrink([false, false]).vertical_scroll_offset(open.scroll).show(ui, |ui| {
             ui.set_width(ui.available_width());
             match &open.content {
-                Content::Note { rel, text, numbers } => {
+                Content::Note { rel, text, numbers, .. } => {
                     if text.trim().is_empty() {
                         ui.label(egui::RichText::new("The note is empty").color(theme::palette().muted));
-                    } else if let Some(a) = reader::show(ui, text, vault, rel, caches, (base, dark), &reader::Extras { numbers: numbers.clone(), scroll_to: None, ..Default::default() }) {
-                        action = Some((a, rel.clone()));
+                    } else {
+                        let extras = reader::Extras { numbers: numbers.clone(), scroll_to: None, ..Default::default() };
+                        // (the key that ticks the task under the pointer is for the note of the tab, whose places these are not, TASK-012)
+                        if let Some(a) = reader::keeping_hovered_task(ui.ctx(), || reader::show(ui, text, vault, rel, caches, (base, dark), &extras)) {
+                            action = Some((a, rel.clone()));
+                        }
                     }
                 }
                 Content::Missing(name) => {

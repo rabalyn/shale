@@ -48,6 +48,21 @@ fn listed_mark(text: &str, at: usize, line: &str) -> Option<usize> {
 }
 
 impl ShaleApp {
+    /// Tick or untick the task the vault has at the byte `at` of the note `rel` (the task list shows the vault's text): in the note as it is open it is
+    /// found again by its line, and when that is not clear nothing is changed and a message says so (TASK-012).
+    pub(super) fn tick_indexed(&mut self, rel: &Path, at: usize) {
+        let Some(line) = self.vault.as_ref().and_then(|v| v.notes.get(rel)).map(|n| line_at(&n.text, at).to_string()) else { return };
+        if !self.change_note(rel, &|t| listed_mark(t, at, &line).is_some_and(|mark| markdown::toggle_task_at(t, mark))) {
+            self.say_not_ticked(rel);
+        }
+    }
+
+    /// Say that a to-do of the note `rel` was not changed.
+    pub(super) fn say_not_ticked(&mut self, rel: &Path) {
+        let name = self.vault.as_ref().and_then(|v| v.file(rel)).map(|f| f.display_name()).unwrap_or_else(|| crate::vault::rel_to_string(rel));
+        self.toast_note(tr_args("tick-task-not", &[("name", name.as_str())]), rel.to_path_buf());
+    }
+
     /// The command "Tick a to-do…": the list is made now and asked in the box of the palette.
     pub(super) fn tick_task_start(&mut self, ctx: &egui::Context) {
         let Some(v) = self.vault.as_ref() else { return };
@@ -113,7 +128,7 @@ impl ShaleApp {
             Some((found, new_line, task))
         });
         let Some((found, new_line, task)) = written else {
-            self.toast_note(tr_args("tick-task-not", &[("name", name.as_str())]), rel.to_path_buf());
+            self.say_not_ticked(rel);
             return;
         };
         let shown = crate::panels::strip_due(&task.text);

@@ -35,6 +35,17 @@ pub fn take_hovered_task(ctx: &egui::Context) -> Option<HoveredTask> {
     ctx.data_mut(|d| d.remove_temp::<HoveredTask>(hovered_task_id()))
 }
 
+/// Draw a text that is not the note of the view (an embedded part, a preview): a task row in it is not the one the key of the view ticks (TASK-012).
+pub(crate) fn keeping_hovered_task<R>(ctx: &egui::Context, draw: impl FnOnce() -> R) -> R {
+    let before = take_hovered_task(ctx);
+    let drawn = draw();
+    ctx.data_mut(|d| match before {
+        Some(task) => d.insert_temp::<HoveredTask>(hovered_task_id(), task),
+        None => d.remove::<HoveredTask>(hovered_task_id()),
+    });
+    drawn
+}
+
 pub enum ReaderAction {
     OpenLink {
         target: String,
@@ -1975,13 +1986,19 @@ fn paint_table(ui: &mut Ui, table: egui::Id, origin: Pos2, laid: &crate::table::
 
 /// The action of the body of a callout or a `<details>` block, told in the offsets of the note: `to_note` moves a byte of the body there.
 fn lifted(action: ReaderAction, to_note: impl Fn(usize) -> usize) -> ReaderAction {
-    match action {
-        ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to_note(o)),
-        ReaderAction::ToggleCallout { offset, to } => ReaderAction::ToggleCallout { offset: to_note(offset), to },
-        ReaderAction::AddAttendee { offset } => ReaderAction::AddAttendee { offset: to_note(offset) },
-        ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: Some(to_note(o)) },
+    placed(action, |o| Some(to_note(o))).expect("every byte of a body has its place in the note")
+}
+
+/// The action with its place in another text, which `to` finds: none when it works at a place that `to` does not find. A link is followed without
+/// its place, and an action without a place (a property by its name) stays as it is.
+pub(crate) fn placed(action: ReaderAction, to: impl Fn(usize) -> Option<usize>) -> Option<ReaderAction> {
+    Some(match action {
+        ReaderAction::ToggleTask(o) => ReaderAction::ToggleTask(to(o)?),
+        ReaderAction::ToggleCallout { offset, to: fold } => ReaderAction::ToggleCallout { offset: to(offset)?, to: fold },
+        ReaderAction::AddAttendee { offset } => ReaderAction::AddAttendee { offset: to(offset)? },
+        ReaderAction::OpenLink { target, heading, new_tab, at: Some(o) } => ReaderAction::OpenLink { target, heading, new_tab, at: to(o) },
         other => other,
-    }
+    })
 }
 
 /// The byte of `text` that byte `at` of the text of the cell (`row`, `col`) of the table `b` is (LINK-044): the map of the cell
