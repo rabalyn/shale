@@ -4,7 +4,7 @@
 id = "forge"
 # the name the host shows
 name = "Forges"
-version = "0.10.0-rc.2"
+version = "0.10.0-rc.3"
 # The prefix of the search over everything (`g:`) and of the completion after `[[` (`[[g `): the issues, pull requests, commits and repositories of the favourite repositories,
 # read from the host's index (FRG-202, FRG-204).
 search_prefix = "g"

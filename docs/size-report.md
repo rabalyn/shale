@@ -1,6 +1,6 @@
 # Binary size report
 
-What occupies the Linux x86-64 release binary of Shale **0.10.0-rc.2** (2027-01-01): **131.06 MiB** loaded (`137 427 670` bytes). This is the build of the profile `size-report`, which keeps the symbols and has no LTO, so that every byte can be attributed to a crate (see [how it is made](#how-it-is-made-and-what-to-keep-in-mind)). The file is 168.88 MiB, 131.04 MiB stripped. The program that is shipped (profile `dist`: fat LTO, stripped) is **122.75 MB (117.06 MiB)** unpacked and 61.91 MB (59.04 MiB) gzip-compressed: 22.75 MB above the goal of 100.00 MB (see [the shipped programs](#the-shipped-programs)).
+What occupies the Linux x86-64 release binary of Shale **0.10.0-rc.3** (2027-01-01): **131.07 MiB** loaded (`137 431 806` bytes). This is the build of the profile `size-report`, which keeps the symbols and has no LTO, so that every byte can be attributed to a crate (see [how it is made](#how-it-is-made-and-what-to-keep-in-mind)). The file is 168.90 MiB, 131.04 MiB stripped. The program that is shipped (profile `dist`: fat LTO, stripped) is **122.75 MB (117.06 MiB)** unpacked and 61.91 MB (59.04 MiB) gzip-compressed: 22.75 MB above the goal of 100.00 MB (see [the shipped programs](#the-shipped-programs)).
 
 ## The shipped programs
 
@@ -8,8 +8,8 @@ What people download is the profile `dist` (fat LTO, one codegen unit, stripped)
 
 | | Bytes | MB | MiB |
 |---|---:|---:|---:|
-| Unpacked (`target/dist/shale`) | 122 749 568 | 122.75 MB | 117.06 MiB |
-| Compressed (gzip, estimate) | 61 912 158 | 61.91 MB | 59.04 MiB |
+| Unpacked (`target/dist/shale`) | 122 748 160 | 122.75 MB | 117.06 MiB |
+| Compressed (gzip, estimate) | 61 912 252 | 61.91 MB | 59.04 MiB |
 | Goal | 100 000 000 | 100.00 MB | 95.37 MiB |
 
 Verdict: **22.75 MB above the goal of 100.00 MB**. The compressed size is the deflate stream of miniz_oxide at level 9 plus the 18 bytes of the gzip framing, so it can differ from `gzip -9` by a fraction of a percent.
@@ -19,19 +19,19 @@ Verdict: **22.75 MB above the goal of 100.00 MB**. The compressed size is the de
 | `shale` | 122.75 MB (117.06 MiB) | 61.91 MB (59.04 MiB) |
 | `shale-source-caldav` | 0.98 MB (959.2 KiB) | 0.49 MB (481.3 KiB) |
 | `shale-source-dokuwiki` | 2.74 MB (2.62 MiB) | 1.17 MB (1.12 MiB) |
-| `shale-source-drawio` | 1.51 MB (1.44 MiB) | 0.74 MB (720.7 KiB) |
-| `shale-source-forge` | 2.21 MB (2.11 MiB) | 1.03 MB (1009.6 KiB) |
+| `shale-source-drawio` | 1.51 MB (1.44 MiB) | 0.74 MB (721.0 KiB) |
+| `shale-source-forge` | 2.21 MB (2.11 MiB) | 1.03 MB (1009.9 KiB) |
 | `shale-source-immich` | 1.25 MB (1.19 MiB) | 0.59 MB (574.0 KiB) |
-| `shale-source-kitchenowl` | 1.02 MB (1000.4 KiB) | 0.50 MB (492.5 KiB) |
-| `shale-source-latex` | 1.28 MB (1.22 MiB) | 0.62 MB (602.2 KiB) |
-| `shale-source-matrix` | 56.58 MB (53.96 MiB) | 23.50 MB (22.41 MiB) |
+| `shale-source-kitchenowl` | 1.02 MB (1000.4 KiB) | 0.50 MB (493.1 KiB) |
+| `shale-source-latex` | 1.28 MB (1.22 MiB) | 0.62 MB (602.1 KiB) |
+| `shale-source-matrix` | 56.59 MB (53.97 MiB) | 23.51 MB (22.42 MiB) |
 | `shale-source-netbox` | 1.42 MB (1.35 MiB) | 0.66 MB (649.0 KiB) |
 | `shale-source-typst` | 37.42 MB (35.69 MiB) | 16.40 MB (15.64 MiB) |
-| `shale-source-xwiki` | 1.80 MB (1.72 MiB) | 0.84 MB (824.6 KiB) |
-| `shale-source-zammad` | 1.58 MB (1.50 MiB) | 0.75 MB (728.8 KiB) |
-| **all together** | **232.54 MB (221.77 MiB)** | 109.21 MB (104.15 MiB) |
+| `shale-source-xwiki` | 1.80 MB (1.72 MiB) | 0.84 MB (824.5 KiB) |
+| `shale-source-zammad` | 1.58 MB (1.50 MiB) | 0.75 MB (728.4 KiB) |
+| **all together** | **232.55 MB (221.78 MiB)** | 109.22 MB (104.16 MiB) |
 
-All programs together are 232.54 MB: 132.54 MB above the 100 MB of the goal. The goal is about `shale` alone, so this is a plain number and no verdict; it shows what the split into helper programs costs as more add-ons move out.
+All programs together are 232.55 MB: 132.55 MB above the 100 MB of the goal. The goal is about `shale` alone, so this is a plain number and no verdict; it shows what the split into helper programs costs as more add-ons move out.
 
 [![Size by group of crates](size-pie.svg)](size-pie.svg)
 
@@ -44,7 +44,7 @@ The picture opens the SVG file, where hovering a slice shows its size.
 | Shale | 32.62 MiB | 24.9% |
 | Embedded files | 17.38 MiB | 13.3% |
 | Rust std | 15.43 MiB | 11.8% |
-| Other | 14.76 MiB | 11.3% |
+| Other | 14.77 MiB | 11.3% |
 | Strings and unwind data | 13.17 MiB | 10.0% |
 | UI | 9.70 MiB | 7.4% |
 | Text and fonts | 4.94 MiB | 3.8% |
@@ -69,7 +69,7 @@ A dependency that belongs to a feature is marked in **Part of**: it is counted i
 
 | Dependency | Part of | Own | Only with it | Crates that go | The biggest of them |
 |---|---|---:|---:|---:|---|
-| `eframe` | – | 748.6 KiB | 12.41 MiB | 56 | `egui` 3.40 MiB, `naga` 1.61 MiB, `wgpu_core` 1.40 MiB |
+| `eframe` | – | 748.6 KiB | 12.42 MiB | 56 | `egui` 3.40 MiB, `naga` 1.61 MiB, `wgpu_core` 1.40 MiB |
 | `mermaid-rs-renderer` | – | 2.26 MiB | 2.31 MiB | 4 | `mermaid_rs_renderer` 2.26 MiB, `json5` 46.8 KiB, `anyhow` 3.7 KiB |
 | `symphonia` | – | 19.6 KiB | 1.18 MiB | 16 | `symphonia_format_isomp4` 204.6 KiB, `symphonia_metadata` 199.2 KiB, `symphonia_format_ogg` 115.1 KiB |
 | `hayro` | – | 0 B | 942.1 KiB | 2 | `hayro_font` 936.4 KiB, `ab_glyph_rasterizer` 5.7 KiB |
@@ -86,7 +86,7 @@ The map names a crate by its library, so the versions of a crate share one numbe
 | `hashbrown` | 0.15.5, 0.16.1, 0.17.1 | 1.02 MiB |
 | `vello_cpu` | 0.4.0, 0.0.8, 0.2.0 | 1.01 MiB |
 | `two_face` | 0.4.5, 0.5.2+bat-0.26.1 | 960.7 KiB |
-| `toml` | 0.8.23, 1.2.1+spec-1.1.0 | 831.2 KiB |
+| `toml` | 0.8.23, 1.2.1+spec-1.1.0 | 830.9 KiB |
 | `read_fonts` | 0.46.0, 0.47.0, 0.39.2, 0.41.0 | 723.7 KiB |
 | `hayro_interpret` | 0.10.0, 0.7.0 | 474.0 KiB |
 | `hayro_syntax` | 0.10.0, 0.7.2 | 469.6 KiB |
@@ -147,6 +147,7 @@ Names in brackets are no crates: what the linker makes (`[linker tables]`, `[mer
 | `.bss` | 24.2 KiB | 0.0% |
 | `.dynsym` | 8.3 KiB | 0.0% |
 | `.dynstr` | 5.2 KiB | 0.0% |
+| `.relro_padding` | 3.2 KiB | 0.0% |
 | `.tdata` | 3.1 KiB | 0.0% |
 | `.rela.plt` | 1.9 KiB | 0.0% |
 | `.tbss` | 1.4 KiB | 0.0% |
@@ -178,7 +179,7 @@ No dependency would take this much with it.
 
 ## The helper program `shale-source-dokuwiki`
 
-The build of the profile `size-report` of this helper is **3.00 MiB** loaded (`3 140 515` bytes). Its own code is shown as `shale_source_dokuwiki` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from 100.0 KiB up:
+The build of the profile `size-report` of this helper is **3.00 MiB** loaded (`3 140 519` bytes). Its own code is shown as `shale_source_dokuwiki` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from 100.0 KiB up:
 
 | Group | Size | Share |
 |---|---:|---:|
@@ -286,7 +287,7 @@ No dependency would take this much with it.
 
 ## The helper program `shale-source-kitchenowl`
 
-The build of the profile `size-report` of this helper is **1.20 MiB** loaded (`1 259 702` bytes). Its own code is shown as `shale_source_kitchenowl` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from 100.0 KiB up:
+The build of the profile `size-report` of this helper is **1.20 MiB** loaded (`1 259 706` bytes). Its own code is shown as `shale_source_kitchenowl` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from 100.0 KiB up:
 
 | Group | Size | Share |
 |---|---:|---:|
@@ -333,7 +334,7 @@ No dependency would take this much with it.
 
 ## The helper program `shale-source-matrix`
 
-The build of the profile `size-report` of this helper is **74.57 MiB** loaded (`78 188 685` bytes). Its own code is shown as `shale_source_matrix` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from 100.0 KiB up:
+The build of the profile `size-report` of this helper is **74.57 MiB** loaded (`78 188 657` bytes). Its own code is shown as `shale_source_matrix` (the objects of its binary and generic code of other crates that was monomorphised for it). Crates from 100.0 KiB up:
 
 | Group | Size | Share |
 |---|---:|---:|
@@ -363,7 +364,7 @@ The build of the profile `size-report` of this helper is **74.57 MiB** loaded (`
 | `[linker tables]` | 2.05 MiB | 2.7% | Other |
 | `libsqlite3_sys` | 1.81 MiB | 2.4% | SQLite |
 | `ruma_events` | 1.01 MiB | 1.4% | Matrix |
-| `[alignment padding]` | 759.4 KiB | 1.0% | Other |
+| `[alignment padding]` | 758.4 KiB | 1.0% | Other |
 | `reqwest` | 752.1 KiB | 1.0% | Other |
 | `ruma_client_api` | 675.1 KiB | 0.9% | Matrix |
 | `rustls` | 552.4 KiB | 0.7% | TLS and crypto |
@@ -375,7 +376,7 @@ The build of the profile `size-report` of this helper is **74.57 MiB** loaded (`
 | `ruma_html` | 276.8 KiB | 0.4% | Matrix |
 | `[merged strings]` | 269.9 KiB | 0.4% | Strings and unwind data |
 | `std` | 256.1 KiB | 0.3% | Rust std |
-| `shale_source_protocol` | 229.1 KiB | 0.3% | Own code (`shale_source_matrix` and the crates of Shale) |
+| `shale_source_protocol` | 229.0 KiB | 0.3% | Own code (`shale_source_matrix` and the crates of Shale) |
 | `vodozemac` | 214.3 KiB | 0.3% | Matrix |
 | `aho_corasick` | 191.2 KiB | 0.3% | Images, audio and regex |
 | `matrix_sdk_store_encryption` | 179.3 KiB | 0.2% | Matrix |
@@ -568,7 +569,7 @@ A crate that two programs both use is linked into both (`std`, `serde_json`, `to
 | `regex_syntax` | `shale` 655.2 KiB, `shale-source-dokuwiki` 653.6 KiB, `shale-source-matrix` 279.4 KiB, `shale-source-typst` 655.3 KiB | 2.19 MiB | 1.55 MiB |
 | `regex_automata` | `shale` 528.2 KiB, `shale-source-dokuwiki` 388.2 KiB, `shale-source-matrix` 388.4 KiB, `shale-source-typst` 519.8 KiB | 1.78 MiB | 1.27 MiB |
 | `icu_collator` | `shale` 1.14 MiB, `shale-source-typst` 1.14 MiB | 2.27 MiB | 1.14 MiB |
-| `shale_source_protocol` | `shale` 1.06 MiB, `shale-source-caldav` 56.0 KiB, `shale-source-dokuwiki` 52.0 KiB, `shale-source-drawio` 79.2 KiB, `shale-source-forge` 118.5 KiB, `shale-source-immich` 94.0 KiB, `shale-source-kitchenowl` 71.5 KiB, `shale-source-latex` 80.1 KiB, `shale-source-matrix` 229.1 KiB, `shale-source-netbox` 88.4 KiB, `shale-source-typst` 53.4 KiB, `shale-source-xwiki` 118.2 KiB, `shale-source-zammad` 94.1 KiB | 2.17 MiB | 1.11 MiB |
+| `shale_source_protocol` | `shale` 1.06 MiB, `shale-source-caldav` 56.0 KiB, `shale-source-dokuwiki` 52.0 KiB, `shale-source-drawio` 79.2 KiB, `shale-source-forge` 118.5 KiB, `shale-source-immich` 94.0 KiB, `shale-source-kitchenowl` 71.5 KiB, `shale-source-latex` 80.1 KiB, `shale-source-matrix` 229.0 KiB, `shale-source-netbox` 88.4 KiB, `shale-source-typst` 53.4 KiB, `shale-source-xwiki` 118.2 KiB, `shale-source-zammad` 94.1 KiB | 2.17 MiB | 1.11 MiB |
 | `citationberg` | `shale` 1.56 MiB, `shale-source-typst` 1.06 MiB | 2.62 MiB | 1.06 MiB |
 | `serde_json` | `shale` 2.66 MiB, `shale-source-caldav` 68.5 KiB, `shale-source-dokuwiki` 63.9 KiB, `shale-source-drawio` 63.5 KiB, `shale-source-forge` 92.0 KiB, `shale-source-immich` 86.2 KiB, `shale-source-kitchenowl` 86.0 KiB, `shale-source-latex` 63.7 KiB, `shale-source-matrix` 116.2 KiB, `shale-source-netbox` 73.0 KiB, `shale-source-typst` 79.6 KiB, `shale-source-xwiki` 68.2 KiB, `shale-source-zammad` 89.1 KiB | 3.58 MiB | 949.9 KiB |
 | `two_face` | `shale` 960.7 KiB, `shale-source-typst` 920.0 KiB | 1.84 MiB | 920.0 KiB |
@@ -615,6 +616,7 @@ One column per version (a check tag `X.Y.Z-rc.N` or a release), stacked by group
 
 | Version | Date | Total | Shipped | Shipped, compressed | Helpers | All together | Shale | Rust std | UI | GPU | Text and fonts | PDF | Citations and Unicode data | SQLite | TLS and crypto | D-Bus | Syntax highlighting | Images, audio and regex | Embedded files | Strings and unwind data | Other |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.10.0-rc.3 | 2027-01-01 | 131.07 MiB | 117.06 MiB | 59.04 MiB | 104.72 MiB | 221.78 MiB | 32.62 MiB | 15.43 MiB | 9.70 MiB | 4.10 MiB | 4.94 MiB | 3.52 MiB | 3.67 MiB | 1.84 MiB | 3.06 MiB | 1.74 MiB | 1.16 MiB | 3.97 MiB | 17.38 MiB | 13.17 MiB | 14.77 MiB |
 | 0.10.0-rc.2 | 2027-01-01 | 131.06 MiB | 117.06 MiB | 59.04 MiB | 104.70 MiB | 221.77 MiB | 32.62 MiB | 15.43 MiB | 9.70 MiB | 4.10 MiB | 4.94 MiB | 3.52 MiB | 3.67 MiB | 1.84 MiB | 3.06 MiB | 1.74 MiB | 1.16 MiB | 3.97 MiB | 17.38 MiB | 13.17 MiB | 14.76 MiB |
 | 0.10.0-rc.1 | 2026-12-30 | 125.89 MiB | 112.32 MiB | 56.98 MiB | 103.78 MiB | 216.10 MiB | 30.14 MiB | 14.23 MiB | 9.68 MiB | 4.10 MiB | 4.94 MiB | 3.52 MiB | 3.67 MiB | 1.84 MiB | 3.05 MiB | 1.63 MiB | 1.16 MiB | 3.98 MiB | 17.22 MiB | 12.53 MiB | 14.20 MiB |
 | 0.9.0 | 2026-12-08 | 214.86 MiB | 172.92 MiB | 91.30 MiB | – | 172.92 MiB | 19.98 MiB | 13.62 MiB | 8.40 MiB | 4.10 MiB | 5.41 MiB | 6.33 MiB | 7.69 MiB | 1.87 MiB | 3.29 MiB | 1.81 MiB | 2.21 MiB | 3.82 MiB | 36.94 MiB | 22.05 MiB | 77.35 MiB |
