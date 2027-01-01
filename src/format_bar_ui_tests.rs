@@ -3179,6 +3179,7 @@ fn edit_512_a_table_put_in_above_moves_the_editing_along() {
 
 // spec: EDIT-512
 // Break: go on with the cell's row and column when its table is not found unchanged: the row below gets the text.
+// Break: leave the `let_keyboard_go` check out of `keyboard_guard`: the text box gets the keyboard.
 #[test]
 fn edit_512_a_deleted_row_ends_the_editing_and_nothing_is_written() {
     let mut fx = Fx::table("grid-follow-row-deleted");
@@ -3187,6 +3188,21 @@ fn edit_512_a_deleted_row_ends_the_editing_and_nothing_is_written() {
     let now = TWO_ROWS.replace("| one two | x |\n", "");
     fx.set_text(&now);
     fx.assert_editing_ended(&now);
+}
+
+// spec: NAV-037, EDIT-512
+// Break: keep `let_go` valid for good: the keyboard that vanishes later stays nowhere.
+#[test]
+fn nav_037_a_later_loss_of_the_keyboard_still_goes_to_the_note() {
+    let mut fx = Fx::table("grid-follow-later-loss");
+    fx.set_text(TWO_ROWS);
+    fx.edit_cell("one two");
+    fx.set_text(&TWO_ROWS.replace("| one two | x |\n", ""));
+    assert!(!fx.has_focus(), "the dropped cell leaves the keyboard nowhere");
+    // a widget that is never drawn takes the keyboard and loses it again
+    fx.hl.ctx().memory_mut(|m| m.request_focus(egui::Id::unique("gone")));
+    fx.hl.frames(&mut fx.app, 4);
+    assert!(fx.has_focus(), "the guard gives the keyboard to the note");
 }
 
 // spec: EDIT-512

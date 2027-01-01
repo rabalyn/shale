@@ -1848,6 +1848,12 @@ impl NoteEditor {
         self.grid.cell.is_some()
     }
 
+    /// Was the keyboard taken from the box of a cell on purpose (EDIT-512) in the frame `frame` or the one before? The guard
+    /// of NAV-037 then leaves it nowhere.
+    pub fn let_keyboard_go(&self, frame: u64) -> bool {
+        self.grid.let_go.is_some_and(|f| frame <= f + 1)
+    }
+
     /// Is the `[!` file picker popup on screen?
     pub fn picker_visible(&self) -> bool {
         self.assist.picker_visible()
