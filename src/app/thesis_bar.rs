@@ -206,9 +206,10 @@ impl ShaleApp {
         let Some(block) = crate::table::change_block(&now[r.clone()], b.has_meta, &b.meta, &change) else { return };
         let mut new = now.to_string();
         new.replace_range(r, &block);
-        let tab = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(n) if n == rel));
+        // (the tab that edits this cell, not the first one with the note, EDIT-512)
+        let tab = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(n) if n == rel) && t.editor.edits_cell(rel, now, (table, row, col)));
         let undo = match (&self.ctx, tab) {
-            (Some(ctx), Some(t)) => t.editor.insert_formula_in_cell(ctx, (table, row, col), &e.result, e.range.start + e.with.len(), now),
+            (Some(ctx), Some(t)) => t.editor.insert_formula_in_cell(ctx, (table, row, col), (&e.result, e.range.start + e.with.len()), (now, &new)),
             _ => (true, true),
         };
         self.put_dialog_text(rel, now, &new, undo);

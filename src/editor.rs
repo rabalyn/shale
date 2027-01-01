@@ -26,6 +26,7 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod front_ui_tests;
+mod grid_follow;
 mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
@@ -1642,15 +1643,18 @@ impl NoteEditor {
         self.thesis_request = Some((op, at));
     }
 
-    /// The Insert of the formula builder in a table cell (EDIT-150), whose note the app writes: a cell that is still edited shows
-    /// its new text `new`, and the undo step of its editing starts at the note `before` it, as for a change typed in it. The result
-    /// says whether the note before and after the write are undo steps of their own.
-    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, (table, row, col): (usize, usize, usize), new: &str, cursor: usize, before: &str) -> (bool, bool) {
-        self.grid.set_cell_text(ctx, self.id, (table, row, col), new, cursor);
-        ctx.request_repaint();
-        let Some(c) = self.grid.cell.as_mut().filter(|c| (c.table, c.row, c.col) == (table, row, col)) else { return (true, true) };
+    /// The Insert of the formula builder in a table cell (EDIT-150), whose note the app writes: the cell that is still edited
+    /// ([`Self::edits_cell`]) shows its new text `new`, and the undo step of its editing starts at the note `before` it, as for a
+    /// change typed in it; the note `after` it is no change from outside (EDIT-512). The result says whether the note before and
+    /// after the write are undo steps of their own.
+    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, (table, row, col): (usize, usize, usize), (new, cursor): (&str, usize), (before, after): (&str, &str)) -> (bool, bool) {
+        let Some(c) = self.grid.cell.as_mut().filter(|c| (c.row, c.col) == (row, col)) else { return (true, true) };
+        c.table = table;
+        c.written = Some(after.to_string());
         let first = c.before.is_none();
         c.before.get_or_insert_with(|| before.to_string());
+        self.grid.set_cell_text(ctx, self.id, (table, row, col), new, cursor);
+        ctx.request_repaint();
         (first, false)
     }
 
@@ -2591,9 +2595,11 @@ impl NoteEditor {
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
         let (painted, rel) = (crate::editor::menu::preview::begin(ui), note.rel);
-        let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
+        self.grid_follow(ui.ctx(), rel, text, &mut *note.undo);
+        let mut shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
         self.paint_menu_preview(ui, painted, (rel, text), fonts);
+        self.grid_say(ui.ctx(), &mut shown.1);
         shown
     }
 

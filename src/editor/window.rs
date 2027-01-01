@@ -119,6 +119,11 @@ impl Windowed {
         self.rel != rel || self.table.as_ref().is_some_and(|t| t.shadow != text && t.shadow[body(&t.shadow)..] != text[body(text)..])
     }
 
+    /// The note the table follows and its copy of the text: between two frames, the note as the editor drew it last (EDIT-512).
+    pub(super) fn drawn(&self) -> Option<(&Path, &str)> {
+        self.table.as_ref().map(|t| (self.rel.as_path(), t.shadow.as_str()))
+    }
+
     /// The table follows `text`, which the editor or something else changed (a table that is made now has the metrics of the last frame).
     pub(super) fn follow_text(&mut self, rel: &std::path::Path, text: &str) {
         if self.rel != rel {

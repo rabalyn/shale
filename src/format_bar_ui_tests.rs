@@ -3117,3 +3117,178 @@ fn edit_506_a_row_put_in_above_refuses_the_formula_of_a_cell() {
     fx.set_text(now);
     fx.assert_refused("x^2", FORMULA_GONE, now);
 }
+
+const TWO_ROWS: &str = "before\n\n| A | B |\n|---|---|\n| one two | x |\n| 3 | 4 |\n\nafter\n";
+const ONE_TABLE: &str = "| A | B |\n|---|---|\n| one two | x |\n";
+
+impl Fx {
+    /// The cell "one two" of a table with text behind it is edited and "!" typed into it.
+    fn typed_into_cell(tag: &str) -> Fx {
+        let mut fx = Fx::table(tag);
+        fx.set_text("before\n\n| A | B |\n|---|---|\n| one two | x |\n\nafter\n");
+        fx.edit_cell("one two");
+        fx.type_text("!");
+        assert!(fx.text().contains("| one two! |"), "{}", fx.text());
+        fx
+    }
+
+    fn told(&self, what: &str) -> bool {
+        self.app.toasts.iter().any(|(t, _)| t.contains(what))
+    }
+
+    /// The editing ended with the message, and keys typed now change nothing.
+    fn assert_editing_ended(&mut self, note: &str) {
+        assert!(self.editor().editing_cell().is_none(), "the editing ended");
+        assert!(self.told(&crate::i18n::tr("table-changed-ended")), "{:?}", self.app.toasts);
+        assert!(!self.has_focus(), "the text box does not get the keyboard");
+        self.type_text("z");
+        self.type_text("y");
+        assert_eq!(self.text(), note);
+    }
+}
+
+// spec: EDIT-512
+// Break: do not call `grid_follow`: the next key writes the cell's text into the row that was put in.
+#[test]
+fn edit_512_a_row_put_in_above_by_another_program_ends_the_editing_of_the_cell() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::table("grid-follow-row");
+    fx.autosave_stamps();
+    fx.edit_cell("one two");
+    let now = fx.text().replace("| one two |", "| new | y |\n| one two |");
+    std::fs::write(fx.dir.join(NOTE), &now).unwrap();
+    fx.app.rescan();
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), now, "the note was read again");
+    fx.assert_editing_ended(&now);
+}
+
+// spec: EDIT-512
+// Break: drop the editing whenever the note changed, or keep the old number of the table: the typing stops, or goes into the new table.
+#[test]
+fn edit_512_a_table_put_in_above_moves_the_editing_along() {
+    let mut fx = Fx::table("grid-follow-table-above");
+    fx.edit_cell("one two");
+    fx.type_text("!");
+    let now = format!("| C |\n|---|\n| q |\n\n{}", fx.text());
+    fx.set_text(&now);
+    fx.type_text("?");
+    assert_eq!(fx.text(), now.replace("| one two! |", "| one two!? |"));
+    assert!(fx.editor().editing_cell().is_some() && fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512
+// Break: go on with the cell's row and column when its table is not found unchanged: the row below gets the text.
+#[test]
+fn edit_512_a_deleted_row_ends_the_editing_and_nothing_is_written() {
+    let mut fx = Fx::table("grid-follow-row-deleted");
+    fx.set_text(TWO_ROWS);
+    fx.edit_cell("one two");
+    let now = TWO_ROWS.replace("| one two | x |\n", "");
+    fx.set_text(&now);
+    fx.assert_editing_ended(&now);
+}
+
+// spec: EDIT-512
+// Break: take the first table with the same bytes: the copy gets the text, which nobody can tell from the edited one.
+#[test]
+fn edit_512_a_second_copy_of_the_table_ends_the_editing() {
+    let mut fx = Fx::table("grid-follow-twice");
+    fx.edit_cell("one two");
+    let now = format!("before\n\n{ONE_TABLE}\n{ONE_TABLE}");
+    fx.set_text(&now);
+    fx.assert_editing_ended(&now);
+}
+
+// spec: EDIT-512
+// Break: end the editing whenever the note changed: a change elsewhere, or the save's properties, stops the typing.
+#[test]
+fn edit_512_changes_elsewhere_and_a_save_leave_the_editing_alone() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::typed_into_cell("grid-follow-elsewhere");
+    let now = fx.text().replace("before", "first\n\nbefore");
+    fx.set_text(&now);
+    fx.type_text("?");
+    let now = fx.text().replace("after", "after all");
+    fx.set_text(&now);
+    fx.type_text("1");
+    fx.autosave_stamps();
+    fx.type_text("2");
+    assert!(fx.text().contains("| one two!?12 | x |"), "{}", fx.text());
+    assert!(fx.text().contains("first\n\nbefore") && fx.text().contains("after all"), "{}", fx.text());
+    assert!(fx.editor().editing_cell().is_some() && fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512
+// Break: drop the pending change without naming its text, or write it: the typed text is lost, or lands in the new row.
+#[test]
+fn edit_512_a_key_typed_as_the_change_comes_is_named_and_not_written() {
+    let mut fx = Fx::typed_into_cell("grid-follow-same-frame");
+    let now = fx.text().replace("| one two! |", "| new | y |\n| one two! |");
+    fx.hl.frame(&mut fx.app, vec![Event::Text("?".into())]);
+    assert!(!fx.text().contains('?'), "the text is not written yet");
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (now.clone()).into();
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), now);
+    assert!(fx.editor().editing_cell().is_none());
+    assert!(fx.told("not written") && fx.told("one two!?"), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512, EDIT-021
+// Break: leave `before` of the editing as it was: one undo takes the change of the other program back with the typing.
+#[test]
+fn edit_512_undo_takes_the_typing_back_and_keeps_the_change_from_outside() {
+    let mut fx = Fx::typed_into_cell("grid-follow-undo");
+    let outside = fx.text().replace("before", "first\n\nbefore");
+    fx.set_text(&outside);
+    fx.type_text("?");
+    fx.hl.frame(&mut fx.app, vec![ESC]);
+    fx.hl.frames(&mut fx.app, 3);
+    assert!(fx.text().contains("| one two!? |"), "{}", fx.text());
+    let mut text = fx.text();
+    fx.app.undo.of(&PathBuf::from(NOTE)).undo(&mut text);
+    assert_eq!(text, outside);
+}
+
+// spec: EDIT-512, EDIT-506
+// Break: compare with the drawn note and not with the one the app wrote: the formula looks like a change from outside and ends the editing.
+#[test]
+fn edit_512_a_formula_the_app_writes_into_the_edited_cell_is_no_change_from_outside() {
+    let mut fx = Fx::table("grid-follow-formula");
+    fx.edit_cell("one two");
+    let before = fx.text();
+    let after = before.replace("| one two |", "| one two$x^2$ |");
+    let cell = "one two$x^2$";
+    let ctx = fx.hl.ctx().clone();
+    let tab = &mut fx.app.tabbar.tabs[fx.app.tabbar.active];
+    assert!(tab.editor.edits_cell(Path::new(NOTE), &before, (0, 1, 0)));
+    tab.editor.insert_formula_in_cell(&ctx, (0, 1, 0), (cell, cell.len()), (&before, &after));
+    fx.set_text(&after);
+    fx.type_text("z");
+    assert_eq!(fx.text(), after.replace("$x^2$ |", "$x^2$z |"));
+    assert!(fx.app.toasts.is_empty(), "{:?}", fx.app.toasts);
+}
+
+// spec: EDIT-512, EDIT-025
+// Break: apply the button's change to the table with its number: the row of a table that changed meanwhile is deleted.
+#[test]
+fn edit_512_a_table_button_does_nothing_when_the_table_changed_before_it_was_done() {
+    let mut fx = Fx::table("grid-follow-button");
+    fx.set_text(TWO_ROWS);
+    let (_, at) = fx.hl.text.iter().find(|(t, _)| t == "3").cloned().expect("the row is painted");
+    let at = at + egui::Vec2::new(4.0, 6.0);
+    fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(at)]);
+    fx.hl.frames(&mut fx.app, 2);
+    let buttons = fx.hl.ctx().data(|d| d.get_temp::<Vec<(String, egui::Rect)>>(fx.editor_id().with("table-buttons"))).unwrap_or_default();
+    let button = buttons.iter().find(|(n, _)| n == "delete-row").expect("the button is shown").1.center();
+    let press = |pressed| vec![Event::PointerMoved(button), Event::PointerButton { pos: button, button: PointerButton::Primary, pressed, modifiers: NONE }];
+    fx.hl.frame(&mut fx.app, vec![Event::PointerMoved(button)]);
+    fx.hl.frame(&mut fx.app, press(true));
+    fx.hl.frame(&mut fx.app, press(false));
+    assert_eq!(fx.text(), TWO_ROWS, "the change is done by the next frame");
+    let now = TWO_ROWS.replace("| 3 | 4 |", "| new | y |\n| 3 | 4 |");
+    fx.app.notes.get_mut(Path::new(NOTE)).unwrap().text = (now.clone()).into();
+    fx.hl.frames(&mut fx.app, 3);
+    assert_eq!(fx.text(), now);
+    assert!(fx.told(&crate::i18n::tr("table-changed-nothing")), "{:?}", fx.app.toasts);
+}
