@@ -217,6 +217,47 @@ its section from this file.
 - **Contact group…** wherever **Attendee list** is: the insert menus, the typed menus, the `!` menu and a definable action. Typing on a line of an attendee list and **Add person** list groups too and put their people in; a line with only a group link offers **Put in its people** (#1746).
 - **Properties are completed everywhere.** Every property Shale reads is suggested with a short description, what fits the note first (`members` in a group note). Values are listed as soon as the cursor is behind the name: known words, dates, the values your other notes use, and your contacts for `members`, `attendees` and the like. The properties card offers the same lists (#1748).
 - **Alt+Shift+I** opens the Insert menu with the keyboard in it: every entry, the callouts and templates included, can be found by typing and inserted without the mouse.
+- The details of a commit in the forge view show how many files it changed, when the forge says it. (#1571)
+- **Device shapes for AV and IT drawings**: the draw.io add-on brings data for shape sets with ports: Extron NAV, XTP II, DTP CrossPoint, DTP transmitters and receivers and SMD decoders, and general shapes for IT, audio, lighting and KNX building automation. The add-on is not installed by default. (#1646)
+- **The people of a contact group with tick boxes** (#1669): "Insert group…" and the question for people of a template offer to write all its people with a box in front of each, and a template line with a box does so too. A group picked for a template line behind a list marker now becomes a proper group block.
+- Two contact groups with the same name are both offered, told apart by their address book, and the one you pick is the one inserted (#1669).
+- **A contact group as attendees** (#1670): the Attendees field of the event dialog suggests contact groups too and adds all their members at once. It says who has no e-mail address and so is not written to the event.
+- People of a group are told apart by their contact, not their name: two people of the same name are both added, and nobody is left out without the row saying so (#1670).
+- **A panel of device shapes in drawings** (#1722): a button of the tool bar opens a panel with the shapes of your shape libraries. Every shape shows its picture, name, description, ports and article number. Search it, filter it, fold it, mark favourites, and click or drag a shape onto the board. The key `I` searches at the pointer. On the board, neighbouring ports that are alike get one heading and only their numbers at the ports.
+- **Copy, cut and paste in drawings** (#1750): within a drawing, between drawings, and from and to Excalidraw, with labels, groups and pictures. A cut deletes only after the clipboard has the content.
+- **A right-click menu in drawings** (#1750): duplicate, delete, group, ungroup, select one of a group, to front or back, edit text, the ends of a line or arrow, select all, fit to view, undo and redo, with their keys. The menu key and Shift+F10 open it too.
+- **Bends in lines and arrows of drawings** (#1756): a selected line or arrow shows its points, with a mark in the middle of each piece. Drag a point, or pull a new one out of a piece; `.` and `,`, the arrow keys, `N` and `Delete` do the same by keyboard. *Remove bends* takes them out of the selected cables. Bends go along when both shapes of a cable move together.
+- **A notice for shape libraries of a maker**: the shape panel says below the library's name, under *About these shapes*, whose trademarks the names are, where the data comes from and that Shale is independent of the maker. The tooltip of a shape names its source. (#1758)
+- A device from the shape library now shows a picture of its kind in its box, and a small mark at
+  the upper left corner with a quiet tint that says whether it is a source, sits in between, is a
+  sink or supports the others. Devices already in a drawing stay as they are. (#1759)
+- Zoomed far out, a device shows its picture and its name large instead of the port texts, and a
+  switch, *Signal way tints* (right-click menu, command palette, settings), takes the tints away on the screen. The file is not changed. (#1759)
+- **Interface size** (Settings → Fonts), 80 to 200 %: the whole window larger or smaller, kept after a restart. Change it with Ctrl and + or −, or Ctrl and the mouse wheel (over a drawing, graph or picture the wheel zooms that, as before). Until now Ctrl+Plus and Ctrl+Minus resized the window only until the next start (#1772).
+- The PDF of a drawing: the paper sizes A2, A1 and A0, and **Pages at a scale**, which splits a large drawing into sheets (with an optional 10 mm overlap) and says beforehand how many pages come out (#1774).
+- **A drawing names the makers of its shapes**: a line below the canvas names each maker of the shapes in the drawing with the web address, also where the shape library is not installed, and opens the full notices. (#1775)
+- **Exports name the makers too**: PDF, LaTeX and the published website have the same line below each drawing, unless **Notices of manufacturers** is switched off for that export (beside **Publish** too; `--no-notices` on the command line). (#1775)
+- **Drawings of an older Shale name their makers as well**: maker and address come from the shape library, also while its add-on is off; for a library that is not there, the line says that the maker is not known. (#1775)
+- **Update shapes** (#1778): devices that are already in a drawing can take over the newer state of their shape, for example new ports. It happens only when you ask (right-click menu or command palette), with a list that says for each device what would change. Ports that are gone keep their dot, text and cable, what you wrote yourself stays, and one undo takes it all back.
+- Vim's normal and visual modes: **Home** and **End** go to the start and end of the line, **Ctrl+Home** and **Ctrl+End** to the start and end of the note, also with counts and `d`, `c`, `y` (#1784).
+- The **Link** menu and the thesis bar's **Insert**, **Part** and **Captions** menus work without the mouse: **Alt+Shift+K**, **Alt+Shift+T**, **Alt+Shift+P** and **Alt+Shift+C** open each as a list with the keyboard in it. Insert citation, Insert reference, Label and Formula… got **Alt+Shift+B**, **R**, **N** and **E**. None of these has a default key on macOS (#1786).
+- **Straight cables in drawings** (#1790): Shift while a shape is dragged keeps its cables at multiples of 45 degrees, one or two at a time, each with a guide line and its angle; a drag with Shift on a shape that is not selected takes only that shape. The command *Straighten connection* does the same from the menu, the command palette or a key of your own.
+- **F fits the graph too** (#1804): while the picture of a graph has the keyboard, `F` shows the whole graph, as `0` does.
+- **Going through a drawing by keyboard** (#1804): once the board has the keyboard, arrows and `Tab` move a ring from shape to shape and along the cables, `Enter` and `Space` select, `Esc` goes back a level, the menu key opens the menu there, `Shift`+arrows, `+`, `-` and `F` move and fit the view, and a line names the keys that work now.
+- **Moving and resizing a drawing's shapes by keyboard** (#1804): the arrows move what is selected by 1, with `Shift` by 10; `Ctrl` (`Cmd` on macOS) with an arrow resizes it from its top left corner. Cables follow, and a held key is one undo step.
+- **Connecting a drawing by keyboard** (#1804): `C` (*Connect…*, also in the right-click menu) lists the ports of a device and then where the cable can go, the fitting and free ones first, with search; on a cable it moves one end. The arrow is attached at both ends like a drawn one and is one undo step.
+- **New shapes by keyboard** (#1804): with a shape, arrow, line or text tool chosen, `Enter` puts one on free room beside the selection, ready to be moved, resized or typed into. Freehand drawing still needs the pointer.
+- **The style panel by keyboard** (#1804): *Style…* in the menu of a selection gives the style panel the keyboard; `Esc` goes back to the drawing. A shape whose width or opacity lies between the slider's steps is no longer rounded just because the panel shows it.
+- **Search finds the texts of add-ons in English too** (#1230, #1793): with the window in another language, the settings search and the command palette find an add-on's translated labels and name by their English words as well, and show them in the chosen language. That goes for the commands that insert a link or a file from an add-on's source, too.
+- **The KitchenOwl add-on can change shared lists** (#1799): it puts an item on a list, ticks an entry off, puts it back and changes its amount. It reads the list right before, writes only when it still shows what you saw, sends one request and reads again. A name that matches an item of the household without case or accents uses that item instead of making a second one, and nothing else of an item (icon, category, name) is touched. Households with thousands of items work too: a long list of items is read in parts, up to 10,000 items (#1803). A refresh reads the lists of each household once.
+- Shared lists: you can tick off, put back, add entries and change amounts, by keyboard (Space, E, A, Ctrl+Z, W) or by click. A change is kept on this computer first and sent when the server can be reached; what waits is shown in words, with "Waiting changes" for each account. When somebody else changed the same thing, both values are shown and you decide. A change is never sent twice without a look, and never to another server address. (#1798)
+- Shared lists: keys typed quickly all reach the field that the first of them opens, an added thing that the server knows under another spelling is no longer reported as missing, and putting back a done entry shows the result at once. (#1798)
+- Shared lists, the part behind the view (#1780): Shale asks an add-on with shared lists for the lists on the screen, checks and cleans what comes back, and keeps the last state on this computer, listed under Data usage and removed with the account. An add-on's pictures can be switched off with its setting `pictures`.
+- The model and the view of shared lists, read only: lists by section
+  with amounts and who added what, a small form for the right side bar, and use by keyboard alone (#1783).
+- **Shared lists in the window** (#1783): an account of an add-on with shared lists, such as KitchenOwl, gets its lists as a tab, an icon in the ribbon (a shopping cart for KitchenOwl) and a panel of the right sidebar, read only and fully usable by keyboard. Its keys can be changed in Settings -> Keybindings, and the command palette opens the lists.
+- For add-on developers: the feature `shared-lists-write` with `lists/write` and `lists/look`, an optional `entry` id in the answers for an `add`, the manifest's `[[shared_lists.write]]` forms and `repeats`, and the core's one permit for one writing request of an add-on that only reads. Nothing can be changed from a list in Shale yet. (#1797)
+- **Waiting changes (for developers only, not visible yet): the safe place on this computer for what was changed at a server until the server has it.** (#1796)
 
 ### Changed
 
@@ -361,6 +402,60 @@ its section from this file.
   drawings" (was in Editor). Below Add-ons a page **Excalidraw** says that these drawings are built into Shale and leads there, as does the
   page of an add-on that shows diagrams. Your settings stay as they are (#1766).
 - **A folder name that the macOS sandbox cannot take stops the program**: when a folder that a program would work in has a control character (such as a line break) in its name, Shale does not start the program and says why. Rename the folder.
+- The outgoing links panel also lists the web and mail addresses a note links to, under "External links".
+- **The `[[d ` search of Paperless also searches the text of documents** (#1107): title matches stay on top, the last word may be unfinished, and `*` and Paperless' search words such as `tag:` work.
+- In a quote or callout, Enter now starts the next line with the same marks and continues its lists, and Enter on an empty quote line leaves it, one level at a time (#1284, #1724).
+- Inserting a template or capturing into a note no longer asks about a list property, such as `tags`, that already holds every entry of the template (#1312).
+- The command palette has "Tick a to-do…": it lists your to-dos, and Enter ticks one without opening its note, with "Undo" in the message (#1313).
+- Add-ons read a large document that they keep on this computer faster: it is no longer parsed again for every page. (#1631)
+- The drawing editor is now separate from the Excalidraw file format inside Shale, so that another format can use the same editor later. Nothing visible changes and drawings are written as before (#1643).
+- On a device from a shape set, the end of an arrow or line snaps to the nearest port, not to the body or the texts of the device (#1656).
+- **Duplicate in a drawing keeps the arrows between the copied shapes attached** (#1750).
+- **One click goes into a selected group of a drawing** (#1750): a further click on a selected group takes the part under the pointer, one level for each click; dragging still moves the whole group. A device from the shape library is one thing: clicks never go into it (a double-click does), and in a group of devices the click takes a whole device.
+- In a drawing or canvas, what is selected now stands out along its own outline; a group or device has one frame around the whole. A selected line is shown above everything with its ports marked, and a selected device shows its cables (#1755).
+- *Coloured cables* shows every cable of a drawing in a colour of its own, on the canvas and in a PDF export; the file is not changed (#1755).
+- *Coloured cables* has a second way, one hue per kind of wiring with a legend on the canvas; the way last chosen is kept as a setting (#1755).
+- **Devices and pictures keep their proportions when you resize them in a drawing** (#1759): drag a corner and width to height stays; hold Shift to resize freely. A device resized freely keeps round ports on its edges and unstretched texts, cannot be turned over and stops where its smallest text would be under 4 points.
+- **Settings → Drawings**: how a drawing opens is one choice of three, and you choose the colour of each kind of cable: one of nine by name or your own, with samples
+  for the light and the dark canvas. Open drawings follow at once and their files do not change (#1766).
+- **Drawings: Ctrl+click (Cmd on macOS) adds to the selection**, as Shift+click does; a second Ctrl+click takes it out again, and a selection frame drawn with the key adds what is inside (#1771).
+- A link on a shape opens from its arrow mark or from **Open link** in the right-click menu, no longer with Ctrl+click on the shape (#1771).
+- **The font setting reaches all text of the interface.** Hints, lists and panels that had a fixed small size now have the size of normal text (hints are only greyer); only badges, key badges, counters and the status bar are a step smaller. The entries in the calendar's month view are one step smaller too, so more of each title fits. Rows of lists grow with the font, and a name too long for the file list ends in "…" (#1772).
+- Buttons, rows and other things that can be clicked show a frame when the keyboard is on them; a mouse click leaves none (#1787).
+- The Menu key or Shift+F10 opens the menu of a row everywhere it has one: files and folders, board cards, chat rooms, sidebar icons, calendar events, vaults, add-on trees, versions and mail (#1787).
+- A chat message takes the keyboard (Tab, arrows), and the menu key opens its menu (#1787).
+- The menu key opens the menu of the formula or the Paperless link at the cursor, and of a block formula in the reading view (#1787).
+- Tabs can be pinned and moved by keyboard: the menu key on a tab, and the actions "Pin or unpin tab", "Move tab left" and "Move tab right" (no default keys) (#1787).
+- Alt+Enter follows the link under the cursor, also without Vim-style editing ("Follow the link under the cursor", can be changed in the key settings) (#1787).
+- The tag list takes the keyboard (Ctrl+0; arrows and Enter), and the action "Keyboard into the right sidebar" (no default key) reaches the right sidebar (#1787).
+- Sidebars and panes get wider and narrower by keyboard: six actions without default keys (#1787).
+- The link preview is resized with Shift+arrows and moved with Alt+arrows while it has the keyboard (#1787).
+- A zoomed diagram or picture is moved with Shift+arrows (#1787).
+- The actions "Picture at the cursor: wider / narrower" change a picture's width by keyboard (#1787).
+- The menu of a row of the file list stays with its file when the list changes while it is open (#1787).
+- The menu key on a table cell changes the width of its column and the height of its row, evens them out and has the entries of its formula. (#1787)
+- F6 goes from a card peek's editor to its title, whose menu (menu key) makes the peek wider, narrower, taller or lower and closes it. (#1787)
+- The heights of the views of the right sidebar change through the menu of a view's title (taller, lower, equal heights); in Settings, Shift+arrows resize the window at its focused corner and move the border of the tab list. (#1787)
+- The graph works by keyboard: arrows move a ring between the nodes, Tab walks them, Enter opens, the menu key opens the menu, + - 0 zoom and fit, Shift+arrows move the view. (#1787)
+- A text cursor for the reading view, mails and chat messages: the action "Text cursor" shows a caret that the arrows move, Shift selects and Ctrl+C copies; Tab reaches links and formulas. (#1787)
+- The list of the bell opens right above the bell, can be made larger or smaller by dragging its edges or by keyboard, and keeps its size on this computer; `Ctrl+Shift+H` opens it (#1788).
+- **Git sync checks what comes from the server before it gets into the vault** (#1807): the git that talks to the server works in a temporary folder of its own, on Linux, macOS and Windows alike. A damaged download is refused and the branches stay where they were. The server gets the login that your credential helper or Shale's keyring keeps for it, and only for the address of the sync. Publishing a site works the same way.
+- **A vault that borrows its git data from another repository** (a clone made with `--shared` or `--reference`) is not synced any more; the message says how to give it its own copy (#1807).
+- **When Shale has no password for a server, the sync setup says so** instead of saying that the server did not accept the sign-in (#1807).
+- **Releases are for Linux (x86_64) only for now.** There are no downloads for macOS and Windows; releases up to 0.8.2 have
+  them, and Shale installed from one says that a new version is available and cannot be downloaded from there. Shale is still
+  built and tested on macOS, Windows and Linux arm64, but a failure there blocks no release and no landing (#1813).
+- The lines-of-code report now shows commits between the tags, the add-on crates, and which feature the new lines came from (#1831).
+- Mail: while Alt is held, the buttons of the open mail show the same small key badge as the toolbar and the ribbon, instead of an underlined letter; "Mark read" now shows its U. Back and Forward above a note show their arrow keys, and the buttons of the chat box and Settings show a badge once an Alt key is bound to them (#1845). On a button with a word the badge sits after the word and does not cover what follows the button (#1845).
+- The project's own checks: the release tests of the app run in several processes one after another instead of one very large one, which makes the check much faster (#1908).
+- The project's own checks: a release keeps the list of the ids of the shipped shapes, so that a shape of a release cannot disappear from a later one without its old name being kept (#1912).
+- **Moving an event between calendars checks the new place first** (#1933): the calendar file is read back before the event is removed from the calendar it came from.
+- **The file history waits while the vault's folder is not there** (#1933): nothing is recorded as deleted, and the step is made when the folder is back.
+- **Publishing asks before a site without notes replaces the published one** (#1933): the window asks, and `shale publish site` stops until you add `--without-notes`.
+- **A site or a push waits until every folder of the vault can be read** (#1933): the message names the folder. A folder you have no right to read is named in the result.
+- **Closing a vault and removing `.shale/` keeps your own shape sets** (#1736): `shapes/` is your content and stays in the folder.
+- **A git sync over https no longer gets your ssh folder**: git reads `~/.ssh` and the key files that `GIT_SSH_COMMAND` names only when the remote is reached over ssh, on Linux, macOS and Windows. Nothing changes for a remote over ssh, nor when your git configuration rewrites addresses with `insteadOf`.
+- Developers only: the pictures of the user guide may take 14 MiB together instead of 12 MiB (BUILD-044, #698). The limit of 200 KiB for one picture stays.
 
 ### Removed
 
@@ -850,6 +945,109 @@ its section from this file.
 - **Sync keeps its own files in the vault's git folder where they are named**: when a link lies at the sync's lock file or in the `shale-recovered` folder, the sync stops and says so, and your files stay as they are.
 - XML from outside (the parts of a Word file, an SVG, the answers of a calendar, contacts or XWiki server) is now read with limits on the attributes of an element and on the namespace declarations, as it already was on the depth. A file or an answer with an element of more than 256 attributes, with more than 256 namespace declarations in scope, or with namespace declarations on very many elements, is refused with a message that says which limit it is over, before it is read. Files as they come from Word, drawing programs and servers, which have a few dozen at most, are read as before.
 - **draw.io files: the limits for attributes and namespace declarations also count a tag that is not finished**, so such a file is refused with the sentence of the limit.
+- **Add-on panel icons** (#1051) stay where you put them in the sidebar after a restart.
+- Downloads, calendars and git sync also work when the path of the temporary folder is very long, as it often is on macOS (#1248). No released version had this fault.
+- **An add-on finds the note itself right after a crash** (#1392): when Shale was stopped in the middle of a save, an update or an anonymization of the next two minutes could go into the hidden file that the save left, and the note stayed as it was.
+- **Chat text you deleted is not forgotten in the earlier versions of a note** (#1407): the list of deletions that still have to be taken out of the file history and the git history counted as empty when it was damaged or could not be read, and was written over. Now a list that cannot be read is left alone and tried again later, and a damaged one is set aside and you are told.
+- Renaming or moving a file keeps the view chosen in the tab of a base and the folded notes of a query block (#1447).
+- Feeds: with a GoToSocial account (or another server whose notification ids are not numbers), unread notifications now have their dots and are marked as read on the server (#1471).
+- **A sync right after an add-on started or while the data usage opens** (#1539): a sync or cleanup asked for in the moment in which Shale asked the add-on for the size of its caches stopped with "busy: a run is going on". It now waits for that answer and then runs.
+- **Publishing holds back the files of a note that cannot be read**: a picture or file that such a note may link is no longer published to the website or sent to a wiki because a published note links it too (#1542).
+- **Contact matching leaves a note alone that Shale could not read**: a contact note on which Shale's own reading failed keeps its bytes when contacts are matched with your address book, and a message names it (#1543).
+- **A change to a graph view made just before you close Shale is no longer lost** (#1550): it is saved when the program ends, and if it cannot be written into the vault it is kept in the recovery folder.
+- In the command palette a long command or group name is cut with "…" instead of running into the shortcut at the right (#1575).
+- The TeX tools (`tlmgr`, `luaotfload-tool`) work in their own temporary folder or in the TeX tree, not in the folder Shale was started in, which the sandbox may not let them read (#1575).
+- The command palette opens the Link menu and the thesis menus, and has Insert citation, Insert reference, Label and Formula builder, also with the toolbar hidden, so macOS (which has no default key for them) reaches them by keyboard; it shows the key of a command that has one (#1575).
+- On some Windows systems every upload to a Git LFS server was made twice, because Shale's confined curl may not open the null device there. The answers that nobody reads no longer go there (#1575).
+- On Windows, calendars, downloads, the update check and other connections made with curl failed with "curl error 35" for many servers, because Windows could not fetch the list of withdrawn certificates from inside Shale's sandbox. Such a connection now works; a certificate that Windows knows as withdrawn is still refused (#1575).
+- **Notices at the bottom left** (#1576) no longer cover the vault switcher or the buttons of dialogs and menus, and they stay inside a small window.
+- **The forge view in two panes** (#1580): each pane now has its own keyboard focus and keys, and a debug build no longer reports a widget used twice.
+- A very large DokuWiki import no longer uses memory without bound: it takes at most 1 GB of pages. (#1637)
+- A DokuWiki import that leaves out any page, media file or link now says in its summary that it is not complete, and its report names each of them. (#1637)
+- Arrows made in Excalidraw or the Obsidian Excalidraw plugin now follow their shapes when these are moved or resized. Opening and saving a drawing of the plugin no longer shifts the ends of its arrows (#1656).
+- Auto arrange, Spread out and Pull together move a device from a shape set as one piece, with its cables on their ports (#1731).
+- Matrix: signing in to a server on another port than 443 now works, also from the command line; the add-on may reach exactly the host and port you typed (#1658).
+- The filter form scrolls when it has many rows, so the results of the search stay in the window, also with large text (#1661).
+- A new drawing has the keyboard at once: its tool keys work without a click on the canvas first (#1698).
+- **Typing and scrolling stay fast with thousands of backlinks** (#1744): the lists of links and backlinks in the right sidebar draw only the entries in view. Before, typing in a note with 10,000 backlinks cost about nine times as much as in one with ten.
+- **Renaming a note that many others link to costs far less processor time** (#1745): the window no longer redraws for every note whose links are updated.
+- **Leaving a new label or text in a drawing empty changes nothing** (#1750): an empty, deleted text was left in the file and an undo step was made.
+- Drawings: a line or arrow with round edges is drawn as the curve Excalidraw draws, also in PDF, picture and website export, and the corners of elbow arrows are round (#1756).
+- Drawings: a device made from a shape can no longer be taken apart by accident. Ungroup never removes a device's own group, and a
+  single part of a device (port, name, slot, body) is not moved, resized, deleted, erased, copied, grouped, reordered or arranged
+  by itself; its text and look can still be changed. (#1765)
+- Drawings: deleting, cutting or erasing an arrow takes it out of its shapes in the file too (#1769).
+- The right-click menu of a note shows why a greyed-out entry on its first level is off (for example **Turn selection into note**) when the pointer rests on it.
+- After `$`, `j` and `k` now stay at the line ends (#1784).
+- A click on the properties card opens the raw lines also when it lands on the card's text, and in Vim's normal mode they open at once instead of showing the card again until the pointer moved. Dragging over the card's text still selects it (#1785).
+- Pasting a line from Excalidraw keeps its connection where only one end had been moved; a connection that cannot be read is now named (#1791).
+- Drawings: the legend of the cable colours can be read on a light canvas in a dark theme and Fit keeps it free of the drawing, a greyed Group gives a reason of its own, names seen from far away keep a margin to the outline, and a warning about two scroll areas is gone (#1791).
+- The text of an open note, drawing or text file that lost its file in a failed move could be dropped without a word when a new file came to the same place (a new note of that name, a sync, an update of the group lists) before Shale had looked at the folder again. Both texts are kept now, the open one as a conflict copy (#1792).
+- **"Check the connection" of a publishing add-on always says how it ended** (#1806): when the check stopped without an answer, the page showed nothing. It now says that the check stopped unexpectedly, and the button can be used again.
+- **Git sync over https works on Windows** for vaults in your own folders (#1807).
+- **On Windows a sync no longer keeps other network actions from starting**: while git was signed in to a server, a download or a second sync could end with "the connection broker did not start" (#1807).
+- **A password that the server refused is not tried again** at every sync (#1807).
+- A rename or move now also names the notes and drawings that could not be read at the time, so their links were not updated; before, nothing was said and the links stayed on the old name. A file that can be read again by then is updated (#1809)
+- The links of a drawing whose reading failed once (an error of a network share) are found again at the next look at the folder, not only after the drawing changes (#1809)
+- Windows: when a folder or note cannot be moved because another program has a file open, the message names the file and says what to do, instead of only "Access is denied" (#1809)
+- When the links of a note could not be updated after a rename, the message no longer lists every note that was updated (#1809)
+- The project's own checks: the check for unused dependencies no longer takes the photo data reader for unused, and the test of the test server script needs no podman any more (#1814).
+- The project's own checks: a check on the project's server can no longer use up the memory of that server: each one stays within 12 GB, and the program and its tests are compiled one after the other (#1814).
+- The project's own checks: the full checks of a new version now run before its version tag is made, the project's server does only light checks, and a release is tested again on Linux (Intel and ARM), macOS and Windows before it is published (#1814).
+- In a note with Windows line endings, the buttons of the format bar now write Windows line endings too, and the code block button takes its fences off again there (#1816).
+- Enter right behind the `>` marks of a callout's first line now writes the new line above the callout, so it stays a callout (#1817).
+- **The check before a push holds back the files of any note that cannot be read** (#1823, #1832): a picture or file that such a note may link now waits for your check, whatever folder the note is in, whether the file is new or changed, and also when a readable note shows it. When nothing can be read of the note (it cannot be opened, or is larger than 4 MB), every picture and other file of the push waits. "Push anyway (I checked)" lets a version through as before.
+- A list box closes when you choose an entry with Enter or Space, and Esc closes only the list: the keyboard is back on the box in both cases (#1834).
+- `shale export pdf` follows a note's print settings and your setting for numbered headings, as the export dialog does (#1836).
+- The project's own checks: a very large change no longer skips the measuring of the test coverage, and a check that cannot read what changed now stops instead of passing (#1837).
+- **Settings, Keybindings: a jump to a key action now scrolls to it** (#1839): picking an action in the settings search, or Change in the keyboard view, showed the tab but did not scroll to the row.
+- The project's own checks: when git fails in the middle of a check, the check now stops and says which call failed, instead of passing or giving a wrong reason (#1841).
+- **Keys typed right after Reply or Forward no longer act on your mail** (#1842): while the mail to answer was still being read, a letter such as `d` could move it to the trash. What you type now goes into the answer, and Esc gives the answer up.
+- **Keys typed quickly act in the order you press them**, and what you type right after a key that opens a field goes into that field instead of acting on your notes or mail (#1843).
+- **Keys of a drawing act in the order they were pressed** (#1844): fast typing or a stalled window no longer mixes them up, so `Enter` followed at once by `Delete` opens the text of a shape instead of deleting the shape.
+- **An open list over a drawing keeps its keys** (#1844): with the pointer over the drawing, `Esc` closed a list of the style panel and also cleared the selection, and a letter changed the tool behind the list. Now only the list acts.
+- **Pages at a scale** of a drawing cuts between shapes, their labels and groups instead of at fixed distances, spares arrowheads
+  where that costs no page, leaves out empty pages and writes the place of each page in its margin (#1846).
+- **A publish can no longer replace the history of your notes** (#1867): the publish is also refused when a rule in your git settings, or another spelling of the address, leads to the repository the vault syncs with, and when the target holds the history of your notes.
+- **A file saved while a cleanup moves it is kept** (#1877): when an add-on's cleanup moves a file that other notes link to into the shared folder, Shale now looks right before the original goes whether it is still the file that was copied. If somebody saved it meanwhile it stays, and the message names it. The original goes to the vault's trash instead of being deleted.
+- **An import that fails late takes back only its own files** (#1878): when a data import (for example from DokuWiki) or a Word file could not be finished, Shale removed the new folder with everything in it. It now removes only the files it wrote itself and that nobody changed since; what was changed or added meanwhile stays, and the message names it.
+- **A saved web page is no longer lost when its note could not be written** (#1879): if other things in the same Import dialog were imported, the page was removed all the same. It now stays, and the dialog asks for it again.
+- **A saved chat attachment stays while an unsaved drawing or text file links it** (#1889). When a sender deleted a message, Shale
+  removed the attachment it had saved for it although a drawing, text file or note open in the window linked it, when that link was not saved yet. The same held
+  for a note that Shale cannot read while it was open in a tab.
+- **A saved chat attachment stays while a saved diagram links it** (#1892). When a sender deleted a message, Shale removed the attachment
+  it had saved for it although a diagram of an add-on, such as draw.io, linked it. A diagram that cannot be searched, such as a compressed one,
+  keeps the attachment too, and the report of the deletion names it.
+- **What you write below a day heading of a saved chat stays** (#1897). In a note of saved messages or a saved thread, a line typed between
+  a day heading (`## 2026-11-20 Fri`) and the first message below it was lost the next time Shale wrote the note, for instance when a message was
+  added, changed or deleted. Such lines, a day heading you changed or added yourself, and lines below the last heading now stay where they are.
+- **A change right after a save is shown** (#1900): when another program changes a note right after Shale saved it, Shale now shows that change.
+- The project's own checks: the measuring of the test coverage no longer counts programs left from an earlier build, which made the total too low (#1907).
+- **The task indicator no longer covers the formatting toolbar** (#1909): over a note it now hangs below the toolbars and other bars above the text, so a click on **More buttons** opens the menu while something runs in the background.
+- The project's own checks: after a failing release test program the others run too, and a test run that stopped early or crashed is no longer counted as complete (#1911).
+- A picture in a drawing of the Obsidian Excalidraw plugin (`.excalidraw.md`) stays in it when the picture is renamed or moved: its entry under `## Embedded Files` now follows, and the backlinks of the picture show the drawing (#1918).
+- **What an interrupted save leaves is no value and no picture** (#1921): when Shale was stopped in the middle of a save, a value that waits for your answer in Contacts could be listed twice, and a small picture of a ticket could be missing from its note.
+- **A vault folder that goes away while the vault is open is not made again** (#1933): when the folder is unmounted, renamed, moved or removed, Shale writes nothing there, keeps unsaved texts open and says that the folder is gone; they are saved when it is back. Opening a folder that does not exist (for example `shale <folder>`) no longer makes it: use "Create empty vault" on the start screen. When the folder where the open vault was is empty, was replaced or was connected again and Shale cannot tell that it is the vault, nothing is written into it until you choose "Open this folder again".
+- **Deleting a chat message waits for a drive inside the vault that is not connected** (#1933): the saved file of the message stays until Shale can see whether a note there uses it, the report names it, and the file history is cleaned when the drive is back. Before, a file that only a note on that drive still used was deleted.
+- **A new drive inside the vault is known as soon as a sync committed its files** (#1933), also when the sync then fails at the push, so the next sync does not take them for deleted if the drive is gone by then.
+- **A drive inside the vault stays known while it is away** (#1933), also when new drives are added meanwhile. When its files were copied to the disk and the drive is gone for good, say once that the folder is meant to go: its files stay and are not taken for deleted.
+- **A drive inside the vault that is connected but empty is not taken for deleted** (#1933): sync, history, site and chat clean-up wait and say "connected but empty". A person who emptied it on purpose says so once with "It is meant to go" or `shale sync drop-folder`.
+- **A chat deletion keeps the saved file when a drive goes while the notes are searched** (#1933).
+- **The notice of a replaced vault folder cannot be dismissed while something is not saved** (#1933), so the way to take the folder and save stays; its buttons work by keyboard.
+- **A push is not worked out while a drive inside the vault is away** (#1933), as for a site.
+- **The git sync waits for a drive or share inside the vault that is not connected** (#1933): it names the folder and goes on when it is back. Before, a sync at that moment recorded the files of the folder as deleted and sent that to the remote, where their versions stay in the history. The file history and the site do the same, also in a vault that does not sync. When the folder is meant to go, say so once in Settings → Add-ons → Sync or with `shale sync drop-folder`.
+- **Shale's own files also stay away from the place of a vault that is gone** (#1933): while the vault folder is away, empty or replaced, no undo history (which holds the text of notes, in plain text also for an encrypted vault), session state, import or export into the vault is written there, and nothing there is moved or removed. Histories and the session state are written when the vault is back. The command line does not yet tell an empty mount point from an empty vault.
+- **A push to the XWiki keeps a picture that is not in the vault at the moment** (#1933): the version sent earlier stays on the page, and the result names the file. Before, the push deleted that version.
+- The tests of Shale no longer leave a test folder behind when a test ends while a vault is still being read.
+- **Nothing is written to the disk underneath a drive inside the vault that is away** (#1947): while a folder of the vault that is a USB drive or a network share is not connected, no save, new note, attachment, move or delete goes into its empty place. The text you typed stays in its tab and is saved when the drive is back. Shale knows a drive from the first sync that ends well or the first save that the file history keeps while it is connected.
+- **The bars of the drawing editor can be read in every theme** (#1753): with a light theme and the dark drawing canvas (or a dark theme and a light canvas) the toolbar, the panels and the picker had the colour of the canvas and the text of the theme. They now take the colours of the theme.
+- **The drawing editor by keyboard alone** (#1787): the toolbar, the colour fields, the shape panel and the shape picker show which control has the keyboard, and `Enter` and `Space` do what a click does; the menu key and `Shift+F10` open the menu of the board again, and `Esc` gives the keyboard back. The texts of the shape panel have the normal text size.
+- **The bars of the drawing editor stay where they belong** (#1752): in a narrow window, or beside the shape panel, the toolbar and the bars at the bottom no longer lie over the panel or over each other. Buttons that do not fit go on to another row.
+- **The shape picker no longer says there is no shape library while the libraries are still being read** (#1427).
+- **The history panel no longer starts git again and again when the versions of a note can't be read** (#1928): it says once why, with a button **Try again**.
+- **Matrix: the state of this device and the list of devices agree on what "verified" means**: both say so only after you verified the device here, by comparing the pictures or with the recovery key.
+- **Text another program wrote into an open file can no longer be lost** (#1875): when you undid such a change and typed on, Shale saved over it and it was nowhere. Before Shale saves over a version it did not write, it now keeps it in the file history, or in the trash as `Name (from another program)`.
+- **Keys act only in the pane that has the focus** (#1859, #1861): with panes side by side, the keys of mail, of a mail or post being written, of a drawing and of calendar and waiting-value undo no longer act from a view you are not working in.
 
 ### Security
 
@@ -872,6 +1070,7 @@ its section from this file.
 - Files that an add-on made are copied into the vault or an export folder as plain files, never as programs, and are checked on the bytes that are used (#1395).
 - Control characters that an add-on puts into the text of a note are shown as �; tabs and line ends stay, a page break becomes a line break (#1395).
 - **The XWiki push no longer sends your comments** (#1460): a note's comments, `%%like this%%` and `<!-- like this -->`, are private text that every other export leaves out, but the XWiki push sent them as visible page text (since the push was added in 0.9.0, which is not published yet). Now no comment leaves your vault through any add-on that sends notes: the text is taken out before a page, a title, a diagram or a file list is made, and comment signs in code stay as they are (an HTML comment that starts like one of Shale's own markers is a comment here too). In the properties, text after ` #` is a YAML comment and is not sent: put a value with a `#` in quotes. A note with a comment that is never closed, or that holds a `<!--` with no `-->` inside it, is not sent (also when you push only that note): the result names the note and the line, so you can close the comment or put the sign in code; its page stays as it is in the XWiki until then. If you pushed before this change, the pages that held a comment are sent once more, even when the note did not change, and the result says for each of them that a private comment was sent before. The XWiki keeps every old version of a page in its history, so the comment can still be read there until somebody deletes those versions (the user guide, "Publishing a vault", says how).
+- **Matrix and D-Bus libraries updated** for public advisories: the Matrix libraries are now at 0.20.1 (RUSTSEC-2026-0699 to 0704), zbus, which Linux notifications and screen reader support use, at 5.19.2 (RUSTSEC-2026-0724 and 0740), and zvariant at 5.15.2 (RUSTSEC-2026-0741). Nothing changes in how Shale is used, and no sign-in has to be repeated (#1815).
 
 ### Internal
 
@@ -959,6 +1158,25 @@ its section from this file.
 - A test that hangs is ended after 30 minutes in local runs too, and reported by name (#1623).
 - The Forgejo tests also run against a second copy of the test server over HTTPS with its own test certificate authority: media up and down with a token, a publish with media, a wrong token, and a certificate that is not trusted or not checked (#1733).
 - A test check of the window reports texts cut off or drawn over each other and controls outside the window (#1740).
+- Shale reads shape libraries (the sets of an add-on and of the vault, in `.shale/shapes/`), checks them as hostile input and knows which ports fit. The panel of device shapes shows them (#1644, #1722).
+- **Shapes in Excalidraw drawings, the part below the panel** (#1718): the picture of a shape of a library is made from its data, a shape can be put into a drawing as one group with a port element per connector, and the devices, ports and cables of a drawing are found again after it was changed in Excalidraw or the Obsidian plugin. The panel of device shapes uses it (#1722).
+- The devices, ports and cables of a drawing are read into plain data that knows no file format (`shapes::board`, `shapes::label`); files are written byte for byte as before; the shape panel puts a device in as a step that a format carries out, one undo step and refused when the drawing changed since it was planned, with one set of tests for every format (#1743)
+- **The KitchenOwl add-on: the program, reading only** (#1781, #1782): a new small program, `shale-source-kitchenowl`, in `crates/shale-addon-kitchenowl`. It reads the households and shopping lists of a KitchenOwl server with what is on them and what was bought recently, reads an amount as a number and a unit where that is certain, and checks an account. It only ever asks, through Shale, and never sees the token. The pictures for KitchenOwl's icon names moved into its folder. The packages (archives, the macOS app, the AUR package and `install.sh`) carry it together with its manifest, language files, icon pictures and their licences.
+- **The KitchenOwl add-on is tested against a real KitchenOwl** (#1779, #1781): a new suite, `kitchenowl_env`, lets the add-on's code read the KitchenOwl 0.9.1 of `tests/kitchenowl-env/` through a stand-in that only lets it ask. It checks the account, a revoked token, the households and lists, the entries with their amounts and pictures, a household the person is not in, how often the server is asked, and that nothing on the server changed. The landing script runs it when the add-on or its test server changed.
+- **The KitchenOwl suite also runs the real add-on program behind the real host** (#1794): what the window shows, each change of the person and taking it back, somebody else's change in between, a change that waits without a connection and over a restart, an answer that is lost, and a household with 2,000 things. A change of the host's side of shared lists names the suite too.
+- **Packaging fails when an add-on build is incomplete** (#1776): `scripts/ship-helpers.sh` stops when a language file, icon pack file or template folder that an add-on's manifest names is missing or empty.
+- The security scan of the CI reports its findings before it turns the run red (#1815).
+- The full check waits for the real-server suites before it compiles the program again with its tests, takes each test server down when its last suite has ended, and leaves no server running when it is stopped (#1936).
+- Add-ons get the page links of a web answer (the `Link` header) and are told "not modified" when nothing changed at the server; the Forges add-on uses both to read long lists and to save requests (#1330).
+- The decisions and the specification of the Forges add-on (ADR-0081, `docs/spec/forges.md`, #1328) and of file formats and diagrams that add-ons bring (ADR-0083, #1428) are written down.
+- Tests: the XWiki test servers record every request, which proves that the add-on never deletes a page (#1196); the Forges add-on is tested behind Shale's own host (#1467); the test that finds uses of add-ons in the core knows that the chat belongs to the core (#1322).
+- The random name of the file that holds a value waiting for your answer can no longer look like a phone number to the check for personal data before a push (#1838).
+- The chat window and the data usage page still call the add-on code directly; taking that apart is open (#1268).
+- **The add-on protocol gains shared lists and texts of add-ons** (#1780, #1230): the features `shared-lists` and `texts`, their plain types with checks, and in the add-on SDK the builders for texts and a test of an add-on's language files. It is additive: an older add-on or host works as before. Shale does not use it yet.
+
+### Tests
+
+- Saved drawings from the Obsidian Excalidraw plugin and the Excalidraw editor check that device labels, groups and cable bindings are still read (#1645).
 
 ## [0.9.0] - 2026-12-08
 
