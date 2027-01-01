@@ -52,6 +52,9 @@ BUMP='sed -i s/1.0.0/1.0.1/ Cargo.toml crates/shale-addon-x/manifest.toml; sed -
 tagged v1 "$BUMP"
 expect "the version bump of a tag is allowed" 0 "passed the full check" bash "$T" check v1
 expect "...also in the message before the tag" 0 "Tested-Commit: $TESTED" bash "$T" message v1
+# the break: take the line with ACCEPTED_TREE out of `owner_accepted`
+tagged z1 "mkdir -p scripts; echo x > scripts/tested-here.sh"
+expect "the accepted library update (#1962) holds for no other tested state" 1 "scripts/tested-here.sh changed" bash "$T" check z1
 # the released shape ids (SHAPE-004): a release adds ids and names its version, nothing else
 # the break: take the branch of released-ids.txt out of `only_tag_script_changes`
 tagged i1 "$BUMP; sed -i 's/^# released with: .*/# released with: 1.0.1/' $IDS; echo it/net/router >> $IDS"
