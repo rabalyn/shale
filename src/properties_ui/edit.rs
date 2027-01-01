@@ -4,6 +4,7 @@
 
 use super::offers;
 use crate::clickable::ComboBoxPointer;
+use crate::i18n::tr_args;
 use crate::properties::{self, Card, PropType, Value};
 use crate::reader::ReaderAction;
 use crate::theme;
@@ -195,33 +196,60 @@ fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
     r.changed().then(|| set(key, Value::Checkbox(on))).flatten()
 }
 
+/// What a one-line field holds while it is typed in: the text, and what the property held when the typing began.
+#[derive(Clone)]
+struct Typed {
+    from: String,
+    text: String,
+}
+
 /// A one-line field: it shows `current` until it has the focus, and gives back what was typed when it loses it (Enter
-/// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing.
+/// or a click elsewhere) and `valid` accepts it and it is not what the property holds. Escape drops the typing. When the property changed
+/// meanwhile (a sync, another tab), a field nobody typed in shows the new value, and typed text is not written over it: it stays in the field
+/// with the value the property has now beside it, and leaving the field once more writes it (EDIT-510).
 pub(super) fn field(ui: &mut Ui, rel: &Path, key: &str, current: &str, valid: impl Fn(&str) -> bool) -> Option<String> {
     let id = Id::unique((ui.scope_id(), "shale-property-field", rel, key));
-    let mut buf: String = ui.ctx().data(|d| d.get_temp(id)).unwrap_or_else(|| current.to_string());
+    let kept: Option<Typed> = ui.ctx().data(|d| d.get_temp(id));
+    let Typed { from, text: mut buf } = kept.filter(|t| t.text != t.from).unwrap_or_else(|| Typed { from: current.to_string(), text: current.to_string() });
+    let before = buf.clone();
     let r = ui.add(egui::TextEdit::singleline(&mut buf).id(id).desired_width(160.0));
     let held = offers::held(ui, id);
+    if !r.has_focus() && !r.lost_focus() && !held && before != current {
+        ui.label(RichText::new(tr_args("property-changed-meanwhile", &[("value", current)])).color(theme::palette().muted));
+    }
+    let keep = |ui: &Ui, from: &str, text: String| ui.ctx().data_mut(|d| d.insert_temp(id, Typed { from: from.to_string(), text }));
+    let forget = |ui: &Ui| ui.ctx().data_mut(|d| d.remove_temp::<Typed>(id));
     if let Some(value) = offers::values(ui, id, r.has_focus() || held, rel, key, if buf == current { "" } else { &buf }) {
-        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        if from != current && value != current {
+            keep(ui, current, value);
+            return None;
+        }
+        forget(ui);
         return (value != current && valid(&value)).then_some(value);
     }
     if held && r.lost_focus() {
-        ui.ctx().data_mut(|d| d.insert_temp(id, buf));
+        keep(ui, &from, buf);
         return None;
     }
     let escaped = (r.has_focus() || r.lost_focus()) && ui.input(|i| i.key_pressed(Key::Escape));
     if r.lost_focus() || escaped {
-        ui.ctx().data_mut(|d| d.remove_temp::<String>(id));
+        forget(ui);
         if escaped {
             r.surrender_focus();
             return None;
         }
         let buf = buf.trim().to_string();
-        return (buf != current && valid(&buf)).then_some(buf);
+        if buf == current || buf == from.trim() || !valid(&buf) {
+            return None;
+        }
+        if from != current {
+            keep(ui, current, buf);
+            return None;
+        }
+        return Some(buf);
     }
     if r.has_focus() || r.changed() {
-        ui.ctx().data_mut(|d| d.insert_temp(id, buf));
+        keep(ui, &from, buf);
     }
     None
 }

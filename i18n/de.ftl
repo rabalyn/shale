@@ -167,6 +167,7 @@ tpl-capture-captures = Erfassen
 tpl-menu-new-notes = Vorlagen für neue Notizen
 tpl-merge-closed = Die Notiz ist nicht mehr zum Bearbeiten geöffnet, daher wurde nichts eingefügt
 tpl-insert-closed = Die Notiz ist nicht zum Bearbeiten offen, darum wurde nichts geschrieben
+property-changed-meanwhile = nicht gespeichert: in der Notiz steht jetzt „{ $value }“
 insert-changed = Die Notiz wurde inzwischen geändert, darum wurde nichts eingefügt
 tpl-insert-changed = Die Notiz wurde während der Fragen der Vorlage geändert, darum wurde nichts eingefügt
 tpl-insert-unreadable = Diese Notiz konnte nicht gelesen werden, darum wird nichts eingefügt

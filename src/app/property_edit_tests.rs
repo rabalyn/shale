@@ -428,3 +428,66 @@ fn edit_478_changing_the_type_of_a_property_that_holds_one_link_keeps_its_bracke
     let read = crate::markdown::front_matter_values(&w.text());
     assert_eq!(read.iter().find(|(k, _)| k == "friend").unwrap().1, ["[[Anna]]"], "{}", w.text());
 }
+
+/// The note with another title, as a sync writes it while the card is open.
+fn synced(w: &mut W) -> String {
+    let now = w.text().replacen("title: Plan\n", "title: Synced\n", 1);
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = now.clone().into();
+    w.hl.frames(&mut w.app, 2);
+    now
+}
+
+// spec: EDIT-510
+#[test]
+fn edit_510_a_field_nobody_typed_in_takes_a_synced_value_and_writes_nothing_when_it_is_left() {
+    for leave in [Key::Enter, Key::Tab, Key::Escape] {
+        let mut w = W::new("synced-untouched", &[]);
+        w.click_text("Edit");
+        let at = w.at_card("Plan");
+        w.hl.click(&mut w.app, at, PointerButton::Primary);
+        // the break: in `field` leave out the filter of a text that is the one it began with
+        let now = synced(&mut w);
+        assert_eq!(w.hl.text.iter().filter(|(t, _)| t == "Plan").count(), 0, "the field shows the new value: {:?}", w.hl.text);
+        w.key(leave);
+        assert_eq!(w.text(), now, "{leave:?}");
+    }
+}
+
+// spec: EDIT-510
+#[test]
+fn edit_510_typed_text_is_not_written_over_a_synced_value_and_stays_in_the_field_until_it_is_left_again() {
+    let mut w = W::new("synced-typed", &[]);
+    w.click_text("Edit");
+    let at = w.at_card("Plan");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::End);
+    w.type_text("ned");
+    let now = synced(&mut w);
+    // the break: in `field` write also when the property is not what the typing began with
+    w.key(Key::Enter);
+    assert_eq!(w.text(), now, "the synced value stays");
+    let said = crate::i18n::tr_args("property-changed-meanwhile", &[("value", "Synced")]);
+    assert!(w.hl.text.iter().any(|(t, _)| *t == said), "both values are shown: {:?}", w.hl.text);
+    // the person saw both: leaving the field once more writes the typed one
+    let at = w.at_card("Planned");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.key(Key::Enter);
+    assert!(w.text().contains("title: Planned\n"), "{}", w.text());
+    assert!(!w.hl.text.iter().any(|(t, _)| *t == said), "nothing is left to say");
+}
+
+// spec: EDIT-510
+#[test]
+fn edit_510_an_entry_added_to_a_list_goes_to_the_entries_a_sync_wrote() {
+    let mut w = W::new("synced-list", &[]);
+    w.click_text("Edit");
+    let at = w.at_card("add");
+    w.hl.click(&mut w.app, at, PointerButton::Primary);
+    w.type_text("mine");
+    let now = w.text().replacen("tags: [a]\n", "tags: [a, synced]\n", 1);
+    w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = now.into();
+    w.hl.frames(&mut w.app, 2);
+    w.key(Key::Enter);
+    let text = w.text();
+    assert!(["a", "synced", "mine"].iter().all(|t| text.split("---").nth(1).unwrap().contains(t)), "{text}");
+}
