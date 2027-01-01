@@ -94,9 +94,10 @@ impl ShaleApp {
         if !decision.insert.is_empty() {
             match target {
                 Target::Editor => {
+                    let Some(note) = self.note_in_editor().map(Path::to_path_buf) else { return };
                     let tab = &mut self.tabbar.tabs[self.tabbar.active];
                     let at = tab.editor.char_at(p);
-                    tab.editor.insert_links(at, decision.insert);
+                    tab.editor.insert_links(&note, at, decision.insert);
                     ctx.request_repaint();
                 }
                 _ => {
@@ -138,7 +139,7 @@ impl ShaleApp {
             Some(hint) => self.toast(hint),
             None if d.insert.is_empty() => {}
             None => {
-                self.tabbar.tabs[self.tabbar.active].editor.insert_links(None, d.insert);
+                self.tabbar.tabs[self.tabbar.active].editor.insert_links(&note, None, d.insert);
                 if let Some(ctx) = &self.ctx {
                     ctx.request_repaint();
                 }

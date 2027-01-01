@@ -910,8 +910,10 @@ fn find_due(text: &str) -> Option<String> {
     None
 }
 
-/// Whether the byte `at` of `text` is the mark between the brackets of a task, also of one behind quote marks (TASK-012).
+/// Whether the byte `at` of `text` is the mark between the brackets of a task, also of one behind quote marks (TASK-012). Comments are blank here,
+/// as where the tasks are found and drawn (EDIT-157).
 fn is_task_mark(text: &str, at: usize) -> bool {
+    let text = &*comments::mask(text);
     let (Some(before), Some(after)) = (text.get(..at), text.get(at..)) else { return false };
     let start = before.rfind('\n').map_or(0, |n| n + 1);
     let end = after.find('\n').map_or(text.len(), |n| at + n);

@@ -866,7 +866,7 @@ impl LinkPreview {
                     } else {
                         let extras = reader::Extras { numbers: numbers.clone(), scroll_to: None, ..Default::default() };
                         // (the key that ticks the task under the pointer is for the note of the tab, whose places these are not, TASK-012)
-                        if let Some(a) = reader::keeping_hovered_task(ui.ctx(), || reader::show(ui, text, vault, rel, caches, (base, dark), &extras)) {
+                        if let Some(a) = reader::keeping_hovered_task(&ui.ctx().clone(), || reader::show(ui, text, vault, rel, caches, (base, dark), &extras)) {
                             action = Some((a, rel.clone()));
                         }
                     }

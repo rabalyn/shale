@@ -86,17 +86,29 @@ fn edit_509_a_dropped_link_follows_the_properties_a_save_adds_and_goes_nowhere_i
     let mut r = Rig::new("drop-stale", false);
     let mut text = "first\nsecond\n".to_string();
     r.frame("A.md", &mut text, vec![]);
-    r.ed.insert_links(Some(6), "[[Plan]]".into());
+    r.ed.insert_links(Path::new("A.md"), Some(6), "[[Plan]]".into());
     text.insert_str(0, STAMP);
     // the break: in `apply_links` take the char index in `text` as it is now
     r.frame("A.md", &mut text, vec![]);
     assert_eq!(text, format!("{STAMP}first\n[[Plan]]second\n"));
-    r.ed.insert_links(Some(40), "[[Plan]]".into());
+    r.ed.insert_links(Path::new("A.md"), Some(40), "[[Plan]]".into());
     text.push_str("more\n");
     let now = text.clone();
     let said = r.frame("A.md", &mut text, vec![]);
     assert_eq!(text, now);
     assert!(matches!(said, Some(EditorAction::Say(why)) if why == crate::i18n::tr("insert-changed")));
+}
+
+// spec: EDIT-509
+#[test]
+fn edit_509_a_link_for_the_cursor_goes_into_no_other_note() {
+    let mut r = Rig::new("link-other-note", false);
+    let (mut a, mut b) = ("the text of A\n".to_string(), "the text of B\n".to_string());
+    r.frame("A.md", &mut a, vec![]);
+    r.ed.insert_links(Path::new("A.md"), None, "[[Plan]]".into());
+    // the break: in `apply_requests` leave out the comparison of the note
+    r.frame("B.md", &mut b, vec![]);
+    assert_eq!(b, "the text of B\n");
 }
 
 // spec: EDIT-509

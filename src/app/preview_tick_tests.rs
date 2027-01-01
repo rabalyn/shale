@@ -37,10 +37,10 @@ impl W {
         self.hl.frames(&mut self.app, 4);
     }
 
-    /// Where the text `what` was painted in the last frame, in the open preview or outside of it.
+    /// Where the text `what` was painted in the last frame right of the left sidebar, in the open preview or outside of it.
     fn painted(&self, what: &str, in_preview: bool) -> Vec<Pos2> {
         let frame = self.app.link_preview.open.as_ref().and_then(|o| o.rect);
-        self.hl.text.iter().filter(|(t, p)| t.contains(what) && frame.is_some_and(|f| f.contains(*p)) == in_preview).map(|(_, p)| *p).collect()
+        self.hl.text.iter().filter(|(t, p)| t.contains(what) && p.x > 305.0 && frame.is_some_and(|f| f.contains(*p)) == in_preview).map(|(_, p)| *p).collect()
     }
 
     /// Rest the pointer on the link A begins with until its preview is open.
@@ -98,9 +98,14 @@ fn edit_507_a_tick_in_the_preview_of_a_heading_ticks_that_task_and_nothing_else(
 fn edit_507_a_save_that_stamps_the_properties_between_two_ticks_moves_no_tick() {
     let b = "- [ ] one\n- [ ] two\n\nsome words behind them that are long enough for the dates\n";
     let mut w = W::new("stamps", "[[B]] is the link\n", b);
+    // (open in another tab: the save of an open note writes the dates)
+    w.app.open(Path::new("B.md"), true);
+    w.hl.frames(&mut w.app, 4);
+    w.show_a();
     w.open_preview();
     w.tick("one", 0);
     assert!(std::fs::read_to_string(w.dir.join("B.md")).unwrap().starts_with("---\n"), "the save stamped the note");
+    // the break: in `preview_action` tick at the place in the part, without `place_in`, and leave out `refill_preview`
     w.tick("two", 0);
     assert_eq!(w.b(), b.replace("[ ]", "[x]"));
 }
@@ -111,6 +116,7 @@ fn edit_507_of_two_tasks_that_read_the_same_the_clicked_one_is_ticked() {
     let b = "## First\n- [ ] call\n## To do\n- [ ] call\n- [ ] call\n";
     let mut w = W::new("same", LINK, b);
     w.open_preview();
+    // the break: in `place_in` take the first line that reads the same
     w.tick("call", 1);
     assert_eq!(w.b(), "## First\n- [ ] call\n## To do\n- [ ] call\n- [x] call\n");
 }
@@ -146,6 +152,7 @@ fn edit_507_a_task_that_is_not_certain_any_more_is_left_alone_and_a_message_says
     // the note changes after the preview was drawn: a third task that reads the same comes in front
     let changed = b.replace("## To do\n", "## To do\n- [ ] call\n");
     w.app.notes.get_mut(Path::new("B.md")).unwrap().text = changed.clone().into();
+    // the break: in `place_in` leave out the comparison of `count`
     w.app.preview_action(ReaderAction::ToggleTask(at), Path::new("B.md"));
     assert_eq!(w.app.notes[Path::new("B.md")].text, changed);
     assert!(w.refused(), "{:?}", w.app.toasts);
@@ -184,7 +191,8 @@ fn task_012_the_task_list_ticks_the_shown_task_in_a_note_that_has_changes_it_doe
 // spec: TASK-012
 #[test]
 fn task_012_a_task_row_of_an_embedded_note_or_a_preview_is_not_the_one_the_key_ticks() {
-    let mut w = W::new("key", "[[B#To do]] is the link\n\n- [ ] own\n\n![[B]]\n", B);
+    let b = "## Above\n- [ ] embedded\n\n## To do\n- [ ] call\n";
+    let mut w = W::new("key", "[[B#To do]] is the link\n\n- [ ] own\n\n![[B#Above]]\n", b);
     let hovered = |w: &mut W, task: &str, in_preview: bool| {
         let at = w.painted(task, in_preview)[0];
         w.hl.frame(&mut w.app, vec![Event::PointerMoved(at + vec2(3.0, 8.0))]);
@@ -193,7 +201,26 @@ fn task_012_a_task_row_of_an_embedded_note_or_a_preview_is_not_the_one_the_key_t
     };
     assert_eq!(hovered(&mut w, "own", false), Some((None, w.app.notes[Path::new("A.md")].text.find("[ ] own").unwrap() + 1)));
     // the break: in `transclude::show` and in `LinkPreview::show` draw without `keeping_hovered_task`
-    assert_eq!(hovered(&mut w, "call", false), None, "a task of the embedded note");
+    assert_eq!(hovered(&mut w, "embedded", false), None, "a task of the embedded note");
     w.open_preview();
     assert_eq!(hovered(&mut w, "call", true), None, "a task of the preview");
+}
+
+// spec: TASK-012, NAV-032
+#[test]
+fn task_012_a_task_row_of_another_pane_is_not_the_one_the_key_ticks() {
+    let mut w = W::new("panes", "- [ ] own\n", "- [ ] call\n");
+    w.app.open_in_split_right(crate::app::View::Note("B.md".into()));
+    let tab = w.app.tabbar.active;
+    w.app.tabbar.tabs[tab].reading = true;
+    w.hl.frames(&mut w.app, 4);
+    let mut hovered = |task: &str| {
+        let at = w.painted(task, false)[0];
+        w.hl.frame(&mut w.app, vec![Event::PointerMoved(at + vec2(3.0, 8.0))]);
+        w.hl.frame(&mut w.app, vec![]);
+        crate::reader::take_hovered_task(w.hl.ctx())
+    };
+    assert_eq!(hovered("call"), Some((None, 3)), "the pane with the keyboard");
+    // the break: in `panes_ui` draw every pane without `keeping_hovered_task`
+    assert_eq!(hovered("own"), None, "the pane beside it");
 }

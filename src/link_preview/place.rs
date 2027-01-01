@@ -47,7 +47,7 @@ impl Source {
         };
         let between = then.get(from..=line)?;
         let same = lines.get(to..to + between.len())?;
-        between.iter().zip(same).all(|(a, b)| a.1 == b.1).then(|| same[between.len() - 1].0 + col)
+        between.iter().zip(same).all(|(a, b)| a.1 == b.1).then(|| same.last().map(|l| l.0 + col)).flatten()
     }
 }
 

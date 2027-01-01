@@ -56,7 +56,9 @@ impl NoteEditor {
             }
         }
         if let Some(req) = self.link_request.take() {
-            if self.apply_links(ui, text, &req, undo.of(rel)) {
+            if req.rel != rel {
+                self.refused = Some(crate::i18n::tr("insert-changed"));
+            } else if self.apply_links(ui, text, &req, undo.of(rel)) {
                 changed = true;
             }
         }

@@ -107,6 +107,8 @@ struct TemplateEdit {
 
 /// Links to put into the text at the start of the next frame (EDIT-210).
 struct LinkEdit {
+    /// the note they are for
+    rel: std::path::PathBuf,
     /// the char index, in the text of this frame, they go to, with that text; none: the cursor
     at: Option<(usize, String)>,
     links: String,
@@ -1746,9 +1748,9 @@ impl NoteEditor {
         true
     }
 
-    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
-    pub fn insert_links(&mut self, at: Option<usize>, links: String) {
-        self.link_request = Some(LinkEdit { at: at.map(|at| (at, self.win.text().to_string())), links });
+    /// Put `links` into the text of the note `rel` at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
+    pub fn insert_links(&mut self, rel: &Path, at: Option<usize>, links: String) {
+        self.link_request = Some(LinkEdit { rel: rel.to_path_buf(), at: at.map(|at| (at, self.win.text().to_string())), links });
     }
 
     /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
@@ -1776,7 +1778,7 @@ impl NoteEditor {
 
     /// Insert the links at their place (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214). A note that changed
     /// since the drop takes them only when the place is certain (EDIT-509).
-    fn apply_links(&mut self, ui: &Ui, text: &mut String, LinkEdit { at, links }: &LinkEdit, hist: &mut crate::undo::History) -> bool {
+    fn apply_links(&mut self, ui: &Ui, text: &mut String, LinkEdit { at, links, rel: _ }: &LinkEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
         let byte = match at {
             None => self.selection_bytes(ui.ctx(), text).end,
