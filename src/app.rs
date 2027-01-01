@@ -768,9 +768,12 @@ pub enum Action {
     DismissTemplateHint {
         id: String,
     },
+    /// Tick or untick the task whose mark is at the byte `offset` of the note as it is open, or with `listed` as the vault has it: the task list
+    /// is made from the vault, and an open note may have changes that are not in it yet (TASK-012).
     ToggleTask {
         rel: PathBuf,
         offset: usize,
+        listed: bool,
     },
     /// Write a block ID at the end of a line of the note a link names (LINK-009, #756).
     AddBlockId {
@@ -2943,6 +2946,7 @@ impl ShaleApp {
     fn toggle_task_key(&mut self, ctx: &egui::Context, hovered: Option<(Option<PathBuf>, usize)>) {
         let Some(tab) = self.tabbar.tabs.get(self.tabbar.active) else { return };
         let editor = matches!((&tab.view, tab.reading), (View::Note(_), false));
+        let listed = tab.view == View::Tasks;
         let (rel, offset) = match (&tab.view, tab.reading) {
             (View::Note(rel), false) => {
                 let text = self.notes.get(rel).map(|d| d.text.as_str()).unwrap_or_default();
@@ -2974,7 +2978,11 @@ impl ShaleApp {
         if let Some(before) = self.notes.get(&rel).map(|d| d.text.clone()) {
             self.undo.of(&rel).checkpoint(&before);
         }
-        self.toggle_task(&rel, offset);
+        if listed {
+            self.tick_indexed(&rel, offset);
+        } else {
+            self.toggle_task(&rel, offset);
+        }
         if let Some(after) = self.notes.get(&rel).map(|d| d.text.clone()) {
             self.undo.of(&rel).checkpoint(&after);
         }
@@ -4640,7 +4648,8 @@ impl ShaleApp {
                 Action::NewNote { folder } => self.new_untitled(&folder),
                 Action::NewDrawing { folder, embed_into } => self.new_drawing(&folder, embed_into),
                 Action::NewTexDocument { folder } => self.open_new_tex_document(&folder),
-                Action::ToggleTask { rel, offset } => self.toggle_task(&rel, offset),
+                Action::ToggleTask { rel, offset, listed: false } => self.toggle_task(&rel, offset),
+                Action::ToggleTask { rel, offset, listed: true } => self.tick_indexed(&rel, offset),
                 Action::AddBlockId { from, note, line, text, id } => self.add_block_id(&from, &note, line, &text, &id),
                 Action::FoldCallout { rel, offset, to } => self.fold_callout(&rel, offset, to),
                 Action::AddAttendee { rel, offset } => self.add_attendee(&rel, offset),
@@ -5476,7 +5485,7 @@ pub fn handle_editor_action(app_actions: &mut Vec<Action>, a: EditorAction, from
 pub fn handle_reader_action(app_actions: &mut Vec<Action>, a: ReaderAction, from: &Path) {
     match a {
         ReaderAction::OpenLink { target, heading, new_tab, at } => app_actions.push(Action::OpenLink { target, heading, at, from: Some(from.to_path_buf()), new_tab }),
-        ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset }),
+        ReaderAction::ToggleTask(offset) => app_actions.push(Action::ToggleTask { rel: from.to_path_buf(), offset, listed: false }),
         ReaderAction::SetProperty { key, value } => app_actions.push(Action::SetProperty { rel: from.to_path_buf(), key, value }),
         ReaderAction::MatchContact(decision) => app_actions.push(Action::MatchContact { rel: from.to_path_buf(), decision }),
         ReaderAction::Waiting(entry, answer) => app_actions.push(Action::Waiting(Box::new(crate::unlinked::approve::Act::Answer(vec![*entry], answer)))),
@@ -5563,6 +5572,8 @@ mod insert_keys_tests;
 #[cfg(test)]
 mod job_note_tests;
 #[cfg(test)]
+mod preview_tick_tests;
+#[cfg(test)]
 mod program_end_tests;
 #[cfg(test)]
 mod rescan_tests;
@@ -5572,6 +5583,8 @@ mod session_end_process_tests;
 mod tree_vault_tests;
 #[cfg(test)]
 mod tree_wake_tests;
+#[cfg(test)]
+mod vim_undo_tests;
 #[cfg(test)]
 mod write_failure_tests;
 #[cfg(test)]

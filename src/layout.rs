@@ -748,7 +748,12 @@ impl ShaleApp {
             self.tab_bar(&mut child);
             self.view_header(&mut child);
             let body = body_rect(&child, rect);
-            in_rect(&mut child, body, |ui| self.content(ui));
+            if i == self.panes.focused {
+                in_rect(&mut child, body, |ui| self.content(ui));
+            } else {
+                // (the key that ticks the task under the pointer acts on the note of the focused pane, whose places these are not, TASK-012)
+                crate::reader::keeping_hovered_task(ui.ctx(), || in_rect(&mut child, body, |ui| self.content(ui)));
+            }
             if i + 1 == n {
                 indicator_at = self.panes.below_bars(body.right_top());
             }

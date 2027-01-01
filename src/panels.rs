@@ -1511,7 +1511,7 @@ fn task_row(ui: &mut Ui, v: &crate::vault::Vault, rel: &Path, t: &markdown::Task
         let mut d = finished;
         let hint = if t.kind == markdown::TaskKind::Cancelled { "Cancelled; click to stamp it done (saved to the note)" } else { "Tick off (saved to the note)" };
         if crate::clickable::pointer(ui.checkbox(&mut d, "")).on_hover_text(hint).clicked() {
-            actions.push(Action::ToggleTask { rel: rel.to_path_buf(), offset: t.check_offset });
+            actions.push(Action::ToggleTask { rel: rel.to_path_buf(), offset: t.check_offset, listed: true });
         }
         if t.kind == markdown::TaskKind::InProgress && !t.done {
             ui.label(egui::RichText::new("◐").color(theme::palette().accent)).on_hover_text("In progress");

@@ -154,8 +154,8 @@ impl ShaleApp {
         let (body, cursor) = merge::fit_at(&text, replace.start, &body, cursor);
         let Some(tab) = self.tabbar.tabs.get_mut(self.tabbar.active) else { return };
         match front {
-            Some(front) => tab.editor.insert_template_merged(&at.note, replace, body, cursor, front),
-            None => tab.editor.insert_template(&at.note, replace, body, cursor),
+            Some(front) => tab.editor.insert_template_merged((at.note.as_path(), text.as_str()), replace, body, cursor, front),
+            None => tab.editor.insert_template((at.note.as_path(), text.as_str()), replace, body, cursor),
         }
         if let Some(c) = &self.ctx {
             c.request_repaint();

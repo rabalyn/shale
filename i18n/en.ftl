@@ -168,6 +168,7 @@ tpl-capture-captures = Captures
 tpl-menu-new-notes = New-note templates
 tpl-merge-closed = The note is not open for editing any more, so nothing was inserted
 tpl-insert-closed = The note is not open for editing, so nothing was written
+insert-changed = The note changed meanwhile, so nothing was inserted
 tpl-insert-changed = The note changed while the template was asked, so nothing was inserted
 tpl-insert-unreadable = This note could not be read, so nothing is inserted into it
 tpl-insert-conflict = This note has a conflict copy: choose one first; nothing was inserted

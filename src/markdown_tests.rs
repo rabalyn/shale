@@ -917,6 +917,35 @@ fn task_007_a_tick_keeps_a_custom_mark_and_stamps_it_done_and_an_untick_takes_th
     assert_eq!(m, "- [?] a b");
 }
 
+// spec: TASK-012
+#[test]
+fn task_012_only_the_mark_of_a_task_box_is_ticked_whatever_place_is_asked_for() {
+    for text in ["- [ ] a\n* [x] b\n  + [?] c\n12. [X] d\n3) [ ] e\n> - [ ] f\r\n> > * [x] g\n>- [ ]\nx y - z / w\n| a - b |\n- [1] h\n[ ] i\n- a [ ] b\n- [[x]] [y](z)\n---\n", "- [ ] ä - x\n"] {
+        let marks: Vec<usize> = text.match_indices('[').filter(|(at, _)| text[at + 1..].chars().nth(1) == Some(']')).map(|(at, _)| at + 1).collect();
+        let marks: Vec<usize> = marks.into_iter().filter(|m| !["[1] h", "[ ] i", "[ ] b", "[x]] ", "[y]("].iter().any(|no| text[m - 1..].starts_with(no))).collect();
+        assert_eq!(marks.len(), if text.len() > 20 { 8 } else { 1 });
+        for at in 0..=text.len() + 1 {
+            // the break: leave out `is_task_mark` in `toggle_task_at`: a blank between two words becomes an `x`
+            let mut t = text.to_string();
+            assert_eq!(toggle_task_at(&mut t, at), marks.contains(&at), "{at} of {text:?}");
+            assert_eq!(t != text, marks.contains(&at), "{at} of {text:?}");
+        }
+    }
+}
+
+// spec: TASK-012, EDIT-157
+#[test]
+fn task_012_a_task_beside_a_comment_is_ticked_and_one_in_a_comment_is_not() {
+    // the break: in `is_task_mark` leave out `comments::mask`
+    for text in ["<!-- x -->- [ ] a\n", "%%x%% - [ ] a\n", "- [ ]<!-- x --> a\n"] {
+        let mut t = text.to_string();
+        assert!(toggle_task_at(&mut t, text.find("[ ]").unwrap() + 1), "{text:?}");
+        assert_eq!(t, text.replace("[ ]", "[x]"));
+    }
+    let mut t = "%%\n- [ ] a\n%%\n".to_string();
+    assert!(!toggle_task_at(&mut t, 6), "{t:?}");
+}
+
 // spec: TASK-006
 #[test]
 fn task_006_a_custom_mark_is_an_open_task_and_a_tick_makes_it_done() {

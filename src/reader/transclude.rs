@@ -74,7 +74,7 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
             }
             o.push(rel.clone());
         });
-        let inner = ui.push_id(("transclusion", rel.clone(), part.map(str::to_string)), |ui| show_text(ui, &shown, vault, &rel, caches, look)).inner;
+        let inner = ui.push_id(("transclusion", rel.clone(), part.map(str::to_string)), |ui| keeping_hovered_task(&ui.ctx().clone(), || show_text(ui, &shown, vault, &rel, caches, look))).inner;
         OPEN.with(|o| {
             let mut o = o.borrow_mut();
             o.pop();
@@ -82,8 +82,8 @@ pub(super) fn show(ui: &mut Ui, vault: &Vault, host: &Path, l: &LinkSpan, caches
                 o.clear();
             }
         });
-        // an offset into the shown excerpt is none into the host: a task box is not toggled here
-        if let Some(a) = inner.filter(|a| !matches!(a, ReaderAction::ToggleTask(_))) {
+        // an offset into the shown excerpt is none into the host: a task box or a fold mark is not toggled here
+        if let Some(a) = inner.and_then(|a| placed(a, |_| None)) {
             *out = Some(a);
         }
     });
