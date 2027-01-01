@@ -1,3 +1,0 @@
-### Added
-
-- **The KitchenOwl add-on can change shared lists** (#1799): it puts an item on a list, ticks an entry off, puts it back and changes its amount. It reads the list right before, writes only when it still shows what you saw, sends one request and reads again. A name that matches an item of the household without case or accents uses that item instead of making a second one, and nothing else of an item (icon, category, name) is touched. Households with thousands of items work too: a long list of items is read in parts, up to 10,000 items (#1803). A refresh reads the lists of each household once.

@@ -1,3 +1,0 @@
-### Internal
-
-- **The KitchenOwl add-on: the program, reading only** (#1781, #1782): a new small program, `shale-source-kitchenowl`, in `crates/shale-addon-kitchenowl`. It reads the households and shopping lists of a KitchenOwl server with what is on them and what was bought recently, reads an amount as a number and a unit where that is certain, and checks an account. It only ever asks, through Shale, and never sees the token. The pictures for KitchenOwl's icon names moved into its folder. The packages (archives, the macOS app, the AUR package and `install.sh`) carry it together with its manifest, language files, icon pictures and their licences.

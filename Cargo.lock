@@ -7211,7 +7211,7 @@ dependencies = [
 
 [[package]]
 name = "shale"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "arboard",
  "aws-lc-rs",
@@ -7298,7 +7298,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-caldav"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7313,7 +7313,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-dokuwiki"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "regex",
  "serde_json",
@@ -7329,7 +7329,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-drawio"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "libc",
@@ -7345,7 +7345,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-forge"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7357,7 +7357,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-immich"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7369,7 +7369,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-kitchenowl"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7381,7 +7381,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-latex"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "libc",
  "miniz_oxide 0.8.9",
@@ -7396,7 +7396,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-matrix"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "futures-util",
  "getrandom 0.3.4",
@@ -7419,7 +7419,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-netbox"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7431,7 +7431,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-sdk"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "serde",
@@ -7442,7 +7442,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-typst"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "epaint_default_fonts",
  "serde_json",
@@ -7458,7 +7458,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-xwiki"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "roxmltree 0.20.0",
@@ -7474,7 +7474,7 @@ dependencies = [
 
 [[package]]
 name = "shale-addon-zammad"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "base64 0.22.1",
  "getrandom 0.3.4",
@@ -7490,7 +7490,7 @@ dependencies = [
 
 [[package]]
 name = "shale-dav"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "roxmltree 0.20.0",
  "shale-ical",
@@ -7498,7 +7498,7 @@ dependencies = [
 
 [[package]]
 name = "shale-fsio"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "libc",
  "test-dir",
@@ -7507,18 +7507,18 @@ dependencies = [
 
 [[package]]
 name = "shale-ical"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "shale-tzrule",
 ]
 
 [[package]]
 name = "shale-people"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 
 [[package]]
 name = "shale-source-protocol"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 dependencies = [
  "serde",
  "serde_json",
@@ -7530,7 +7530,7 @@ dependencies = [
 
 [[package]]
 name = "shale-tzrule"
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 
 [[package]]
 name = "sharded-slab"

@@ -20,7 +20,7 @@ default-members = [".", "crates/shale-source-protocol", "crates/shale-tzrule", "
 # The one version of Shale and of every first-class add-on (FORGE-038, #1270): `version.workspace = true` in each shipped crate,
 # the same `version` in each `crates/*/manifest.toml`; `scripts/make-tag.sh` and `scripts/make-release.sh` bump it.
 [workspace.package]
-version = "0.10.0-rc.1"
+version = "0.10.0-rc.2"
 
 # the console launcher of Windows, shipped as `shale.com` (CLI-009); outside `src/` on purpose
 [[bin]]
