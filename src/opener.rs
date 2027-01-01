@@ -1181,10 +1181,10 @@ impl FakeXdgOpen {
         FakeXdgOpen {}
     }
 
-    /// Wait until `n` calls have come in (at most 10 s) and return the argument lists, oldest
+    /// Wait until `n` calls have come in (at most the hang guard) and return the argument lists, oldest
     /// first. Fails the test when there are fewer, or more.
     pub fn calls(&self, n: usize) -> Vec<Vec<String>> {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let deadline = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             let got = self.recorded();
             if got.len() >= n || std::time::Instant::now() > deadline {

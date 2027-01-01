@@ -279,6 +279,18 @@ fn ext_434_the_icons_of_the_link_sources_shale_ships_are_of_the_hosts_set() {
     }
 }
 
+// spec: EXT-417, EXT-561
+#[test]
+fn ext_417_shared_lists_have_a_cart_that_is_not_the_sign_of_the_tasks() {
+    // (its texts are keys, which only the reader of a package resolves)
+    let manifest: toml::Table = toml::from_str(include_str!("../../crates/shale-addon-kitchenowl/manifest.toml")).unwrap();
+    assert_eq!(icon_named(manifest["shared_lists"]["icon"].as_str()), Icon::Cart);
+    // a host asks for the exact name: any other word is the puzzle piece, as in a host that does not know the cart
+    for other in ["shopping_cart", "Shopping-Cart", "cart", "shopping-cart "] {
+        assert_eq!(icon_named(Some(other)), Icon::Addon, "{other:?}");
+    }
+}
+
 // spec: EXT-417, LAY-002
 #[test]
 fn ext_417_a_stored_key_that_nothing_registers_survives_a_save() {

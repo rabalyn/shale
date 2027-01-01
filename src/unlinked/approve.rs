@@ -3,6 +3,7 @@
 
 use super::{Mode, Sort, Unlinked};
 use crate::app::{muted, Action, ShaleApp};
+use crate::clickable::ComboBoxPointer;
 use crate::people::waiting::answer::{label, offered, Answer};
 use crate::people::waiting::{title, Entry, Listing};
 use crate::properties_ui::waiting::{buttons, describe, discard_question, origin, why_less};
@@ -99,7 +100,7 @@ impl ShaleApp {
             ui.horizontal(|ui| {
                 let name = ui.label("Source");
                 let list = egui::ComboBox::from_id_salt("approve-source").selected_text(chosen.clone().unwrap_or_else(|| "All".into()));
-                let shown = list.show_ui(ui, |ui| {
+                let shown = list.show_pointer(ui, |ui| {
                     ui.selectable_value(&mut chosen, None, "All");
                     for s in &sources {
                         ui.selectable_value(&mut chosen, Some((*s).clone()), s.as_str());
@@ -165,11 +166,11 @@ fn row(ui: &mut Ui, col: f32, e: &Entry, approve: &mut Approve, rects: &mut Vec<
                 approve.checked.retain(|c| c != e);
             }
         }
-        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(15.0).color(theme::palette().text_strong))).clicked() {
+        if crate::clickable::clickable(ui, egui::Label::new(egui::RichText::new(&name).size(theme::subheading_size()).color(theme::palette().text_strong))).clicked() {
             actions.push(Action::Open { rel: e.note.clone(), new_tab: false });
         }
         ui.label(format!("{field}: {change}"));
-        ui.label(muted(format!("from {}", origin(e))).size(12.0));
+        ui.label(muted(format!("from {}", origin(e))));
     });
     // the answers on a line of their own, however long the text is
     if let Some(a) = ui.horizontal_wrapped(|ui| buttons(ui, e)).inner {
@@ -178,7 +179,7 @@ fn row(ui: &mut Ui, col: f32, e: &Entry, approve: &mut Approve, rects: &mut Vec<
     rects.push((format!("row:{name}:{field}"), ui.min_rect()));
     let reason = approve.reasons.iter().find(|(r, _)| r == e).map(|(_, why)| why.as_str());
     for why in why_less(e).into_iter().chain(reason) {
-        ui.label(muted(why).size(12.0));
+        ui.label(muted(why));
     }
     ui.add_space(4.0);
 }

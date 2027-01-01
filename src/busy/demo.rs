@@ -45,9 +45,9 @@ mod tests {
         assert!(tasks.iter().all(|t| (60..120).contains(&t.started.elapsed().as_secs())));
         let export = tasks.iter().find(|t| t.cancellable).unwrap();
         assert!(busy.cancel(export.id));
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while busy.info(&Key::new("demo-export")).is_some() {
-            assert!(start.elapsed() < Duration::from_secs(10), "the made-up export stops when it is cancelled");
+            assert!(Instant::now() < end, "the made-up export stops when it is cancelled");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

@@ -49,7 +49,7 @@ fn actions() -> Vec<Value> {
 }
 
 fn builtin() -> Vec<Value> {
-    tables::BUILTIN.iter().map(|b| json!({ "c": b.keys, "p": b.systems, "label": b.label, "scope": format!("{:?}", b.scope), "cat": format!("{:?}", b.cat), "note": b.note })).collect()
+    tables::builtins().map(|b| json!({ "c": b.keys, "p": b.systems, "label": b.label, "scope": format!("{:?}", b.scope), "cat": format!("{:?}", b.cat), "note": b.note })).collect()
 }
 
 fn reserved(table: &[Reserved]) -> Vec<Value> {
@@ -187,7 +187,7 @@ mod tests {
         // the keys of macOS are its own where the system keeps the key (KEY-019): the alternate view has Cmd+Opt+6
         assert!(page.contains(r#""id":"global.alternate_view","label":"Alternate view: swap with the previous view of this tab (again: back)","lin":["Ctrl+Tab"],"mac":["Ctrl+Alt+6"]"#));
         assert!(page.contains(r#""id":"global.keymap","label":"Keymap (the keyboard with every shortcut, in a tab)","lin":["Ctrl+Shift+Y"],"mac":["Ctrl+Shift+Y"]"#));
-        assert_eq!(page.matches("{\"c\":\"").count(), tables::BUILTIN.len());
+        assert_eq!(page.matches("{\"c\":\"").count(), tables::builtins().count());
         let reserved = tables::RESERVED_LINUX.len() + tables::RESERVED_WINDOWS.len() + tables::RESERVED_MACOS.len();
         assert_eq!(page.matches("\"kind\":\"").count(), reserved);
         for c in Category::ALL {

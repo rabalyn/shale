@@ -45,9 +45,9 @@ fn app_on(vault: &Path) -> ShaleApp {
 
 /// Frames until the move has ended and been followed.
 fn settle(app: &mut ShaleApp, ctx: &egui::Context) {
-    let t = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while app.addons_move.running() {
-        assert!(t.elapsed() < Duration::from_secs(30), "the move did not end");
+        assert!(Instant::now() < end, "the move did not end");
         std::thread::sleep(Duration::from_millis(10));
         app.addons_move_tick(ctx);
     }
@@ -147,9 +147,9 @@ fn addon_023_nothing_is_saved_at_the_old_path_between_the_end_of_the_move_and_it
         doc.dirty = true;
         doc.last_edit = Instant::now() - Duration::from_secs(5);
         // the job has moved the files and let go of the lock, and nobody has collected its result yet
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !(d.join("addons/Mail/2026/11/2026-12-01 Hello.md").is_file() && app.sync.tree.clone().try_hold().is_some()) {
-            assert!(t.elapsed() < Duration::from_secs(30), "{how}: the move did not end");
+            assert!(Instant::now() < end, "{how}: the move did not end");
             std::thread::sleep(Duration::from_millis(5));
         }
         match how {
@@ -236,12 +236,12 @@ fn vault_071_a_rename_move_or_trash_while_the_move_has_the_files_is_refused_with
     app.sync.tree_wait = Some(Duration::from_millis(50));
     let gates = app.addons_move_test_job(Report::default());
     gates.hold_the_lock();
-    let waits = app.sync.tree.waits();
+    let waits = app.sync.tree.waits_here();
     let said = crate::i18n::tr("files-being-moved");
     assert_eq!(app.rename(Path::new("N.md"), "M").unwrap_err(), said, "a rename is refused");
     assert_eq!(app.move_into(Path::new("N.md"), Path::new("sub")).unwrap_err(), said, "a move is refused");
     app.trash(Path::new("N.md"));
-    assert_eq!(app.sync.tree.waits(), waits, "the window did not wait for the lock");
+    assert_eq!(app.sync.tree.waits_here(), waits, "the window did not wait for the lock");
     // (the callers of a rename and a move show the error they get back)
     assert_eq!(app.toasts.iter().filter(|(t, _)| *t == said).count(), 1, "the move to the trash says why: {:?}", app.toasts);
     assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "base\n", "the file is as it was");
@@ -249,7 +249,7 @@ fn vault_071_a_rename_move_or_trash_while_the_move_has_the_files_is_refused_with
     let doc = &app.notes[Path::new("N.md")];
     assert_eq!((doc.text.to_string(), doc.dirty), ("base\ntyped\n".to_string(), true), "the typed text stays in the buffer");
     gates.release.send(()).unwrap();
-    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    gates.ended.recv_timeout(test_dir::HANG_GUARD).unwrap();
 }
 
 // spec: VAULT-071
@@ -283,7 +283,7 @@ fn data_011_exit_while_the_move_holds_the_lock_rescues_the_text_under_its_old_pa
     assert_eq!(std::fs::read_to_string(d.join("N.md")).unwrap(), "base\n", "the note in the vault is as it was");
     assert_eq!(names(&d), before, "the vault has no new file");
     gates.release.send(()).unwrap();
-    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    gates.ended.recv_timeout(test_dir::HANG_GUARD).unwrap();
 }
 
 // spec: VAULT-036, DATA-009, ADDON-023
@@ -299,7 +299,7 @@ fn addon_023_leaving_the_vault_while_the_move_holds_the_lock_is_refused_and_the_
     let doc = &app.notes[Path::new("N.md")];
     assert_eq!((doc.text.to_string(), doc.dirty), ("base\ntyped\n".to_string(), true), "the buffer is still there");
     gates.release.send(()).unwrap();
-    gates.ended.recv_timeout(Duration::from_secs(30)).unwrap();
+    gates.ended.recv_timeout(test_dir::HANG_GUARD).unwrap();
 }
 
 // spec: SYNC-013, BOOK-026
@@ -397,9 +397,9 @@ fn addon_023_a_move_that_ends_in_an_error_or_a_panic_after_a_note_moved_is_follo
             std::fs::rename(d.join("N.md"), d.join("addons/N.md")).unwrap();
         });
         // (collected by the poll, as the frames do; a tick would start the next run, which finds the journal)
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while app.addons_move_poll() {
-            assert!(t.elapsed() < Duration::from_secs(30), "{how}: the result did not come");
+            assert!(Instant::now() < end, "{how}: the result did not come");
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(app.addons_move.last.as_deref().is_some_and(|l| l.contains("The move failed") && l.contains("is followed")), "{how}: {:?}", app.addons_move.last);

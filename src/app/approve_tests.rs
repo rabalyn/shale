@@ -82,6 +82,28 @@ fn nav_083_five_hundred_entries_draw_only_the_rows_in_view() {
     assert!(drawn > 0 && drawn < 60, "{drawn} rows drawn");
 }
 
+// spec: PPL-068, NAV-032
+// the break: in `waiting_keys` take `self.pane_has_keys() &&` out
+#[test]
+fn ppl_068_ctrl_z_in_another_pane_takes_no_answer_back() {
+    let (mut w, _) = anna("approve-pane-keys");
+    show(&mut w);
+    let list = entries(&mut w);
+    w.app.waiting_answer(&list, Answer::Take);
+    w.app.open_in_split_right(View::calendar());
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.read(ANNA).contains("city: Bonn"), "{}", w.read(ANNA));
+    let undo = || eframe::egui::Event::Key { key: eframe::egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: eframe::egui::Modifiers::COMMAND };
+    w.hl.frame(&mut w.app, vec![undo()]);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.read(ANNA).contains("city: Bonn"), "the answer stays: {}", w.read(ANNA));
+    w.app.focus_pane(0);
+    w.hl.frames(&mut w.app, 3);
+    w.hl.frame(&mut w.app, vec![undo()]);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.read(ANNA).contains("city: Kiel"), "with its pane focused it is taken back: {}", w.read(ANNA));
+}
+
 // spec: PPL-064, PPL-068
 #[test]
 fn ppl_064_an_answer_to_an_open_note_goes_through_its_buffer_and_the_undo_brings_every_byte_back() {
@@ -361,7 +383,7 @@ fn ppl_061_the_book_of_the_whole_vault_holds_no_waiting_value_even_when_a_note_l
     use crate::people::waiting::leak_fixture;
     let w = W::with("approve-book", &[(ANNA, &person("Kiel"))]);
     std::fs::write(w.dir.join("Home.md"), leak_fixture::linked(&w.dir)).unwrap();
-    let made = crate::pdf::book_export::export_folder_made(&w.dir, Path::new(""), false, None, None).unwrap();
+    let made = crate::pdf::book_export::export_folder_made(&w.dir, Path::new(""), crate::pdf::export::ExportOptions::for_note()).unwrap();
     let text = crate::script_pdf::page_text(&made.bytes);
     assert!(text.contains("Anna") && !text.contains(leak_fixture::VALUE), "{text}");
 }

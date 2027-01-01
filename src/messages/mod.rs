@@ -39,12 +39,14 @@ pub(crate) enum Target {
     Setting(&'static str),
     /// Something in the vault's trash that can be put back.
     Restore { trash_rel: PathBuf, orig: PathBuf },
+    /// A to-do to tick back (TASK-011): the note, the place of its mark and the text of its line.
+    Tick { rel: PathBuf, at: usize, line: String },
 }
 
 impl Target {
     /// It means something only in the vault it was made in.
     pub(crate) fn in_vault(&self) -> bool {
-        matches!(self, Target::Note(_) | Target::Restore { .. })
+        matches!(self, Target::Note(_) | Target::Restore { .. } | Target::Tick { .. })
     }
 }
 

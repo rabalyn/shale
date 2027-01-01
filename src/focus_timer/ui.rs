@@ -153,13 +153,13 @@ impl ShaleApp {
                 Kind::Break => theme::palette().done,
             };
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&phase.name).size(15.0).strong().color(kind));
+                ui.label(RichText::new(&phase.name).size(theme::subheading_size()).strong().color(kind));
                 ui.label(muted(phase.kind.label()));
                 if !m.running() {
                     ui.label(muted("paused"));
                 }
             });
-            ui.label(RichText::new(clock(left)).size(40.0).monospace().strong());
+            ui.label(RichText::new(clock(left)).size(theme::title_size() * 1.4).monospace().strong());
             let fraction = 1.0 - left as f32 / phase.secs() as f32;
             ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).desired_height(6.0));
             let round = m.round_text();
@@ -214,7 +214,7 @@ impl ShaleApp {
         let left = clock(m.left(now()));
         let text = if m.running() { format!("Focus {left} · {}", m.current().name) } else { format!("Focus paused {left} · {}", m.current().name) };
         let color = if m.running() { theme::palette().accent } else { theme::palette().muted };
-        let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(text).size(11.5).color(color)));
+        let r = crate::clickable::clickable(ui, egui::Label::new(RichText::new(text).color(color)));
         if r.on_hover_text("The focus timer: click to show it").clicked() {
             self.show_focus_timer();
         }
@@ -278,11 +278,11 @@ impl ShaleApp {
             let card = egui::Rect::from_center_size(screen.center(), Vec2::new((screen.width() - 48.0).clamp(240.0, 720.0), (screen.height() - 48.0).max(200.0)));
             ui.scope_builder(UiBuilder::new().max_rect(card).layout(Layout::top_down(Align::Center)), |ui| {
                 ui.add_space(((card.height() - overlay_height(&texture, card)) / 2.0).max(0.0));
-                ui.label(RichText::new(&phase.name).size(26.0).strong().color(ink));
+                ui.label(RichText::new(&phase.name).size(theme::title_size()).strong().color(ink));
                 if !round.is_empty() {
-                    ui.label(RichText::new(round).size(14.0).color(ink.gamma_multiply(0.7)));
+                    ui.label(RichText::new(round).color(ink.gamma_multiply(0.7)));
                 }
-                ui.label(RichText::new(clock(left)).size(72.0).monospace().strong().color(ink));
+                ui.label(RichText::new(clock(left)).size(theme::title_size() * 2.6).monospace().strong().color(ink));
                 if let Some(tex) = &texture {
                     let size = tex.size_vec2();
                     let room = Vec2::new(card.width(), (card.height() * 0.45).max(120.0));
@@ -292,15 +292,15 @@ impl ShaleApp {
                 }
                 ui.add_space(14.0);
                 if let Some(n) = next {
-                    ui.label(RichText::new(n).size(14.0).color(ink.gamma_multiply(0.7)));
+                    ui.label(RichText::new(n).color(ink.gamma_multiply(0.7)));
                     ui.add_space(8.0);
                 }
                 let label = if phase.kind == Kind::Break { "Skip break" } else { "Skip" };
-                if pointer(ui.add_sized([160.0, 34.0], egui::Button::new(RichText::new(label).size(15.0)))).on_hover_text("Esc does the same").clicked() {
+                if pointer(ui.add_sized([160.0, 34.0], egui::Button::new(RichText::new(label)))).on_hover_text("Esc does the same").clicked() {
                     skip = true;
                 }
                 ui.add_space(6.0);
-                ui.label(RichText::new("Your notes keep saving.").size(12.0).color(ink.gamma_multiply(0.55)));
+                ui.label(RichText::new("Your notes keep saving.").color(ink.gamma_multiply(0.55)));
             });
         });
         if skip {

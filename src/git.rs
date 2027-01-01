@@ -38,6 +38,24 @@ pub(crate) struct GitCommand {
     _lease: Option<askpass_channel::Lease>,
 }
 
+impl GitCommand {
+    /// Whether Shale's askpass gave this run a secret (SEC-122).
+    fn answered(&self) -> bool {
+        self._lease.as_ref().is_some_and(askpass_channel::Lease::answered)
+    }
+
+    /// The run was started as process `id`: only its own processes may ask for a login (SEC-122).
+    fn belongs_to(&self, id: u32) {
+        #[cfg(windows)]
+        let job = self.cmd.get_envs().find(|(k, _)| *k == crate::program::BROKER_RUN_VAR).and_then(|(_, v)| Some(v?.to_str()?.to_string()));
+        #[cfg(not(windows))]
+        let job = None;
+        if let Some(lease) = &self._lease {
+            lease.belongs_to(id, job);
+        }
+    }
+}
+
 impl std::ops::Deref for GitCommand {
     type Target = Command;
     fn deref(&self) -> &Command {
@@ -110,18 +128,11 @@ impl Git {
         };
         let mut pins = self.pins(&vetted);
         let mut ssh_env = None;
-        match &net {
-            Some(Brokered { socket, ssh: false }) => {
-                crate::sandbox::policies::git::through_broker(&mut c, socket);
-            }
-            Some(Brokered { socket, ssh: true }) => match self.relay_command(&pins, socket) {
-                Ok(command) => {
-                    pins.ssh_command = Some(command.clone());
-                    ssh_env = Some(command);
-                }
+        if let Some(net) = &net {
+            match self.through(&mut c, net, &mut pins) {
+                Ok(command) => ssh_env = command,
                 Err(why) => return self.refused(c, Some(why)),
-            },
-            None => {}
+            }
         }
         c.args(hardening(args.first().is_some_and(|a| *a == "lfs") && args.get(1).is_some_and(|a| *a == "install"), &pins));
         // SYNC-142: git is told what the disk of the vault does with names that differ only in case, whatever the repository's own configuration says
@@ -140,6 +151,40 @@ impl Git {
             run.cmd.env("GIT_SSH_COMMAND", command);
         }
         (run, None)
+    }
+
+    /// Send `c` through the endpoint of its broker; for ssh the ssh command with the relay, which goes into the pins and is given back.
+    fn through(&self, c: &mut Command, net: &Brokered, pins: &mut Pins) -> Result<Option<String>, String> {
+        if !net.ssh {
+            crate::sandbox::policies::git::through_broker(c, &net.socket);
+            return Ok(None);
+        }
+        let command = self.relay_command(pins, &net.socket)?;
+        pins.ssh_command = Some(command.clone());
+        Ok(Some(command))
+    }
+
+    /// `git args…` in the repository `repo` of a transfer (SEC-121), which Shale made a moment ago: it has nothing to vet.
+    fn start_transfer(&self, repo: &Path, args: &[&OsStr], plan: &confine::Plan, mut pins: Pins, lease: Option<askpass_channel::Lease>) -> Result<GitCommand, String> {
+        if let Some(why) = crate::sandbox::refused_start(self.program.as_os_str(), &plan.policy) {
+            return Err(format!("git was not started: {why}"));
+        }
+        let (mut c, net) = self.start(plan)?;
+        let ssh_env = net.as_ref().map_or(Ok(None), |net| self.through(&mut c, net, &mut pins))?;
+        c.args(hardening(false, &pins));
+        // by a relative path: git makes the folders of a new position from the first part of its path on, and the container of Windows may not
+        // look at the folders above this one
+        c.arg("--git-dir=.").args(args);
+        c.current_dir(repo);
+        let mut run = GitCommand { cmd: self.finish_command(c), _lease: None };
+        if let Some(lease) = lease {
+            run.cmd.envs(lease.env());
+            run._lease = Some(lease);
+        }
+        if let Some(command) = ssh_env {
+            run.cmd.env("GIT_SSH_COMMAND", command);
+        }
+        Ok(run)
     }
 
     /// `c` made to fail like a call in a folder that is no repository, with the reason (if any) for the person; no git command of it runs.
@@ -262,34 +307,8 @@ impl Git {
         if let Some(why) = refused {
             return Err(why);
         }
-        let mut child = crate::program::spawn(&mut command).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
-        let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-            std::thread::spawn(move || {
-                let mut bytes = Vec::new();
-                if let Some(mut p) = pipe {
-                    let _ = p.read_to_end(&mut bytes);
-                }
-                bytes
-            })
-        };
-        let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
-        let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
-        let status = loop {
-            match child.try_wait() {
-                Ok(Some(status)) => break status,
-                Ok(None) if cancel.is_cancelled() => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = (out.join(), err.join());
-                    return Ok(None);
-                }
-                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
-                Err(e) => return Err(format!("git could not be waited for: {e}")),
-            }
-        };
-        let stdout = out.join().unwrap_or_default();
-        let stderr = hide_passwords(String::from_utf8_lossy(&err.join().unwrap_or_default()).trim());
-        Ok(Some(Out { ok: status.success(), stdout, stderr }))
+        let child = crate::program::spawn(&mut command).map_err(|e| format!("git could not be started ({}): {e}", self.program.display()))?;
+        wait_until(child, cancel)
     }
 
     pub(crate) fn run(&self, dir: &Path, args: &[&OsStr]) -> Result<Out, String> {
@@ -336,9 +355,51 @@ impl Git {
     }
 }
 
+/// The end of `child`, a git, which a request to stop kills between two looks. `None`: it was stopped.
+fn wait_until(mut child: std::process::Child, cancel: &crate::busy::Cancel) -> Result<Option<Out>, String> {
+    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut bytes = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut bytes);
+            }
+            bytes
+        })
+    };
+    let out = drain(child.stdout.take().map(|p| Box::new(p) as _));
+    let err = drain(child.stderr.take().map(|p| Box::new(p) as _));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if cancel.is_cancelled() => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = (out.join(), err.join());
+                return Ok(None);
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+            Err(e) => return Err(format!("git could not be waited for: {e}")),
+        }
+    };
+    let stdout = out.join().unwrap_or_default();
+    let stderr = hide_passwords(String::from_utf8_lossy(&err.join().unwrap_or_default()).trim());
+    Ok(Some(Out { ok: status.success(), stdout, stderr }))
+}
+
+/// SYNC-253: what to say when git, in its sandbox, could not read a file outside the vault that the vault's own `.git/config`
+/// includes; None for any other failure.
+fn include_out_of_reach(dir: &Path, stderr: &str) -> Option<String> {
+    let refused: Vec<PathBuf> = stderr.lines().filter_map(|l| l.split_once("unable to access '")?.1.rsplit_once("':").map(|(file, _)| dir.join(file))).collect();
+    let file = (!refused.is_empty() && uses_repo(dir)).then(|| known::included_outside(dir, &refused)).flatten()?;
+    Some(format!("Shale cannot use this vault's git repository: its own .git/config includes {}, which lies outside the vault, and git runs in a sandbox that does not reach there. Put that include into your own git configuration, or the file into the vault.", file.display()))
+}
+
 /// SYNC-203: what to say when git, in its sandbox, does not find the repository of a trusted vault because `.git` leads out of
-/// the vault; None for any other failure.
+/// the vault, or a file that its settings include (SYNC-253); None for any other failure.
 fn out_of_reach(dir: &Path, stderr: &str) -> Option<String> {
+    if let Some(why) = include_out_of_reach(dir, stderr) {
+        return Some(why);
+    }
     let lost = ["gitfile does not point to a valid repository", "not a git repository"].iter().any(|w| stderr.contains(w));
     let folder = (lost && uses_repo(dir)).then(|| known::leads_outside(dir)).flatten()?;
     Some(format!("Shale cannot use this vault's git repository: its .git leads to {}, outside the vault (a linked worktree or a submodule), and git runs in a sandbox that does not reach there. Sync and history need a vault with its own .git folder, for example a clone of the repository.", folder.display()))
@@ -385,6 +446,7 @@ fn hooks_blocker() -> &'static Path {
 }
 
 /// What a run pins on its command line besides the fixed settings (SEC-083).
+#[derive(Clone)]
 struct Pins {
     /// `core.sshCommand`: the repository's own as the run checked it, else the person's, else plain `ssh`. None: leave it
     /// alone (`GIT_SSH` names the program and `core.sshCommand` would override it).
@@ -896,9 +958,11 @@ pub fn host_name() -> String {
 }
 
 pub mod askpass_channel;
+mod askpass_socket;
 mod confine;
 pub mod credentials;
 pub mod detect;
+pub mod drives;
 pub mod exclude;
 pub mod guard;
 pub mod held_moves;
@@ -912,6 +976,7 @@ pub mod install_ui;
 pub(crate) mod interrupted;
 pub mod known;
 pub mod lfs;
+pub(crate) mod login;
 pub mod managed;
 pub mod names;
 pub mod own_server;
@@ -925,6 +990,7 @@ pub mod staged;
 pub mod status;
 pub mod taken_in;
 pub mod trail_file;
+pub(crate) mod transfer;
 mod tree_lock;
 #[cfg(test)]
 pub(crate) use tree_lock::Reading;
@@ -936,12 +1002,14 @@ const NO_LFS: &str = "SHALE_TEST_NO_GIT_LFS";
 
 /// Tests: make `git` wait. Its program becomes a script that waits until the returned gate file
 /// exists and then runs the real program, so a job that calls git runs (and is listed as a task)
-/// as long as the test wants; the test creates the file to let it go on.
+/// as long as the test wants; the test creates the file to let it go on. A gate that is never
+/// made fails the call after some minutes, so that no test hangs.
 #[cfg(all(test, unix))]
 pub(crate) fn hold_git(git: &mut Git, dir: &Path) -> PathBuf {
     let gate = dir.join("git-gate");
     let script = dir.join("gated-git");
-    crate::test_exec::write_script(&script, &format!("#!/bin/sh\nwhile [ ! -e '{}' ]; do sleep 0.02; done\nexec '{}' \"$@\"\n", gate.display(), git.program.display()));
+    let wait = format!("n=0\nwhile [ ! -e '{}' ]; do\n  n=$((n+1)); [ $n -gt 6000 ] && {{ echo 'the gate was not opened' >&2; exit 1; }}\n  sleep 0.02\ndone", gate.display());
+    crate::test_exec::write_script(&script, &format!("#!/bin/sh\n{wait}\nexec '{}' \"$@\"\n", git.program.display()));
     git.program = script;
     gate
 }
@@ -980,6 +1048,8 @@ mod credentials_tests;
 #[cfg(test)]
 mod detect_tests;
 #[cfg(test)]
+pub(crate) mod http_server_tests;
+#[cfg(test)]
 pub(crate) mod ignore_tests;
 #[cfg(all(test, unix))]
 mod incoming_race_tests;
@@ -995,6 +1065,8 @@ mod known_tests;
 mod managed_tests;
 #[cfg(all(test, target_os = "linux"))]
 mod non_utf8_tests;
+#[cfg(test)]
+mod outside_temp_tests;
 #[cfg(all(test, unix))]
 mod rewrite_race_tests;
 #[cfg(test)]

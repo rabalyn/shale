@@ -22,6 +22,9 @@ mod fold_tests;
 pub mod icons;
 pub mod model;
 pub mod palette;
+pub mod quote_enter;
+#[cfg(test)]
+mod quote_enter_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

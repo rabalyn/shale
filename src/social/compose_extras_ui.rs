@@ -15,7 +15,7 @@ use crate::ui_text::short;
 use eframe::egui::{self, Rect, RichText, Ui};
 
 fn muted(t: impl Into<String>) -> RichText {
-    RichText::new(t).size(crate::fonts::px(12.0)).color(theme::palette().muted)
+    RichText::new(t).color(theme::palette().muted)
 }
 
 /// The language of the post: a drop-down with the languages of `language::LANGUAGES` and "No language".
@@ -146,7 +146,7 @@ pub(super) fn schedule_section(ui: &mut Ui, c: &mut Compose, monday_first: bool,
     });
     let line = match s.parse(crate::time::now()) {
         Ok(at) => muted(format!("Will be sent {}", when_text(at))),
-        Err(e) => RichText::new(e).size(crate::fonts::px(12.0)).color(theme::palette().link_missing),
+        Err(e) => RichText::new(e).color(theme::palette().link_missing),
     };
     let r = ui.label(line);
     rects.push(("compose:schedule-note".into(), r.rect));

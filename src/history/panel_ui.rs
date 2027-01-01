@@ -7,9 +7,14 @@ use crate::app::{muted, SettingsTab, ShaleApp, View};
 use crate::git::history::Version;
 use crate::layout::{icon_button, Icon};
 use crate::theme;
-use eframe::egui::{self, Align2, FontId, Pos2, Rect, Sense, Ui, Vec2};
+use eframe::egui::{self, Align2, Pos2, Rect, Sense, Ui, Vec2};
 
 const ROW_H: f32 = 40.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+fn row_h() -> f32 {
+    crate::fonts::px(ROW_H)
+}
 const TICK: Vec2 = Vec2::new(6.0, 10.0);
 const TICK_GAP: f32 = 2.0;
 
@@ -94,7 +99,10 @@ impl ShaleApp {
         let shown = panel.note.as_deref() == Some(rel.as_path());
         if let Some(e) = panel.error.clone() {
             theme::problem(ui, e);
-        } else if panel.loading && !shown {
+            let b = crate::clickable::pointer(ui.button("Try again"));
+            panel.rects.push(("again".into(), b.rect));
+            panel.stale |= b.clicked();
+        } else if panel.loading && (!shown || panel.versions.is_empty()) {
             // the read that runs is a task (JOB-025); before it starts the request only waits in the queue
             if !crate::busy::ui::status(ui, &self.busy, &crate::app::history::HISTORY_QUERY) {
                 ui.label(muted("Reading the history\u{2026}"));
@@ -112,7 +120,7 @@ impl ShaleApp {
             let versions = self.history.panel.versions.clone();
             for (day, idx) in group_by_day(&versions, now) {
                 ui.add_space(4.0);
-                ui.label(egui::RichText::new(day).size(12.0).strong().color(theme::palette().muted));
+                ui.label(egui::RichText::new(day).strong().color(theme::palette().muted));
                 for i in idx {
                     let v = &versions[i];
                     let source = source_label(&versions, i, &this_device, now);
@@ -121,7 +129,7 @@ impl ShaleApp {
                     if resp.clicked() {
                         asked = Some(Do::Open(v.clone()));
                     }
-                    resp.context_menu(|ui| {
+                    crate::clickable::menu_key::context_menu(&resp, selected.as_deref() == Some(v.commit.as_str()) && ui.memory(|m| m.focused()).is_none(), |ui| {
                         if ui.button("Restore this version").clicked() {
                             asked = Some(Do::Restore(v.clone()));
                             ui.close();
@@ -138,7 +146,7 @@ impl ShaleApp {
             }
         });
         ui.add_space(2.0);
-        let b = ui.add(egui::Button::new(egui::RichText::new("Restore a deleted note\u{2026}").size(12.0)).frame(false));
+        let b = ui.add(egui::Button::new(egui::RichText::new("Restore a deleted note\u{2026}")).frame(false));
         self.history.panel.rects.push(("deleted".into(), b.rect));
         deleted |= b.clicked();
         match asked {
@@ -155,8 +163,8 @@ impl ShaleApp {
 
 /// One row: the time, the change bar and the source in words (HIST-004…HIST-006).
 fn version_row(ui: &mut Ui, v: &Version, source: &str, now: i64, selected: bool) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), ROW_H), Sense::click());
-    let resp = crate::clickable::pointer(resp);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), row_h()), Sense::click());
+    let resp = crate::clickable::ringed(ui, resp);
     let p = theme::palette();
     if selected {
         ui.painter().rect_filled(rect, 4.0, p.bg_active);
@@ -165,7 +173,7 @@ fn version_row(ui: &mut Ui, v: &Version, source: &str, now: i64, selected: bool)
     }
     let time = time_label(v.time, now);
     let text_x = rect.min.x + 6.0;
-    ui.painter().text(Pos2::new(text_x, rect.min.y + 5.0), Align2::LEFT_TOP, &time, FontId::proportional(13.5), p.text);
+    ui.painter().text(Pos2::new(text_x, rect.min.y + crate::fonts::px(5.0)), Align2::LEFT_TOP, &time, theme::body_font(), p.text);
     // the bar of five ticks at the right edge, and the counts as text before it
     let size = match v.lines {
         Some((a, r)) if !v.binary => Some((a, r)),
@@ -183,19 +191,19 @@ fn version_row(ui: &mut Ui, v: &Version, source: &str, now: i64, selected: bool)
             } else {
                 p.border
             };
-            let min = Pos2::new(bar_x + f32::from(k) * (TICK.x + TICK_GAP), rect.min.y + 6.0);
+            let min = Pos2::new(bar_x + f32::from(k) * (TICK.x + TICK_GAP), rect.min.y + crate::fonts::px(6.0));
             ui.painter().rect_filled(Rect::from_min_size(min, TICK), 1.5, colour);
         }
         let counts = size_text(size);
-        let galley = ui.painter().layout_no_wrap(counts, FontId::monospace(11.5), p.muted);
-        let at = Pos2::new(bar_x - galley.size().x - 6.0, rect.min.y + 6.5);
+        let galley = ui.painter().layout_no_wrap(counts, theme::mono_font(), p.muted);
+        let at = Pos2::new(bar_x - galley.size().x - 6.0, rect.min.y + crate::fonts::px(6.5));
         ui.painter().galley(at, galley, p.muted);
     } else {
-        let galley = ui.painter().layout_no_wrap("changed".into(), FontId::proportional(11.5), p.muted);
-        ui.painter().galley(Pos2::new(rect.max.x - galley.size().x - 6.0, rect.min.y + 6.5), galley, p.muted);
+        let galley = ui.painter().layout_no_wrap("changed".into(), theme::mark_font(), p.muted);
+        ui.painter().galley(Pos2::new(rect.max.x - galley.size().x - 6.0, rect.min.y + crate::fonts::px(6.5)), galley, p.muted);
     }
-    let src_clip = Rect::from_min_max(Pos2::new(text_x, rect.min.y + 21.0), Pos2::new(rect.max.x - 4.0, rect.max.y));
-    ui.painter().with_clip_rect(src_clip).text(Pos2::new(text_x, rect.min.y + 22.0), Align2::LEFT_TOP, source, FontId::proportional(12.0), p.muted);
+    let src_clip = Rect::from_min_max(Pos2::new(text_x, rect.min.y + crate::fonts::px(21.0)), Pos2::new(rect.max.x - 4.0, rect.max.y));
+    ui.painter().with_clip_rect(src_clip).text(Pos2::new(text_x, rect.min.y + crate::fonts::px(22.0)), Align2::LEFT_TOP, source, theme::body_font(), p.muted);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{time} {source}")));
     resp.on_hover_text(format!("{}\n{}", full_time(v.time), size_hover(size)))
 }

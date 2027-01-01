@@ -110,9 +110,9 @@ fn uids_of(store: &MailStore, folder: &str) -> Vec<u32> {
     v
 }
 
-/// Look at `ok` until it is true; false if it is not within `secs`.
-fn wait_for(secs: u64, mut ok: impl FnMut() -> bool) -> bool {
-    let end = Instant::now() + Duration::from_secs(secs);
+/// Look at `ok` until it is true; false if the guard against a hang ends first.
+fn wait_for(mut ok: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while Instant::now() < end {
         if ok() {
             return true;
@@ -237,23 +237,23 @@ fn an_unflag_in_another_client_reaches_the_index_within_seconds_through_idle_and
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
     // it is connected and idles
-    assert!(wait_for(10, || server.state().verbs().iter().any(|v| v == "IDLE")), "no IDLE");
+    assert!(wait_for(|| server.state().verbs().iter().any(|v| v == "IDLE")), "no IDLE");
     // another client unflags the mail, reads another and flags a third
     {
         let mut s = server.state();
         s.set_flags("INBOX", 2, &[]);
         s.set_flags("INBOX", 3, &["\\Seen", "\\Flagged"]);
     }
-    assert!(wait_for(60, || flags_of(&store, "INBOX", 2).is_empty() && flags_of(&store, "INBOX", 3).contains("\\Flagged")), "the change did not arrive: {:?}", flags_of(&store, "INBOX", 2));
-    assert!(wait_for(60, || changes_seen(&mut rig.watch)), "the window is not told to read the list again");
+    assert!(wait_for(|| flags_of(&store, "INBOX", 2).is_empty() && flags_of(&store, "INBOX", 3).contains("\\Flagged")), "the change did not arrive: {:?}", flags_of(&store, "INBOX", 2));
+    assert!(wait_for(|| changes_seen(&mut rig.watch)), "the window is not told to read the list again");
     // new mail and deleted mail too
     {
         let mut s = server.state();
         s.add_message("INBOX", message("arrived", "n@x.de", "new"), NOW);
         s.delete_message("INBOX", 1);
     }
-    assert!(wait_for(10, || uids_of(&store, "INBOX").contains(&4)), "the new mail did not arrive");
-    assert!(wait_for(10, || {
+    assert!(wait_for(|| uids_of(&store, "INBOX").contains(&4)), "the new mail did not arrive");
+    assert!(wait_for(|| {
         let r = store.reader().unwrap();
         let f = r.folders(Some("acct1")).unwrap().into_iter().find(|f| f.name == "INBOX").unwrap();
         r.list(f.id, 100, 0).unwrap().iter().any(|m| m.uid == 1 && m.gone_on_server)
@@ -274,9 +274,9 @@ fn without_idle_the_watched_folder_is_asked_again_and_again() {
     let (_dir, store) = synced("poll", &server);
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || server.state().verbs().iter().filter(|v| v.starts_with("UID SEARCH")).count() >= 3), "no polling");
+    assert!(wait_for(|| server.state().verbs().iter().filter(|v| v.starts_with("UID SEARCH")).count() >= 3), "no polling");
     server.state().set_flags("INBOX", 2, &[]);
-    assert!(wait_for(10, || flags_of(&store, "INBOX", 2).is_empty()), "the change did not arrive by polling");
+    assert!(wait_for(|| flags_of(&store, "INBOX", 2).is_empty()), "the change did not arrive by polling");
     assert!(server.state().verbs().iter().all(|v| v != "IDLE"), "it never asks for IDLE of a server without it");
     // a server that has IDLE but says no for this user is asked in the same way
     server.state().idle = true;
@@ -284,7 +284,7 @@ fn without_idle_the_watched_folder_is_asked_again_and_again() {
     rig.watch(&[]);
     rig.watch(&["INBOX"]);
     server.state().set_flags("INBOX", 3, &["\\Flagged"]);
-    assert!(wait_for(10, || flags_of(&store, "INBOX", 3).contains("\\Flagged")), "no fallback after a refused IDLE");
+    assert!(wait_for(|| flags_of(&store, "INBOX", 3).contains("\\Flagged")), "no fallback after a refused IDLE");
     drop(rig);
 }
 
@@ -295,34 +295,34 @@ fn switching_the_folder_moves_the_watching_and_leaving_ends_every_connection_wit
     let (_dir, store) = synced("switch", &server);
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || server.state().open_connections == 1 && server.state().verbs().iter().any(|v| v == "IDLE")));
+    assert!(wait_for(|| server.state().open_connections == 1 && server.state().verbs().iter().any(|v| v == "IDLE")));
     // the person opens Work: the Inbox stays watched (a second connection), Work is added
     rig.watch(&["INBOX", "Work"]);
-    assert!(wait_for(10, || server.state().open_connections == 2));
+    assert!(wait_for(|| server.state().open_connections == 2));
     assert_eq!(rig.watch.watching(), vec![("acct1".to_string(), "INBOX".to_string()), ("acct1".to_string(), "Work".to_string())]);
     server.state().set_flags("Work", 1, &["\\Flagged"]);
-    assert!(wait_for(10, || flags_of(&store, "Work", 1).contains("\\Flagged")), "a change in the other folder arrives");
+    assert!(wait_for(|| flags_of(&store, "Work", 1).contains("\\Flagged")), "a change in the other folder arrives");
     // Work is closed again: that connection ends, the Inbox one stays
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || server.state().open_connections == 1), "the connection of the closed folder is still open");
+    assert!(wait_for(|| server.state().open_connections == 1), "the connection of the closed folder is still open");
     server.state().set_flags("INBOX", 3, &["\\Flagged"]);
-    assert!(wait_for(10, || flags_of(&store, "INBOX", 3).contains("\\Flagged")));
+    assert!(wait_for(|| flags_of(&store, "INBOX", 3).contains("\\Flagged")));
     // a change of the account's settings starts the connection again
     let before = server.state().connections;
     let changed = MailAccount { name: "Renamed".into(), ..account() };
     let conn = rig.conn.clone();
     rig.watch.update(&[Wanted { account: changed, folder: "INBOX".into(), session_password: false }], &rig.store, &move |_| conn.clone(), &opts(), None);
-    assert!(wait_for(10, || server.state().connections > before));
+    assert!(wait_for(|| server.state().connections > before));
     // leaving the mail view: everything ends, with a LOGOUT
     rig.watch.stop_all();
-    assert!(wait_for(10, || server.state().open_connections == 0), "connections are still open");
+    assert!(wait_for(|| server.state().open_connections == 0), "connections are still open");
     assert!(server.state().verbs().iter().any(|v| v == "LOGOUT"));
     assert!(rig.watch.watching().is_empty());
     // removing the account does the same
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || server.state().open_connections == 1));
+    assert!(wait_for(|| server.state().open_connections == 1));
     rig.watch.stop_account("acct1");
-    assert!(wait_for(10, || server.state().open_connections == 0));
+    assert!(wait_for(|| server.state().open_connections == 0));
     drop(rig);
 }
 
@@ -333,9 +333,9 @@ fn dropping_the_watch_ends_the_connections_too() {
     let (_dir, store) = synced("drop", &server);
     let mut rig = Rig::new(&store, connector(&server));
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || server.state().open_connections == 1));
+    assert!(wait_for(|| server.state().open_connections == 1));
     drop(rig);
-    assert!(wait_for(10, || server.state().open_connections == 0));
+    assert!(wait_for(|| server.state().open_connections == 0));
 }
 
 // spec: MAIL-232
@@ -352,7 +352,7 @@ fn a_quick_check_never_runs_beside_a_full_sync_of_the_same_account_and_catches_u
     rig.watch(&["INBOX"]);
     // count from the end of the watcher's sign-in: its TLS handshake and LOGIN can come late under
     // load, and the server counts a connection when it accepts it (raba/shale#260)
-    assert!(wait_for(10, || conn.signed_in.load(Ordering::SeqCst) > 0));
+    assert!(wait_for(|| conn.signed_in.load(Ordering::SeqCst) > 0));
     std::thread::sleep(Duration::from_millis(300));
     let sent = server.state().commands.len();
     server.state().set_flags("INBOX", 2, &[]);
@@ -360,12 +360,12 @@ fn a_quick_check_never_runs_beside_a_full_sync_of_the_same_account_and_catches_u
     assert_eq!(flags_of(&store, "INBOX", 2), "\\Flagged", "the quick check must wait for the full sync");
     assert_eq!(server.state().commands.len(), sent, "the watcher sent commands while a full sync held the account");
     drop(guard);
-    assert!(wait_for(10, || flags_of(&store, "INBOX", 2).is_empty()), "the quick check did not catch up");
+    assert!(wait_for(|| flags_of(&store, "INBOX", 2).is_empty()), "the quick check did not catch up");
     // and the other way round: a full sync waits for a quick check that is running, and can be cancelled while it waits
     // the quick check stores the flags before it lets go of the account, so wait for that
     // (raba/shale#252: taking it at once failed under load)
     let mut held = None;
-    assert!(wait_for(10, || {
+    assert!(wait_for(|| {
         held = SyncGuard::try_enter(&store, "acct1");
         held.is_some()
     }));
@@ -396,13 +396,13 @@ fn a_broken_connection_is_opened_again_after_a_growing_pause_without_telling_any
     };
     let mut rig = Rig::new(&store, flaky.clone());
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || server.state().verbs().iter().any(|v| v == "IDLE")), "it never got through");
+    assert!(wait_for(|| server.state().verbs().iter().any(|v| v == "IDLE")), "it never got through");
     assert_eq!(flaky.attempts.load(Ordering::SeqCst), 4, "three failures, then a connection");
     rig.watch.drain();
     server.state().set_flags("INBOX", 2, &[]);
-    assert!(wait_for(10, || flags_of(&store, "INBOX", 2).is_empty()), "after the failures it works");
+    assert!(wait_for(|| flags_of(&store, "INBOX", 2).is_empty()), "after the failures it works");
     assert!(
-        wait_for(5, || {
+        wait_for(|| {
             rig.watch.drain();
             rig.watch.errors.is_empty()
         }),
@@ -413,7 +413,7 @@ fn a_broken_connection_is_opened_again_after_a_growing_pause_without_telling_any
     let refused = Arc::new(TestConnector { refuse_sign_in: true, ..Arc::try_unwrap(connector(&server)).ok().unwrap() });
     let mut rig = Rig::new(&store, refused.clone());
     rig.watch(&["INBOX"]);
-    assert!(wait_for(10, || {
+    assert!(wait_for(|| {
         rig.watch.drain();
         !rig.watch.errors.is_empty()
     }));

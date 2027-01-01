@@ -26,6 +26,7 @@ pub mod footnotes;
 mod held_names;
 pub mod homes;
 pub mod links;
+mod missing;
 pub mod new_note;
 pub mod outside;
 pub mod plan;
@@ -46,6 +47,8 @@ mod footnotes_tests;
 mod held_names_tests;
 #[cfg(test)]
 mod links_tests;
+#[cfg(test)]
+mod missing_tests;
 #[cfg(test)]
 mod new_note_tests;
 #[cfg(test)]

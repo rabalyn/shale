@@ -338,7 +338,7 @@ fn check_in(s: &shale_source_protocol::ForgeCommitStatus) -> forge::Check {
 
 fn run_detail_in(r: &ForgeRun) -> Detail {
     let checks = r.jobs.iter().map(|j| forge::Check { name: j.name.clone(), ci: ci_in(j.ci), url: j.url.clone(), job: j.id.clone() }).collect();
-    Detail { item: run_item(r), body: String::new(), body_truncated: false, created: forge::parse_time(&r.started).unwrap_or(0), milestone: String::new(), message: String::new(), checks, reactions: Vec::new() }
+    Detail { item: run_item(r), body: String::new(), body_truncated: false, created: forge::parse_time(&r.started).unwrap_or(0), milestone: String::new(), message: String::new(), files: None, checks, reactions: Vec::new() }
 }
 
 fn comment_in(c: &shale_source_protocol::ForgeComment) -> Comment {
@@ -410,6 +410,7 @@ fn detail_in(a: &ForgeItemAnswer) -> Detail {
         created: forge::parse_time(&d.created).unwrap_or(0),
         milestone: d.milestone.clone().unwrap_or_default(),
         message: d.commit.as_ref().map(|c| c.message.clone()).unwrap_or_default(),
+        files: d.commit.as_ref().and_then(|c| c.files_changed),
         checks: Vec::new(),
         reactions: reactions_in(&d.reactions),
     }

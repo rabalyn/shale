@@ -1,0 +1,31 @@
+format = 1
+name = "KNX-DALI gateway"
+description = "Controls DALI lamps from the KNX bus."
+role = "other"
+picture = "knx"
+way = "support"
+keywords = ["lighting"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"
+
+[[ports]]
+id = "dali"
+kind = "other"
+dir = "both"
+side = "right"
+label = "DALI"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

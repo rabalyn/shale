@@ -10,15 +10,15 @@ const SYNC: Key = Key::new("test-sync");
 const OTHER: Key = Key::new("test-other");
 const MAIL_INDEX: Key = Key::new("test-mail-index");
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = test_dir::HANG_GUARD;
 
 /// Wait for a job's result.
 fn result<T>(job: &Job<T>) -> Result<T, String> {
-    let start = Instant::now();
+    let end = Instant::now() + WAIT;
     loop {
         match job.try_recv() {
             Ok(r) => return r,
-            Err(TryRecvError::Empty) => assert!(start.elapsed() < WAIT, "the job ends"),
+            Err(TryRecvError::Empty) => assert!(Instant::now() < end, "the job ends"),
             Err(TryRecvError::Disconnected) => panic!("the job vanished"),
         }
         std::thread::sleep(Duration::from_millis(2));
@@ -324,6 +324,8 @@ fn window(tag: &str) -> (ShaleApp, Headless, test_dir::TestDir) {
     app.open(std::path::Path::new("Start here.md"), false);
     let mut h = Headless::new();
     h.frames(&mut app, 4);
+    // the jobs of the start are over, so that the tests see only the tasks they begin (a slow machine lists them, DEV-130)
+    h.settle(&mut app);
     (app, h, dir)
 }
 
@@ -382,9 +384,10 @@ fn job_007_a_click_pins_the_list_open_and_the_indicator_follows_the_rightmost_pa
     assert!(!h.text.iter().any(|(t, _)| t.ends_with(" s")), "a second click closes it");
 }
 
-/// The rectangle of the indicator: the smallest filled box that holds the text it paints.
-fn indicator_box(h: &Headless, text: &str) -> Rect {
-    let at = painted_at(h, text).unwrap_or_else(|| panic!("{text:?} is painted: {:?}", h.text));
+/// The rectangle of the indicator: the smallest filled box that holds the text it paints, the label of the one task or how many run.
+fn indicator_box(h: &Headless, label: &str) -> Rect {
+    let found = h.text.iter().find(|(t, _)| t == label || t.ends_with(" tasks running"));
+    let at = found.map(|(_, p)| *p).unwrap_or_else(|| panic!("the indicator with {label:?} or the number of tasks is painted: {:?}", h.text));
     h.rects.iter().map(|(r, _)| *r).filter(|r| r.contains(at) && r.width() < 600.0).min_by(|a, b| a.area().total_cmp(&b.area())).expect("the box of the indicator")
 }
 
@@ -396,6 +399,9 @@ fn job_042_the_indicator_is_below_the_tab_bar_and_the_header_and_covers_no_tab_o
         let (mut app, mut h, _dir) = window(&format!("below-{split}-{}", size.x));
         h.set_size(size);
         let _t = app.busy.begin(SYNC, "Syncing with git…").unwrap();
+        // a second task in one single pane and one split: the indicator then says how many run
+        // the break: find the indicator by the label of the one task only
+        let _more = (size.x == 800.0 || (split && size.x == 1500.0)).then(|| app.busy.begin(OTHER, "Exporting PDF…").unwrap());
         // enough tabs to reach the right edge: add-on style views and notes, a note last (its header has the most controls)
         for v in [View::calendar(), View::mail(), View::Tasks, View::Boards, View::Keymap, View::Unlinked, View::Trash] {
             app.show_view(v, true);

@@ -263,3 +263,17 @@ fn board_046_the_menu_of_a_card_removes_a_blocker_and_opens_the_fields() {
     assert_eq!(w.app.boards.peek.as_ref().map(|p| p.rel.clone()).as_deref(), Some(Path::new("Z.md")));
     assert_eq!(w.lane("Later"), strs(&["Odd #1", "Z"]));
 }
+
+// spec: UX-003, BOARD-046
+#[test]
+fn ux_002_a_blocker_is_added_from_the_menu_of_a_card_by_keyboard() {
+    let mut w = window("blk-menu-key");
+    assert!(w.hl.menu_by_tab(&mut w.app, "Add blocker…"), "a card reached with Tab has its menu");
+    w.hl.choose_entry(&mut w.app, "Add blocker…");
+    w.settle();
+    assert_eq!(w.picker_blocked(), Some(false), "the field of a blocker is open");
+    // the Enter that chose the entry chose no note: nothing was written
+    for (name, text) in FILES.iter().filter(|(name, _)| name.ends_with(".md")) {
+        assert_eq!(w.plain(name), *text, "{name}");
+    }
+}

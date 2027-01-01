@@ -5,4 +5,3 @@
 # a test that is still to be rewritten to count work (issue #1170, "to do #1170").
 src/fuzz_tests.rs | assert!(took < PER_INPUT | a hang guard: PER_INPUT is 30 s for one input of the fuzzer
 src/netshare_env_tests.rs | assert!(start.elapsed() < Duration::from_secs(secs) | a hang guard: the deadline is the argument of the wait helper, 60 s and more (podman suite)
-src/busy/tests.rs | assert!(start.elapsed() < WAIT | a hang guard: WAIT is 10 s

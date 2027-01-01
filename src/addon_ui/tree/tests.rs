@@ -3,7 +3,7 @@
 
 #![cfg(test)]
 
-use super::draw::{branch_cols, item_cols, show, Choice, Params, TreeUi, ROW_H};
+use super::draw::{branch_cols, item_cols, row_h, show, Choice, Params, TreeUi};
 use super::item::{Item, StateType};
 use super::model::{self, tests::item, Child, Counts};
 use crate::addon_ui::family_notes::{items, list, Cache, Scope};
@@ -241,7 +241,7 @@ impl Rig {
     }
 
     fn at(&self, row: usize) -> Pos2 {
-        self.top + Vec2::new(60.0, row as f32 * ROW_H + ROW_H / 2.0 - self.st_offset())
+        self.top + Vec2::new(60.0, row as f32 * row_h() + row_h() / 2.0 - self.st_offset())
     }
 
     fn st_offset(&self) -> f32 {

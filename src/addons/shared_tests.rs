@@ -192,6 +192,102 @@ fn addon_033_a_note_changed_by_another_program_keeps_the_original_and_names_the_
     assert_all_linked_to(&d, &landing(PDF));
 }
 
+/// The original goes through the trash, not away for good.
+fn trashed() -> PathBuf {
+    Path::new(".trash").join(crate::today::today_string()).join(FILE)
+}
+
+const NEWER: &[u8] = b"%PDF-1.4 the same attachment with the remarks of a person";
+
+// spec: ADDON-033
+#[test]
+fn addon_033_the_original_of_a_shared_file_goes_to_the_trash() {
+    let d = fixture("addons-shared-trash");
+    // the break: `fs::remove_file` of the original
+    assert_eq!(move_it(&d).unwrap(), landing(PDF));
+    assert_eq!(fs::read(d.join(trashed())).unwrap(), PDF);
+    assert!(!d.join(FILE).exists());
+    assert_all_linked_to(&d, &landing(PDF));
+}
+
+// spec: ADDON-033, ADDON-022
+#[test]
+fn addon_033_where_there_is_no_way_into_the_trash_the_original_is_removed_once_it_is_the_copy() {
+    let d = fixture("addons-shared-no-trash");
+    put(&d, ".trash", b"a file where the trash should be");
+    assert_eq!(move_it(&d).unwrap(), landing(PDF));
+    assert!(!d.join(FILE).exists());
+    assert_eq!(fs::read(d.join(landing(PDF))).unwrap(), PDF);
+    assert_all_linked_to(&d, &landing(PDF));
+}
+
+// spec: ADDON-033, DATA-003
+#[test]
+fn addon_033_a_file_saved_while_it_is_copied_keeps_its_place_its_new_bytes_and_its_links() {
+    use shale_fsio::fault::{arm, Fault, Step};
+    let d = fixture("addons-shared-saved-early");
+    let mut v = Vault::open(&d).unwrap();
+    let file = d.join(FILE);
+    let armed = arm(Step::Rename, 0, Fault::Run(Box::new(move || fs::write(file, NEWER).unwrap())));
+    // the break: no look before the links are rewritten
+    let why = shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(FILE), addons(), (2026, 12)).unwrap_err();
+    drop(armed);
+    assert!(why.contains(FILE) && why.contains("stays"), "{why}");
+    assert_eq!(fs::read(d.join(FILE)).unwrap(), NEWER);
+    for note in [TICKET, MAIL, PERSON] {
+        assert!(read(&d, note).contains(FILE), "{note} still links to the file with the new bytes");
+    }
+    // a rerun moves the new version
+    assert_eq!(move_it(&d).unwrap(), landing(NEWER));
+    assert_all_linked_to(&d, &landing(NEWER));
+}
+
+// spec: ADDON-033, DATA-003
+#[test]
+fn addon_033_a_file_saved_while_the_links_are_rewritten_stays_and_is_named() {
+    use shale_fsio::fault::{arm, Fault, Step};
+    let d = fixture("addons-shared-saved-late");
+    if !shale_fsio::exchange_supported(&d) {
+        return; // the moment of the save below is the exchange of the first note
+    }
+    let mut v = Vault::open(&d).unwrap();
+    let file = d.join(FILE);
+    let armed = arm(Step::Exchange, 0, Fault::Run(Box::new(move || fs::write(file, NEWER).unwrap())));
+    // the break: no look right before the original goes
+    let why = shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(FILE), addons(), (2026, 12)).unwrap_err();
+    drop(armed);
+    assert!(why.contains(FILE) && why.contains("new content") && why.contains(&landing(PDF).display().to_string()), "{why}");
+    assert_eq!(fs::read(d.join(FILE)).unwrap(), NEWER, "the save of the person is where they made it");
+    assert_eq!(fs::read(d.join(landing(PDF))).unwrap(), PDF);
+    assert!(!d.join(trashed()).exists());
+}
+
+// spec: ADDON-033, DATA-003
+#[test]
+fn addon_033_a_save_in_the_last_moment_before_the_original_goes_is_in_the_trash() {
+    use shale_fsio::fault::{also, arm, Fault, Step};
+    let d = fixture("addons-shared-saved-last");
+    let mut v = Vault::open(&d).unwrap();
+    let root = d.to_path_buf();
+    // the first rename after every link was rewritten is the one that takes the original away
+    let save = std::rc::Rc::new(move || {
+        let rewritten = [TICKET, MAIL, PERSON].iter().all(|n| fs::read_to_string(root.join(n)).is_ok_and(|t| !t.contains(FILE)));
+        if rewritten && root.join(FILE).exists() {
+            fs::write(root.join(FILE), NEWER).unwrap();
+        }
+    });
+    let armed = arm(Step::Rename, 0, Fault::Run(Box::new(|| {})));
+    for k in 1..100 {
+        let save = save.clone();
+        also(Step::Rename, k, Fault::Run(Box::new(move || save())));
+    }
+    // the break: `fs::remove_file` of the original
+    let to = shared::move_to_shared(crate::git::TreeGuard::shared_test(), &mut v, Path::new(FILE), addons(), (2026, 12)).unwrap();
+    drop(armed);
+    assert_eq!(fs::read(d.join(&to)).unwrap(), PDF);
+    assert_eq!(fs::read(d.join(trashed())).unwrap(), NEWER, "nothing a person saved is gone");
+}
+
 // spec: ADDON-032, ZAM-119
 #[test]
 fn addon_032_only_a_note_other_than_the_one_named_counts_as_linking_the_file() {

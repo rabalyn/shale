@@ -23,6 +23,8 @@ pub(super) struct EmbedDraw<'a> {
     pub bars: &'a [(usize, usize)],
     pub cars: &'a [crate::carousel::Carousel],
     pub car_shown: &'a [Option<usize>],
+    /// the pictures that show their link just now, with their drawn width (`Embeds::as_text`)
+    pub as_text: &'a [(Range<usize>, f32)],
     pub base_size: f32,
     pub max_w: f32,
     pub vault: &'a Vault,
@@ -53,12 +55,19 @@ pub(super) struct TableCx<'a> {
 impl NoteEditor {
     /// Paint the inline pictures over their (invisible) link text, with their handles, captions and carousel bars, and write the
     /// size the user chose this frame into the link (EDIT-052).
-    pub(super) fn paint_embeds(&mut self, ui: &mut Ui, view: &View, d: &EmbedDraw, (text, changed, action): (&mut String, &mut bool, &mut Option<EditorAction>)) {
-        let EmbedDraw { images, image_keys, outside_embeds, bars, cars, car_shown, base_size, max_w, .. } = *d;
+    pub(super) fn paint_embeds(&mut self, ui: &mut Ui, view: &View, d: &EmbedDraw, (text, changed, action, hist): (&mut String, &mut bool, &mut Option<EditorAction>, &mut crate::undo::History)) {
+        let EmbedDraw { images, image_keys, outside_embeds, bars, cars, car_shown, as_text, base_size, max_w, .. } = *d;
+        // (taken in every frame: a request for a note without a picture must not wait for one)
+        let width_step = self.width_step.take().map(|w| w.0);
+        if images.is_empty() && as_text.is_empty() {
+            return;
+        }
         let painter = ui.painter().with_clip_rect(ui.clip_rect());
         let now_text = view.text().to_string();
         // sizes the user chose this frame: (link range, width in points)
         let mut resized: Vec<(Range<usize>, u32)> = Vec::new();
+        // the pictures and videos that can be resized, with their drawn width
+        let mut sized: Vec<(Range<usize>, f32)> = as_text.to_vec();
         for (r, _, idx) in remap_images(&now_text, image_keys) {
             let (_, _, art, size) = &images[idx];
             let id = self.id.with(("media-card", idx));
@@ -67,6 +76,9 @@ impl NoteEditor {
             let rect = Rect::from_min_size(min, *size);
             if !self.paint_art(ui, &painter, &ArtAt { art, size, rect, id, r: &r, now_text: &now_text, view }, (d, &mut resized)) {
                 continue;
+            }
+            if super::embeds::resizable(art) {
+                sized.push((r.clone(), size.x));
             }
             // the link as the caption below the picture; a click on it follows the link (EDIT-053)
             if let Some(link) = markdown::find_links(&now_text[r.clone()]).into_iter().next() {
@@ -79,7 +91,7 @@ impl NoteEditor {
                 }
                 // a click on a diagram opens its tab at the page the link names (EXT-388; click and drag, as the caption: the text box under it would take a plain click)
                 if matches!(art, Art::Diagram(_)) {
-                    let resp = crate::clickable::pointer(ui.interact(rect, id.with("diagram-open"), egui::Sense::click_and_drag()));
+                    let resp = crate::clickable::ringed(ui, ui.interact(rect, id.with("diagram-open"), egui::Sense::click_and_drag()));
                     if resp.on_hover_text(crate::i18n::tr("diagram-embed-open")).clicked() {
                         *action = Some(EditorAction::OpenLink { target: link.target.clone(), heading: link.heading.clone(), new_tab: false, at: Some(link.range.start) });
                     }
@@ -100,10 +112,18 @@ impl NoteEditor {
                 }
             }
         }
+        if let Some(by) = width_step {
+            resized.extend(self.stepped(ui.ctx(), view, text, &sized, by));
+        }
         // the size goes into the link (`![[pic.png|300]]`, EDIT-052)
         let mut cursor = self.selection(ui.ctx());
         let mut selection = self.last_selection;
         let mut relinked = false;
+        // a new width is a step of its own for Ctrl+Z, apart from the typing before it
+        let before = (!resized.is_empty()).then(|| {
+            self.flush_typing(ui.ctx(), text, hist);
+            text.clone()
+        });
         for (range, w) in resized.into_iter().rev() {
             // (`range` is a place in the text box: the note is changed at the place it has in the note)
             let range_in_note = view.to_note_bytes(range.clone());
@@ -124,12 +144,23 @@ impl NoteEditor {
                 relinked = true;
             }
         }
-        if relinked {
+        if let Some(before) = before.filter(|_| relinked) {
+            hist.checkpoint(text);
             if let Some(r) = cursor {
-                self.set_selection(ui.ctx(), r);
+                self.record_edit(ui.ctx(), &before, text, r);
             }
             self.last_selection = selection;
         }
+    }
+
+    /// The new width of the picture on the cursor's line: the one whose link has the cursor, else the first.
+    fn stepped(&self, ctx: &egui::Context, view: &View, text: &str, sized: &[(Range<usize>, f32)], by: f32) -> Option<(Range<usize>, u32)> {
+        let cursor = markdown::char_to_byte(text, self.selection(ctx)?.primary.index.0);
+        let line = |at: usize| text.get(..at).map(|t| t.matches('\n').count());
+        let mut on_line = sized.iter().map(|s| (view.to_note_bytes(s.0.clone()), s)).filter(|(note, _)| line(note.start) == line(cursor));
+        let first = on_line.next()?;
+        let (_, (range, width)) = std::iter::once(first.clone()).chain(on_line).find(|(note, _)| note.contains(&cursor)).unwrap_or(first);
+        Some((range.clone(), (width + by).max(crate::media::embed::MIN_WIDTH).round() as u32))
     }
 
     /// The embed `at` painted in its rectangle, with the handles it has. False when there is nothing to paint (a hidden slide).
@@ -207,7 +238,7 @@ impl NoteEditor {
             }
             Art::WebClick(url, words) => {
                 painter.rect_filled(rect, egui::CornerRadius::same(4), theme::palette().bg_hover);
-                let resp = ui.interact(rect, id.with("web-click"), egui::Sense::click_and_drag());
+                let resp = crate::clickable::ringed(ui, ui.interact(rect, id.with("web-click"), egui::Sense::click_and_drag()));
                 painter.text(rect.center(), egui::Align2::CENTER_CENTER, words, egui::FontId::proportional(base_size * 0.9), theme::palette().link);
                 if crate::clickable::pointer(resp.on_hover_text(url)).clicked() {
                     crate::web_images::allow(ui.ctx(), url);
@@ -228,7 +259,7 @@ impl NoteEditor {
                 painter.image(tex.id(), rect, uv, Color32::WHITE);
                 painter.rect_stroke(rect, 0.0, Stroke::new(1.0, theme::palette().border), egui::StrokeKind::Outside);
                 let label = if *total > 1 { format!("PDF · page 1 of {total}") } else { "PDF".to_string() };
-                let g = painter.layout_no_wrap(label, egui::FontId::proportional(11.0), Color32::WHITE);
+                let g = painter.layout_no_wrap(label, theme::mark_font(), Color32::WHITE);
                 let tag = Rect::from_min_size(rect.min + Vec2::new(6.0, 6.0), g.size() + Vec2::new(10.0, 4.0));
                 painter.rect_filled(tag, 4.0, Color32::from_black_alpha(170));
                 painter.galley(tag.min + Vec2::new(5.0, 2.0), g, Color32::WHITE);
@@ -238,6 +269,24 @@ impl NoteEditor {
     }
 
     /// Paint the tables over their hidden text (EDIT-024): grids with their buttons, and the menu of a formula in a cell.
+    /// The tables of the note that are away from the cursor, laid out: they are drawn as grids (EDIT-024).
+    pub(super) fn grid_tables(&mut self, ctx: &egui::Context, (text, vault, rel): (&str, &crate::vault::Vault, &Path), (raw, lines): (&Range<usize>, &Range<usize>), folds: &crate::fold::View) -> Vec<super::Shown> {
+        let (base_size, width) = self.table_room;
+        let mut tables = Vec::new();
+        let found = self.win.summary(text).tables.clone();
+        for (ordinal, b) in found.iter().enumerate() {
+            if super::lines_overlap(&b.lines, raw) || folds.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
+                continue;
+            }
+            let src = text[self.bytes_of_lines(text, &b.lines)].to_string();
+            let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
+            let laid = crate::table::layout(ctx, &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
+            let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
+            tables.push(super::Shown { height: laid.size().y + super::TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
+        }
+        tables
+    }
+
     pub(super) fn paint_tables(&mut self, ui: &mut Ui, view: &View, tc: &TableCx, rel: &Path, right_click: Option<Pos2>) -> Option<Option<usize>> {
         let TableCx { preview, tables, table_keys, folds } = *tc;
         self.grid.begin_frame();

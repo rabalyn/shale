@@ -3,7 +3,7 @@
 use super::fake::*;
 use super::testkit::H;
 use super::*;
-use eframe::egui::{Event, Key, Modifiers};
+use eframe::egui::{self, Event, Key, Modifiers};
 
 fn key_down(key: Key) -> Event {
     Event::Key { key, physical_key: Some(key), pressed: true, repeat: false, modifiers: Modifiers::NONE }
@@ -249,7 +249,8 @@ fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off
     let topic = ListKey { r: r.clone(), filter: Filter { branch: Some("topic/fix-list".into()), ..Filter::default() }, page: 1 };
     assert_eq!(h.lists().last(), Some(&topic));
 
-    let old_detail = Detail { item: branch_test_commit("default-second"), body: String::new(), body_truncated: false, created: 0, milestone: String::new(), message: "Old commit detail".into(), checks: vec![], reactions: vec![] };
+    let old_detail =
+        Detail { item: branch_test_commit("default-second"), body: String::new(), body_truncated: false, created: 0, milestone: String::new(), message: "Old commit detail".into(), files: None, checks: vec![], reactions: vec![] };
     h.extra.lock().unwrap().extend([
         branch_test_page(default_page, "default-late", None),
         ForgeUpdate::Item { key: ItemKey { r, id: "default-second".into() }, detail: Box::new(old_detail), comments: vec![], next_page: None, stale: false, fetched: 0 },
@@ -267,6 +268,45 @@ fn frg_245_switching_branches_uses_page_one_and_keeps_late_lists_and_details_off
     assert_eq!(h.ui().page(), 1);
     assert!(h.rect("forge:row:default-late").is_some());
     assert!(h.rect("forge:row:topic-first").is_none());
+}
+
+/// Tab until the control `key` of the tab has the keyboard.
+fn tab_to(h: &mut H, key: &str) {
+    for _ in 0..80 {
+        let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).map(|r| r.rect);
+        if focused.is_some() && focused == h.rect(key) {
+            return;
+        }
+        h.key(Key::Tab);
+    }
+    panic!("Tab does not reach {key}");
+}
+
+// spec: UX-004
+#[test]
+fn ux_004_the_branch_list_stays_open_for_load_more_and_closes_for_a_branch() {
+    // the break: in `branch_picker` use `show_pointer`, or show it with egui's `show_ui`
+    let (mut h, _) = H::silent();
+    let r = main_ref(ItemKind::Commit);
+    h.r = Some(r.clone());
+    h.frame(vec![]);
+    h.frame(vec![]);
+    h.click("forge:branch");
+    h.extra.lock().unwrap().push(ForgeUpdate::Branches { account: r.account.clone(), repo: r.repo.clone(), page: 1, branches: vec!["main".into()], next_page: Some(2) });
+    h.frame(vec![]);
+    h.frame(vec![]);
+    let picker = |h: &H| egui::Popup::is_any_open(&h.ctx);
+    tab_to(&mut h, "forge:branch:more");
+    h.key(Key::Enter);
+    assert!(h.commands().iter().any(|c| matches!(c, ForgeCommand::Branches { page: 2, .. })));
+    assert!(picker(&h), "load more leaves the list open");
+    tab_to(&mut h, "forge:branch:name:main");
+    h.key(Key::Enter);
+    h.frame(vec![]);
+    assert!(!picker(&h));
+    assert_eq!(h.ui().filter.branch.as_deref(), Some("main"));
+    let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).map(|r| r.rect);
+    assert_eq!(focused, h.rect("forge:branch"), "the button has the keyboard");
 }
 
 // spec: FRG-245
@@ -394,4 +434,56 @@ fn frg_310_an_empty_page_with_more_after_it_says_so_and_can_be_turned() {
     assert!(h.has("Nothing on this page. The next page may have more.") && !h.has("Nothing here."), "{:?}", h.text);
     h.click("forge:next");
     assert_eq!(h.ui().page(), 2);
+}
+
+/// Two panes with the same list and an open item, drawn until it is all there.
+fn two_panes() -> (H, test_dir::TestDir) {
+    let (mut h, dir) = H::with_drafts(ItemKind::Issue);
+    h.ctx.options_mut(|o| o.warn_on_id_clash = true);
+    h.width = 2600.0;
+    h.open_item("1");
+    for _ in 0..6 {
+        h.frame_two(0, vec![]);
+    }
+    (h, dir)
+}
+
+fn centre(rects: &[(String, eframe::egui::Rect)], key: &str) -> eframe::egui::Pos2 {
+    rects.iter().rev().find(|r| r.0 == key).unwrap_or_else(|| panic!("no {key}: {rects:?}")).1.center()
+}
+
+fn click_at(at: eframe::egui::Pos2) -> Vec<Vec<Event>> {
+    let button = |pressed| Event::PointerButton { pos: at, button: eframe::egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+    vec![vec![Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]]
+}
+
+// spec: FRG-315
+#[test]
+fn frg_315_the_same_view_in_two_panes_uses_no_id_twice() {
+    // the break: in `nav::search_id` leave `pane` out of the id. (Not in the id of a panel, such as "forge-footer": egui
+    // joins it with the id of the panel's parent, so two panes never have the same one)
+    let (mut h, _dir) = two_panes();
+    let kept = h.frame_two(0, vec![]);
+    assert!(kept.iter().all(|k| k.iter().any(|r| r.0 == "forge:comment:body")), "both panes draw the comment box: {kept:?}");
+    assert!(!h.text.iter().any(|t| t.contains("use of")), "egui reports an id used twice: {:?}", h.text);
+}
+
+// spec: FRG-315
+#[test]
+fn frg_315_the_focus_in_one_pane_and_the_keys_of_the_list_stay_in_it() {
+    // the break: give `filter_id` one id for all panes (leave `pane` out of it)
+    let (mut h, _dir) = two_panes();
+    let kept = h.frame_two(0, vec![]);
+    for events in click_at(centre(&kept[1], "forge:filter")) {
+        h.frame_two(1, events);
+    }
+    let focus = h.ctx.memory(|m| m.focused());
+    assert_eq!(focus, Some(super::list::filter_id(1)));
+    assert_ne!(focus, Some(super::list::filter_id(0)));
+    // the break: read the keys of the list in every pane (no `st.place.focused` in forge/list.rs): the first pane takes the slash
+    h.ctx.memory_mut(|m| m.surrender_focus(super::list::filter_id(1)));
+    h.frame_two(1, vec![]);
+    h.frame_two(1, vec![key_down(Key::Slash)]);
+    h.frame_two(1, vec![]);
+    assert_eq!(h.ctx.memory(|m| m.focused()), Some(super::list::filter_id(1)));
 }

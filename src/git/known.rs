@@ -40,6 +40,15 @@ pub(super) fn leads_outside(vault: &Path) -> Option<PathBuf> {
     [Some(git), common].into_iter().flatten().find(|f| !f.starts_with(&root))
 }
 
+/// The one of the files that git was `refused` which lies outside the vault and which the vault's own repository settings include
+/// (SYNC-253). Only for words, as [`leads_outside`].
+pub(super) fn included_outside(vault: &Path, refused: &[PathBuf]) -> Option<PathBuf> {
+    let real = |p: &Path| std::fs::canonicalize(p).map(crate::fsutil::plain_path).ok();
+    let root = real(vault)?;
+    let included: Vec<PathBuf> = super::scan::included_files(&git_dir(vault)?).iter().filter_map(|p| real(p)).collect();
+    refused.iter().filter_map(|p| real(p)).find(|p| !p.starts_with(&root) && included.contains(p))
+}
+
 /// What names this very `.git` (not only its path): see [`crate::fsutil::entry_identity`]. None
 /// counts as not known.
 fn identity_of(path: &Path) -> Option<String> {
@@ -78,9 +87,14 @@ pub(super) fn who(vault: &Path) -> Option<(String, String)> {
 }
 
 pub(super) fn entry_file(path: &str) -> Option<PathBuf> {
+    Some(store_dir()?.join(record_name(path)))
+}
+
+/// The name of the file that keeps what Shale knows of the vault at the canonical `path`.
+pub(super) fn record_name(path: &str) -> String {
     let digest = aws_lc_rs::digest::digest(&aws_lc_rs::digest::SHA256, path.as_bytes());
     let name: String = digest.as_ref().iter().take(16).map(|b| format!("{b:02x}")).collect();
-    Some(store_dir()?.join(format!("{name}.json")))
+    format!("{name}.json")
 }
 
 /// The digest of the risky settings of the vault's repository as they are now.

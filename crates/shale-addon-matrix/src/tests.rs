@@ -31,11 +31,11 @@ fn chat_003_a_command_is_answered_from_the_matrix_thread_and_the_window_is_told(
     assert_eq!(handle.recv_timeout(Duration::from_millis(100)), None, "nothing arrives before a command");
     let server = PretendServer::start(VERSIONS);
     handle.send(Command::ServerVersions { server: server.address(), account: None });
-    assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&server)));
+    assert_eq!(handle.recv_timeout(test_dir::HANG_GUARD), Some(versions_of(&server)));
     handle.send(Command::ServerVersions { server: server.address(), account: None });
-    assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&server)), "the next command is answered too");
+    assert_eq!(handle.recv_timeout(test_dir::HANG_GUARD), Some(versions_of(&server)), "the next command is answered too");
     // the window is told right after the answer was handed over, so the second time may still be on its way
-    let end = std::time::Instant::now() + WAIT;
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while threads.lock().unwrap().len() < 2 && std::time::Instant::now() < end {
         std::thread::sleep(Duration::from_millis(1));
     }
@@ -50,7 +50,7 @@ fn chat_003_a_slow_command_does_not_hold_up_the_next_one() {
     let handle = MatrixHandle::spawn(config(), || {}).unwrap();
     handle.send(Command::ServerVersions { server: silent.address(), account: None });
     handle.send(Command::ServerVersions { server: quick.address(), account: None });
-    assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&quick)), "the answer of the second request passes the first, which waits");
+    assert_eq!(handle.recv_timeout(test_dir::HANG_GUARD), Some(versions_of(&quick)), "the answer of the second request passes the first, which waits");
     assert_eq!(handle.recv_timeout(Duration::from_millis(100)), None);
 }
 
@@ -72,7 +72,7 @@ fn chat_004_dropping_the_handle_ends_the_thread_also_while_a_request_waits() {
     .unwrap();
     handle.send(Command::ServerVersions { server: silent.address(), account: None });
     handle.send(Command::ServerVersions { server: quick.address(), account: None });
-    assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&quick)), "the first request is under way");
+    assert_eq!(handle.recv_timeout(test_dir::HANG_GUARD), Some(versions_of(&quick)), "the first request is under way");
     assert_eq!(ended.load(Ordering::SeqCst), 0, "the thread runs while the handle lives");
     let started = Instant::now();
     drop(handle);
@@ -86,9 +86,9 @@ fn chat_007_the_versions_of_a_server_come_back_and_a_dead_server_is_reported_in_
     let server = PretendServer::start(VERSIONS);
     let handle = MatrixHandle::spawn(config(), || {}).unwrap();
     handle.send(Command::ServerVersions { server: server.address(), account: None });
-    assert_eq!(handle.recv_timeout(WAIT), Some(versions_of(&server)), "oldest first");
+    assert_eq!(handle.recv_timeout(test_dir::HANG_GUARD), Some(versions_of(&server)), "oldest first");
     handle.send(Command::ServerVersions { server: PretendServer::closed_address(), account: None });
-    match handle.recv_timeout(WAIT) {
+    match handle.recv_timeout(test_dir::HANG_GUARD) {
         Some(Event::Failed { command, message, .. }) => {
             assert_eq!(command, AccountCommand::ServerVersions);
             assert!(!message.is_empty());

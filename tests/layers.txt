@@ -55,6 +55,7 @@ crash shell
 crash_report base
 cursor_style shared
 data_usage feature
+device_details shared
 device_local base
 diag shared
 diagram shared
@@ -67,6 +68,7 @@ dms feature
 doc_text base
 docx_export feature
 download base
+draw_editor shared
 drawing feature
 editor shared
 editor_cache shared
@@ -112,10 +114,12 @@ html_markdown base
 http_curl base
 http_redirect base
 i18n base
+icon_pack shared
 image_cache shared
 import feature
 importers shell
 insert_assist shared
+interface_size shared
 instance base
 job_failure base
 jobs base
@@ -143,6 +147,7 @@ link_preview shared
 link_row shared
 link_search shared
 linkage shared
+list_model shared
 lists shared
 logins base
 mail feature
@@ -176,6 +181,8 @@ pandoc_limit base
 panel_settle shared
 panel_sources shell
 panels shell
+paper base
+path_data base
 pdf feature
 people shared
 personal_data feature
@@ -199,6 +206,7 @@ recovery shared
 registry shared
 release_notes feature
 remote_text base
+ring base
 run_mark base
 sandbox base
 scheduler shared
@@ -213,8 +221,10 @@ search_sources shared
 secret base
 secrets base
 session_end base
+shapes shared
 settings shell
 settings_file shell
+shared_lists feature
 sidebar shell
 sidebar_sources shell
 sidebar_ui shell
@@ -249,6 +259,7 @@ today base
 trash shared
 tree_kit shared
 tree_rows shared
+typed_ahead shared
 typst_engine shell
 ui_text shared
 undo shared
@@ -269,6 +280,7 @@ vault_watch shared
 view_sources shell
 vim shared
 virtual_list shared
+waiting_changes base
 web_images shared
 window_error shell
 work_dir base

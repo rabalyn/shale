@@ -1,0 +1,83 @@
+format = 1
+name = "XTP II CrossPoint 1600"
+title = "Modular matrix frame, 16x16"
+description = "Frame for up to four input and four output boards of four ports each."
+role = "matrix"
+keywords = ["xtp", "matrix", "crosspoint"]
+source = "Specifications XTP II CrossPoint 1600, 5821-D11; XTP II systems brochure rev. G6 (article numbers, rear view)"
+body = "box"
+
+[[variants]]
+article = "60-2031-01"
+
+[[variants]]
+article = "60-2031-11"
+label = "With redundant power"
+
+[[slots]]
+id = "in-1"
+label = "Input slot 1"
+takes = "xtp-ii-input-board"
+
+[[slots]]
+id = "in-2"
+label = "Input slot 2"
+takes = "xtp-ii-input-board"
+
+[[slots]]
+id = "in-3"
+label = "Input slot 3"
+takes = "xtp-ii-input-board"
+
+[[slots]]
+id = "in-4"
+label = "Input slot 4"
+takes = "xtp-ii-input-board"
+
+[[slots]]
+id = "out-1"
+label = "Output slot 1"
+takes = "xtp-ii-output-board"
+
+[[slots]]
+id = "out-2"
+label = "Output slot 2"
+takes = "xtp-ii-output-board"
+
+[[slots]]
+id = "out-3"
+label = "Output slot 3"
+takes = "xtp-ii-output-board"
+
+[[slots]]
+id = "out-4"
+label = "Output slot 4"
+takes = "xtp-ii-output-board"
+
+[[ports]]
+id = "rs232"
+kind = "rs232"
+dir = "in"
+side = "bottom"
+label = "RS-232 / 422 control"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN control"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

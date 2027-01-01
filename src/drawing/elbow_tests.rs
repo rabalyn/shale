@@ -1,8 +1,7 @@
-//! The ways that change an elbow arrow here (DRAW-053). The file is the one of `elbow_repro_tests.rs`.
+//! Every way that changes an elbow arrow (DRAW-053). The file is the one of `elbow_repro_tests.rs`.
 
-use super::ui_tests::H;
 use super::*;
-use eframe::egui::{Event, Modifiers, PointerButton};
+use crate::draw_editor::Document;
 
 const FILE: &str = include_str!("../testdata/shapes/elbow-handmade.excalidraw");
 const ARROWS: [&str; 3] = ["placed", "corner", "single"];
@@ -40,44 +39,11 @@ fn sound(d: &DrawingDoc, step: &str) {
     assert_eq!(e.extra["laterField"], json!({"n": 1.5}), "{step}");
 }
 
-/// Shapes are moved and let go of.
-fn moved(d: &mut DrawingDoc, id: &str, by: Vec2) {
-    d.selection = vec![id.into()];
-    d.snapshot();
-    d.move_selection(by);
-    d.drag = Drag::Move { last: Pos2::ZERO };
-    d.end_drag();
-}
-
-fn drag(h: &mut H, d: &mut DrawingDoc, from: (f32, f32), to: (f32, f32)) {
-    let (from, to) = (H::screen(d, Pos2::new(from.0, from.1)), H::screen(d, Pos2::new(to.0, to.1)));
-    let button = |pos, pressed| Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
-    h.frame(d, vec![Event::PointerMoved(from)]);
-    h.frame(d, vec![button(from, true)]);
-    for step in 1..=5 {
-        h.frame(d, vec![Event::PointerMoved(from + (to - from) * (step as f32 / 5.0))]);
-    }
-    h.frame(d, vec![button(to, false)]);
-    h.settle(d);
-}
-
-// spec: DRAW-053, DRAW-009
-#[test]
-fn draw_053_a_drawing_that_nobody_moved_is_saved_as_before() {
-    // what Shale writes for the file when none of its arrows is looked at
-    let before = Scene::from_file_text(Path::new("elbow.excalidraw"), FILE).unwrap().to_json();
-    let mut h = H::new();
-    let mut d = open();
-    h.settle(&mut d);
-    assert!(!d.dirty);
-    assert_eq!(d.file_text().unwrap(), before);
-    // and the arrows are what the file has, when something else is changed
-    let arrows: Vec<Value> = ARROWS.map(|id| serde_json::to_value(element(&d, id)).unwrap()).to_vec();
-    let other = d.new_element("rectangle", Pos2::new(600.0, 600.0));
-    let id = other.id.clone();
-    d.scene.elements.push(other);
-    moved(&mut d, &id, Vec2::new(10.0, 10.0));
-    assert_eq!(ARROWS.map(|id| serde_json::to_value(element(&d, id)).unwrap()).to_vec(), arrows);
+fn step(d: &mut DrawingDoc, ids: &[&str], change: impl FnOnce(&mut DrawingDoc)) {
+    d.ed.selection = ids.iter().map(|s| s.to_string()).collect();
+    d.begin_step();
+    change(d);
+    d.finish_change();
 }
 
 // spec: DRAW-053
@@ -85,7 +51,7 @@ fn draw_053_a_drawing_that_nobody_moved_is_saved_as_before() {
 fn draw_053_following_keeps_right_angles_and_one_undo_brings_the_same_bytes() {
     let mut d = open();
     let bytes = d.file_text().unwrap();
-    moved(&mut d, "boxB", Vec2::new(10.0, 100.0));
+    step(&mut d, &["boxB"], |d| d.move_by(Vec2::new(10.0, 100.0)));
     sound(&d, "moved");
     assert_eq!(path(&d, "placed"), vec![(106.0, 30.0), (200.0, 30.0), (200.0, 330.0), (304.0, 330.0)]);
     assert_eq!(path(&d, "corner"), vec![(50.0, 66.0), (50.0, 330.0), (304.0, 330.0)]);
@@ -96,59 +62,76 @@ fn draw_053_following_keeps_right_angles_and_one_undo_brings_the_same_bytes() {
 
 // spec: DRAW-053
 #[test]
-fn draw_053_an_arrow_that_is_no_elbow_arrow_moves_as_before() {
-    let mut d = DrawingDoc::new(PathBuf::from("straight.excalidraw"), &FILE.replace("\"elbowed\": true", "\"elbowed\": false"));
-    assert!(!d.update_bindings());
-    moved(&mut d, "boxB", Vec2::new(10.0, 100.0));
-    assert_eq!(element(&d, "placed").extra["elbowed"], json!(false));
-    assert_eq!(path(&d, "placed"), vec![(106.0, 30.0), (200.0, 30.0), (200.0, 230.0), (304.0, 330.0)], "only the bound end moved");
+fn draw_053_a_single_piece_gets_a_step_and_moving_back_takes_it_away() {
+    for dy in [-20.0, 50.0] {
+        let mut d = open();
+        let bytes = d.file_text().unwrap();
+        let points = element(&d, "single").points.clone();
+        step(&mut d, &["boxD"], |d| d.move_by(Vec2::new(0.0, dy)));
+        let level = 430.0 + f64::from(dy);
+        assert_eq!(path(&d, "single"), vec![(106.0, 430.0), (200.0, 430.0), (200.0, level), (294.0, level)]);
+        step(&mut d, &["boxD"], |d| d.move_by(Vec2::new(0.0, -dy)));
+        assert_eq!(element(&d, "single").points, points, "{dy}");
+        d.undo();
+        d.undo();
+        d.update_bindings();
+        assert_eq!(d.file_text().unwrap(), bytes, "{dy}");
+    }
+    // along its own direction it stays one piece, and a shape in the way is not looked at
+    let mut d = open();
+    let mut wall = element(&d, "boxD").clone();
+    (wall.id, wall.x, wall.y) = ("wall".into(), 180.0, 410.0);
+    d.scene.elements.push(wall);
+    step(&mut d, &["boxD"], |d| d.move_by(Vec2::new(50.0, 0.0)));
+    assert_eq!(path(&d, "single"), vec![(106.0, 430.0), (344.0, 430.0)]);
+    step(&mut d, &["boxD"], |d| d.move_by(Vec2::new(0.0, 50.0)));
+    assert_eq!(path(&d, "single"), vec![(106.0, 430.0), (225.0, 430.0), (225.0, 480.0), (344.0, 480.0)]);
 }
 
 // spec: DRAW-053
 #[test]
 fn draw_053_a_dragged_end() {
-    let mut h = H::new();
     let mut d = open();
-    h.settle(&mut d);
-    d.selection = vec!["placed".into()];
-    h.settle(&mut d);
-    drag(&mut h, &mut d, (294.0, 230.0), (600.0, 300.0));
+    d.begin_step();
+    d.move_end("placed", false, Pos2::new(500.0, 300.0));
+    d.attach_end("placed", false, None);
     sound(&d, "dragged");
-    let end = path(&d, "placed");
-    assert!(end[2].0 == 200.0 && (end[3].0 - 600.0).abs() < 1.0 && (end[3].1 - 300.0).abs() < 1.0 && end[2].1 == end[3].1, "{end:?}");
+    assert_eq!(path(&d, "placed"), vec![(106.0, 30.0), (200.0, 30.0), (200.0, 300.0), (500.0, 300.0)]);
     assert_eq!(element(&d, "placed").extra["endBinding"], Value::Null);
-}
-
-// spec: DRAW-053
-#[test]
-fn draw_053_an_arrow_that_cannot_keep_right_angles_stays_as_it_is() {
-    let mut h = H::new();
+    // a single piece gets its step while it is dragged, and is one piece again when the end is level
+    d.begin_step();
+    d.move_end("single", false, Pos2::new(294.0, 500.0));
+    assert_eq!(path(&d, "single"), vec![(106.0, 430.0), (200.0, 430.0), (200.0, 500.0), (294.0, 500.0)]);
+    d.move_end("single", false, Pos2::new(294.0, 430.0));
+    assert_eq!(path(&d, "single"), vec![(106.0, 430.0), (294.0, 430.0)]);
+    // and it takes a shape off its line
+    d.attach_end("single", false, Some(("boxB".into(), [0.0, 0.5])));
+    assert_eq!(element(&d, "single").extra["endBinding"]["elementId"], json!("boxB"));
+    sound(&d, "attached");
+    // an arrow that is slanted already does not move, and keeps its binding
     let mut d = open();
     d.scene.elements.iter_mut().find(|e| e.id == "single").unwrap().points[1][1] = 7.0;
-    h.settle(&mut d);
-    d.selection = vec!["single".into()];
-    h.settle(&mut d);
-    let bytes = d.file_text().unwrap();
-    drag(&mut h, &mut d, (294.0, 437.0), (600.0, 500.0));
-    assert_eq!(d.file_text().unwrap(), bytes, "not moved, still bound, no new time stamp");
-    assert!(!d.dirty);
+    let single = |d: &DrawingDoc| (path(d, "single"), element(d, "single").extra.clone());
+    let before = single(&d);
+    d.begin_step();
+    d.move_end("single", false, Pos2::new(294.0, 500.0));
+    d.attach_end("single", false, None);
     d.attach_end("single", false, Some(("boxB".into(), [0.0, 0.5])));
-    assert_eq!(d.file_text().unwrap(), bytes);
+    assert_eq!(single(&d), before);
 }
 
 // spec: DRAW-053
 #[test]
 fn draw_053_several_resized_scale_the_placed_pieces_too() {
-    let mut h = H::new();
     let mut d = open();
-    h.settle(&mut d);
-    d.selection = d.scene.elements.iter().map(|e| e.id.clone()).collect();
-    h.settle(&mut d);
     let bytes = d.file_text().unwrap();
-    let held = d.selection_bounds().unwrap();
-    let grab = selection_box(held, d.camera.zoom).right_bottom();
-    drag(&mut h, &mut d, (grab.x, grab.y), (grab.x + held.width(), grab.y + held.height() / 2.0));
-    assert!(element(&d, "boxB").width > 150.0, "the shapes were resized");
+    let all: Vec<String> = d.scene.elements.iter().map(|e| e.id.clone()).collect();
+    d.ed.selection = all.clone();
+    assert!(d.hold(&all));
+    step(&mut d, &["boxA", "boxB", "boxC", "boxD", "placed", "corner", "single"], |d| {
+        d.scale(Pos2::ZERO, 2.0, 1.5);
+        d.scale(Pos2::ZERO, 2.0, 1.5);
+    });
     sound(&d, "resized");
     d.undo();
     d.update_bindings();
@@ -180,12 +163,36 @@ fn draw_053_spread_pull_together_and_arrange_keep_the_sides_and_the_right_angles
 fn draw_053_a_deleted_shape_empties_the_binding_and_leaves_the_points() {
     let mut d = open();
     let points = ARROWS.map(|id| path(&d, id));
-    d.selection = vec!["boxB".into()];
+    d.ed.selection = vec!["boxB".into()];
     d.delete_selection();
     assert!(d.update_bindings());
     assert_eq!(ARROWS.map(|id| path(&d, id)), points);
     assert_eq!(element(&d, "placed").extra["endBinding"], Value::Null);
     sound(&d, "deleted");
+}
+
+// spec: DRAW-053
+#[test]
+fn draw_053_a_duplicate_keeps_its_route() {
+    let mut d = open();
+    d.ed.selection = vec!["placed".into()];
+    d.duplicate_selection();
+    let copy = element(&d, &d.ed.selection[0]);
+    let original = element(&d, "placed");
+    assert_ne!(copy.id, original.id);
+    assert_eq!((&copy.points, &copy.extra["fixedSegments"]), (&original.points, &original.extra["fixedSegments"]));
+    d.update_bindings();
+    assert!(element(&d, &d.ed.selection[0]).points.windows(2).all(|w| w[0][0] == w[1][0] || w[0][1] == w[1][1]));
+}
+
+// spec: DRAW-053
+#[test]
+fn draw_053_a_placed_piece_that_names_no_piece_goes_when_the_arrow_changes() {
+    let mut d = open();
+    let e = d.scene.elements.iter_mut().find(|e| e.id == "placed").unwrap();
+    e.extra.insert("fixedSegments".into(), json!([{"index": 9, "start": [0, 0], "end": [1, 0]}, {"index": "x"}]));
+    step(&mut d, &["boxB"], |d| d.move_by(Vec2::new(0.0, 100.0)));
+    assert_eq!(element(&d, "placed").extra["fixedSegments"], Value::Null);
 }
 
 // spec: DRAW-053, DRAW-009
@@ -196,7 +203,7 @@ fn draw_053_a_binding_that_was_emptied_is_a_change_where_the_arrow_stayed() {
     for e in d.scene.elements.iter_mut().filter(|e| e.id == "placed" || e.id == "corner") {
         e.angle = 0.5;
     }
-    d.selection = vec!["boxB".into()];
+    d.ed.selection = vec!["boxB".into()];
     d.delete_selection();
     assert!(d.update_bindings(), "nothing moved, but the file has to be saved without the binding");
     assert_eq!(element(&d, "placed").extra["endBinding"], Value::Null);

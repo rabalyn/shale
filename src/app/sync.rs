@@ -98,6 +98,8 @@ pub struct SyncState {
     /// What the cheap checks found when the last sync failed for an SSH key (SYNC-077): written by the
     /// sync job, read where the error is shown.
     pub(crate) facts: std::sync::Arc<std::sync::Mutex<crate::git::host::diagnose::Facts>>,
+    /// The drives inside the vault that were away at the last sync, which did nothing, or at the last look of the settings of a vault that does not sync (SYNC-264).
+    pub(crate) away: Vec<PathBuf>,
     /// The report of the last sync that worked (the wizard's test sync tells it in words, SYNC-058).
     pub last_report: Option<Report>,
     /// The vault that report belongs to, and (held file, note that links to it) of it (NOTIF-184).
@@ -164,6 +166,7 @@ impl SyncState {
         self.pull_told = None;
         self.last_start = None;
         self.last = None;
+        self.away.clear();
         self.last_report = None;
         self.report_root = None;
         self.held_links.clear();
@@ -480,7 +483,10 @@ impl ShaleApp {
         if self.lfs_job_done(ctx) || self.lfs_convert_tick(ctx) {
             return;
         }
-        self.git_sync_tick(ctx);
+        // no new sync while the folder of the vault is gone (DATA-050); a running one is still collected
+        if self.sync.running() || !self.vault.as_ref().is_some_and(|v| crate::vault::place::was_refused(&v.root)) {
+            self.git_sync_tick(ctx);
+        }
     }
 
     /// How many media files the notes of the open vault link from outside the vault (each link
@@ -540,6 +546,45 @@ impl ShaleApp {
         }
     }
 
+    /// Where a vault that syncs (`repo`) syncs to, and the drives inside the vault that are away, each with the button that says it is meant to go (SYNC-264). A vault that does not
+    /// sync has the button too: its site waits for the drive. The last sync says which are away; without one they are looked up here.
+    fn remote_and_drives_ui(&mut self, ui: &mut Ui, root: &Path, repo: bool) {
+        if repo {
+            match &self.sync.remote {
+                Some(u) => crate::theme::hint(ui, format!("Remote: {u}")),
+                None => crate::theme::hint(ui, "No remote: changes are committed in the vault's own history only."),
+            };
+        } else {
+            self.sync.away = git::drives::away(root).unwrap_or_default();
+        }
+        let mut gone = None;
+        for folder in &self.sync.away {
+            let name = git::names::show(folder);
+            let (state, until) = if git::drives::connected_but_empty(root, folder) { ("is connected but empty", "its files are there again") } else { ("is away", "you connect it again") };
+            let (waits, goes, hover) = if repo {
+                ("synced", "are deleted on the remote too at the next sync", "Sync now. Files that are not in this folder then are taken for deleted, on the remote too. Their versions stay in the history.")
+            } else {
+                ("published", "count as deleted from now on", "Files that are not in this folder count as deleted. Their versions stay in the history.")
+            };
+            crate::theme::paragraph(ui, format!("The folder \"{name}\" is a drive or share of its own and {state}. Nothing is {waits} until {until}. If it is meant to go, or is a plain folder now, say so: the files that are not in it then {goes}; their versions stay in the history."));
+            let b = ui.button("It is meant to go").on_hover_text(hover);
+            self.sync.rects.push(("drive-goes", b.rect));
+            if b.clicked() {
+                gone = Some(folder.clone());
+            }
+        }
+        let Some(folder) = gone else { return };
+        match git::drives::drop_folder(root, &folder) {
+            Ok(()) => {
+                self.sync.away.retain(|f| *f != folder);
+                if repo {
+                    self.start_sync();
+                }
+            }
+            Err(e) => self.toast(e),
+        }
+    }
+
     /// The "Git sync" part of the settings. Returns whether a setting changed.
     pub(crate) fn sync_settings_ui(&mut self, ui: &mut Ui) -> bool {
         self.sync.rects.clear();
@@ -558,6 +603,7 @@ impl ShaleApp {
         }
         let repo = git::uses_repo(&root);
         if !repo && git::is_repo(&root) {
+            self.remote_and_drives_ui(ui, &root, repo);
             crate::theme::paragraph(ui, "This folder has a git repository of its own that Shale does not use: nothing is synced, and the versions of your notes are kept outside the vault.");
             let b = ui.button("Review and use it…");
             self.sync.rects.push(("trust-repo", b.rect));
@@ -569,12 +615,7 @@ impl ShaleApp {
         let ctx = ui.ctx().clone();
         // where the vault is, looked up once in a background job (SYNC-061)
         self.sync.setup.detect_for(&root, &ctx, &self.busy);
-        if repo {
-            match &self.sync.remote {
-                Some(u) => crate::theme::hint(ui, format!("Remote: {u}")),
-                None => crate::theme::hint(ui, "No remote: changes are committed in the vault's own history only."),
-            };
-        }
+        self.remote_and_drives_ui(ui, &root, repo);
         let findings = self.sync.setup.findings(&root).to_vec();
         let moved = self.sync.setup.moveout.result.clone();
         if crate::gitsync::wizard::warnings_ui(ui, &findings, repo, self.sync.remote.is_some(), &self.busy, moved.as_ref()) {
@@ -676,7 +717,7 @@ impl ShaleApp {
                     }
                     None => muted("Not synced yet in this session"),
                 };
-                ui.label(status.size(12.0));
+                ui.label(status);
                 if let Some(heading) = problem.and_then(|p| p.guide()) {
                     if ui.link("How to fix this").clicked() {
                         self.open_user_guide_at(test_sync::GUIDE_NOTE, heading);
@@ -1125,7 +1166,7 @@ mod tests {
         /// misses the button, and only on a loaded machine. A job's task ends before its result is
         /// sent: once no job is left, one frame takes the results and the next lays them out.
         fn settle(&mut self, app: &mut ShaleApp) {
-            let t = Instant::now();
+            let end = Instant::now() + test_dir::HANG_GUARD;
             loop {
                 self.frame(app, vec![]);
                 let jobs = [&crate::git::install_ui::GIT_DETECT, &crate::git::install_ui::GIT_CHECK, &crate::gitsync::wizard::VAULT_PLACE];
@@ -1136,7 +1177,7 @@ mod tests {
                         return;
                     }
                 }
-                assert!(t.elapsed() < Duration::from_secs(30), "the page did not settle");
+                assert!(Instant::now() < end, "the page did not settle");
                 std::thread::sleep(Duration::from_millis(10));
             }
         }
@@ -1235,6 +1276,61 @@ mod tests {
         wait(&mut app);
         let texts = h.texts(&mut app);
         assert!(has(&texts, "Last sync ") && has(&texts, "up to date with the remote") && !has(&texts, "failed"), "{texts:?}");
+    }
+
+    // spec: SYNC-264
+    #[test]
+    fn sync_264_the_settings_name_a_drive_that_is_away_and_its_button_says_that_it_is_meant_to_go() {
+        let root = test_dir::TestDir::new("app-sync-drive");
+        let git = hermetic();
+        let remote = root.join("remote.git");
+        std::fs::create_dir_all(&remote).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "--quiet", "--bare"]).arg(&remote).envs(git.env.iter().cloned()).status().unwrap().success());
+        let v = root.join("vault");
+        std::fs::create_dir_all(v.join("Media")).unwrap();
+        gitsync::connect(crate::git::TreeGuard::shared_test(), &git, &v, remote.to_str().unwrap()).unwrap();
+        crate::fsutil::write_atomic(&v.join("Media/a.md"), b"a\n").unwrap();
+        crate::git::drives::testing::mount(&v.join("Media"));
+        let mut app = app_on(&v);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0 };
+        app.start_sync();
+        wait(&mut app);
+        assert!(app.sync.away.is_empty() && matches!(app.sync.last, Some((_, Ok(_)))), "{:?}", app.sync.last);
+        // the drive goes
+        crate::git::drives::testing::unmount(&v.join("Media"));
+        std::fs::remove_file(v.join("Media/a.md")).unwrap();
+        app.start_sync();
+        wait(&mut app);
+        assert_eq!(app.sync.away, [PathBuf::from("Media")]);
+        assert!(h.texts(&mut app).iter().any(|t| t.contains("The folder \"Media\" is a drive or share of its own and is away")));
+        let remote_has = || !git.ok(&remote, &["ls-tree", "main", "Media/a.md"].map(std::ffi::OsStr::new)).unwrap().stdout.is_empty();
+        assert!(remote_has(), "nothing was pushed");
+        h.settle(&mut app);
+        h.click(&mut app, "drive-goes");
+        wait(&mut app);
+        assert!(app.sync.away.is_empty() && !remote_has(), "{:?}", app.sync.last);
+    }
+
+    // spec: SYNC-264
+    // the break: leave out the `away` of a vault without a repository in `remote_and_drives_ui`: its site waits for the drive and nothing can say that it is meant to go
+    #[test]
+    fn sync_264_a_vault_that_does_not_sync_has_the_button_too_and_it_starts_no_sync() {
+        let root = test_dir::TestDir::new("app-drive-no-sync");
+        let v = root.join("vault");
+        let media = v.join("Media");
+        std::fs::create_dir_all(&media).unwrap();
+        crate::fsutil::write_atomic(&media.join("a.md"), b"a\n").unwrap();
+        crate::git::drives::testing::mount(&media);
+        crate::git::drives::note_listed(&v, || Ok(b"Media/a.md\0".to_vec())).unwrap();
+        crate::git::drives::testing::unmount(&media);
+        let mut app = app_on(&v);
+        let mut h = H { ctx: egui::Context::default(), t: 0.0 };
+        assert!(h.texts(&mut app).iter().any(|t| t.contains("The folder \"Media\" is a drive or share of its own and is away. Nothing is published")));
+        h.settle(&mut app);
+        h.click(&mut app, "drive-goes");
+        assert!(!app.sync.running() && app.sync.last.is_none(), "{:?}", app.sync.last);
+        assert_eq!(crate::git::drives::away(&v).unwrap(), Vec::<PathBuf>::new());
+        assert!(media.join("a.md").exists());
     }
 
     // spec: SYNC-250, SEC-105
@@ -1509,9 +1605,9 @@ mod tests {
         assert!(app.sync.lfs_job_running(), "no sync starts meanwhile");
         // collected without the dialog of the question (a frame of the whole window draws that)
         let ctx = egui::Context::default();
-        let t = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while app.sync.convert.running() {
-            assert!(t.elapsed() < Duration::from_secs(30), "the count did not finish");
+            assert!(Instant::now() < end, "the count did not finish");
             std::thread::sleep(Duration::from_millis(10));
             app.lfs_convert_collect(&ctx);
         }

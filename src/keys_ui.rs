@@ -192,6 +192,13 @@ impl KeyDialog {
     }
 }
 
+/// Esc in the filter field with text in it clears the text (the dialog stays). Before the field is drawn.
+fn ready_filter(ui: &mut Ui, id: egui::Id, filter: &mut String) {
+    if ui.ctx().memory(|m| m.has_focus(id)) && !filter.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+        filter.clear();
+    }
+}
+
 /// Draw the tab's content. Returns true when a binding changed (the caller saves).
 pub fn show(ui: &mut Ui, d: &mut KeyDialog, keys: &mut Keymap) -> bool {
     let mut changed = false;
@@ -250,10 +257,7 @@ pub fn show(ui: &mut Ui, d: &mut KeyDialog, keys: &mut Keymap) -> bool {
         d.focus_filter = true;
     }
     let filter_id = egui::Id::unique("keys-filter-field");
-    // Esc in the field with text in it clears the text; the dialog stays
-    if ui.ctx().memory(|m| m.has_focus(filter_id)) && !d.filter.is_empty() && ui.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
-        d.filter.clear();
-    }
+    ready_filter(ui, filter_id, &mut d.filter);
     let r = ui
         .horizontal(|ui| {
             let field = ui.add_enabled(!capturing, egui::TextEdit::singleline(&mut d.filter).id(filter_id).hint_text("Filter by name or key, such as ctrl+h or F6  (Ctrl+F)").desired_width(260.0));
@@ -447,9 +451,33 @@ mod tests {
             }
         }
 
+        fn control(&self, key: &str) -> Rect {
+            self.dialog().rects.iter().find(|r| r.0 == key).unwrap_or_else(|| panic!("no control {key}")).1
+        }
+
+        /// The list of actions grows with every new one: a row can lie below or above what the dialog shows, however tall the
+        /// window is, so the mouse wheel brings it in.
+        fn reveal(&mut self, key: &str) {
+            if !["key:", "add:", "clear:", "reset:"].iter().any(|row| key.starts_with(row)) {
+                return;
+            }
+            for _ in 0..100 {
+                let (row, view) = (self.control(key), self.dialog_rect().shrink2(Vec2::new(0.0, 60.0)));
+                if row.top() >= view.top() && row.bottom() <= view.bottom() {
+                    break;
+                }
+                let delta = Vec2::new(0.0, if row.bottom() > view.bottom() { -400.0 } else { 100.0 });
+                self.frame(vec![Event::PointerMoved(view.center())]);
+                self.frame(vec![Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: Modifiers::NONE, phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel }]);
+                for _ in 0..10 {
+                    self.frame(vec![]);
+                }
+            }
+        }
+
         fn click(&mut self, key: &str) {
-            let r = self.dialog().rects.iter().find(|r| r.0 == key).unwrap_or_else(|| panic!("no control {key}")).1;
-            let p = r.center();
+            self.reveal(key);
+            let p = self.control(key).center();
             let b = |pressed| Event::PointerButton { pos: p, button: egui::PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
             self.frame(vec![Event::PointerMoved(p)]);
             self.frame(vec![b(true)]);
@@ -544,8 +572,6 @@ mod tests {
     #[test]
     fn a_binding_that_breaks_a_rule_is_refused_with_its_message_and_no_dialog() {
         let mut w = W::new("double");
-        // tall, so that the whole list of actions is in view
-        w.size = Vec2::new(900.0, 3000.0);
         w.open_dialog();
         // a plain key is no global shortcut
         w.click("key:global.back");
@@ -1070,6 +1096,52 @@ mod tests {
         settle(w);
     }
 
+    // spec: KEY-091, KEY-092
+    // the break: in `take_untyped_in_order` answer a menu key behind other presses with `self.wait(input, 0); return true;`
+    #[test]
+    fn key_092_what_was_typed_before_a_menu_key_that_opens_nothing_stays() {
+        let mut w = W::new("typed-before-menu");
+        w.app.focus_editor();
+        settle(&mut w);
+        let press = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        let none = Modifiers::NONE;
+        let events = vec![press(Key::H, none), Event::Text("h".into()), press(Key::I, none), Event::Text("i".into()), press(Key::F10, Modifiers::SHIFT), press(Key::X, none), Event::Text("x".into())];
+        w.frame(events);
+        settle(&mut w);
+        let text = note_text(&w);
+        assert!(text.contains("hi") && !text.contains('x'), "{text:?}");
+    }
+
+    // spec: KEY-092
+    // the break: in `frame_end` take the `typed_ahead::forget` call out: Ctrl+P waits for a menu that never comes
+    #[test]
+    fn key_092_after_a_menu_key_where_nothing_has_a_menu_the_next_key_works() {
+        let mut w = vim_note("typed-nomenu");
+        let press = |key, modifiers| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers };
+        w.frame(vec![press(Key::F10, Modifiers::SHIFT)]);
+        w.frame(vec![press(Key::P, Modifiers::COMMAND)]);
+        assert!(matches!(w.app.modal, Some(Modal::QuickSwitch { .. })));
+    }
+
+    // spec: KEY-091, KEY-092
+    // the break: in `poll_with` take the `self.wait(input, at);` of a finished binding out: vim deletes the line
+    #[test]
+    fn key_092_space_f_f_and_two_letters_in_one_frame_leave_the_note_and_fill_the_picker() {
+        for (tag, second, source) in [("typed-find", (Key::F, "f"), crate::picker::Source::FileNames), ("typed-search", (Key::G, "g"), crate::picker::Source::Everything)] {
+            let mut w = vim_note(tag);
+            let mut events = Vec::new();
+            for (key, text) in [(Key::Space, " "), (Key::F, "f"), second, (Key::D, "d"), (Key::D, "d")] {
+                let ev = |pressed| Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
+                events.extend([ev(true), Event::Text(text.to_string()), ev(false)]);
+            }
+            w.frame(events);
+            settle(&mut w);
+            assert_eq!(note_text(&w), "# A\n", "no letter reached the note");
+            assert_eq!(open_source(&w), Some(source));
+            assert_eq!(picker(&w).query, "dd");
+        }
+    }
+
     // spec: KEY-041, KEY-040
     #[test]
     fn key_041_space_f_g_and_space_f_f_work_in_every_main_view_without_vim_mode() {
@@ -1091,6 +1163,16 @@ mod tests {
                 settle(&mut w);
             }
         }
+        // in the graph's own search field the keys are typed (LINK-089)
+        w.app.show_view(View::graph(), false);
+        settle(&mut w);
+        let search = egui::Id::unique(("graph-search", w.app.graphs.global.id.as_str()));
+        w.ctx.memory_mut(|m| m.request_focus(search));
+        settle(&mut w);
+        assert!(w.ctx.text_edit_focused(), "the graph's search field has the keyboard");
+        space_f(&mut w, (Key::G, "g"));
+        assert_eq!(open_source(&w), None);
+        assert!(w.texts.iter().any(|t| t.contains(" fg")), "the keys were typed: {:?}", w.texts);
         // the editor: vim normal mode only (the text box has the keyboard otherwise)
         let mut w = vim_note("main-views-vim");
         space_f(&mut w, (Key::G, "g"));
@@ -1503,7 +1585,7 @@ mod tests {
 
     /// Where the canvas of the drawing shown now and the Back and Forward buttons of the view header above it are.
     fn drawing_header_buttons(w: &W, drawing: &Path) -> (egui::Rect, Pos2, Pos2) {
-        let canvas = w.app.drawings[drawing].ui_rects.iter().find(|r| r.0 == "canvas").expect("the canvas was drawn").1;
+        let canvas = w.app.drawings[drawing].ed.ui_rects.iter().find(|r| r.0 == "canvas").expect("the canvas was drawn").1;
         let sp = w.ctx.global_style().spacing.item_spacing;
         let y = canvas.min.y - 2.0 - sp.y - 13.0;
         let back_button = Pos2::new(canvas.min.x + 8.0 + 13.0, y);

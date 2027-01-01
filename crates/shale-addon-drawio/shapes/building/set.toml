@@ -1,0 +1,6 @@
+format = 1
+name = "Building"
+version = "1"
+licence = "Free to use: general shapes"
+source = "General shape, not a product"
+description = "Building automation devices, not tied to a product."

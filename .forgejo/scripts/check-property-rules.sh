@@ -23,6 +23,8 @@
 # its span, or inserts lines inside it. It is guarded as soon as any line of it is touched, also
 # whitespace, so the check leans to a false alarm (one `rule-unchanged:` line) over a miss.
 set -u
+# A git call that fails must not read as "nothing to check".
+stop() { echo "error: git $1 failed, nothing was checked" >&2; exit 2; }
 BASE="${1:-}"
 HEAD_REV="${2:-}"
 [ -n "$HEAD_REV" ] || { echo "usage: check-property-rules.sh <base> <head>" >&2; exit 2; }
@@ -76,14 +78,15 @@ END {
   }
 }'
 
-git diff --name-only --no-renames --diff-filter=MD "$BASE" "$HEAD_REV" -- '*.rs' > "$TMP/files"
+# (core.quotepath off: a quoted name of a path outside ASCII could not be read below)
+git -c core.quotepath=off diff --name-only --no-renames --diff-filter=MD "$BASE" "$HEAD_REV" -- '*.rs' > "$TMP/files" || stop "diff --name-only"
 while IFS= read -r f; do
-  git show "$BASE:$f" > "$TMP/old.rs" 2>/dev/null || continue
+  git show "$BASE:$f" > "$TMP/old.rs" || stop show
   grep -q proptest "$TMP/old.rs" || continue
   awk "$SPANS" "$TMP/old.rs" > "$TMP/spans"
   [ -s "$TMP/spans" ] || continue
-  git diff -U0 --no-renames "$BASE" "$HEAD_REV" -- "$f" |
-    sed -n 's/^@@ -\([0-9][0-9]*\)\(,\([0-9][0-9]*\)\)\{0,1\} .*/\1 \3/p' > "$TMP/hunks"
+  git diff -U0 --no-renames "$BASE" "$HEAD_REV" -- "$f" > "$TMP/diff" || stop "diff -U0"
+  sed -n 's/^@@ -\([0-9][0-9]*\)\(,\([0-9][0-9]*\)\)\{0,1\} .*/\1 \3/p' "$TMP/diff" > "$TMP/hunks"
   while read -r a b; do
     b=${b:-1}
     while read -r s e name id; do
@@ -103,14 +106,20 @@ if [ ! -s "$HITS" ]; then
   exit 0
 fi
 
-# the row of an ID at a revision without its last (Test) column; `\|` is kept out of the way first
+# the row of an ID at a revision without its last (Test) column; `\|` is kept out of the way first.
+# git grep exits 1 for no match (an empty row) and more for an error; this runs in `$( )`, so the
+# caller has to look at the status.
 row() {
-  git grep -h -e "^| $2 |" "$1" -- docs/spec | sed -e 's/\\|/@@/g' -e 's/|[^|]*|[[:space:]]*$/|/'
+  git grep -h -e "^| $2 |" "$1" -- docs/spec > "$TMP/row"
+  [ $? -le 1 ] || return 2
+  sed -e 's/\\|/@@/g' -e 's/|[^|]*|[[:space:]]*$/|/' "$TMP/row"
 }
-git log --format=%B "$BASE..$HEAD_REV" > "$TMP/messages"
+git log --format=%B "$BASE..$HEAD_REV" > "$TMP/messages" || stop log
 BAD=0
 while read -r f name id; do
-  [ "$(row "$BASE" "$id")" != "$(row "$HEAD_REV" "$id")" ] && continue
+  OLD=$(row "$BASE" "$id") || stop grep
+  NEW=$(row "$HEAD_REV" "$id") || stop grep
+  [ "$OLD" != "$NEW" ] && continue
   grep -Eq "^rule-unchanged: $id [^ ]" "$TMP/messages" && continue
   echo "error: property $name ($f) of $id changed or was removed, but the row $id in docs/spec/ did not change (its Test column does not count) and no commit says why" >&2
   BAD=1

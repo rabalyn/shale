@@ -43,9 +43,9 @@ fn no_ffmpeg() -> Option<Tools> {
     None
 }
 
-/// Frames until `ok` holds (the work is on threads); the 120 seconds only guard against a hang (DEV-130).
+/// Frames until `ok` holds (the work is on threads); the end time only guards against a hang (DEV-130).
 fn until(h: &mut H, st: &mut SocialState, accounts: &[SocialAccountEntry], what: &str, mut ok: impl FnMut(&H, &SocialState) -> bool) {
-    let end = Instant::now() + Duration::from_secs(120);
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while Instant::now() < end {
         h.frame(vec![], st, accounts);
         if ok(h, st) {
@@ -233,4 +233,27 @@ fn soc_076_a_gif_plays_muted_and_loops_and_the_person_can_unmute_it() {
     assert!(!h.tab.media.view(&h.ctx, &gif).muted);
     h.key(egui::Key::Escape, &mut st, &accounts);
     assert_eq!(current(&h), None);
+}
+
+// spec: SOC-044, UX-002
+#[test]
+fn soc_044_shift_arrows_move_a_zoomed_picture_without_stepping() {
+    let (mut st, accounts, _dir) = state_with_clips();
+    let mut h = H::new();
+    h.tab.media.use_ffmpeg(no_ffmpeg);
+    h.frame(vec![], &mut st, &accounts);
+    h.click("media:3:0", &mut st, &accounts);
+    h.wait_for("viewer:image", &mut st, &accounts);
+    let shift = |h: &mut H, st: &mut SocialState, key| {
+        let event = |pressed| egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: egui::Modifiers::SHIFT };
+        h.frame(vec![event(true)], st, &accounts);
+        h.frame(vec![event(false)], st, &accounts);
+    };
+    shift(&mut h, &mut st, egui::Key::ArrowRight);
+    assert_eq!(st.viewer.as_ref().unwrap().pan, egui::Vec2::ZERO, "a fitted picture stays");
+    h.key(egui::Key::Num0, &mut st, &accounts);
+    shift(&mut h, &mut st, egui::Key::ArrowRight);
+    shift(&mut h, &mut st, egui::Key::ArrowDown);
+    assert_eq!(st.viewer.as_ref().unwrap().pan, egui::vec2(-40.0, -40.0));
+    assert_eq!(at(&st), Some(0), "no step");
 }

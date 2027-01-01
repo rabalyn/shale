@@ -23,7 +23,7 @@ fn count(t: &Told) -> usize {
     t.lock().unwrap().len()
 }
 
-const WAIT: Duration = Duration::from_secs(10);
+const WAIT: Duration = test_dir::HANG_GUARD;
 
 // spec: NOTIF-151, NOTIF-137, NOTIF-159
 #[test]

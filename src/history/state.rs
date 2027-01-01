@@ -12,7 +12,7 @@ use std::path::PathBuf;
 pub struct Panel {
     /// The note the list should show: set by the drawing of the panel, taken by the next frame's read.
     pub want: Option<PathBuf>,
-    /// The note `versions` is of.
+    /// The note `versions` or `error` is of.
     pub note: Option<PathBuf>,
     pub versions: Vec<Version>,
     pub loading: bool,
@@ -23,6 +23,19 @@ pub struct Panel {
     pub place: Option<Place>,
     /// Where the rows and buttons were drawn, for UI tests.
     pub(crate) rects: Vec<(String, egui::Rect)>,
+}
+
+impl Panel {
+    /// The read of the versions of `rel` failed: the note is kept with the error, so that the next frame does not ask
+    /// again (#1928). Versions of the same note that were read before stay.
+    pub(crate) fn failed(&mut self, rel: PathBuf, why: String) {
+        if self.note.as_ref() != Some(&rel) {
+            self.versions.clear();
+            self.note = Some(rel);
+        }
+        self.loading = false;
+        self.error = Some(why);
+    }
 }
 
 /// What the comparison view shows.

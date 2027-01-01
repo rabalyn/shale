@@ -56,6 +56,8 @@ Your other data:
 - [[Mail]]: IMAP, writing, signing and encrypting.
 - [[Feeds]]: Mastodon and Bluesky.
 - [[Zammad]]: the tickets of your helpdesk as notes: queries, an incremental sync, attachments, tags.
+- [[Shared lists]]: the shopping lists of your household and other lists of an add-on: tick off, add, change amounts, by keyboard.
+- [[KitchenOwl]]: the token and the account of the KitchenOwl add-on.
 - [[Forges]]: the issues, pull requests, commits and CI of your forge accounts, read only: the token, the Forges view with its tree and favourites, the list and the detail.
 - [[NetBox]]: search the objects of your network after `[[n `, link to them and see their cards, read only.
 - [[Immich]]: search the pictures of your photo library after `[[i `, link to them, download them and see their cards.
@@ -119,6 +121,9 @@ a release has a guide online, <https://rabalyn.github.io/shale/guide/> leads to 
 The keyboard as a page is at <https://rabalyn.github.io/shale/>, and it links back to the guide.
 
 # Installing on macOS
+
+For now new releases have no downloads for macOS and Windows, only for Linux (x86_64). Releases up to 0.8.2 have them; Shale
+installed from one announces a newer version and says that it cannot be downloaded from there.
 
 Open `shale-<version>-macos-arm64.dmg` (Apple silicon) and drag **Shale** onto the **Applications** link in the window. The first
 start needs one extra step, because the app is not notarised by Apple (it is signed ad hoc): right-click Shale in Applications and

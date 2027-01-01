@@ -18,6 +18,21 @@ Settings → Fonts sets the font and the text size of six areas of the window:
 (the editor text is drawn a little larger than a dialog's, as it always was). Switch it off to get a
 row per area; each starts with what it had.
 
+All text of the interface follows these fonts, hints and lists included. Hints are as large as
+other text and only greyer. Only small marks are a step smaller: badges, key badges, counters and
+the status bar. Rows of lists grow with the font.
+
+# Interface size
+
+**Interface size**, at the top of the page, makes everything in the window larger or smaller: text,
+icons and spacing, from 80 to 200 %. It is kept on this computer. Without the Settings window:
+**Ctrl** and **+** or **−**, or **Ctrl** and the mouse wheel. Over a drawing, a diagram, the graph
+or a picture of a feed the wheel zooms that instead. The percentage is shown for a moment with
+**Reset**; "Interface size: back to 100 %" is also in the command palette. Ctrl+0 stays the key of
+the left sidebar.
+
+# Fonts of the areas
+
 To choose a font, press the button of a row. A list of the fonts installed on the computer opens
 with a search field on top: type a part of the name, move with the arrow keys, press **Enter** to pick
 (a click works too) and **Esc** to close without picking. **Default** is Shale's own font. The list

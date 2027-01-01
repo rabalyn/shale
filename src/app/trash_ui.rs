@@ -196,7 +196,7 @@ fn trash_body(ui: &mut Ui, view: &mut View, keep: u32, today: i64, emptying: boo
             ui.vertical(|ui| {
                 ui.set_width(col - 16.0);
                 ui.add_space(14.0);
-                ui.label(egui::RichText::new("Trash").size(28.0).color(theme::palette().text_strong));
+                ui.label(egui::RichText::new("Trash").size(theme::title_size()).color(theme::palette().text_strong));
                 theme::hint(
                     ui,
                     match keep {
@@ -279,16 +279,16 @@ fn item_row(ui: &mut Ui, rows: &mut Rows, item: &Item, name: String) {
                     rows.open.insert(item.rel.clone());
                 }
                 ui.label(egui::RichText::new(rel_to_string(&item.orig) + "/").strong());
-                ui.label(egui::RichText::new(format!("{}, {}", items_label(w.count), human_bytes(w.bytes))).color(theme::palette().muted).size(12.0));
+                ui.label(egui::RichText::new(format!("{}, {}", items_label(w.count), human_bytes(w.bytes))).color(theme::palette().muted));
             }
             None => {
                 ui.label(rel_to_string(&item.orig) + if item.is_dir { "/" } else { "" });
                 if !item.is_dir {
-                    ui.label(egui::RichText::new(human_bytes(item.bytes)).color(theme::palette().muted).size(12.0));
+                    ui.label(egui::RichText::new(human_bytes(item.bytes)).color(theme::palette().muted));
                 }
             }
         }
-        ui.label(egui::RichText::new(when(item, rows.keep, rows.today)).color(theme::palette().muted).size(12.0));
+        ui.label(egui::RichText::new(when(item, rows.keep, rows.today)).color(theme::palette().muted));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let b = crate::clickable::pointer(ui.add(egui::Button::new(if item.whole.is_some() { "Restore folder" } else { "Restore" })));
             rows.rects.push((format!("restore-trash-{name}"), b.rect));

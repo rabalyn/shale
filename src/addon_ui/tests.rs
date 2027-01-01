@@ -27,7 +27,6 @@ use shale_source_protocol::{Changes, Envelope, Family, FieldKind, Item as Entry,
 use std::io::{Read, Write};
 use std::net::TcpStream;
 use std::sync::Arc;
-use std::time::Duration;
 use test_dir::TestDir;
 
 const HEAD: &str = "families = [\"ticket\", \"hologram\"]";
@@ -598,7 +597,7 @@ fn ext_012_a_failed_step_is_shown_with_its_reason_and_a_dialog_that_cannot_start
 
 fn get(port: u16, target: &str) -> u16 {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-    s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    s.set_read_timeout(Some(test_dir::HANG_GUARD)).unwrap();
     write!(s, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").unwrap();
     let mut raw = String::new();
     let _ = s.read_to_string(&mut raw);

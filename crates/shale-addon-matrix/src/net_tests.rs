@@ -259,7 +259,7 @@ fn serve_with(replies: impl FnOnce(u16) -> Vec<String>) -> (u16, std::thread::Jo
         let mut heads = Vec::new();
         for answer in replies {
             let (mut stream, _) = listener.accept().unwrap();
-            stream.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+            stream.set_read_timeout(Some(test_dir::HANG_GUARD)).unwrap();
             let mut head = Vec::new();
             let mut byte = [0u8; 1];
             while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).is_ok_and(|n| n == 1) {

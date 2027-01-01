@@ -30,7 +30,7 @@
 #       `forge_env` for `crates/shale-addon-forge/`, `src/extension/forge` and `tests/forge-env/` (the contract cases of the forge add-on, FRG-221, FRG-222, against real Forgejo, Forgejo LTS and Gitea in a podman stack,
 #       the helper in process: `cargo test -- --ignored forge_env`; about 1 GB of memory; not in the tag CI, the runner has not been tried with it, #1522); `forge_gitlab_env` (the same cases against GitLab CE, about 5 GB of memory and minutes to start) is **never named
 #       by a change** and not in the "all" of `run` either: only a manual run of the CI job (`env_suites`) or a person who sets SHALE_ENV_TESTS_SUITES names it (FRG-220),
-#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it), `netbox_env` for `crates/shale-addon-netbox/`, `src/link_env_tests/` and `tests/netbox-env/` (the real add-on helper against a real NetBox 4.7, DEV-223) and `immich_env` for `crates/shale-addon-immich/`, `src/link_env_tests/` and `tests/immich-env/` (the same against a real Immich 4.0, DEV-224; neither is in the tag CI); all of them when
+#       `tests/paperless-env/` (the Paperless client against a real Paperless-ngx 3.x in a podman stack, DMS-006 to DMS-009, about 1 GB of memory and a 2.5 GB image; the opt-in Tika and Gotenberg profile is never started here; not in the tag CI either, the runner has not been tried with it), `netbox_env` for `crates/shale-addon-netbox/`, `src/link_env_tests/` and `tests/netbox-env/` (the real add-on helper against a real NetBox 4.7, DEV-223) and `immich_env` for `crates/shale-addon-immich/`, `src/link_env_tests/` and `tests/immich-env/` (the same against a real Immich 4.0, DEV-224; neither is in the tag CI), `kitchenowl_env` for `crates/shale-addon-kitchenowl/` and `tests/kitchenowl-env/` (the KitchenOwl add-on, its code in process and the real helper behind the real host, against a real KitchenOwl 0.9.1, DEV-243; not in the tag CI either); all of them when
 #       `.forgejo/workflows/ci.yml` or this script changes; scripts/land.sh runs those suites locally
 #       (FORGE-011, #447)
 #   env-tests.sh packages <base> <head>
@@ -62,7 +62,9 @@
 #       uses the given engine (the one the detect step found; detected again when left out),
 #       runs the suites of SHALE_ENV_TESTS_SUITES (space separated, from `suites`; unset: all of them (the tag CI sets its own list, ci.yml; `forge_gitlab_env` is in no default list);
 #       empty or an unknown name: `run` fails at once) and starts only the stacks they need
-#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the forges for `forge_env` (forgejo, lts, gitea) and `forge_gitlab_env` (GitLab, in the same `tests/forge-env/forge-env.sh up`), XWiki for `xwiki_env`, Paperless for `dms::env_tests`, NetBox for `netbox_env` and Immich for `immich_env` (both build their helper first), the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
+#       SHALE_ENV_TESTS_ALL=yes (`land.sh --all-tests`, FORGE-042): `suites` names every suite whatever changed, and
+#       `install-wanted` and `import-wanted` answer yes
+#       (CalDAV for `addon_caldav::env_tests`, mail for `mail_env`, Zammad for `zammad::env_tests`, the forges for `forge_env` (forgejo, lts, gitea) and `forge_gitlab_env` (GitLab, in the same `tests/forge-env/forge-env.sh up`), XWiki for `xwiki_env`, Paperless for `dms::env_tests`, NetBox for `netbox_env` and Immich for `immich_env` (both build their helper first), KitchenOwl for `kitchenowl_env`, the Samba server mounted by rclone over FUSE for `smb_fuse_env`; none for `matrix_env`, which builds the helper `shale-source-matrix` first (`cargo build -p shale-addon-matrix`, for the host's part that runs it through the broker and the sandbox, EXT-183) and runs
 #       `cargo test --locked --no-fail-fast -- --ignored matrix_env`, after `run` sourced `matrix-env.env` and `matrix-seed.env` from `/etc/shale-test/`
 #       or `~/.config/shale-test/`, CHAT-240: a run of that suite alone needs no container engine and does not take the lock of the stacks, but the machine-wide Matrix lock, #897, #921) and builds the TeX image only when a TeX suite
 #       (`tex_env`, `tex_install`, `tex_import`) runs: `cargo test -- --ignored addon_caldav::env_tests`,
@@ -71,7 +73,7 @@
 #       the same time (a log each, printed whole when the suite ends, not interleaved), so a run takes about as long as
 #       its slowest suite (DEV-035, #448); `tex_install` and `tex_import` share one install and run one after the other in
 #       one job; `run` exits 1 and names the failed suites (`FAILED suites: …`) when any fails
-#       between the stacks and the suites `run` runs one `cargo test --locked --no-run` alone (the warm-up, its log shown
+#       between the stacks and the suites `run` runs `cargo build --locked --bins --examples` (BUILD-084), then one `cargo test --locked --no-run` alone (the warm-up, its log shown
 #       only when it fails: `run` exits 1 and no suite starts): in a fresh container it installs the toolchain of
 #       rust-toolchain.toml and builds the test binary once, so the suites that follow, at the same time, never install it
 #       together (#462); `tex-suite` alone runs one cargo and needs none
@@ -227,7 +229,7 @@ matrix_settings() {
 # the one list of every suite `run` knows: what `suites` names when the CI files change, and what `run` runs when
 # SHALE_ENV_TESTS_SUITES is unset (DEV-011, #880). A new suite goes here and into the `case` of `run`;
 # scripts/test-env-tests.sh checks that every suite of that `case` is in this list, but `forge_gitlab_env` (by name only, FRG-220).
-all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests netbox_env immich_env xwiki_env forge_env ui_env"
+all_suites="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests netbox_env immich_env kitchenowl_env xwiki_env forge_env ui_env"
 
 # the add-on crates' env dirs, suites and host-side tests (BUILD-054, BUILD-055): lines `<id> <env dir> <suite> [<filterset>]`, `#` comments
 addon_map() { grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' "${SHALE_ADDON_ENV_MAP:-.forgejo/scripts/addon-envs.map}" 2>/dev/null || true; }
@@ -368,6 +370,11 @@ case "${1:-}" in
     ;;
 
   suites)
+    # SHALE_ENV_TESTS_ALL=yes (`land.sh --all-tests`, FORGE-042): every suite, whatever changed
+    if [ "${SHALE_ENV_TESTS_ALL:-}" = yes ]; then
+      echo "$all_suites"
+      exit 0
+    fi
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^\.forgejo/(workflows/ci\.yml|scripts/env-tests\.sh)$'; then
       echo "$all_suites"
@@ -385,6 +392,7 @@ case "${1:-}" in
     if printf '%s\n' "$files" | grep -Eq '^(src/dms/|tests/paperless-env/)'; then out="$out dms::env_tests"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-netbox/|src/link_env_tests/|tests/netbox-env/)'; then out="$out netbox_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-immich/|src/link_env_tests/|tests/immich-env/)'; then out="$out immich_env"; fi
+    if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-kitchenowl/|src/link_env_tests/|src/extension/lists/|tests/kitchenowl-env/)'; then out="$out kitchenowl_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-xwiki/|src/addon_xwiki/|src/addons/migrate_xwiki|src/xwiki_env_tests|tests/xwiki-env/)'; then out="$out xwiki_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(crates/shale-addon-forge/|src/extension/forge|tests/forge-env/)'; then out="$out forge_env"; fi
     if printf '%s\n' "$files" | grep -Eq '^(tests/ui-env/|tests/ui/|tests/ui_env_script\.rs|tests/ui_tests_script\.rs|scripts/ui-tests\.sh|docs/screenshots/regen\.sh|tests/(mail|caldav)-env/setup-certs\.sh)'; then out="$out ui_env"; fi
@@ -430,6 +438,7 @@ EOF
     ;;
 
   install-wanted)
+    [ "${SHALE_ENV_TESTS_ALL:-}" != yes ] || { echo yes; exit 0; }
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^(assets/tex/|src/pdf/tex/install|\.forgejo/scripts/env-tests\.sh)'; then
       echo yes
@@ -439,6 +448,7 @@ EOF
     ;;
 
   import-wanted)
+    [ "${SHALE_ENV_TESTS_ALL:-}" != yes ] || { echo yes; exit 0; }
     files=$(git diff --name-only "$2" "$3")
     if printf '%s\n' "$files" | grep -Eq '^(assets/tex/sets/|crates/shale-addon-latex/sets/|src/pdf/tex/(import|archive|sets)|tests/tex-env/|\.forgejo/scripts/env-tests\.sh)'; then
       echo yes
@@ -512,7 +522,7 @@ EOF
 
     # the suites to run: the list of `suites` (land.sh), unset = all (the tag CI)
     suites=${SHALE_ENV_TESTS_SUITES-$all_suites}
-    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_netbox=no; need_immich=no; need_ui=no; need_forge=no; need_gitlab=no
+    need_caldav=no; need_caldav_helper=no; need_mail=no; need_tex=no; need_forgejo=no; need_smb=no; need_matrix=no; need_ext=no; need_zammad=no; need_xwiki=no; need_paperless=no; need_netbox=no; need_immich=no; need_kitchenowl=no; need_ui=no; need_forge=no; need_gitlab=no
     for suite in $suites; do
       case $suite in
         smb_fuse_env) need_smb=yes ;;
@@ -527,6 +537,7 @@ EOF
         dms::env_tests) need_paperless=yes ;;
         netbox_env) need_netbox=yes ;;
         immich_env) need_immich=yes ;;
+        kitchenowl_env) need_kitchenowl=yes ;;
         ui_env) need_ui=yes ;;
         forge_env) need_forge=yes ;;
         forge_gitlab_env) need_gitlab=yes ;;
@@ -556,6 +567,7 @@ EOF
     paperless_sh=${SHALE_PAPERLESS_ENV_SH:-tests/paperless-env/paperless-env.sh}
     netbox_sh=${SHALE_NETBOX_ENV_SH:-tests/netbox-env/netbox-env.sh}
     immich_sh=${SHALE_IMMICH_ENV_SH:-tests/immich-env/immich-env.sh}
+    kitchenowl_sh=${SHALE_KITCHENOWL_ENV_SH:-tests/kitchenowl-env/kitchenowl-env.sh}
     texenv=${SHALE_TEX_ENV_SH:-tests/tex-env/tex-env.sh}
     ext_sh=${SHALE_EXT_ENV_SH:-tests/ext-env/ext-env.sh}
     ui_sh=${SHALE_UI_ENV_SH:-tests/ui-env/ui-env.sh}
@@ -586,7 +598,8 @@ EOF
           SHALE_PAPERLESS_ENV_COMPOSE=${SHALE_PAPERLESS_ENV_COMPOSE:-docker-compose}
           SHALE_NETBOX_ENV_COMPOSE=${SHALE_NETBOX_ENV_COMPOSE:-docker-compose}
           SHALE_IMMICH_ENV_COMPOSE=${SHALE_IMMICH_ENV_COMPOSE:-docker-compose}
-          export SHALE_NETBOX_ENV_COMPOSE SHALE_IMMICH_ENV_COMPOSE
+          SHALE_KITCHENOWL_ENV_COMPOSE=${SHALE_KITCHENOWL_ENV_COMPOSE:-docker-compose}
+          export SHALE_NETBOX_ENV_COMPOSE SHALE_IMMICH_ENV_COMPOSE SHALE_KITCHENOWL_ENV_COMPOSE
           SHALE_MAIL_ENV_ENGINE=docker
           SHALE_TEX_ENV_ENGINE=docker
           SHALE_SMB_ENV_ENGINE=docker
@@ -630,7 +643,8 @@ EOF
     }
     # the polling interval; the self-test (scripts/test-env-tests.sh) shortens it with SHALE_ENV_TESTS_NAP (#672)
     nap() { sleep "${SHALE_ENV_TESTS_NAP:-0.2}" 2>/dev/null || sleep 1; }
-    # collect <name>…: waits for the jobs and prints the log of each one when it ended (one after another, never interleaved)
+    # collect <name>…: waits for the jobs and prints the log of each one when it ended (one after another, never interleaved);
+    # then the stacks that no suite needs any more go down (only while the suites run: $suites_run)
     collect() {
       _pending=$*
       while [ -n "$_pending" ]; do
@@ -643,6 +657,8 @@ EOF
             _still="$_still $_job"
           fi
         done
+        # nothing else of this run waits for a take-down, so the ended suites of one round are looked at together
+        if [ "$suites_run" = yes ] && [ "$_still" != " $_pending" ] && [ -n "$_still" ]; then down_unused "$_still"; fi
         _pending=${_still# }
         if [ -n "$_pending" ]; then nap; fi
       done
@@ -666,25 +682,66 @@ EOF
     # one after the other: `up` takes the machine lock, and both copies use the certificates of tests/forgejo-env/certs/
     forgejo_up() { forgejo_plain up && forgejo_https up; }
 
+    # reset_stack <name>: takes one stack down, if this run may have started it (its `need_…`)
+    reset_stack() {
+      case $1 in
+        caldav) [ "$need_caldav" != yes ] || sh "$caldav_sh" reset ;;
+        mail) [ "$need_mail" != yes ] || sh "$mail_sh" reset ;;
+        forgejo) if [ "$need_forgejo" = yes ]; then _frc=0; forgejo_plain reset || _frc=1; forgejo_https reset || _frc=1; return "$_frc"; fi ;;
+        smb) [ "$need_smb" != yes ] || sh "$smb_sh" reset ;;
+        zammad) [ "$need_zammad" != yes ] || sh "$zammad_sh" reset ;;
+        xwiki) [ "$need_xwiki" != yes ] || sh "$xwiki_sh" reset ;;
+        paperless) [ "$need_paperless" != yes ] || sh "$paperless_sh" reset ;;
+        netbox) [ "$need_netbox" != yes ] || sh "$netbox_sh" reset ;;
+        immich) [ "$need_immich" != yes ] || sh "$immich_sh" reset ;;
+        kitchenowl) [ "$need_kitchenowl" != yes ] || sh "$kitchenowl_sh" reset ;;
+        # one stack serves both forge suites (FRG-220)
+        forge) if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" reset; fi ;;
+      esac
+    }
+    all_stacks="caldav mail forgejo smb zammad xwiki paperless netbox immich kitchenowl forge"
     down() {
-      if [ "$need_caldav" = yes ]; then sh "$caldav_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_mail" = yes ]; then sh "$mail_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_forgejo" = yes ]; then
-        forgejo_plain reset >/dev/null 2>&1 || true
-        forgejo_https reset >/dev/null 2>&1 || true
-      fi
-      if [ "$need_smb" = yes ]; then sh "$smb_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_zammad" = yes ]; then sh "$zammad_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_xwiki" = yes ]; then sh "$xwiki_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_paperless" = yes ]; then sh "$paperless_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_netbox" = yes ]; then sh "$netbox_sh" reset >/dev/null 2>&1 || true; fi
-      if [ "$need_immich" = yes ]; then sh "$immich_sh" reset >/dev/null 2>&1 || true; fi
-      # one stack serves both forge suites (FRG-220)
-      if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" reset >/dev/null 2>&1 || true; fi
+      for _stack in $all_stacks; do
+        case " $gone " in *" $_stack "*) ;; *) reset_stack "$_stack" >/dev/null 2>&1 || true ;; esac
+      done
       # the internal network of the UI tests and its helper containers (the stacks above are only disconnected from it)
       if [ "$need_ui" = yes ]; then bash "$ui_sh" down >/dev/null 2>&1 || true; fi
     }
+    # the suites that use a stack (DEV-034). The UI tests may attach any stack, so every stack waits for them.
+    users_of() {
+      case $1 in
+        caldav) echo "addon_caldav::env_tests ui_env" ;;
+        mail) echo "mail_env ui_env" ;;
+        forgejo) echo "forgejo_env ui_env" ;;
+        smb) echo "smb_fuse_env ui_env" ;;
+        zammad) echo "zammad::env_tests ui_env" ;;
+        xwiki) echo "xwiki_env ui_env" ;;
+        paperless) echo "dms::env_tests ui_env" ;;
+        netbox) echo "netbox_env ui_env" ;;
+        immich) echo "immich_env ui_env" ;;
+        kitchenowl) echo "kitchenowl_env ui_env" ;;
+        forge) echo "forge_env forge_gitlab_env ui_env" ;;
+      esac
+    }
+    # down_unused <running suites>: takes every stack down that none of them uses, so its memory is free while the others still
+    # run (#1936). A stack counts as gone only when its `reset` said so; any other is taken down again at the end.
+    gone=""
+    suites_run=no
+    down_unused() {
+      for _stack in $all_stacks; do
+        case " $gone " in *" $_stack "*) continue ;; esac
+        _used=no
+        for _user in $(users_of "$_stack"); do
+          case " $1 " in *" $_user "*) _used=yes ;; esac
+        done
+        if [ "$_used" = no ] && reset_stack "$_stack" >/dev/null 2>&1; then gone="$gone $_stack"; fi
+      done
+    }
     cleanup() {
+      # once, and to its end: a second signal (land.sh stops the whole tree of its checks) neither starts it again nor ends the
+      # commands that take the stacks down (#1936)
+      trap - EXIT
+      trap '' INT TERM
       # an interrupt: a background job ignores SIGINT, so stop the jobs and what they started
       for _pid in $job_pids; do kill_tree "$_pid"; done
       # and wait until they are gone (their EXIT traps free the Matrix lock and take away its note): a `run` that returned while
@@ -718,6 +775,15 @@ EOF
     # (they fail renaming the downloaded files); this one installs it and builds the test binary once, so the suites only run it
     # (the extension suite needs no cargo)
     if [ "$suites" != extension_env ]; then
+      # BUILD-084: the programs first, on their own. The tests need them, and `cargo test` would compile the program and the test
+      # build of `shale` side by side, more memory than the CI job has. `--examples` turns the features of the dev-dependencies on,
+      # so the warm-up below reuses what is built here (the dependencies still compile in parallel)
+      echo "Warming up cargo: cargo build --locked --bins --examples"
+      if ! cargo build --locked --bins --examples > "$wd/programs.log" 2>&1; then
+        cat "$wd/programs.log"
+        echo "the cargo build of the programs (cargo build --locked --bins --examples) failed: no suite was started" >&2
+        exit 1
+      fi
       echo "Warming up cargo: cargo test --locked --no-run"
       # the test binaries are listed in the JSON on stdout (the diagnostics are rendered on stderr, so the log stays readable)
       if ! cargo test --locked --no-run --message-format=json-render-diagnostics > "$wd/warmup.json" 2> "$wd/warmup.log"; then
@@ -781,7 +847,7 @@ EOF
       fi
     fi
 
-    # the NetBox and Immich suites run their helpers as the real programs too
+    # the NetBox, Immich and KitchenOwl suites run their helpers as the real programs too
     if [ "$need_netbox" = yes ]; then
       echo "Building the NetBox helper: cargo build --locked -p shale-addon-netbox"
       if ! cargo build --locked -p shale-addon-netbox > "$wd/netbox-helper-build.log" 2>&1; then
@@ -795,6 +861,14 @@ EOF
       if ! cargo build --locked -p shale-addon-immich > "$wd/immich-helper-build.log" 2>&1; then
         cat "$wd/immich-helper-build.log"
         echo "the build of the helper shale-source-immich failed: no suite was started" >&2
+        exit 1
+      fi
+    fi
+    if [ "$need_kitchenowl" = yes ]; then
+      echo "Building the KitchenOwl helper: cargo build --locked -p shale-addon-kitchenowl"
+      if ! cargo build --locked -p shale-addon-kitchenowl > "$wd/kitchenowl-helper-build.log" 2>&1; then
+        cat "$wd/kitchenowl-helper-build.log"
+        echo "the build of the helper shale-source-kitchenowl failed: no suite was started" >&2
         exit 1
       fi
     fi
@@ -826,6 +900,7 @@ EOF
     if [ "$need_paperless" = yes ]; then start_job up-paperless sh "$paperless_sh" up; stacks="$stacks up-paperless"; fi
     if [ "$need_netbox" = yes ]; then start_job up-netbox sh "$netbox_sh" up; stacks="$stacks up-netbox"; fi
     if [ "$need_immich" = yes ]; then start_job up-immich sh "$immich_sh" up; stacks="$stacks up-immich"; fi
+    if [ "$need_kitchenowl" = yes ]; then start_job up-kitchenowl sh "$kitchenowl_sh" up; stacks="$stacks up-kitchenowl"; fi
     # the three small forges for `forge_env`, GitLab CE too for `forge_gitlab_env`: one `up` for both (they share the project and the tokens file)
     forge_names=""
     if [ "$need_forge" = yes ]; then forge_names="forgejo lts gitea"; fi
@@ -861,6 +936,7 @@ EOF
       if [ "$need_paperless" = yes ]; then sh "$paperless_sh" status || true; fi
       if [ "$need_netbox" = yes ]; then sh "$netbox_sh" status || true; fi
       if [ "$need_immich" = yes ]; then sh "$immich_sh" status || true; fi
+      if [ "$need_kitchenowl" = yes ]; then sh "$kitchenowl_sh" status || true; fi
       if [ "$need_forge" = yes ] || [ "$need_gitlab" = yes ]; then sh "$forge_sh" status || true; fi
       exit 1
     fi
@@ -952,6 +1028,7 @@ EOF
       names="$names $serial_name"
     fi
     status=0
+    suites_run=yes
     # shellcheck disable=SC2086 # the names are words
     collect $names
     # shellcheck disable=SC2086 # the names are words

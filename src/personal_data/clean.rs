@@ -49,7 +49,7 @@ impl Clean {
         let path = Self::path(root);
         let Ok(bytes) = serde_json::to_vec(self) else { return };
         if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
+            let _ = crate::fsutil::make_dirs_for(root, dir);
         }
         let _ = crate::fsutil::write_atomic(&path, &bytes);
     }

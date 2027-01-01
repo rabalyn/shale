@@ -113,7 +113,7 @@ impl NoteEditor {
         }
     }
 
-    /// Smart lists and headings: Enter continues a list or a carousel (EDIT-206), Tab / Shift+Tab indent or change levels,
+    /// Smart lists and headings: Enter continues a list, a carousel (EDIT-206) or a quote (EDIT-500), Tab / Shift+Tab indent or change levels,
     /// Alt+Up / Alt+Down move lines. True when the text changed.
     pub(super) fn smart_edit_keys(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, undo: &mut crate::undo::Histories) -> bool {
         let mut changed = false;
@@ -125,7 +125,7 @@ impl NoteEditor {
             let result: Option<(String, std::ops::Range<usize>)> = if alt_up || alt_down {
                 crate::lists::move_lines(text, sel.clone(), alt_up)
             } else {
-                ui.input_mut(|i| crate::lists::take_key_edit(i, text, sel.clone(), |t, c| crate::carousel::continue_slide(t, c).or_else(|| crate::callout::attendees::enter(t, c))))
+                ui.input_mut(|i| crate::lists::take_key_edit(i, text, sel.clone(), |t, c| crate::carousel::continue_slide(t, c).or_else(|| crate::callout::attendees::enter(t, c)).or_else(|| crate::callout::quote_enter::enter(t, c))))
             };
             if let Some((t, r)) = result {
                 undo.of(rel).checkpoint(text);

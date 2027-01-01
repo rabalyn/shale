@@ -1,0 +1,67 @@
+format = 1
+name = "NAV E 401 D"
+title = "Wall plate AV-over-IP encoder, 1G"
+description = "Wall plate that puts an HDMI source onto the network."
+role = "plate"
+keywords = ["nav", "av over ip", "encoder", "wall plate"]
+source = "Specifications NAV E 401 D, 5817-D4; NAV system brochure rev. D1 (article number)"
+body = "wallplate"
+
+[[variants]]
+article = "60-1525-08"
+label = "Decorator, white"
+
+[[variants]]
+article = "60-1525-07"
+label = "Decorator, black"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "hdmi-loop"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out"
+
+[[ports]]
+id = "nav-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "NAV 1G LAN (PoE+)"
+protocol = "NAV"
+
+[[ports]]
+id = "ext-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN EXT"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR"
+modes = ["ir"]
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

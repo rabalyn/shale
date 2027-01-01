@@ -6,11 +6,13 @@ use crate::app::{muted, Action, LeftPanel, Modal, RightPanel, ShaleApp, View};
 use crate::layout::{icon_button_sense, paint_icon, Icon};
 use crate::sidebar::{drag_border, Dest, Item, Layout, Mode, Side, EQUAL};
 use crate::theme;
-use eframe::egui::{self, Align, CornerRadius, FontId, Id, LayerId, Layout as UiLayout, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
+use eframe::egui::{self, Align, CornerRadius, Id, LayerId, Layout as UiLayout, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Ui, UiBuilder, Vec2};
 
 /// The height of a menubar of the right sidebar, and its icons.
 const BAR_H: f32 = 30.0;
 const ICON: f32 = 26.0;
+/// How far one entry of the menu moves the border of a view.
+const VIEW_STEP: f32 = 40.0;
 
 /// What the window knows about the icons: the layout, a drag in progress, where things were drawn.
 #[derive(Default)]
@@ -20,6 +22,9 @@ pub struct SideState {
     pub settle: crate::panel_settle::Settle,
     /// the measured heights of the rows of the link panels (PERF-093, PERF-094)
     pub(crate) link_rows: crate::virtual_list::RowLists,
+    /// the keyboard goes to the tag list, or into the right sidebar, at its next frame (NAV-011)
+    pub(crate) focus_tags: bool,
+    pub(crate) focus_right: bool,
     /// the panel the left sidebar shows
     pub left: LeftPanel,
     /// the icon being dragged with the mouse
@@ -35,6 +40,8 @@ pub struct SideState {
     /// "Reset layout" (LAY-014): the left and the right sidebar take their default width at their
     /// next frame (LAY-018)
     pub(crate) reset_widths: [bool; 2],
+    /// a width set by a key, for their next frame (LAY-018)
+    pub(crate) set_widths: [Option<f32>; 2],
     /// where things were drawn this frame (and the frame before the next one)
     pub(crate) ribbon_rect: Option<Rect>,
     /// where the vault switcher is drawn this frame: the strip of the left sidebar, or the ribbon
@@ -283,7 +290,7 @@ impl ShaleApp {
             } else if resp.middle_clicked() {
                 self.ribbon_middle_click(item);
             }
-            resp.context_menu(|ui| self.icon_menu(ui, item, false));
+            crate::clickable::menu_key::context_menu(&resp, false, |ui| self.icon_menu(ui, item, false));
         }
     }
 
@@ -426,6 +433,54 @@ impl ShaleApp {
         }
     }
 
+    /// "Taller", "Lower" and "Equal heights" in the menu of the title of the `i`th view of the right sidebar (LAY-012): what
+    /// dragging its border does, for the keyboard. Nothing when it is the only one.
+    fn height_menu(&mut self, ui: &mut Ui, i: usize) {
+        let n = self.side.layout.views.len() + usize::from(self.side.peek.is_some());
+        if n < 2 {
+            return;
+        }
+        ui.separator();
+        for (label, by) in [(crate::i18n::tr("menu-view-taller"), VIEW_STEP), (crate::i18n::tr("menu-view-lower"), -VIEW_STEP)] {
+            if ui.button(label).clicked() {
+                self.step_view_height(i, by);
+                ui.close();
+            }
+        }
+        if ui.button(crate::i18n::tr("menu-view-equal")).clicked() {
+            self.side.layout.views.iter_mut().for_each(|v| v.weight = EQUAL);
+            self.side.peek_weight = EQUAL;
+            self.layout_changed();
+            ui.close();
+        }
+    }
+
+    /// The `i`th view takes `by` points from the one below it, the last one from the one above it.
+    fn step_view_height(&mut self, i: usize, by: f32) {
+        let Some(full) = self.side.right_rect else { return };
+        let mut weights: Vec<u32> = self.side.layout.views.iter().map(|v| v.weight).collect();
+        if self.side.peek.is_some() {
+            weights.push(if self.side.peek_weight == 0 { EQUAL } else { self.side.peek_weight });
+        }
+        let all: u32 = weights.iter().sum();
+        // the border that moves is below the view `top`
+        let (top, by) = if i + 1 < weights.len() { (i, by) } else { (i.saturating_sub(1), -by) };
+        let Some(&[a, b]) = weights.get(top..top + 2) else { return };
+        let height = full.height() * a as f32 / all as f32;
+        let (wa, wb) = drag_border(a, b, all, full.height(), height + by);
+        self.set_view_weight(top, wa);
+        self.set_view_weight(top + 1, wb);
+        self.layout_changed();
+    }
+
+    /// The `k`th place below the views is the panel of a ribbon shortcut.
+    fn set_view_weight(&mut self, k: usize, weight: u32) {
+        match self.side.layout.views.get_mut(k) {
+            Some(v) => v.weight = weight,
+            None => self.side.peek_weight = weight,
+        }
+    }
+
     /// The right sidebar: the views stacked, each with its menubar and its panel (LAY-003), and
     /// the panel of a ribbon shortcut below them (LAY-011).
     pub(crate) fn right_views(&mut self, ui: &mut Ui) {
@@ -434,6 +489,7 @@ impl ShaleApp {
         let views = self.side.layout.views.len();
         let n = views + usize::from(self.side.peek.is_some());
         if n == 0 {
+            self.side.focus_right = false;
             ui.label(muted("No panel is shown here. Drag a panel icon here, for example from the ribbon."));
             return;
         }
@@ -462,6 +518,9 @@ impl ShaleApp {
                 for item in icons {
                     let resp = icon_button_sense(&mut bar_ui, item.icon(), ICON, item == active, item.tip(), Sense::click_and_drag());
                     drawn.push((item, resp.rect));
+                    if item == active && std::mem::take(&mut self.side.focus_right) {
+                        resp.request_focus();
+                    }
                     if resp.drag_started() {
                         self.side.drag = Some(item);
                         self.side.drag_from = Side::Right;
@@ -469,7 +528,10 @@ impl ShaleApp {
                         self.side.layout.views[i].active = item;
                         self.layout_changed();
                     }
-                    resp.context_menu(|ui| self.icon_menu(ui, item, true));
+                    crate::clickable::menu_key::context_menu(&resp, false, |ui| {
+                        self.icon_menu(ui, item, true);
+                        self.height_menu(ui, i);
+                    });
                 }
                 self.side.bars.push(Bar { view: i, rect: bar, icons: drawn });
                 self.side.bodies.push((i + 1, body));
@@ -477,7 +539,12 @@ impl ShaleApp {
             } else {
                 // the shortcut's panel: its icon closes it again
                 let p = self.side.peek.unwrap_or(RightPanel::Backlinks);
-                if icon_button_sense(&mut bar_ui, Item::Panel(p).icon(), ICON, true, "Close this panel", Sense::click()).clicked() {
+                let close = icon_button_sense(&mut bar_ui, Item::Panel(p).icon(), ICON, true, "Close this panel", Sense::click());
+                if std::mem::take(&mut self.side.focus_right) {
+                    close.request_focus();
+                }
+                crate::clickable::menu_key::context_menu(&close, false, |ui| self.height_menu(ui, i));
+                if close.clicked() {
                     self.side.peek = None;
                 }
                 bar_ui.label(muted(Item::Panel(p).tip()));
@@ -504,10 +571,7 @@ impl ShaleApp {
             if resp.dragged() {
                 let (wa, wb) = drag_border(weights[i - 1], weights[i], all, full.height(), tops[i] - tops[i - 1] + resp.drag_delta().y);
                 for (k, w) in [(i - 1, wa), (i, wb)] {
-                    match self.side.layout.views.get_mut(k) {
-                        Some(v) => v.weight = w,
-                        None => self.side.peek_weight = w,
-                    }
+                    self.set_view_weight(k, w);
                 }
             }
             if resp.drag_stopped() {
@@ -566,7 +630,7 @@ impl ShaleApp {
             Cue::Zone { rect, .. } => {
                 painter.rect_filled(rect, CornerRadius::same(6), theme::palette().accent.gamma_multiply(0.22));
                 painter.rect_stroke(rect.shrink(2.0), CornerRadius::same(6), Stroke::new(2.0, theme::palette().accent), StrokeKind::Inside);
-                let galley = painter.layout("Drop to open this icon in a new view".into(), FontId::proportional(13.0), theme::palette().text_strong, rect.width() - 24.0);
+                let galley = painter.layout("Drop to open this icon in a new view".into(), theme::body_font(), theme::palette().text_strong, rect.width() - 24.0);
                 painter.galley(rect.center() - galley.size() / 2.0, galley, theme::palette().text_strong);
             }
             Cue::Refused | Cue::None => {}

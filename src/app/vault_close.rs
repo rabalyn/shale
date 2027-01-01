@@ -47,8 +47,43 @@ pub struct Remove {
     pub trash: bool,
 }
 
+/// What of `.shale/` is the person's content and stays when the folder is removed (SHAPE-096): the folders of the device details and of the own shape
+/// sets; [`is_kept`] adds the file of the own fields and its conflict copies.
+const KEPT_FOLDERS: [&str; 2] = ["devices", "shapes"];
+
+/// Is the entry `name` of `.shale/` the person's content?
+fn is_kept(name: &std::ffi::OsStr) -> bool {
+    let Some(name) = name.to_str() else { return false };
+    KEPT_FOLDERS.iter().any(|k| name.eq_ignore_ascii_case(k)) || (name.starts_with("device-fields") && name.ends_with(".toml"))
+}
+
+/// Remove `.shale/` except what [`is_kept`] says, and the folder itself when nothing of that is in it. A link is removed as a link.
+fn remove_state(tree: &TreeGuard, root: &Path) -> std::io::Result<()> {
+    tree.covers(root)?;
+    let path = root.join(".shale");
+    let mut kept = false;
+    for entry in std::fs::read_dir(&path)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if is_kept(&entry.file_name()) {
+            // an empty folder of that name holds nothing of the person: it goes, `remove_dir` takes no folder with anything in it
+            if !(kind.is_dir() && std::fs::remove_dir(entry.path()).is_ok()) {
+                kept = true;
+            }
+        } else if kind.is_dir() {
+            std::fs::remove_dir_all(entry.path())?;
+        } else {
+            remove_file_or_link(tree, &entry.path())?;
+        }
+    }
+    if kept {
+        return Ok(());
+    }
+    std::fs::remove_dir(&path)
+}
+
 /// Remove the folders `what` names from the vault folder `root`, and nothing else: not the notes,
-/// not the attachments, never a `.git`. There is no system trash in Shale, so this is a plain
+/// not the attachments, never a `.git`, and of `.shale/` not the person's content ([`is_kept`]). There is no system trash in Shale, so this is a plain
 /// delete limited to exactly `<root>/.shale` and `<root>/.trash`; a link by that name is removed
 /// as a link, never followed. Returns what could not be removed.
 pub fn remove_shale_files(tree: &TreeGuard, root: &Path, what: Remove) -> Vec<String> {
@@ -64,14 +99,21 @@ pub fn remove_shale_files(tree: &TreeGuard, root: &Path, what: Remove) -> Vec<St
         let removed = match std::fs::symlink_metadata(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
             Err(e) => Err(e),
+            Ok(m) if m.is_dir() && name == ".shale" => remove_state(tree, root),
             Ok(m) if m.is_dir() => std::fs::remove_dir_all(&path),
-            Ok(_) => std::fs::remove_file(&path),
+            Ok(_) => remove_file_or_link(tree, &path),
         };
         if let Err(e) = removed {
             problems.push(format!("Could not remove {name}/ from {}: {e}", root.display()));
         }
     }
     problems
+}
+
+/// Removes a file, or a link of either kind and never what it points to. On Windows a link to a folder (also a junction) is itself a
+/// folder, which `remove_file` refuses; `remove_dir` takes such a link, and no folder with anything in it.
+fn remove_file_or_link(_tree: &TreeGuard, path: &Path) -> std::io::Result<()> {
+    std::fs::remove_file(path).or_else(|e| if cfg!(windows) && std::fs::remove_dir(path).is_ok() { Ok(()) } else { Err(e) })
 }
 
 /// The text of the task that waits, which says what it waits for: a sync, the updates of the group lists, a chat save; with none of them it is a graph view that waits for the
@@ -122,19 +164,7 @@ impl ShaleApp {
         self.search = Default::default();
         self.tasks = TasksFilter::default();
         // the views that changed are written before they go (LINK-072)
-        // nothing unsaved: no lock is asked for. Unsaved: one try (the leave waited for the lock before, without freezing, `leave_blocked`); when it is not got the views
-        // go to the recovery folder and the person is told where. The window does not wait (SYNC-146)
-        if self.graphs.has_unsaved() {
-            match self.sync.tree.try_hold() {
-                Some(held) => {
-                    for problem in self.graphs.flush_all(&held) {
-                        self.toast(problem);
-                    }
-                    drop(held);
-                }
-                None => self.keep_unsaved_graph_views(),
-            }
-        }
+        self.save_changed_graph_views();
         self.graphs = crate::graph::Graphs::new();
         self.thread = Default::default();
         self.tag_learner = crate::import::tagwords::TagLearner::new();
@@ -166,6 +196,10 @@ impl ShaleApp {
         self.usage.places.linked = Default::default();
         // the folders are looked at again the next time the list is shown
         self.presence.clear();
+        // last, after the final writes into the vault: its folder is no longer watched (DATA-050)
+        if let Some(v) = self.vault.as_ref() {
+            crate::vault::place::forget(&v.root);
+        }
     }
 
     /// What a close or switch has to wait for: a move of files (VAULT-074), a running sync, the updates of the group lists in closed notes (#1431), a chat save that waits (CHAT-581), or a graph view with a change that waits while
@@ -183,16 +217,53 @@ impl ShaleApp {
         self.graphs.has_unsaved() && self.sync.tree.is_held()
     }
 
-    /// The lock is held by another job at the last moment: the bytes of each view that was not written go to the recovery folder (`graphs/<id>.json`), and the person is
-    /// told where, or that they could not be kept either (SYNC-146).
-    fn keep_unsaved_graph_views(&mut self) {
-        for (id, title, bytes) in self.graphs.unsaved_files(crate::scheduler::unix_now()) {
+    /// Write the graph views with a change that waits, for a leave of the vault and for the end of the program (LINK-072, #1550). Nothing unsaved: no lock is asked for.
+    /// Unsaved: one try (a leave waited for the lock before, without freezing, `leave_blocked`; the end waited with the settings of the vault). When the lock is not
+    /// got, or a write fails, the view goes to the recovery folder and the person is told where. Nothing waits (SYNC-146).
+    pub(super) fn save_changed_graph_views(&mut self) {
+        if !self.graphs.has_unsaved() {
+            return;
+        }
+        let (unwritten, in_use) = match self.sync.tree.try_hold() {
+            Some(held) => {
+                let (told, failed) = self.graphs.flush_all(&held);
+                drop(held);
+                for said in told {
+                    self.tell_of_graph_view(said);
+                }
+                (failed, false)
+            }
+            None => (self.graphs.unsaved_files(crate::scheduler::unix_now()), true),
+        };
+        self.keep_graph_views(unwritten, in_use);
+    }
+
+    /// A message about a graph view that is being saved for the last time: a toast, and at the end of the program, where nobody sees one, also on stderr.
+    fn tell_of_graph_view(&mut self, said: String) {
+        if self.program_end.ending() {
+            eprintln!("shale: {said}");
+        }
+        self.toast(said);
+    }
+
+    /// The bytes of each view that was not written go to the recovery folder (`graphs/<id>.json`), and the person is told where (`in_use`: the lock was held by
+    /// another job, else the write failed), or that they could not be kept either (SYNC-146).
+    fn keep_graph_views(&mut self, views: Vec<(crate::graph::GraphId, String, Vec<u8>)>, in_use: bool) {
+        for (id, title, bytes) in views {
             let rel = PathBuf::from("graphs").join(format!("{}.json", id.as_str()));
             let said = match self.place_text(&format!("graph-{}", id.as_str()), &rel, &bytes) {
-                Ok(file) => crate::i18n::tr_args("graph-view-kept-in-recovery", &[("name", title.as_str()), ("where", &file.display().to_string())]),
+                Ok(file) => {
+                    let place = file.display().to_string();
+                    let args = [("name", title.as_str()), ("where", place.as_str())];
+                    if in_use {
+                        crate::i18n::tr_args("graph-view-kept-in-recovery", &args)
+                    } else {
+                        crate::i18n::tr_args("graph-view-kept-after-failure", &args)
+                    }
+                }
                 Err(why) => crate::i18n::tr_args("graph-view-not-kept", &[("name", title.as_str()), ("why", why.as_str())]),
             };
-            self.toast(said);
+            self.tell_of_graph_view(said);
         }
     }
 

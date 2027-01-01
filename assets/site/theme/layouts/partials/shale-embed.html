@@ -41,6 +41,10 @@
 {{- $size := split $drawing "x" -}}{{- $dw := int (index $size 0) -}}{{- $dh := int (index $size 1) -}}
 {{- $shown := $w | default $dw -}}
 <img class="drawing" src="{{ $d | safeURL }}" alt="{{ $alt }}" width="{{ $shown }}" height="{{ div (mul $shown $dh) (cond (gt $dw 0) $dw 1) }}" loading="lazy">
+{{- /* the line of the makers below the drawing (SHAPE-113), text that Hugo escapes */ -}}
+{{- with index (hugo.Data.drawing_credits | default dict) $dest -}}
+<span class="shale-credits" style="display: block; font-size: max(0.8em, 8px)">{{ range . }}{{ with .text }}{{ . }}{{ end }}{{ with .shown }}({{ end }}{{ if .url }}<a href="{{ .url | safeURL }}">{{ .shown }}</a>{{ else }}{{ .shown }}{{ end }}{{ .after }}{{ end }}</span>
+{{- end -}}
 {{- else -}}
 <img src="{{ $d | safeURL }}" alt="{{ $alt }}"{{ with $attrs.width | default $w }} width="{{ . }}"{{ end }}{{ with $attrs.height | default $h }} height="{{ . }}"{{ end }}{{ with $title }} title="{{ . }}"{{ end }}{{ with $attrs.class }} class="{{ . }}"{{ end }}{{ with $attrs.align }} align="{{ . }}"{{ end }}{{ with $attrs.style }} style="{{ . | safeCSS }}"{{ end }} loading="lazy">
 {{- end -}}

@@ -1,0 +1,83 @@
+format = 1
+name = "NAV E 501"
+title = "AV-over-IP encoder with USB, 1G"
+description = "Puts HDMI and USB onto the network for NAV decoders."
+role = "encoder"
+keywords = ["nav", "av over ip", "encoder", "usb"]
+source = "Specifications NAV E 501, 5680-D8; NAV system brochure rev. D1 (article number)"
+body = "box"
+
+[[variants]]
+article = "60-1525-01"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "hdmi-loop"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out"
+
+[[ports]]
+id = "nav-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "NAV 1G LAN (PoE+)"
+protocol = "NAV"
+
+[[ports]]
+id = "ext-lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN EXT"
+
+[[ports]]
+id = "usb-c"
+kind = "usb"
+dir = "both"
+side = "bottom"
+label = "USB-C (host or device)"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR"
+modes = ["ir"]
+
+[[ports]]
+id = "contact-tally"
+kind = "contact"
+dir = "both"
+side = "bottom"
+label = "Contact / tally"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

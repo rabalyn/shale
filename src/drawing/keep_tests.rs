@@ -146,7 +146,7 @@ fn shown(name: &str, text: &str) -> (H, DrawingDoc) {
 
 /// Change the colour of a shape no line is bound to.
 fn edit_elsewhere(h: &mut H, d: &mut DrawingDoc) {
-    d.selection = vec![d.scene.live().find(|e| EDITED.contains(&e.id.as_str())).unwrap().id.clone()];
+    d.ed.selection = vec![d.scene.live().find(|e| EDITED.contains(&e.id.as_str())).unwrap().id.clone()];
     h.settle(d);
     h.click(d, "stroke:#e03131");
     assert!(d.dirty, "the edit is a change");
@@ -160,6 +160,21 @@ fn draw_003_opening_and_editing_something_else_keeps_every_arrow() {
         edit_elsewhere(&mut h, &mut d);
         h.settle(&mut d);
         assert_kept(name, &text, &d.file_text().unwrap());
+    }
+}
+
+/// The arrow of the plugin's sample does not stand on its anchor points: a save keeps it as the file has it.
+// spec: DRAW-003, DRAW-029
+#[test]
+fn draw_003_the_arrow_of_a_plugin_drawing_is_saved_as_it_was() {
+    let (mut h, mut d) = shown("Plan.excalidraw.md", PLUGIN);
+    edit_elsewhere(&mut h, &mut d);
+    h.settle(&mut d);
+    let saved = Scene::from_file_text(Path::new("Plan.excalidraw.md"), &d.file_text().unwrap()).unwrap();
+    let arrow = saved.elements.iter().find(|e| e.kind == "arrow").expect("the sample has an arrow");
+    let file = as_in_file(PLUGIN).into_iter().find(|e| e["type"] == "arrow").unwrap();
+    for (key, value) in [("x", json!(arrow.x)), ("y", json!(arrow.y)), ("width", json!(arrow.width)), ("height", json!(arrow.height)), ("points", json!(arrow.points))] {
+        assert!(same(&value, &file[key]), "{key}: {value} != {}", file[key]);
     }
 }
 
@@ -319,7 +334,7 @@ fn draw_003_every_form_of_binding_follows_a_moved_shape_and_undo_brings_it_back(
 fn draw_003_every_form_of_binding_follows_a_resized_shape() {
     let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
     let before = lines(&d.scene);
-    d.selection = vec!["boxb".into()];
+    d.ed.selection = vec!["boxb".into()];
     h.settle(&mut d);
     // the lower right handle stands a little outside the corner
     let grab = H::screen(&d, Pos2::new(400.0, 60.0)) + Vec2::splat(4.0);
@@ -344,7 +359,7 @@ fn draw_003_every_form_of_binding_follows_a_resized_shape() {
 fn draw_003_a_deleted_shape_lets_go_of_its_ends_and_undo_binds_them_again() {
     let (mut h, mut d) = shown("a.excalidraw", &bound_boxes());
     let before = lines(&d.scene);
-    d.selection = vec!["boxb".into()];
+    d.ed.selection = vec!["boxb".into()];
     h.settle(&mut d);
     delete_key(&mut h, &mut d);
     h.settle(&mut d);
@@ -367,7 +382,7 @@ fn draw_003_delete_right_after_undo_still_lets_go() {
     drag(&mut h, &mut d, grab, to);
     // no frame between the undo and the key: the ends are not seen again before the edit
     d.undo();
-    d.selection = vec!["boxb".into()];
+    d.ed.selection = vec!["boxb".into()];
     h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
     h.settle(&mut d);
     for form in 0..3 {
@@ -383,7 +398,7 @@ const FROM_BOXA: [(&str, f32); 4] = [("to-picture", 150.0), ("to-frame", 170.0),
 /// The full file shown, and "boxa" selected.
 fn boxa_selected() -> (H, DrawingDoc) {
     let (mut h, mut d) = shown("a.excalidraw", &json_text(&elements()));
-    d.selection = vec!["boxa".into()];
+    d.ed.selection = vec!["boxa".into()];
     h.settle(&mut d);
     (h, d)
 }
@@ -473,7 +488,7 @@ fn draw_003_undoing_twice_brings_a_dragged_end_back() {
     let (mut h, mut d) = shown("a.excalidraw", &text);
     let file = lines(&Scene::from_file_text(Path::new("a.excalidraw"), &text).unwrap());
     assert_eq!(lines(&d.scene), file);
-    d.selection = vec!["line0".into()];
+    d.ed.selection = vec!["line0".into()];
     h.settle(&mut d);
     // from the left side of boxb to its top
     let grab = H::screen(&d, Pos2::new(294.0, 20.0));
@@ -509,7 +524,7 @@ fn draw_003_hostile_bindings_never_panic_and_move_nothing_else() {
     let ids = ["odd0", "odd1", "odd2", "odd3", "odd4", "short"];
     let before: Vec<Vec<Pos2>> = ids.iter().map(|id| points(&d, id)).collect();
     let others = shapes(&d);
-    d.selection = vec!["boxa".into()];
+    d.ed.selection = vec!["boxa".into()];
     h.settle(&mut d);
     let grab = H::screen(&d, Pos2::new(50.0, 0.0));
     drag(&mut h, &mut d, grab, grab + Vec2::new(30.0, 30.0));
@@ -548,4 +563,48 @@ fn data_046_decimal_numbers_nobody_touched_are_written_as_they_were_read() {
     let lost: Vec<&String> = rows.iter().flatten().filter(|n| !written.contains(n.as_str())).collect();
     assert!(lost.is_empty(), "{} of {} numbers changed, for example {:?}", lost.len(), rows.len() * 4, lost.first());
     assert_eq!(Scene::parse(&once).unwrap().to_json(), once, "saving again changes nothing");
+}
+
+/// Two boxes with an arrow between them. A lists it beside an entry of another program that names nothing.
+fn listed_arrow() -> String {
+    let both = json!([{"id": "stale", "type": "arrow", "later": 1}, {"id": "wire", "type": "arrow"}]);
+    let all = [
+        with(shape("boxa", "rectangle", (0.0, 0.0), (100.0, 60.0)), "boundElements", both),
+        with(shape("boxb", "rectangle", (300.0, 0.0), (100.0, 60.0)), "boundElements", json!([{"id": "wire", "type": "arrow"}])),
+        with(shape("boxc", "rectangle", (600.0, 0.0), (100.0, 60.0)), "boundElements", json!([])),
+        arrow("wire", &[(106.0, 30.0), (294.0, 30.0)], binding(0, "boxa", [1.0, 0.5]), binding(0, "boxb", [0.0, 0.5])),
+    ];
+    json_text(&all)
+}
+
+fn assert_unbound(d: &DrawingDoc, how: &str) {
+    assert!(element_of(d, "wire").is_deleted, "{how}: the arrow is gone");
+    assert_eq!(element_of(d, "boxa").extra["boundElements"], json!([{"id": "stale", "type": "arrow", "later": 1}]), "{how}: the other entry stays");
+    assert_eq!(element_of(d, "boxb").extra["boundElements"], Value::Null, "{how}");
+    assert_eq!(element_of(d, "boxc").extra["boundElements"], json!([]), "{how}: a shape that is not named is not written");
+    assert_eq!(element_of(d, "boxc").version, 3, "{how}: nor touched");
+}
+
+// spec: DRAW-068
+#[test]
+fn draw_068_a_deleted_or_erased_arrow_leaves_no_entry_behind_and_undo_gives_the_same_bytes() {
+    for how in ["delete", "erase"] {
+        let (mut h, mut d) = shown("a.excalidraw", &listed_arrow());
+        let before = d.file_text().unwrap();
+        let on_arrow = H::screen(&d, Pos2::new(200.0, 30.0));
+        if how == "erase" {
+            // the keys are the canvas's only while the pointer is over it (DRAW-036)
+            h.frame(&mut d, vec![Event::PointerMoved(on_arrow)]);
+            h.key(&mut d, egui::Key::E, Modifiers::NONE);
+        }
+        h.click_at(&mut d, on_arrow);
+        if how == "delete" {
+            h.key(&mut d, egui::Key::Delete, Modifiers::NONE);
+        }
+        h.settle(&mut d);
+        assert_unbound(&d, how);
+        h.click(&mut d, "undo");
+        h.settle(&mut d);
+        assert_eq!(d.file_text().unwrap(), before, "{how}: one undo step, the same bytes");
+    }
 }

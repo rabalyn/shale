@@ -30,11 +30,32 @@ fn pal_007_the_app_lists_its_own_commands_each_where_it_makes_sense() {
     // the editor has the keyboard: the commands of the editor
     w.app.focus_editor();
     w.hl.frames(&mut w.app, 3);
-    assert_eq!(shale_ids(&w), ["shale:note.rename", "shale:folder.new", "shale:settings.tab", "shale:graph.new", "shale:group.insert", "shale:note.insert_menu", "shale:note.fold_all", "shale:note.unfold_all", "shale:note.change_type"]);
+    assert_eq!(
+        shale_ids(&w),
+        [
+            "shale:note.rename",
+            "shale:folder.new",
+            "shale:settings.tab",
+            "shale:graph.new",
+            "shale:group.insert",
+            "shale:note.insert_menu",
+            "shale:note.link_menu",
+            "shale:note.thesis_insert",
+            "shale:note.thesis_part",
+            "shale:note.thesis_captions",
+            "shale:note.cite",
+            "shale:note.reference",
+            "shale:note.label",
+            "shale:note.formula",
+            "shale:note.fold_all",
+            "shale:note.unfold_all",
+            "shale:note.change_type"
+        ]
+    );
     // and a selection: the commands that need one
     select_the_start_of_the_note(&mut w);
     assert!(w.app.palette_context(w.hl.ctx()).selection);
-    assert_eq!(shale_ids(&w).len(), 12, "{:?}", shale_ids(&w));
+    assert_eq!(shale_ids(&w).len(), 20, "{:?}", shale_ids(&w));
     // no note open: no command about a note
     w.app.show_view(crate::app::View::Keymap, false);
     w.hl.frames(&mut w.app, 3);

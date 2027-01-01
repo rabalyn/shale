@@ -11,6 +11,7 @@
 //! host keys and the words for a sign-in problem are those of git sync (SITE-064, SITE-075).
 
 mod message;
+mod own;
 mod process;
 
 #[cfg(test)]
@@ -33,7 +34,7 @@ use crate::personal_data::Finding;
 use crate::publish_rules::rules;
 use crate::vault::Vault;
 use crate::vault_state::{PublishSettings, VaultSettings};
-use process::{ok, run};
+use process::{ok, remote, run};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
@@ -56,8 +57,25 @@ pub enum Failure {
     /// The notes to publish hold what looks like personal data and nobody has checked it yet
     /// (SITE-092): the publish waits for the person (the window's dialog, or a command line flag).
     Personal(Vec<Finding>),
+    /// The site to publish has no note and the target holds an earlier one (SITE-109): the publish waits for the person.
+    NoNotes(NoNotes),
     /// What went wrong, in git's words or Shale's.
     Error(String),
+}
+
+/// A site without a note that would replace what is published now (SITE-109).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoNotes {
+    /// Why the site has no note, a sentence without its full stop.
+    pub why: String,
+    /// The person confirmed before that this vault takes the target over (SITE-074): the answer to this question keeps that.
+    pub take_over: bool,
+}
+
+impl NoNotes {
+    pub fn words(&self) -> String {
+        format!("{}. Publishing replaces the site that is there now with a page that says no notes are chosen.", self.why)
+    }
 }
 
 impl From<String> for Failure {
@@ -72,6 +90,7 @@ impl Failure {
         match self {
             Failure::Cancelled => "The publish was stopped; the target was not changed.".into(),
             Failure::Takeover(t) => format!("{} Publish again with --take-over to replace it.", t.words()),
+            Failure::NoNotes(n) => format!("{} Nothing was published. Publish again with --without-notes if that is what you want.", n.words()),
             Failure::Personal(found) => {
                 let list: Vec<String> = found.iter().map(|f| format!("  {}", f.words())).collect();
                 format!(
@@ -144,14 +163,20 @@ pub struct Request<'a> {
     pub vault: &'a Path,
     /// The media libraries of this device (MEDIA-014).
     pub libraries: &'a [Library],
+    /// Who made the shapes of a drawing that does not say it (SHAPE-113).
+    pub makers: &'a crate::shapes::makers::Lookup,
     /// `<data folder>/shale/vaults` (SITE-063).
     pub base: &'a Path,
     /// This computer's name, for the commit message.
     pub device: &'a str,
     /// The person confirmed that this vault takes the target over (SITE-074).
     pub take_over: bool,
+    /// The person wants the site without a note although an earlier one is published (SITE-109).
+    pub without_notes: bool,
     /// The person checked the personal data in the notes (SITE-092): the check is not made.
     pub checked: bool,
+    /// The drawings of the site have the line of the makers below them (SHAPE-113).
+    pub notices: bool,
     /// Where the publish runs, for the reading of the vault (DATA-040).
     pub side: Side<'a>,
 }
@@ -260,15 +285,18 @@ pub fn unconfirmed_words(url: &str, branch: &str) -> String {
 
 /// An address without what does not make it another one: letter case, a trailing slash, `.git`.
 fn same_address(a: &str, b: &str) -> bool {
-    let plain = |s: &str| s.trim().trim_end_matches('/').trim_end_matches(".git").trim_end_matches('/').to_ascii_lowercase();
     plain(a) == plain(b)
 }
 
+fn plain(address: &str) -> String {
+    address.trim().trim_end_matches('/').trim_end_matches(".git").trim_end_matches('/').to_ascii_lowercase()
+}
+
 /// The publish branch is never the branch the vault syncs with: a force-push there would replace
-/// the history of the notes.
+/// the history of the notes. The early look at the text as typed; [`own`] asks git before anything is sent.
 fn refuse_the_sync_remote(git: &Git, vault: &Path, url: &str) -> Result<(), String> {
     match git::remote_url(git, vault) {
-        Some(origin) if same_address(&origin, url) => Err("This is the address the vault syncs with. A publish replaces everything on its branch, so it needs a repository of its own.".into()),
+        Some(origin) if same_address(&origin, url) => Err(own::SAME_ADDRESS.into()),
         _ => Ok(()),
     }
 }
@@ -325,10 +353,10 @@ struct Tip {
 /// commit (no files) for its message.
 fn remote_tip(git: &Git, dir: &Path, branch: &str, cancel: &Cancel) -> Result<Tip, Failure> {
     let spec = format!("refs/heads/{branch}");
-    let listing = ok(git, dir, a!["ls-remote", "--heads", git::REMOTE, spec], cancel)?;
+    let listing = remote(git, dir, a!["ls-remote", "--heads", git::REMOTE, spec], cancel)?;
     let Some(sha) = listing.text().split_whitespace().next().map(str::to_string) else { return Ok(Tip { sha: None, meta: Meta::default() }) };
-    ok(git, dir, a!["fetch", "--quiet", "--no-tags", "--depth=1", "--filter=blob:none", git::REMOTE, spec], cancel)?;
-    let message = ok(git, dir, a!["log", "-1", "--format=%B", "FETCH_HEAD"], cancel)?;
+    let commit = git::transfer::last_commit(git, dir, branch, cancel).map_err(Failure::Error)?.ok_or(Failure::Cancelled)?;
+    let message = ok(git, dir, a!["log", "--no-walk", "--format=%B", commit], cancel)?;
     Ok(Tip { sha: Some(sha), meta: message::parse(&String::from_utf8_lossy(&message.stdout)) })
 }
 
@@ -372,9 +400,9 @@ pub fn personal_dry_run(req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -> 
         return Err(Failure::Error("Publishing is off for this vault (Settings → Add-ons → Publishing).".into()));
     }
     step("Working out the site…");
-    let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
+    let mut vault = Vault::open_existing(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
     vault.set_libraries(req.libraries);
-    let export = plan::build_with(&vault, false, cancel).map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e.into() })?;
+    let export = plan::build_with(&vault, false, req.makers, cancel).map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e.into() })?;
     let last = std::cell::Cell::new(usize::MAX);
     let mut progress = |done: usize, total: usize| {
         let percent = done * 100 / total.max(1);
@@ -426,9 +454,12 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
             return Err(Failure::Error("The publish settings changed while the site was worked out: publish again.".into()));
         }
         step("Working out the site…");
-        let mut vault = Vault::open(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
+        let mut vault = Vault::open_existing(req.vault).map_err(|e| format!("could not open {}: {e}", req.vault.display()))?;
         vault.set_libraries(req.libraries);
-        let export = plan::build_with(&vault, false, cancel)?;
+        let mut export = plan::build_with(&vault, false, req.makers, cancel)?;
+        if !req.notices {
+            export.leave_out_notices();
+        }
         let name = crate::publish_rules::choice::vault_name(&vault);
         if cancel.is_cancelled() {
             return Err(Failure::Cancelled);
@@ -445,6 +476,8 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
         Ok((export, name))
     })
     .map_err(|e| if cancel.is_cancelled() { Failure::Cancelled } else { e })?;
+    // before anything of the target is changed, the LFS store included (SITE-063)
+    own::refuse_the_notes_repository(git, req.vault, &dir, cancel)?;
     let lfs_files = export.media.iter().filter(|m| routed_to_lfs(m)).count();
     let lfs_installed = git.lfs_version().is_some();
     if lfs_files > 0 && !lfs_installed {
@@ -464,6 +497,10 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     if tip.sha.is_some() && !ours && !req.take_over {
         return Err(Failure::Takeover(Takeover { meta: tip.meta }));
     }
+    // before the media and the push: an earlier site is not replaced by one without notes unasked (SITE-109)
+    if let (Some(why), true, false) = (&export.empty_because, tip.sha.is_some(), req.without_notes) {
+        return Err(Failure::NoNotes(NoNotes { why: why.clone(), take_over: req.take_over }));
+    }
 
     if lfs_files > 0 {
         step("Uploading the media files…");
@@ -476,7 +513,7 @@ pub fn publish(git: &Git, req: &Request, cancel: &Cancel, step: &dyn Fn(&str)) -
     // another vault in between is not overwritten unseen (SITE-074)
     let lease = format!("--force-with-lease=refs/heads/{branch}:{}", tip.sha.as_deref().unwrap_or(""));
     let spec = format!("refs/heads/{branch}:refs/heads/{branch}");
-    ok(git, &dir, a!["push", "--quiet", lease, git::REMOTE, spec], cancel)?;
+    remote(git, &dir, a!["push", "--quiet", lease, git::REMOTE, spec], cancel)?;
 
     let summary = Summary { notes: export.notes.len(), media: export.media.len(), links: export.links, plain: export.plain, warnings: export.warnings, empty_because: export.empty_because };
     Ok(Published { summary, commit, meta })

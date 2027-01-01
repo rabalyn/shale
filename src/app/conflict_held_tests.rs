@@ -48,7 +48,7 @@ fn sync_145_keep_this_copy_is_one_hold_from_the_save_to_the_trash() {
         assert_eq!(crate::note_props::unstamped(&std::fs::read_to_string(root.join("Plan.md")).unwrap()), COPY_TEXT, "open: {open}");
         assert!(!root.join(COPY).exists() && in_trash(&root, "Plan (conflict"), "the copy is in the trash, open: {open}");
         assert_eq!(app.sync.tree.takes() - takes, 1, "one hold, open: {open}");
-        assert_eq!(app.sync.tree.waits(), 0, "open: {open}");
+        assert_eq!(app.sync.tree.waits_here(), 0, "open: {open}");
     }
 }
 
@@ -63,7 +63,7 @@ fn sync_145_keep_the_original_takes_the_lock_once_and_changes_only_the_copys_pla
     assert_eq!(std::fs::read_to_string(root.join("Plan.md")).unwrap(), ORIGINAL_TEXT);
     assert!(!root.join(COPY).exists() && in_trash(&root, "Plan (conflict"));
     assert_eq!(app.sync.tree.takes() - takes, 1);
-    assert_eq!(app.sync.tree.waits(), 0);
+    assert_eq!(app.sync.tree.waits_here(), 0);
 }
 
 // spec: SYNC-161

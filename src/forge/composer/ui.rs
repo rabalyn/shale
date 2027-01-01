@@ -177,10 +177,10 @@ pub fn reactions_row(ui: &mut Ui, st: &mut ForgeState, key: &ItemKey, comment: O
             let words = format!("{} {}", emoji(&r.content), r.count);
             if env.is_none() {
                 // (an account that may not write sees the counts as words: no button)
-                ui.label(RichText::new(words).size(12.5));
+                ui.label(RichText::new(words));
                 continue;
             }
-            let b = ui.selectable_label(r.mine, RichText::new(words).size(12.5));
+            let b = ui.selectable_label(r.mine, RichText::new(words));
             st.rects.push((format!("forge:react:{id}:{}", r.content), b.rect));
             if b.clicked() {
                 clicked = Some((r.content.clone(), r.mine));
@@ -225,6 +225,11 @@ pub fn new_buttons(ui: &mut Ui, st: &mut ForgeState, r: &ForgeRef) {
 /// The dialog of a new issue or pull request, while one is open.
 pub fn new_dialog(ui: &mut Ui, st: &mut ForgeState) {
     let Some((account, repo, form)) = st.composer.new_open.clone() else { return };
+    // one dialog, although each pane that shows a forge view asks for it (FRG-315)
+    let pass = ui.ctx().cumulative_pass_nr();
+    if st.composer.new_drawn.replace(pass) == Some(pass) {
+        return;
+    }
     let Some(env) = env_for(st, &account, &repo) else {
         st.composer.new_open = None;
         return;
@@ -335,7 +340,8 @@ fn fields(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bool {
         changed |= ui.checkbox(&mut e.fields.draft, tr("forge-compose-draft")).changed();
     }
     if e.form.has_text() {
-        let id = egui::Id::unique((&key, "body"));
+        // (of this `ui`: two panes may draw the box of one item, FRG-315)
+        let id = ui.make_persistent_id((&key, "body"));
         let (resp, edited) = body_edit(ui, &mut e.fields.body, id);
         rects.push((format!("forge:{word}:body"), resp.rect));
         changed |= edited;
@@ -363,7 +369,7 @@ fn labels_editor(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bo
     shown.extend(e.labels.added.iter().filter(|a| !env.item_labels.contains(a)).cloned());
     ui.horizontal_wrapped(|ui| {
         for name in &shown {
-            let r = ui.selectable_label(!e.labels.removed.contains(name), RichText::new(name).size(12.0));
+            let r = ui.selectable_label(!e.labels.removed.contains(name), RichText::new(name));
             rects.push((format!("forge:labels:label:{name}"), r.rect));
             if r.clicked() {
                 toggle_label(&mut e.labels, name, &env.item_labels);
@@ -373,7 +379,7 @@ fn labels_editor(ui: &mut Ui, e: &mut Entry, env: &Env, rects: &mut Rects) -> bo
     });
     ui.horizontal_wrapped(|ui| {
         for name in env.labels.iter().filter(|n| !shown.contains(n)) {
-            let r = ui.selectable_label(false, RichText::new(format!("＋ {name}")).size(12.0));
+            let r = ui.selectable_label(false, RichText::new(format!("＋ {name}")));
             rects.push((format!("forge:labels:add:{name}"), r.rect));
             if r.clicked() {
                 e.labels.added.push(name.clone());
@@ -422,7 +428,7 @@ fn label_chips(ui: &mut Ui, typed: &mut String, known: &[String], word: &str, re
     ui.horizontal_wrapped(|ui| {
         for name in known {
             let on = chosen.contains(name);
-            let r = ui.selectable_label(on, RichText::new(name).size(12.0));
+            let r = ui.selectable_label(on, RichText::new(name));
             rects.push((format!("forge:{word}:label:{name}"), r.rect));
             if r.clicked() {
                 if on {
@@ -530,7 +536,7 @@ fn preview_card(ui: &mut Ui, act: &Act, secret: Option<&str>, env: &Env, ready: 
         let body = build::body_of(act);
         let _ = text::draw_body(ui, body, false);
         ui.collapsing(tr("forge-preview-exact"), |ui| {
-            ui.add(egui::Label::new(RichText::new(body).monospace().size(12.5)).wrap());
+            ui.add(egui::Label::new(RichText::new(body).monospace()).wrap());
         });
         if let Some(found) = secret {
             ui.label(RichText::new(tr_args("forge-secret-warning", &[("start", found)])).color(pal.warn));
@@ -577,7 +583,7 @@ fn unsure_block(ui: &mut Ui, why: &str, looking: bool, found: Option<&Lookup>, w
     let pal = theme::palette();
     let mut intent = None;
     ui.label(RichText::new(tr_args("forge-unsure", &[("why", why)])).color(pal.warn));
-    ui.label(RichText::new(tr("forge-unsure-explain")).color(pal.muted).size(12.5));
+    ui.label(RichText::new(tr("forge-unsure-explain")).color(pal.muted));
     ui.horizontal_wrapped(|ui| {
         if looking {
             ui.add(crate::spinner::Spinner::new());

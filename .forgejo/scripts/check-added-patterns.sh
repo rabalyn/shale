@@ -27,8 +27,10 @@
 #   - a comment `// pattern-ok: <reason>` on the line or on the line directly above it
 #   - a line `pattern-ok: <rule-id> <path> <reason>` in a commit message of BASE..HEAD: the rule
 #     is allowed in that whole file
-# Exit 0: nothing failing. 1: failing findings. 2: usage error.
+# Exit 0: nothing failing. 1: failing findings. 2: usage error, or git failed.
 set -u
+# A git call that fails must not read as "nothing to check".
+stop() { echo "error: git $1 failed, nothing was checked" >&2; exit 2; }
 BASE="${1:-}"
 HEAD_REV="${2:-}"
 [ -n "$HEAD_REV" ] || { echo "usage: check-added-patterns.sh <base> <head>" >&2; exit 2; }
@@ -38,17 +40,19 @@ git rev-parse -q --verify "$HEAD_REV^{commit}" >/dev/null || { echo "error: $HEA
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 TAB=$(printf '\t')
-git log --format=%B "$BASE..$HEAD_REV" > "$TMP/messages"
+git log --format=%B "$BASE..$HEAD_REV" > "$TMP/messages" || stop log
 
 # raw findings: path <TAB> line <TAB> rule <TAB> text
-git -c core.quotepath=off diff -U0 -M --diff-filter=AMR "$BASE" "$HEAD_REV" -- '*.rs' ':(exclude)vendor' | awk '
+git -c core.quotepath=off diff -U0 -M --src-prefix=a/ --dst-prefix=b/ --diff-filter=AMR "$BASE" "$HEAD_REV" -- '*.rs' ':(exclude)vendor' > "$TMP/diff" || stop diff
+awk '
 function is_test(p,   n) {
   n = p; sub(/^.*\//, "", n)
   return (p ~ /(^|\/)tests\//) || n == "tests.rs" || n ~ /_tests\.rs$/ || n == "testdata.rs" || n == "test_dir.rs"
 }
 function hit(rule) { printf "%s\t%d\t%s\t%s\n", path, cur, rule, line }
-/^\+\+\+ / { path = substr($0, 7); sub(/\t.*$/, "", path); skip = ($0 ~ /^\+\+\+ \/dev\/null/); tst = is_test(path); next }
-/^@@ / { s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); sub(/[ ,].*$/, "", s); ln = s + 0; next }
+/^diff --git / { header = 1; next }
+header && /^\+\+\+ / { path = substr($0, 7); sub(/\t.*$/, "", path); skip = ($0 ~ /^\+\+\+ \/dev\/null/); tst = is_test(path); next }
+/^@@ / { header = 0; s = $0; sub(/^@@ -[0-9,]+ \+/, "", s); sub(/[ ,].*$/, "", s); ln = s + 0; next }
 /^\+/ && !skip {
   cur = ln; ln++
   line = substr($0, 2)
@@ -62,13 +66,13 @@ function hit(rule) { printf "%s\t%d\t%s\t%s\n", path, cur, rule, line }
   if (code ~ /cfg!\((test|debug_assertions)\)/) hit("cfg-test-branch")
   if (code ~ /#!?[[](allow|expect)[(]/) hit("allow-attr")
   if (code ~ /#[[]coverage[(]off[)][]]/) hit("coverage-off")
-}' | sort -t "$TAB" -k1,1 -k2,2n > "$TMP/raw"
+}' "$TMP/diff" | sort -t "$TAB" -k1,1 -k2,2n > "$TMP/raw"
 
 : > "$TMP/found"
 if [ -s "$TMP/raw" ]; then
   cut -f1 "$TMP/raw" | sort -u > "$TMP/paths"
   while IFS= read -r f; do
-    git show "$HEAD_REV:$f" > "$TMP/cur" 2>/dev/null || continue
+    git show "$HEAD_REV:$f" > "$TMP/cur" || stop show
     awk -F '\t' -v P="$f" -v RAW="$TMP/raw" -v MSG="$TMP/messages" '
       function ind(x) { match(x, /^[ \t]*/); return RLENGTH }
       function opens(x,   t) { t = x; return gsub(/[[({]/, "", t) - gsub(/[])}]/, "", x) }

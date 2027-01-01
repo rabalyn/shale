@@ -88,6 +88,22 @@ fn soc_061_a_poll_has_two_options_up_to_the_servers_limit_a_duration_and_two_swi
     assert_eq!(sent.text, "Tea or coffee?");
 }
 
+// spec: UX-004
+#[test]
+fn ux_004_esc_in_the_language_list_of_the_post_box_leaves_the_box_open() {
+    // the break: in `social/compose_ui.rs` delete `&& !listed`
+    let mut w = W::new("language-list");
+    open_box(&mut w, limits());
+    w.click("compose:language");
+    assert!(eframe::egui::Popup::is_any_open(&w.ctx), "the list is open");
+    for pressed in [true, false] {
+        w.frame(vec![Event::Key { key: eframe::egui::Key::Escape, physical_key: None, pressed, repeat: false, modifiers: eframe::egui::Modifiers::NONE }]);
+    }
+    w.frames(2);
+    assert!(!eframe::egui::Popup::is_any_open(&w.ctx));
+    assert!(w.app.social.compose.is_some(), "the Esc of the list closes the list only");
+}
+
 // spec: SOC-061
 #[test]
 fn soc_061_the_durations_stay_inside_what_the_server_allows_and_the_defaults_apply_without_an_answer() {

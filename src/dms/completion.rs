@@ -1,5 +1,5 @@
 //! The `[[d ` completion of Paperless-ngx documents (DMS-031 to DMS-038, DMS-065, ADR-0061, #969): after `[[`, the configured
-//! prefix and a blank, a title search runs on a background worker 250 ms after the last key, for at least two characters; the
+//! prefix and a blank, a search (DMS-014, DMS-070) runs on a background worker 250 ms after the last key, for at least two characters; the
 //! first pages of the last queries are kept for a minute, an answer to an older query than the one typed is dropped, and the
 //! list (under a "Paperless" header, eight rows in sight, the further pages as the person scrolls near its end, or one muted
 //! line) is drawn by the host. Nothing is ever asked without a configured server and the prefix (DMS-005, DMS-031).
@@ -120,7 +120,7 @@ pub(crate) fn backend_keeping(base: String, token: impl Fn() -> Option<Secret> +
             });
             search::plan(query, named.as_ref())
         };
-        let found = search::run(plan, &place, query, page, |s, at| client.search(&s.filter, &s.words, at)).map_err(|e| short_words(&e))?;
+        let found = search::run(plan, &place, query, page, |s, at| s.ask(&client, at)).map_err(|e| short_words(&e))?;
         let (correspondents, types) = names_for(&client, &names, &found.items, false, kept);
         let row = |h: &Hit| {
             let parts = [Some(h.created.clone()).filter(|c| !c.is_empty()), h.correspondent.and_then(|c| correspondents.get(&c).cloned()), h.document_type.and_then(|t| types.get(&t).cloned())];
@@ -506,7 +506,7 @@ impl Completion {
         }
         Some(
             match self.phase {
-                Phase::Idle => "Paperless: type at least two characters of the title",
+                Phase::Idle => "Paperless: type at least two characters",
                 Phase::Waiting | Phase::Searching => "Paperless: searching…",
                 // (the documents looked at did not hold the quoted words, and the server has more, DMS-067)
                 Phase::Done if self.rest().can_ask() => "Paperless: none found yet",
@@ -526,18 +526,18 @@ impl Completion {
         let area = egui::Area::new(id).order(egui::Order::Foreground).fixed_pos(pos).show(ui.ctx(), |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 ui.set_min_width(260.0);
-                ui.label(RichText::new(NAME).small().color(p.muted));
+                ui.label(RichText::new(NAME).color(p.muted));
                 if let Some(query) = search {
                     crate::link_prefix::search_field(ui, id, query);
                 }
                 near |= self.draw_rows(ui, &mut clicked);
                 if let Some(line) = self.status_line() {
-                    ui.label(RichText::new(line).small().color(p.muted));
+                    ui.label(RichText::new(line).color(p.muted));
                 }
                 near |= self.rest().show(ui);
-                ui.label(RichText::new(format!("↑↓ or Ctrl+J/K to move · Enter or click to pick{switch} · Esc to close")).small().color(p.faint));
+                ui.label(RichText::new(format!("↑↓ or Ctrl+J/K to move · Enter or click to pick{switch} · Esc to close")).color(p.faint));
                 if self.flip {
-                    ui.label(RichText::new("This pick does the other one of link and download").small().color(p.muted));
+                    ui.label(RichText::new("This pick does the other one of link and download").color(p.muted));
                 }
             });
         });

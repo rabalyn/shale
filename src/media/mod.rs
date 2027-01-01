@@ -30,6 +30,7 @@ pub mod picture_file;
 pub mod player;
 pub mod remake;
 pub mod shared_edit;
+pub mod take_back;
 #[cfg(test)]
 pub mod testdata;
 #[cfg(test)]
@@ -537,7 +538,7 @@ fn free_media_path(vault_root: &Path, folder: &MediaFolder, name: &str, date: (i
         rel = numbered_media_path(folder, name, date, i);
     }
     if let Some(p) = vault_root.join(&rel).parent() {
-        fs::create_dir_all(p)?;
+        crate::fsutil::make_dirs_in(vault_root, p)?;
     }
     Ok(rel)
 }
@@ -583,7 +584,7 @@ pub fn formula_svg_path(vault_root: &Path, note: &Path, date: (i32, u32, u32)) -
         crate::vault::write_path(vault_root, vault_root.join(&rel).parent().unwrap_or(vault_root))?;
         if fs::symlink_metadata(vault_root.join(&rel)).is_err() {
             if let Some(p) = vault_root.join(&rel).parent() {
-                fs::create_dir_all(p)?;
+                crate::fsutil::make_dirs_in(vault_root, p)?;
             }
             return Ok(rel);
         }

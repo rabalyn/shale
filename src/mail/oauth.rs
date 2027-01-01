@@ -894,7 +894,7 @@ mod tests {
             let (s2, _, body) = http_get(&format!("http://127.0.0.1:{port}/?code=good&state={state}"));
             (s1, s2, body)
         });
-        assert_eq!(p.wait_for_code(&cancel, Duration::from_secs(10)), Ok("good".into()));
+        assert_eq!(p.wait_for_code(&cancel, test_dir::HANG_GUARD), Ok("good".into()));
         let (s1, s2, body) = t.join().unwrap();
         assert_eq!((s1, s2), (400, 200));
         assert!(body.contains("close this tab"));
@@ -904,7 +904,7 @@ mod tests {
         let r = begin(&cfg).unwrap();
         let (port, state) = (r.port, r.state.clone());
         std::thread::spawn(move || http_get(&format!("http://127.0.0.1:{port}/?error=access_denied&state={state}")));
-        assert!(matches!(r.wait_for_code(&cancel, Duration::from_secs(10)), Err(OAuthError::Denied(t)) if t.contains("cancelled")));
+        assert!(matches!(r.wait_for_code(&cancel, test_dir::HANG_GUARD), Err(OAuthError::Denied(t)) if t.contains("cancelled")));
     }
 
     // spec: MAIL-084, MAIL-082, SEC-017
@@ -987,7 +987,7 @@ mod tests {
         }));
         let cancel = AtomicBool::new(false);
         let shown = Mutex::new(String::new());
-        let r = sign_in(&account, None, &cancel, Duration::from_secs(20), &|u| *shown.lock().unwrap() = u.to_string()).unwrap();
+        let r = sign_in(&account, None, &cancel, test_dir::HANG_GUARD, &|u| *shown.lock().unwrap() = u.to_string()).unwrap();
         assert_eq!(r.user.as_deref(), Some("ada@example.com"), "the ID token says who signed in");
         assert!(shown.lock().unwrap().contains("code_challenge="));
         let st = f2.lock().unwrap();
@@ -1172,7 +1172,7 @@ mod pretend_browser_tests {
         let a = account("oauth-pb-ok", &f);
         let (_guard, log) = pretend_browser(Visit::Approve);
         let shown = Mutex::new(Vec::<String>::new());
-        let r = sign_in(&a, None, &AtomicBool::new(false), Duration::from_secs(20), &|u| shown.lock().unwrap().push(u.to_string())).unwrap();
+        let r = sign_in(&a, None, &AtomicBool::new(false), test_dir::HANG_GUARD, &|u| shown.lock().unwrap().push(u.to_string())).unwrap();
         assert_eq!(r.user.as_deref(), Some("ada@example.com"));
         assert!(r.kept, "the keyring took the refresh token");
         assert_eq!(log.wait_callbacks(1), vec![200], "the callback said the sign-in worked");
@@ -1197,7 +1197,7 @@ mod pretend_browser_tests {
         forget(&a.id);
         // the person says no on the callback itself ...
         let (guard, log) = pretend_browser(Visit::Deny);
-        let r = sign_in(&a, None, &AtomicBool::new(false), Duration::from_secs(20), &|_| {});
+        let r = sign_in(&a, None, &AtomicBool::new(false), test_dir::HANG_GUARD, &|_| {});
         assert!(matches!(&r, Err(OAuthError::Denied(t)) if t.contains("cancelled")), "{r:?}");
         assert_eq!(log.wait_callbacks(1), vec![200], "the browser page tells the person that it is over");
         assert!(log.problems.lock().unwrap().is_empty());
@@ -1205,7 +1205,7 @@ mod pretend_browser_tests {
         // ... or the provider's own sign-in page redirects with the error
         f.state.lock().unwrap().deny = true;
         let (_guard, log) = pretend_browser(Visit::Approve);
-        let r = sign_in(&a, None, &AtomicBool::new(false), Duration::from_secs(20), &|_| {});
+        let r = sign_in(&a, None, &AtomicBool::new(false), test_dir::HANG_GUARD, &|_| {});
         assert!(matches!(&r, Err(OAuthError::Denied(_))), "{r:?}");
         assert!(log.problems.lock().unwrap().is_empty());
         let st = f.state.lock().unwrap();
@@ -1225,7 +1225,7 @@ mod pretend_browser_tests {
         let a = account("oauth-pb-state", &f);
         forget(&a.id);
         let (_guard, log) = pretend_browser(Visit::WrongStateThenApprove);
-        let r = sign_in(&a, None, &AtomicBool::new(false), Duration::from_secs(20), &|_| {});
+        let r = sign_in(&a, None, &AtomicBool::new(false), test_dir::HANG_GUARD, &|_| {});
         assert!(r.is_ok(), "{r:?}");
         assert_eq!(log.wait_callbacks(2), vec![400, 200], "the wrong state got an error page, the right one the success page");
         assert!(log.problems.lock().unwrap().is_empty());
@@ -1247,7 +1247,7 @@ mod pretend_browser_tests {
         assert_eq!(log.wait_callbacks(1), vec![400], "the wrong state is refused");
         assert!(rx.try_recv().is_err(), "and the sign-in keeps waiting");
         cancel.store(true, Ordering::SeqCst);
-        let r = rx.recv_timeout(Duration::from_secs(10)).expect("the job ended (the spinner stops)");
+        let r = rx.recv_timeout(test_dir::HANG_GUARD).expect("the job ended (the spinner stops)");
         assert_eq!(r.unwrap().err(), Some(OAuthError::Cancelled));
         assert!(f.state.lock().unwrap().token_requests.is_empty());
         assert!(secrets::mail_secret(&a.id, MailSecret::RefreshToken).is_none());
@@ -1263,7 +1263,7 @@ mod pretend_browser_tests {
         // time-out
         let (a2, f_port) = (a.clone(), f.port);
         let rx = crate::jobs::spawn(move || sign_in(&a2, None, &AtomicBool::new(false), Duration::from_millis(300), &|_| {}), || {});
-        let r = rx.recv_timeout(Duration::from_secs(10)).expect("the job ended (the spinner stops)");
+        let r = rx.recv_timeout(test_dir::HANG_GUARD).expect("the job ended (the spinner stops)");
         assert_eq!(r.unwrap().err(), Some(OAuthError::TimedOut));
         assert_eq!(log.opened.lock().unwrap().len(), 1);
         // cancel, as soon as the browser was opened
@@ -1272,7 +1272,7 @@ mod pretend_browser_tests {
         let rx = crate::jobs::spawn(move || sign_in(&a3, None, &c2, Duration::from_secs(60), &|_| {}), || {});
         log.wait_opened(2);
         cancel.store(true, Ordering::SeqCst);
-        let r = rx.recv_timeout(Duration::from_secs(10)).expect("the job ended (the spinner stops)");
+        let r = rx.recv_timeout(test_dir::HANG_GUARD).expect("the job ended (the spinner stops)");
         assert_eq!(r.unwrap().err(), Some(OAuthError::Cancelled));
         // the browser was given a good address both times and nothing was kept
         assert!(log.problems.lock().unwrap().is_empty(), "{:?}", log.problems.lock().unwrap());
@@ -1315,7 +1315,7 @@ mod pretend_browser_tests {
         assert!(TcpListener::bind(("127.0.0.1", port)).is_err(), "the listener is bound while it waits");
         let mine = listening_sockets(port);
         cancel.store(true, Ordering::SeqCst);
-        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).expect("the job ended").unwrap().err(), Some(OAuthError::Cancelled));
+        assert_eq!(rx.recv_timeout(test_dir::HANG_GUARD).expect("the job ended").unwrap().err(), Some(OAuthError::Cancelled));
         // The port is an ephemeral one, and the other tests of this binary (threads of one process) bind port 0 all the time:
         // one of them can be given this very port the moment Shale lets go of it, and keep it for its whole run (#659). So
         // "bind fails" does not say that Shale still listens. `sign_in` drops its listener before it returns, i.e. before
@@ -1342,7 +1342,7 @@ mod pretend_browser_tests {
         let (guard, log) = pretend_browser(Visit::Approve);
         let cancel = Arc::new(AtomicBool::new(false));
         f.state.lock().unwrap().cancel_on_exchange = Some(cancel.clone());
-        let r = sign_in(&a, None, &cancel, Duration::from_secs(20), &|_| {});
+        let r = sign_in(&a, None, &cancel, test_dir::HANG_GUARD, &|_| {});
         assert_eq!(r.err(), Some(OAuthError::Cancelled));
         assert_eq!(log.wait_callbacks(1), vec![200]);
         assert_eq!(f.state.lock().unwrap().token_requests.len(), 1, "the code was traded: the token did arrive");
@@ -1352,7 +1352,7 @@ mod pretend_browser_tests {
         f.state.lock().unwrap().cancel_on_exchange = None;
         drop(guard);
         let (_guard, _log) = pretend_browser(Visit::Approve);
-        let r = sign_in(&a, None, &AtomicBool::new(false), Duration::from_secs(20), &|_| {}).unwrap();
+        let r = sign_in(&a, None, &AtomicBool::new(false), test_dir::HANG_GUARD, &|_| {}).unwrap();
         assert!(r.kept && is_signed_in(&a));
         forget(&a.id);
     }

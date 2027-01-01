@@ -122,7 +122,7 @@ impl Embeds {
         let fs = Pos2::new(e.buttons.right() - 10.0 - BUTTON_R, e.buttons.top() + 10.0 + BUTTON_R);
         let hundred = Pos2::new(fs.x - 2.0 * BUTTON_R - 8.0, fs.y);
         if round_button(ui, &painter, hundred, id.with("natural"), opacity, "100 %", |p, c, col| {
-            p.text(c, egui::Align2::CENTER_CENTER, "100%", egui::FontId::proportional(10.5), col);
+            p.text(c, egui::Align2::CENTER_CENTER, "100%", crate::theme::mark_font(), col);
         }) {
             did.natural = true;
         }
@@ -191,7 +191,7 @@ fn handle_rect(r: Rect, sx: i8, sy: i8) -> Rect {
 /// and fully opaque under the mouse. True when it was clicked.
 fn round_button(ui: &Ui, painter: &Painter, at: Pos2, id: Id, opacity: f32, label: &str, mark: impl FnOnce(&Painter, Pos2, Color32)) -> bool {
     let r = ui.interact(Rect::from_center_size(at, Vec2::splat(BUTTON_R * 2.0)), id, Sense::click_and_drag());
-    let r = crate::clickable::pointer(r);
+    let r = crate::clickable::ringed(ui, r);
     r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
     let alpha = button_alpha(opacity, r.hovered());
     painter.circle_filled(at, BUTTON_R, Color32::from_black_alpha(alpha));

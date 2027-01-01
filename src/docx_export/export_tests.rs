@@ -2032,12 +2032,12 @@ mod dialog_tests {
         // a job that has ended hands its result over once
         let nothing = fake_pandoc(&sub("nothing"), "exit 7");
         assert!(d.start(job_with(nothing, &dir, "x\n"), crate::one_state::Mark::now(&dir).unwrap(), || {}));
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         let got = loop {
             if let Some(g) = d.poll() {
                 break g;
             }
-            assert!(start.elapsed() < Duration::from_secs(30), "the job ends");
+            assert!(std::time::Instant::now() < end, "the job ends");
             std::thread::sleep(Duration::from_millis(5));
         };
         assert!(got.unwrap_err().contains("pandoc has no default reference document") && d.poll().is_none() && !d.working());

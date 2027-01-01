@@ -6,6 +6,8 @@
 pub(crate) mod addon_accounts;
 #[cfg(test)]
 mod addon_accounts_ui_tests;
+#[cfg(test)]
+pub(crate) mod addon_english_search_tests;
 mod addon_fields;
 #[cfg(test)]
 mod addon_fields_ui_tests;
@@ -33,6 +35,7 @@ mod clipper_page_ui_tests;
 mod data;
 #[cfg(test)]
 mod data_ui_tests;
+mod drawing_colours;
 mod drawings;
 mod editor;
 pub(crate) mod find;
@@ -65,6 +68,8 @@ mod vault;
 mod vault_ui_tests;
 mod vim;
 
+#[cfg(test)]
+mod drawing_colours_ui_tests;
 #[cfg(test)]
 mod drawings_ui_tests;
 #[cfg(test)]
@@ -215,6 +220,8 @@ fn page_about(key: addon_tabs::AddonKey) -> &'static str {
     }
 }
 
+/// How far one Shift+arrow moves the border of the tab list.
+const TAB_STEP: f32 = 20.0;
 /// How far to either side of the border between the tab list and the page its handle reaches
 /// (points, CFG-041).
 const TAB_GRAB: f32 = 4.0;
@@ -289,6 +296,51 @@ pub fn last_tab(ctx: &Context) -> SettingsTab {
 }
 
 impl ShaleApp {
+    /// The border between the tab list (drawn at `list`, `width` wide) and the page: a handle (CFG-041).
+    fn tab_border(&mut self, ui: &mut Ui, drag_id: Id, list: egui::Rect, width: f32, dialog_width: f32) {
+        // the border between the list and the page: a handle (CFG-041)
+        let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, ui.available_height()), egui::Sense::hover());
+        let grip = ui.interact(line.expand2(egui::vec2(TAB_GRAB, 0.0)), drag_id.with("grip"), egui::Sense::click_and_drag());
+        // by keyboard: Tab to the border, then Shift+Left and Shift+Right
+        crate::clickable::focus_ring(ui, &grip);
+        if grip.has_focus() {
+            ui.memory_mut(|m| m.set_focus_lock_filter(grip.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
+            let pressed = |key| ui.input_mut(|i| i.consume_key(egui::Modifiers::SHIFT, key));
+            let by = if pressed(egui::Key::ArrowRight) {
+                TAB_STEP
+            } else if pressed(egui::Key::ArrowLeft) {
+                -TAB_STEP
+            } else {
+                0.0
+            };
+            if by != 0.0 {
+                self.cfg.settings_tab_width = Some(clamp_tab_width(width + by, dialog_width).round() as u32);
+                self.save_config();
+            }
+        }
+        let stroke = if grip.hovered() || grip.dragged() { ui.visuals().widgets.hovered.bg_stroke } else { ui.visuals().widgets.noninteractive.bg_stroke };
+        ui.painter().vline(line.center().x, line.y_range(), stroke);
+        if grip.hovered() || grip.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if grip.dragged() {
+            if let Some(p) = grip.interact_pointer_pos() {
+                // the border stays under the pointer
+                let w = clamp_tab_width(p.x - (line.center().x - list.right()) - list.left(), dialog_width);
+                ui.ctx().data_mut(|d| d.insert_temp(drag_id, w));
+            }
+        }
+        if grip.drag_stopped() {
+            if let Some(w) = ui.ctx().data_mut(|d| d.remove_temp::<f32>(drag_id)) {
+                self.cfg.settings_tab_width = Some(w.round() as u32);
+                self.save_config();
+            }
+        } else if grip.double_clicked() {
+            self.cfg.settings_tab_width = None;
+            self.save_config();
+        }
+    }
+
     /// The content of the dialog: the tab list and the page of the chosen tab. What the page asks
     /// of the dialog is added to `asks`.
     pub fn settings_body(&mut self, ui: &mut Ui, vault_path: &mut String, tab: &mut SettingsTab, keys: &mut KeyDialog, asks: &mut Asks) {
@@ -322,30 +374,7 @@ impl ShaleApp {
                     }
                 });
             });
-            // the border between the list and the page: a handle (CFG-041)
-            let (line, _) = ui.allocate_exact_size(egui::vec2(1.0, ui.available_height()), egui::Sense::hover());
-            let grip = ui.interact(line.expand2(egui::vec2(TAB_GRAB, 0.0)), drag_id.with("grip"), egui::Sense::click_and_drag());
-            let stroke = if grip.hovered() || grip.dragged() { ui.visuals().widgets.hovered.bg_stroke } else { ui.visuals().widgets.noninteractive.bg_stroke };
-            ui.painter().vline(line.center().x, line.y_range(), stroke);
-            if grip.hovered() || grip.dragged() {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-            }
-            if grip.dragged() {
-                if let Some(p) = grip.interact_pointer_pos() {
-                    // the border stays under the pointer
-                    let w = clamp_tab_width(p.x - (line.center().x - list.response.rect.right()) - list.response.rect.left(), dialog_width);
-                    ui.ctx().data_mut(|d| d.insert_temp(drag_id, w));
-                }
-            }
-            if grip.drag_stopped() {
-                if let Some(w) = ui.ctx().data_mut(|d| d.remove_temp::<f32>(drag_id)) {
-                    self.cfg.settings_tab_width = Some(w.round() as u32);
-                    self.save_config();
-                }
-            } else if grip.double_clicked() {
-                self.cfg.settings_tab_width = None;
-                self.save_config();
-            }
+            self.tab_border(ui, drag_id, list.response.rect, width, dialog_width);
             ui.vertical(|ui| {
                 if *tab != SettingsTab::Keybindings {
                     self.keymap.recording = false;
@@ -385,7 +414,7 @@ impl ShaleApp {
                 }
             });
         });
-        anchor::end(ui.ctx());
+        anchor::end(ui);
     }
 
     /// What stays above the tabs and the page when the page scrolls: the search over all settings

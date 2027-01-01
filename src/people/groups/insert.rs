@@ -15,13 +15,27 @@ pub enum How {
     Link,
     /// the group block of PPL-042
     People,
+    /// the group block with an open tick box in front of every person (PPL-080)
+    Boxes,
+}
+
+impl How {
+    /// The answer of the question what to insert (PPL-041, PPL-080), by the number of its option.
+    pub fn of_choice(i: usize) -> How {
+        match i {
+            0 => How::Link,
+            1 => How::People,
+            _ => How::Boxes,
+        }
+    }
 }
 
 /// The text for the group whose link is `group_link` and whose members' links are `people`.
 pub fn text(how: How, group_link: &str, people: &[String]) -> String {
     match how {
         How::Link => group_link.to_string(),
-        How::People => block::render(group_link, people),
+        How::People => block::render(group_link, people, false),
+        How::Boxes => block::render(group_link, people, true),
     }
 }
 
@@ -31,7 +45,7 @@ pub fn for_group(vault: &Vault, books: &[String], group: &Path, from: Option<&Pa
     let group_link = link_for(vault, group, from)?;
     let people: Vec<String> = match how {
         How::Link => vec![],
-        How::People => {
+        How::People | How::Boxes => {
             let note = vault.notes.get(group)?;
             // with the name the group writes for each (PPL-072)
             found_members(vault, books, group, &note.text).0.iter().filter_map(|(p, alias)| member_link(vault, p, alias.as_deref(), from)).collect()

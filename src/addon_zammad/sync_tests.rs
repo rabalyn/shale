@@ -9,6 +9,7 @@ use crate::extension::app::testkit::{wait_for, waker};
 use crate::extension::services::propose::Outcome;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 
 /// The bytes of the log that two tickets have: 5000 of them, as the media index (IMP-102) looks only at files from 4096 bytes on.
 fn log_bytes() -> Vec<u8> {
@@ -228,9 +229,19 @@ fn ext_058_the_task_of_a_run_leaves_the_busy_list_with_the_run_and_not_after_the
     rig.server(|z| seed(z, 2));
     // the add-on is wired (a frame has run) before the runs, as in the window
     rig.app.pump(&enabled);
-    assert_eq!(rig.sync().outcome, Ran::Done);
     // (the add-on has no message that ends a task: its last `progress` stays in the list for 120 s unless the host ends it)
-    assert_eq!(rig.sync().outcome, Ran::Done);
+    for _ in 0..2 {
+        rig.try_start().unwrap();
+        let mut done = Vec::new();
+        wait_for("the sync to end", || {
+            // a frame starts what waits: the pump above asked the add-on for its caches, and a sync waits until that is answered (EXT-412)
+            rig.app.schedule(&rig.addons, &enabled, Some(&rig.root), "me", &waker(), Instant::now());
+            done.extend(rig.app.poll_syncs());
+            !done.is_empty()
+        });
+        assert_eq!(done[0].outcome, Ran::Done);
+        rig.app.settle_proposals(&mut rig.vault, &rig.grants);
+    }
     for _ in 0..3 {
         rig.app.pump(&enabled);
     }

@@ -365,9 +365,9 @@ mod tests {
         assert!(r.is_err() && stop.load(Ordering::Relaxed), "the panic comes out instead of a hang");
     }
 
-    /// Wait up to `secs` for `ok`.
-    fn wait_for(secs: f64, mut ok: impl FnMut() -> bool) -> bool {
-        let end = std::time::Instant::now() + Duration::from_secs_f64(secs);
+    /// Wait up to `limit` for `ok`.
+    fn wait_for(limit: Duration, mut ok: impl FnMut() -> bool) -> bool {
+        let end = std::time::Instant::now() + limit;
         while std::time::Instant::now() < end {
             if ok() {
                 return true;
@@ -408,11 +408,11 @@ mod tests {
     fn a_video_with_sound_shows_frames_by_the_sound_clock_and_ends() {
         playing("clip.mp4", |shared, slot, _| {
             shared.set_playing(true);
-            assert!(wait_for(5.0, || slot.lock().unwrap().is_some()), "a frame arrives");
-            assert!(wait_for(20.0, || shared.position_secs() > 0.3), "the sound clock runs");
+            assert!(wait_for(test_dir::HANG_GUARD, || slot.lock().unwrap().is_some()), "a frame arrives");
+            assert!(wait_for(test_dir::HANG_GUARD, || shared.position_secs() > 0.3), "the sound clock runs");
             let frame = slot.lock().unwrap().take();
             assert!(frame.is_none_or(|f| f.size == [160, 90]));
-            assert!(wait_for(6.0, || shared.is_finished()), "the end is reported after about a second");
+            assert!(wait_for(test_dir::HANG_GUARD, || shared.is_finished()), "the end is reported after about a second");
             assert!(shared.position_secs() > 0.8, "{}", shared.position_secs());
         });
     }
@@ -421,12 +421,12 @@ mod tests {
     #[test]
     fn a_video_without_sound_is_timed_by_silence() {
         playing("clip-silent.mp4", |shared, slot, _| {
-            assert!(wait_for(5.0, || slot.lock().unwrap().is_some()), "the first frame shows although it is paused");
+            assert!(wait_for(test_dir::HANG_GUARD, || slot.lock().unwrap().is_some()), "the first frame shows although it is paused");
             std::thread::sleep(Duration::from_millis(200));
             assert!(shared.position_secs() < 0.01, "paused: the clock stands");
             shared.set_playing(true);
-            assert!(wait_for(20.0, || shared.position_secs() > 0.3), "the frame clock runs");
-            assert!(wait_for(6.0, || shared.is_finished()), "and ends at the length of the video");
+            assert!(wait_for(test_dir::HANG_GUARD, || shared.position_secs() > 0.3), "the frame clock runs");
+            assert!(wait_for(test_dir::HANG_GUARD, || shared.is_finished()), "and ends at the length of the video");
         });
     }
 
@@ -434,13 +434,13 @@ mod tests {
     #[test]
     fn a_seek_restarts_the_pictures_at_the_new_place() {
         playing("clip.mp4", |shared, slot, _| {
-            assert!(wait_for(5.0, || slot.lock().unwrap().is_some()), "the first frame");
+            assert!(wait_for(test_dir::HANG_GUARD, || slot.lock().unwrap().is_some()), "the first frame");
             slot.lock().unwrap().take();
             shared.set_playing(true);
-            assert!(wait_for(20.0, || shared.position_secs() > 0.1));
+            assert!(wait_for(test_dir::HANG_GUARD, || shared.position_secs() > 0.1));
             shared.seek(0.7);
             // the fixture is red at the start and blue at the end: a frame after the seek is bluish
-            assert!(wait_for(5.0, || slot.lock().unwrap().as_ref().is_some_and(|f| f.pixels[45 * 160 + 80].b() > f.pixels[45 * 160 + 80].r())), "a frame of the second half");
+            assert!(wait_for(test_dir::HANG_GUARD, || slot.lock().unwrap().as_ref().is_some_and(|f| f.pixels[45 * 160 + 80].b() > f.pixels[45 * 160 + 80].r())), "a frame of the second half");
             assert!(shared.position_secs() >= 0.6);
         });
     }
@@ -460,11 +460,11 @@ mod tests {
             playing_with(&tools, clip, |shared, slot, _| {
                 // play at once: the 1 s clip must not run out while there is no picture yet
                 shared.set_playing(true);
-                assert!(wait_for(8.0, || slot.lock().unwrap().is_some()), "{clip}: a frame arrives");
+                assert!(wait_for(test_dir::HANG_GUARD, || slot.lock().unwrap().is_some()), "{clip}: a frame arrives");
                 assert!(!shared.is_finished(), "{clip}: not over before the first picture");
                 assert!(shared.position_secs() < 0.2, "{clip}: the clock waited for the picture: {}", shared.position_secs());
-                assert!(wait_for(20.0, || shared.position_secs() > 0.3), "{clip}: then it runs");
-                assert!(wait_for(6.0, || shared.is_finished()), "{clip}: and the clip ends");
+                assert!(wait_for(test_dir::HANG_GUARD, || shared.position_secs() > 0.3), "{clip}: then it runs");
+                assert!(wait_for(test_dir::HANG_GUARD, || shared.is_finished()), "{clip}: and the clip ends");
             });
         }
     }

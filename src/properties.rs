@@ -43,7 +43,7 @@ mod types;
 mod write;
 
 pub use convert::{convert, Conversion};
-pub use links::{segments, Segment};
+pub use links::{external_links, segments, ExternalLink, Segment};
 pub use types::{infer, is_date, is_datetime, is_number, Declared, PropType, MAX_TYPES_BYTES};
 pub use write::{editable, scalar, write, Value};
 

@@ -299,7 +299,7 @@ impl MailView {
                 let by = now as isize - top.at as isize;
                 if by != 0 {
                     self.visible = now..self.visible.end.saturating_add_signed(by);
-                    self.paging.offset = (self.paging.offset + by as f32 * crate::mail::view::ROW_H).max(0.0);
+                    self.paging.offset = (self.paging.offset + by as f32 * crate::mail::view::row_h()).max(0.0);
                     self.paging.shifted = true;
                 }
             }

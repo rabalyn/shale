@@ -7,7 +7,7 @@ The **formula builder** is a dialog for writing and changing formulas without ty
 
 # Opening the builder
 
-The button **Σ Formula…** of the thesis bar (see [[Editor]], "The thesis bar") opens it. It works on the note, or on the table cell you are editing, as the other buttons of the bar do. The action is `note.formula`; it has no key at first, so bind one in Settings → Keybindings (scope Note view, see [[Keyboard shortcuts]]) if you want it on the keyboard.
+The button **Σ Formula…** of the thesis bar (see [[Editor]], "The thesis bar") opens it. It works on the note, or on the table cell you are editing, as the other buttons of the bar do. Its key is **Alt+Shift+E** while the bar is shown (`note.formula`, no key on macOS; change it in Settings → Keybindings, scope Note view, see [[Keyboard shortcuts]]).
 
 What the dialog starts with depends on where the cursor was:
 

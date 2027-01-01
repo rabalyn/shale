@@ -222,3 +222,26 @@ fn board_031_the_landscape_comes_from_geometry_for_every_class_and_pdflscape_is_
         assert!(at(&tex, "\n\\shaleLandscape\n") < at(&tex, "\n\\shalePortrait\n"));
     }
 }
+
+// spec: SHAPE-113, BOARD-031
+#[test]
+fn shape_113_latex_writes_the_line_as_a_paragraph_below_the_frame_in_a_boards_cards_and_in_a_folders_book() {
+    let drawing = crate::pdf::credits_tests::drawing();
+    let note = "---\nstatus: todo\n---\n![[m.excalidraw]]\n";
+    let (v, _d) = vault("credits", &[("Board.md", SPRINT.as_bytes()), ("Alpha.md", note.as_bytes()), ("m.excalidraw", drawing.as_bytes())]);
+    let set = tuda_set(SetSettings::default());
+    let plan = crate::pdf::book::plan(&v, Path::new("")).unwrap();
+    let request = super::book::BookRequest { vault: &v, plan: &plan, opts: &ExportOptions::for_note(), set: &set, kind: kind(&set, "thesis"), fields: &fields(&[("author", "Ada")]), fonts: None };
+    let book = super::book::write_book(&request).unwrap().tex;
+    let board = tex_of(&v, "thesis");
+    for (what, tex) in [("folder book", &book), ("board", &board)] {
+        let line = at(tex, "\\nopagebreak\n{\\footnotesize\\noindent ");
+        // the frame's paragraph ends before it, and its own ends inside the group of its size
+        assert!(tex[..line].ends_with("\\par\n"), "{what}: {}", &tex[..line]);
+        let end = tex[line..].find("\\par}").map(|e| line + e).unwrap_or_else(|| panic!("{what}: {tex}"));
+        assert!(tex[line..end].contains("Bright Light"), "{what}: {tex}");
+    }
+    // the pages of the board itself draw no drawing, so they have no line
+    let pages = &board[at(&board, "\n\\shaleLandscape\n")..at(&board, "\n\\shalePortrait\n")];
+    assert!(!pages.contains("\\footnotesize\\noindent") && !pages.contains("\\includegraphics"), "{pages}");
+}

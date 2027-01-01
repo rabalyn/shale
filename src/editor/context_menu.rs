@@ -12,6 +12,8 @@ impl NoteEditor {
     /// Draw the grids of the tables, then open the menu where `right_click` was: not in the box of a table cell being edited.
     pub(super) fn paint_tables_and_menu(&mut self, ui: &mut Ui, (view, text): (&View, &str), cx: &TableCx, rel: &Path, right_click: Option<Pos2>) {
         let grid = self.paint_tables(ui, view, cx, rel, right_click);
+        self.cell_table_menu(ui.ctx(), (text, rel));
+        self.show_table_menu(ui.ctx(), (text, rel));
         if let Some(p) = right_click.filter(|_| grid != Some(None)) {
             self.open_menu(ui, text, rel, (view, p), grid.flatten());
         }

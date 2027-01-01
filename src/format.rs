@@ -1,6 +1,7 @@
 //! The text transforms of the formatting toolbar (EDIT-027): what a button does to the note's text
 //! and selection. Pure functions on a string and a byte selection, no UI.
 
+use crate::callout::attendees::line_break;
 use crate::colour_tags::{self, Kind, Run};
 use std::ops::Range;
 
@@ -45,7 +46,8 @@ pub enum Cmd {
 /// The new text and the new selection (bytes).
 pub type Out = (String, Range<usize>);
 
-/// Do `cmd` to `text` with the selection `sel` (bytes; a cursor is an empty range). `None`: nothing to do.
+/// Do `cmd` to `text` with the selection `sel` (bytes; a cursor is an empty range). `None`: nothing to do. A line break that is
+/// written has the note's line ending, and the lines that are not touched stay byte for byte (EDIT-503).
 pub fn apply(cmd: Cmd, text: &str, sel: Range<usize>) -> Option<Out> {
     let sel = clamp(text, sel);
     match cmd {
@@ -176,7 +178,9 @@ fn clamp(text: &str, sel: Range<usize>) -> Range<usize> {
         }
         i
     };
-    let (a, b) = (fix(sel.start), fix(sel.end));
+    // nothing is written between the `\r` and the `\n` of one line end
+    let whole = |i: usize| if text[..i].ends_with('\r') && text[i..].starts_with('\n') { i - 1 } else { i };
+    let (a, b) = (whole(fix(sel.start)), whole(fix(sel.end)));
     a.min(b)..a.max(b)
 }
 
@@ -315,7 +319,8 @@ fn lines(text: &str, sel: Range<usize>, f: impl Fn(&[Target]) -> Vec<String>) ->
     let mut cursor_at = None;
     for (k, r) in touched.iter().enumerate() {
         if k > 0 {
-            out.push('\n');
+            // the line end as it was
+            out.push_str(&text[touched[k - 1].end..r.start]);
         }
         let start = out.len();
         match idx.iter().position(|i| *i == k) {
@@ -897,11 +902,14 @@ fn code_block(text: &str, sel: Range<usize>) -> Option<Out> {
     let blank = sel.is_empty() && text[a..b].trim().is_empty();
     // already fenced: the fences go
     let before = text[..a].strip_suffix('\n').map(|t| &t[t.rfind('\n').map_or(0, |p| p + 1)..]);
-    let after = text[b..].strip_prefix('\n').map(|t| &t[..t.find('\n').unwrap_or(t.len())]);
-    if let (Some(f1), Some(f2)) = (before, after) {
+    let after = break_at(text, b).map(|sep| {
+        let t = &text[b + sep.len()..];
+        (sep, t[..t.find('\n').unwrap_or(t.len())].trim_end_matches('\r'))
+    });
+    if let (Some(f1), Some((sep, f2))) = (before, after) {
         if f1.trim_start().starts_with("```") && f2.trim() == "```" && !blank {
             let start = a - 1 - f1.len();
-            let end = b + 1 + f2.len();
+            let end = b + sep.len() + f2.len();
             let mut out = String::from(&text[..start]);
             out.push_str(&text[a..b]);
             let e = out.len();
@@ -909,50 +917,61 @@ fn code_block(text: &str, sel: Range<usize>) -> Option<Out> {
             return Some((out, start..e));
         }
     }
+    let nl = line_break(text);
+    let (open, close) = (format!("```{nl}"), format!("{nl}```"));
     if blank {
         let mut out = String::from(&text[..a]);
-        out.push_str("```\n");
+        out.push_str(&open);
         let at = out.len();
-        out.push_str("\n```");
+        out.push_str(&close);
         out.push_str(&text[b..]);
         return Some((out, at..at));
     }
     if sel.is_empty() {
         // an empty fence after the cursor's line
         let mut out = String::from(&text[..b]);
-        out.push_str("\n```\n");
+        out.push_str(nl);
+        out.push_str(&open);
         let at = out.len();
-        out.push_str("\n```");
+        out.push_str(&close);
         out.push_str(&text[b..]);
         return Some((out, at..at));
     }
     let mut out = String::from(&text[..a]);
-    out.push_str("```\n");
+    out.push_str(&open);
     let s = out.len();
     out.push_str(&text[a..b]);
     let e = out.len();
-    out.push_str("\n```");
+    out.push_str(&close);
     out.push_str(&text[b..]);
     Some((out, s..e))
 }
 
-/// A line of its own after the cursor's line: `ins` (a block that ends with a line break), with a
-/// blank line before it unless the line is blank; the cursor goes after it.
+/// The line end that starts at byte `at`, if one does.
+fn break_at(text: &str, at: usize) -> Option<&'static str> {
+    ["\r\n", "\n"].into_iter().find(|n| text[at..].starts_with(n))
+}
+
+/// A line of its own after the cursor's line: `ins` (a block that ends with a line break, written with `\n`), with a
+/// blank line before it unless the line is blank; the cursor goes after it. `select` counts in `ins`.
 pub(crate) fn block_after(text: &str, at: usize, ins: &str, select: Option<Range<usize>>) -> Out {
     let (s, e) = line_bounds(text, at);
     let blank = text[s..e].trim().is_empty();
-    let (pos, lead) = if blank { (s, "") } else { (e, "\n\n") };
+    let nl = line_break(text);
+    let own = break_at(text, e);
+    // the line before the block keeps its own line end
+    let (pos, lead) = if blank { (s, String::new()) } else { (e, format!("{}{nl}", own.unwrap_or(nl))) };
     let mut out = String::from(&text[..pos]);
-    out.push_str(lead);
+    out.push_str(&lead);
     let base = out.len();
-    out.push_str(ins);
+    out.push_str(&ins.replace('\n', nl));
     let end = out.len();
-    let rest = &text[if blank { e } else { pos }..];
     // the line break of the line the block replaces or follows already ends it
-    let rest = rest.strip_prefix('\n').unwrap_or(rest);
-    out.push_str(rest);
+    out.push_str(&text[e + own.map_or(0, str::len)..]);
+    // a place in `ins` moves by the `\r` written before it
+    let moved = |p: usize| base + p + ins[..p].matches('\n').count() * (nl.len() - 1);
     match select {
-        Some(r) => (out, base + r.start..base + r.end),
+        Some(r) => (out, moved(r.start)..moved(r.end)),
         None => (out, end..end),
     }
 }
@@ -988,33 +1007,40 @@ fn callout(text: &str, sel: Range<usize>, kind: crate::callout::Kind) -> Out {
     let body = &text[start..end];
     let selected = sel.start < sel.end && !body.trim().is_empty();
     // with no selection the block goes after the cursor's line (on a blank line it takes the place of the line)
-    let (from, to) = if selected || text[start..end].trim().is_empty() { (start, end) } else { (end, end) };
+    let from = if selected || text[start..end].trim().is_empty() { start } else { end };
+    let nl = line_break(text);
+    let own = break_at(text, end);
     let mut out = String::from(&text[..from]);
-    if !out.is_empty() && !out.ends_with("\n\n") {
-        out.push_str(if out.ends_with('\n') { "\n" } else { "\n\n" });
+    if !out.is_empty() && !out.ends_with("\n\n") && !out.ends_with("\n\r\n") {
+        if !out.ends_with('\n') {
+            // the cursor's line keeps its own line end
+            out.push_str(own.unwrap_or(nl));
+        }
+        out.push_str(nl);
     }
     out.push_str(&head);
     let mut cursor = out.len();
     if selected {
-        for line in body.split('\n') {
-            out.push('\n');
+        out.push_str(nl);
+        for (k, line) in body.split('\n').enumerate() {
+            if k > 0 {
+                // a `\r` is still at the end of the line before
+                out.push('\n');
+            }
             out.push_str(if line.trim().is_empty() { ">" } else { "> " });
             out.push_str(line);
         }
         cursor = out.len();
     }
-    let rest = &text[to..];
-    // the line break that ended the replaced line ends the block; a blank line separates it from what follows
-    let rest = rest.strip_prefix("\r\n").or_else(|| rest.strip_prefix('\n'));
-    match rest {
-        None => out.push('\n'),
-        Some(r) => {
-            out.push('\n');
-            if !r.is_empty() && !r.starts_with('\n') && !r.starts_with("\r\n") {
-                out.push('\n');
-            }
-            out.push_str(r);
+    // the line break that ended the last line of the selection, or a replaced line, ends the block; a blank line separates it
+    // from what follows
+    out.push_str(if from > start { nl } else { own.unwrap_or(nl) });
+    if let Some(sep) = own {
+        let rest = &text[end + sep.len()..];
+        if !rest.is_empty() && break_at(rest, 0).is_none() {
+            out.push_str(nl);
         }
+        out.push_str(rest);
     }
     (out, cursor..cursor)
 }
@@ -1074,7 +1100,8 @@ fn align(text: &str, sel: Range<usize>, a: crate::markdown::Align) -> Option<Out
         return None;
     }
     let blank = |l: usize| lines[l].1.trim().is_empty();
-    let end_of = |l: usize| if l + 1 < lines.len() { lines[l + 1].0 - 1 } else { text.len() };
+    // before the line end, `\r` included
+    let end_of = |l: usize| lines[l].0 + lines[l].1.len();
     let blocks = align_blocks(text);
     if let Some(b) = blocks.iter().find(|b| b.open <= last_touched && b.close >= first_touched) {
         if a == crate::markdown::Align::Left || a == b.align {
@@ -1121,7 +1148,8 @@ fn align(text: &str, sel: Range<usize>, a: crate::markdown::Align) -> Option<Out
     while last + 1 < lines.len() && !blank(last + 1) && !is_align_edge(&blocks, last + 1) {
         last += 1;
     }
-    let edits = [Edit { start: lines[first].0, end: lines[first].0, ins: format!("{}\n\n", a.open_line()), stays_before: false }, Edit { start: end_of(last), end: end_of(last), ins: "\n\n</div>".to_string(), stays_before: true }];
+    let nl = line_break(text);
+    let edits = [Edit { start: lines[first].0, end: lines[first].0, ins: format!("{}{nl}{nl}", a.open_line()), stays_before: false }, Edit { start: end_of(last), end: end_of(last), ins: format!("{nl}{nl}</div>"), stays_before: true }];
     Some(splice(text, &edits, sel))
 }
 
@@ -1213,10 +1241,10 @@ mod tests {
         let (text, _) = callout_of(Kind::Info, "one\n\ntwo\n", 1..1);
         assert_eq!(text, "one\n\n> [!info] \n\ntwo\n", "blank lines are not doubled");
         let (text, _) = callout_of(Kind::Info, "one\r\ntwo\r\n", 1..1);
-        assert!(text.starts_with("one\n\n> [!info] \n"), "{text:?}");
+        assert_eq!(text, "one\r\n\r\n> [!info] \r\n\r\ntwo\r\n");
     }
 
-    // spec: EDIT-200
+    // spec: EDIT-200, EDIT-502
     #[test]
     fn edit_200_a_selection_becomes_the_body_with_a_quote_mark_on_every_line_and_the_cursor_at_its_end() {
         use crate::callout::Kind;
@@ -1235,6 +1263,15 @@ mod tests {
         let (text, sel) = callout_of(Kind::Note, "x\ny", 0..3);
         assert_eq!(text, "> [!note] \n> x\n> y\n");
         assert_eq!(sel, 18..18);
+    }
+
+    // spec: EDIT-502
+    #[test]
+    fn edit_502_a_selection_with_quote_lines_becomes_a_callout_with_those_one_level_deeper() {
+        use crate::callout::Kind;
+        // the break: in `callout`, put `> ` only before lines that do not start with `>`
+        let (text, _) = callout_of(Kind::Note, "> a\n> > b\nc", 0..11);
+        assert_eq!(text, "> [!note] \n> > a\n> > > b\n> c\n");
     }
 
     /// Apply with the selection marked in `src` by `[` and `]` (a cursor by `|`); the result in the same notation.
@@ -1657,5 +1694,85 @@ mod tests {
         let other = [Cmd::Heading(0), Cmd::Heading(2), Cmd::Bullet, Cmd::Numbered, Cmd::Task, Cmd::Quote, Cmd::CodeBlock, Cmd::Rule, Cmd::PageBreak, Cmd::Align(crate::markdown::Align::Right), Cmd::Embed, Cmd::Table];
         assert!(inline.into_iter().all(works_in_a_cell));
         assert!(!other.into_iter().any(works_in_a_cell));
+    }
+
+    /// The command after `c`, from bold to clear. No `_`: a new command has to take its place here.
+    fn next(c: Cmd) -> Option<Cmd> {
+        use crate::markdown::Align;
+        Some(match c {
+            Cmd::Bold => Cmd::Italic,
+            Cmd::Italic => Cmd::Strike,
+            Cmd::Strike => Cmd::Highlight,
+            Cmd::Highlight => Cmd::Code,
+            Cmd::Code => Cmd::Heading(2),
+            Cmd::Heading(_) => Cmd::Bullet,
+            Cmd::Bullet => Cmd::Numbered,
+            Cmd::Numbered => Cmd::Task,
+            Cmd::Task => Cmd::Quote,
+            Cmd::Quote => Cmd::CodeBlock,
+            Cmd::CodeBlock => Cmd::Rule,
+            Cmd::Rule => Cmd::PageBreak,
+            Cmd::PageBreak => Cmd::Align(Align::Center),
+            Cmd::Align(Align::Center) => Cmd::Align(Align::Left),
+            Cmd::Align(_) => Cmd::WikiLink,
+            Cmd::WikiLink => Cmd::WebLink,
+            Cmd::WebLink => Cmd::Embed,
+            Cmd::Embed => Cmd::Table,
+            Cmd::Table => Cmd::Carousel,
+            Cmd::Carousel => Cmd::Attendees,
+            Cmd::Attendees => Cmd::Callout(crate::callout::Kind::Note),
+            Cmd::Callout(_) => Cmd::HighlightColour(Some([1, 2, 3])),
+            Cmd::HighlightColour(_) => Cmd::FontColour(Some([1, 2, 3])),
+            Cmd::FontColour(_) => Cmd::Clear,
+            Cmd::Clear => return None,
+        })
+    }
+
+    fn crlf(s: &str) -> String {
+        s.replace('\n', "\r\n")
+    }
+
+    /// The same text and selection in the note with CRLF line ends.
+    fn crlf_out((text, sel): Out) -> Out {
+        let at = |p: usize| p + text[..p].matches('\n').count();
+        (crlf(&text), at(sel.start)..at(sel.end))
+    }
+
+    // spec: EDIT-503
+    #[test]
+    fn edit_503_every_command_writes_the_line_ending_of_the_note_and_leaves_the_other_lines() {
+        // the break: any one of them writes "\n" again, or `lines` joins with '\n' without the `\r`, or `code_block` looks for "\n" only
+        let notes = ["one two\nthree **four**\n\nfive\n", "intro\n\n```\ncode\n```\n", "<div align=\"center\">\n\nmid\n\n</div>\n", "> a\n> > b\n- c"];
+        let mut cmd = Some(Cmd::Bold);
+        while let Some(c) = cmd {
+            for note in notes {
+                for a in 0..=note.len() {
+                    for b in a..=note.len() {
+                        let windows = crlf(note);
+                        let sel = crlf_out((note.to_string(), a..b)).1;
+                        let unix = apply(c, note, a..b);
+                        let got = apply(c, &windows, sel);
+                        assert_eq!(got, unix.clone().map(crlf_out), "{c:?} {note:?} {a}..{b}");
+                        // pressed again (a toggle takes its own off)
+                        if let (Some((u, us)), Some((w, ws))) = (unix, got) {
+                            assert_eq!(apply(c, &w, ws), apply(c, &u, us).map(crlf_out), "{c:?} twice on {note:?} {a}..{b}");
+                        }
+                    }
+                }
+            }
+            cmd = next(c);
+        }
+    }
+
+    // spec: EDIT-503
+    #[test]
+    fn edit_503_in_a_note_with_both_line_endings_the_untouched_lines_keep_theirs() {
+        // the break: join the touched lines with "\n", or give the cursor's line the note's ending in `block_after` or `callout`
+        let note = "a\nb\r\nc\n";
+        assert_eq!(apply(Cmd::Bullet, note, 0..3).unwrap().0, "- a\n- b\r\nc\n");
+        assert_eq!(apply(Cmd::Rule, note, 0..0).unwrap().0, "a\n\r\n---\r\nb\r\nc\n");
+        assert_eq!(apply(Cmd::Callout(crate::callout::Kind::Note), note, 0..0).unwrap().0, "a\n\r\n> [!note] \r\n\r\nb\r\nc\n");
+        // a place between `\r` and `\n` counts as the end of the line
+        assert_eq!(apply(Cmd::Embed, "a\r\nb", 2..2).unwrap().0, "a[!\r\nb");
     }
 }

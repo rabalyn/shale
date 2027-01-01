@@ -280,6 +280,11 @@ fn file_entries(vault: &Vault, (note, targets): (&str, &[PathBuf]), private: &BT
                 }
                 continue;
             }
+            // a picture that cannot be read could not be checked: it is no program, so it stays on the target (XWIKI-193)
+            Verdict::Active(why) if crate::fsutil::open_read(vault.abs(target)).is_err() => {
+                super::missing::hold(note, rel_to_string(target), why, refused);
+                continue;
+            }
             Verdict::Active(why) => {
                 if seen.insert(target.clone()) {
                     warnings.push(format!("{} is not sent: {why}", rel_to_string(target)));
@@ -297,7 +302,11 @@ fn file_entries(vault: &Vault, (note, targets): (&str, &[PathBuf]), private: &BT
                 let title = target.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
                 items.push(PlanEntry { entry: SinkEntry { key: rel_to_string(target), kind: EntryKind::File, size, sha256, title, block: None, source_sha256: None, format: None }, content: Content::File(abs) });
             }
-            Err(why) => warnings.push(format!("{} is not sent: {why}", rel_to_string(target))),
+            Err(why) => {
+                // said and held for every note that shows it, so the next one looks again (XWIKI-193)
+                seen.remove(target);
+                super::missing::hold(note, rel_to_string(target), &why, refused);
+            }
         }
     }
 }
@@ -340,6 +349,14 @@ pub fn build(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings,
 /// only grow, so this ends.
 pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSettings, decl: &SinkDecl, render: Render, docs: Docs, cache: &mut HashCache) -> Result<Built, String> {
     refuse_unread(vault)?;
+    // SYNC-264: the notes and files of a drive that is away would look dropped, as for a site
+    crate::git::drives::check(&vault.root)?;
+    // DATA-063: the notes of a folder that cannot be read would look deleted
+    let unread_folders = crate::vault::unread_folders::refuse(&vault.root)?;
+    let said = |mut built: Built| {
+        built.warnings.extend(unread_folders.iter().cloned());
+        built
+    };
     let inputs = Inputs { vault, vault_settings, sink, decl, render, docs };
     let mut too_big: HashSet<PathBuf> = HashSet::new();
     loop {
@@ -347,11 +364,11 @@ pub fn build_with(vault: &Vault, vault_settings: &VaultSettings, sink: &SinkSett
         let left: HashSet<&str> = pass.built.plan.left_out.iter().map(|l| l.key.as_str()).collect();
         let big: Vec<PathBuf> = pass.sent.iter().filter(|r| left.contains(rel_to_string(r).as_str())).cloned().collect();
         if big.is_empty() || !pass.counted {
-            return Ok(pass.built);
+            return Ok(said(pass.built));
         }
         let still: HashSet<&Path> = pass.sent.iter().filter(|r| !big.contains(*r)).map(PathBuf::as_path).collect();
-        if rules::private_linked_files(vault, vault_settings, &still) == pass.private {
-            return Ok(pass.built);
+        if rules::private_linked_files(vault, vault_settings, &still)? == pass.private {
+            return Ok(said(pass.built));
         }
         too_big.extend(big);
     }
@@ -401,7 +418,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
     let sent: HashSet<PathBuf> = chosen.chosen.iter().filter(|r| !gated_out.contains(*r) && !too_big.contains(*r)).cloned().collect();
     let counted = decl.choose != SinkChoose::All && file_kind;
     let published: HashSet<&Path> = sent.iter().map(PathBuf::as_path).collect();
-    let private = if counted { rules::private_linked_files(vault, vault_settings, &published) } else { BTreeSet::new() };
+    let private = if counted { rules::private_linked_files(vault, vault_settings, &published)? } else { BTreeSet::new() };
     // only a tree names files: the Markdown form needs no answer, so no file is read for it here
     let (files_all, held_all) = if make_doc.is_some() { files_split(vault, &private, &shown) } else { (HashSet::new(), HashSet::new()) };
     let mut items: Vec<PlanEntry> = Vec::new();
@@ -413,6 +430,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
         let Some(note) = vault.notes.get(rel) else { continue };
         // the names of held files that the note writes by hand (ADDON-046): words only, the text and the tree stay as they are
         let mut named: Vec<String> = Vec::new();
+        let mut missing: BTreeSet<String> = BTreeSet::new();
         if notes {
             // the note's text, or the one with the mark of the window (EXT-331); both go through the gate
             let own = docs.text_of(rel, &note.text);
@@ -427,6 +445,9 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
                     continue;
                 }
             };
+            if file_kind {
+                missing = super::missing::files(vault, rel, &gated.text);
+            }
             let (renders, drawn) = renders_of(&gated.text, &key, render, render_version, &mut built.warnings);
             let title = rel.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
             let entry = SinkEntry { key: key.clone(), kind: EntryKind::Note, size: 0, sha256: String::new(), title, block: None, source_sha256: None, format: None };
@@ -448,6 +469,9 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
             items.extend(renders);
         }
         let mut said = Refused { words: named, ..Refused::default() };
+        for file in missing {
+            super::missing::hold(&key, file, super::missing::NOT_THERE, &mut said);
+        }
         if let Some(targets) = shown.get(rel) {
             file_entries(vault, (key.as_str(), targets.as_slice()), &private, (&mut files_seen, &mut *cache), (&mut items, &mut built.warnings, &mut said));
         }
@@ -484,7 +508,7 @@ pub(super) fn settle_refused(plan: &Plan, by_note: BTreeMap<String, Refused>, wa
     let bytes = held_json_len(&held);
     if held.len() > MAX_HELD || total > MAX_HELD_FILES || bytes > MAX_HELD_BYTES {
         return Err(format!(
-            "{total} files of {} note(s) are held back because a private note that is not sent links them, more than one push can tell the add-on ({MAX_HELD_FILES} files, {MAX_HELD} notes, {} KB of names): send those private notes too, or narrow the rules that choose the notes",
+            "{total} files of {} note(s) are held back because a private note that is not sent links them or because they are missing, more than one push can tell the add-on ({MAX_HELD_FILES} files, {MAX_HELD} notes, {} KB of names): send those private notes too, bring the missing files back, or narrow the rules that choose the notes",
             held.len(),
             MAX_HELD_BYTES / 1024
         ));

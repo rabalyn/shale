@@ -1,0 +1,56 @@
+format = 1
+name = "XTP II CP 4o HD AT 8K"
+title = "XTP II matrix output board"
+description = "Four HDMI outputs and Dante audio over the network."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "dante"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-output-board"
+
+[[variants]]
+article = "70-1302-01"
+
+[[ports]]
+id = "hdmi-out-1"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 1"
+
+[[ports]]
+id = "hdmi-out-2"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 2"
+
+[[ports]]
+id = "hdmi-out-3"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 3"
+
+[[ports]]
+id = "hdmi-out-4"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 4"
+
+[[ports]]
+id = "dante-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante / AES67 1"
+protocol = "Dante"
+
+[[ports]]
+id = "dante-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante / AES67 2"
+protocol = "Dante"

@@ -431,8 +431,36 @@ fn vault_035_nothing_is_removed_unless_asked_and_each_folder_is_asked_for_alone(
     assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: true }).is_empty());
 }
 
+// spec: VAULT-035, SHAPE-096
+#[test]
+fn vault_035_shape_096_removing_shale_keeps_device_details_and_own_shapes() {
+    let b = base("remove-keeps");
+    make_vault(&b, "v");
+    shale_folders(&b);
+    let shale = b.join(".shale");
+    let kept = [shale.join("devices").join("0123.toml"), shale.join("shapes").join("mine").join("set.toml"), shale.join("device-fields.toml"), shale.join("device-fields (conflict 2026-12-30 1200).toml")];
+    for file in &kept {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "mine").unwrap();
+    }
+    std::fs::create_dir_all(shale.join("undo")).unwrap();
+    std::fs::write(shale.join("undo").join("x"), "state").unwrap();
+    std::fs::write(shale.join("settings.json"), "{}").unwrap();
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: false }).is_empty());
+    for file in &kept {
+        assert_eq!(std::fs::read_to_string(file).ok().as_deref(), Some("mine"), "{}", file.display());
+    }
+    assert!(!shale.join("undo").exists() && !shale.join("settings.json").exists(), "the settings and state went");
+    // empty folders of the person's content are no reason to keep `.shale/`
+    for file in &kept {
+        std::fs::remove_file(file).unwrap();
+    }
+    std::fs::remove_dir(shale.join("shapes").join("mine")).unwrap();
+    assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b, Remove { shale: true, trash: false }).is_empty());
+    assert!(!shale.exists());
+}
+
 // spec: VAULT-035
-#[cfg(unix)]
 #[test]
 fn vault_035_a_link_named_like_a_shale_folder_is_removed_as_a_link_and_not_followed() {
     let b = base("remove-link");
@@ -440,10 +468,30 @@ fn vault_035_a_link_named_like_a_shale_folder_is_removed_as_a_link_and_not_follo
     let outside = b.join("outside");
     std::fs::create_dir_all(&outside).unwrap();
     std::fs::write(outside.join("precious.md"), "keep").unwrap();
-    std::os::unix::fs::symlink(&outside, b.join("v/.shale")).unwrap();
+    if !crate::test_links::link_dir(&outside, &b.join("v/.shale")) {
+        return;
+    }
     std::fs::write(b.join("v/.trash"), "a file by that name").unwrap();
     assert!(remove_shale_files(crate::git::TreeGuard::shared_test(), &b.join("v"), Remove { shale: true, trash: true }).is_empty());
     assert!(std::fs::symlink_metadata(b.join("v/.shale")).is_err() && !b.join("v/.trash").exists(), "both are gone");
+    assert!(outside.join("precious.md").is_file(), "what the link pointed to is untouched");
+}
+
+// spec: VAULT-035
+#[test]
+fn vault_035_a_link_inside_the_shale_folder_is_removed_as_a_link() {
+    let b = base("remove-link-inside");
+    make_vault(&b.join("v"), "v");
+    let outside = b.join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("precious.md"), "keep").unwrap();
+    std::fs::create_dir_all(b.join("v/.shale")).unwrap();
+    if !crate::test_links::link_dir(&outside, &b.join("v/.shale/undo")) {
+        return;
+    }
+    let problems = remove_shale_files(crate::git::TreeGuard::shared_test(), &b.join("v"), Remove { shale: true, trash: false });
+    assert!(problems.is_empty(), "{problems:?}");
+    assert!(!b.join("v/.shale").exists(), "the link and the folder are gone");
     assert!(outside.join("precious.md").is_file(), "what the link pointed to is untouched");
 }
 

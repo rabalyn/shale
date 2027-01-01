@@ -364,7 +364,7 @@ mod tests {
 
     fn get(port: u16, target: &str) -> u16 {
         let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
-        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_read_timeout(Some(test_dir::HANG_GUARD)).unwrap();
         write!(s, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n").unwrap();
         let mut raw = String::new();
         let _ = s.read_to_string(&mut raw);

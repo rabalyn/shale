@@ -119,15 +119,15 @@ mod tests {
     use super::*;
     use notify::event::{AccessKind, CreateKind, Flag, ModifyKind};
     use std::sync::mpsc::{channel, Receiver};
-    use std::time::{Duration, Instant};
+    use std::time::Instant;
 
     fn event(kind: EventKind, path: &Path) -> notify::Result<Event> {
         Ok(Event::new(kind).add_path(path.to_path_buf()))
     }
 
-    /// Wait (at most 20 s) for a signal that `want` accepts; the other signals are passed over.
+    /// Wait (at most the hang guard) for a signal that `want` accepts; the other signals are passed over.
     fn wait_for(rx: &Receiver<Signal>, what: &str, want: impl Fn(&Signal) -> bool) {
-        let end = Instant::now() + Duration::from_secs(20);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while let Some(left) = end.checked_duration_since(Instant::now()) {
             match rx.recv_timeout(left) {
                 Ok(s) if want(&s) => return,

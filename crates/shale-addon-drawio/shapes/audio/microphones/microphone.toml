@@ -1,0 +1,14 @@
+format = 1
+name = "Microphone"
+description = "A microphone with an analog cable."
+role = "microphone"
+keywords = ["mic"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Mic out 1"

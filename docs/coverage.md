@@ -13,13 +13,14 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
 
 ## How it is measured
 
-- CI: the `coverage` job of `.forgejo/workflows/ci.yml` (separate from the build, for every `v*` tag, check
-  and release, because `mirror` needs it, #461) installs `cargo-llvm-cov`, runs the tests, prints the table per file into the log,
-  writes `lcov.info` (no artifact: upload-artifact is a JavaScript action, which the job containers
-  do not run) and checks the ratchet.
+- CI: the `coverage` job of `.forgejo/workflows/ci.yml`, started by hand only (ADR-0094: it does not fit the memory limit of the
+  runner for now). It installs `cargo-llvm-cov`, runs the tests, prints the table per file into the log, writes `lcov.info`
+  (no artifact: upload-artifact is a JavaScript action, which the job containers do not run) and checks the ratchet. The
+  coverage of a tag is measured on the owner's computer (below).
 - Locally (needs `rustup component add llvm-tools-preview` and `cargo install cargo-llvm-cov --version 0.9.1 --locked`;
   about 10 to 15 minutes): `scripts/coverage-check.sh`. The CI job runs the same script, so the options (the ignore regex of
-  #1121 among them) are in one place. It prints the table per file, writes `lcov.info`, and checks the ratchet: the total, the limit
+  #1121 among them) are in one place. It builds the programs before it runs the tests, so that two compilers of `shale` never
+  run at once (BUILD-084). It prints the table per file, writes `lcov.info`, and checks the ratchet: the total, the limit
   (baseline minus 0.5), the distance to it, a warning below 0.2 points above the limit (CI runs on arm64 in a container, its number
   differs a little: add tests first) and, when it fails or warns, the files with the most uncovered lines. For a browsable report:
 
@@ -35,8 +36,8 @@ regions, so there is no Regions row (`cargo llvm-cov report` prints them).
 
 ## The local check before a tag (DEV-128)
 
-The CI job runs only for tags, and a total below the limit stopped a release after its tag was made (v0.9.0: 94.08 %, 94.16 %
-needed). So the check is made locally first:
+No CI job of a tag measures the total (ADR-0094; before, one did, and a total below the limit stopped a release after its tag was
+made: v0.9.0, 94.08 %, 94.16 % needed). So the check is made on the owner's computer:
 
 - `scripts/land.sh` (landing and `--check-only`) measures the total when the change touches `*.rs`, a `Cargo.toml` or `Cargo.lock`
   and fails below the limit, directly after the instrumented test run. That run replaces the normal `nextest run` step (the tests run
@@ -45,6 +46,9 @@ needed). So the check is made locally first:
   test and a file per process would be about 8,800 files; the report is made in the same environment; the test times of that run are
   not kept). The instrumented build comes first; the normal `nextest build` follows it only when real-server suites will run (they need
   the normal binaries and start then), so two compiles never run at once. `LAND_COVERAGE_MODE=separate` keeps the normal step and runs the instrumented one before it.
+  The report counts every program it finds in the target folder, also one of an earlier build with other sources, as code never
+  run. So the instrumented build first removes the programs of the workspace and the profile data (`coverage-check.sh with-env
+  --clean`; the built dependencies stay), and the run of the tests removes old profile data only (`with-env --fresh`) (#1907).
   Not needed for documents or scripts, not repeated for code that has a passed record, skipped (with a note, no record) for a change
   of add-on crates only, and `--skip-coverage` leaves it out for the owner's word. A missing `cargo-llvm-cov` is an error with the
   install command.

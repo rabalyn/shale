@@ -258,7 +258,7 @@ fn sync_149_editing_a_shipped_template_while_the_files_are_busy_copies_nothing_a
     // the break: take the `try_hold_sync_tree` out of `edit_template`
     w.app.edit_template(KEY);
     assert_eq!(tpl_tree(&w.dir), before, "no copy and no folder was made");
-    assert_eq!(w.app.sync.tree.waits(), 0, "the window did not wait for the lock");
+    assert_eq!(w.app.sync.tree.waits_here(), 0, "the window did not wait for the lock");
     drop(held);
     w.app.edit_template(KEY);
     assert!(w.dir.join(copy_file()).is_file(), "made once, when the lock is free");

@@ -161,7 +161,7 @@ impl ShaleApp {
             .map(|f| if f.committed { format!("{} ({})", f.why.words(), tr("held-stopped")) } else { f.why.words() })
             .or_else(|| report.held_moves.iter().any(|m| m.to == current).then(|| tr("held-why-moved")));
         let Some(why) = why else { return };
-        if ui.link(egui::RichText::new(tr("held-sign")).size(11.5)).on_hover_text(why).clicked() {
+        if ui.link(egui::RichText::new(tr("held-sign"))).on_hover_text(why).clicked() {
             self.follow_message((Link { label: None, target: Target::Setting("sync.own_server") }, None), false);
         }
     }

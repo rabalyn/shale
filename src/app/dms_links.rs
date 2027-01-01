@@ -114,7 +114,7 @@ impl ShaleApp {
                 crate::theme::hint(ui, format!("and {} more", plural(d.plan.len() - LISTED_NOTES, "note", "notes")));
             }
             for (old, new) in d.plan.iter().flat_map(|i| i.examples.iter()).take(rewrite::MAX_EXAMPLES) {
-                ui.label(egui::RichText::new(format!("{old}\n→ {new}")).small().monospace());
+                ui.label(egui::RichText::new(format!("{old}\n→ {new}")).monospace());
             }
             ui.horizontal(|ui| {
                 let label = format!("Rewrite {} in {}", plural(links, "link", "links"), plural(d.plan.len(), "note", "notes"));

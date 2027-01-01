@@ -44,6 +44,8 @@ impl AddonsApp {
         for account in &wants.accounts {
             running.host.allow_account(account);
         }
-        link.publish(Some(Seen { requester: running.host.requester(), status: running.host.status(), starts: running.host.starts(), support: running.host.negotiated().map(|n| ChatSupport::of(&n)).unwrap_or_default() }));
+        let writes = running.host.negotiated().is_some_and(|n| n.has(shale_source_protocol::feature::SHARED_LISTS_WRITE));
+        let writer = writes.then(|| running.net.clone());
+        link.publish(Some(Seen { writer, requester: running.host.requester(), status: running.host.status(), starts: running.host.starts(), support: running.host.negotiated().map(|n| ChatSupport::of(&n)).unwrap_or_default() }));
     }
 }

@@ -64,11 +64,12 @@ fn hash_of(bytes: &[u8]) -> String {
     crate::digest::sha256_hex(bytes)
 }
 
-/// The hashes of the small files the item's folder holds already (the logos an earlier section brought).
+/// The hashes of the small files the item's folder holds already (the logos an earlier section brought). What an interrupted write left under a hidden name is no
+/// file of the item: the picture itself is not there yet (DATA-021).
 fn seen_in(dir: &Path, below: u64) -> HashSet<String> {
     let mut seen = HashSet::new();
     let Ok(entries) = std::fs::read_dir(dir) else { return seen };
-    for e in entries.flatten() {
+    for e in entries.flatten().filter(|e| !shale_fsio::is_save_leftover(&e.file_name().to_string_lossy())) {
         if e.metadata().is_ok_and(|m| m.is_file() && m.len() < below) {
             if let Ok(bytes) = crate::fsutil::read(e.path()) {
                 seen.insert(hash_of(&bytes));
@@ -242,7 +243,7 @@ pub(super) fn put_picked(t: &Target, bytes: &[u8], mut pick: impl FnMut() -> (Pa
         if holds(&path, bytes) {
             return Ok(rel);
         }
-        std::fs::create_dir_all(t.dir)?;
+        crate::fsutil::make_dirs_in(t.root, t.dir)?;
         match crate::fsutil::create_new(&path, bytes) {
             Ok(()) => return Ok(rel),
             // someone made the name since it was free: look again, which takes it when it is the same file and the next number when it is not

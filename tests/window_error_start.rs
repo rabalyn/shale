@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
 /// How long the program may take before the test calls it a hang: far more than it needs.
-const HANG_LIMIT: Duration = Duration::from_secs(120);
+const HANG_LIMIT: Duration = test_dir::HANG_GUARD;
 
 /// Every file below `dir`, as paths.
 fn files_below(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

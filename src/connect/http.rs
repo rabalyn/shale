@@ -4,9 +4,11 @@
 //! The redirects are followed by the one core of `http_redirect` (SEC-066): a redirect to another granted host goes on
 //! without the login, one to a host that is not granted is a question for the person ([`crate::http_redirect::HttpError`]).
 
+use super::write_pass::WritePass;
 use super::{ConnectAccount, Credentials};
 use crate::http_curl::{self, Account};
 use crate::http_redirect::{self, HttpError};
+use std::sync::Arc;
 use zeroize::Zeroizing;
 
 /// Headers that carry a login: the host adds them, a caller may not (case does not matter).
@@ -38,25 +40,50 @@ pub struct HttpRequest {
     pub tail: Option<usize>,
     /// The request is of an add-on that only reads (EXT-442): the paths below the account's address that it may `POST` to. None: every method may be sent.
     pub read_only: Option<Vec<String>>,
+    /// The pass of the change the host is running for this account (EXT-594): the one further exception of `read_only`, for one request.
+    pub write: Option<Arc<WritePass>>,
 }
 
 /// The headers that make a server take a request for another method than the one it was sent with.
 const METHOD_OVERRIDE_HEADERS: [&str; 3] = ["x-http-method-override", "x-http-method", "x-method-override"];
 
-/// Whether a request of an add-on that only reads may go (EXT-442): `GET` and `HEAD`, and `POST` to the account's own server at a listed path below the account's
-/// address. The address is compared as it is written: one that needs any normalisation (`..`, `%2e`, a query) is not equal to a listed one, so it is refused.
-fn read_only_allows(posts: &[String], method: &str, url: &str, own: bool, base: &str) -> Result<(), String> {
+/// Whether a request of an add-on that only reads may go as a reading one (EXT-442): `GET` and `HEAD`, and `POST` to the account's own server at a listed path
+/// below the account's address. The address is compared as it is written: one that needs any normalisation (`..`, `%2e`, a query) is not equal to a listed one,
+/// so it is refused.
+fn is_reading(posts: &[String], method: &str, url: &str, own: bool, base: &str) -> bool {
     match method {
-        "GET" | "HEAD" => Ok(()),
-        "POST" if own && is_listed(posts, url, base) => Ok(()),
-        _ => Err("this add-on only reads: the request was not sent (it may use GET and HEAD, and POST only to the addresses its manifest lists)".into()),
+        "GET" | "HEAD" => true,
+        "POST" => own && is_listed(posts, url, base),
+        _ => false,
     }
 }
 
 fn is_listed(posts: &[String], url: &str, base: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else { return false };
-    let Some(path) = rest.find(['/', '?', '#']).and_then(|at| rest[at..].strip_prefix(base)) else { return false };
-    posts.iter().any(|p| p == path)
+    path_below(url, base).is_some_and(|path| posts.iter().any(|p| p == path))
+}
+
+/// What `url` has behind the server and the account's path `base`, as it is written; none when it is not below them.
+pub(crate) fn path_below<'a>(url: &'a str, base: &str) -> Option<&'a str> {
+    let (_, rest) = url.split_once("://")?;
+    rest.find(['/', '?', '#']).and_then(|at| rest[at..].strip_prefix(base))
+}
+
+fn refused_write() -> HttpError {
+    HttpError::Plain("this add-on only reads: the request was not sent (it may use GET and HEAD, POST to the addresses its manifest lists, and one request of a writing form for each change of yours)".into())
+}
+
+/// Whether `hop` of an add-on that only reads is the writing request of the pass (EXT-594); false for a reading one, an error for anything else. Only the first
+/// hop can be: a write is never reached by a redirect.
+fn writes(req: &HttpRequest, hop: &http_redirect::Hop, first: bool, base: &str) -> Result<bool, HttpError> {
+    let Some(posts) = &req.read_only else { return Ok(false) };
+    if is_reading(posts, hop.method, hop.url, hop.credentials, base) {
+        return Ok(false);
+    }
+    let covered = req.write.as_ref().is_some_and(|pass| pass.covers(hop.method, hop.url, base));
+    if first && hop.credentials && req.upload.is_none() && covered {
+        return Ok(true);
+    }
+    Err(refused_write())
 }
 
 impl std::fmt::Debug for HttpRequest {
@@ -67,7 +94,19 @@ impl std::fmt::Debug for HttpRequest {
 
 impl HttpRequest {
     pub fn new(method: &str, url: &str) -> HttpRequest {
-        HttpRequest { method: method.to_string(), url: url.to_string(), headers: Vec::new(), body: Zeroizing::new(String::new()), follow: true, max_bytes: MAX_REPLY, upload: None, session_cookies: None, tail: None, read_only: None }
+        HttpRequest {
+            method: method.to_string(),
+            url: url.to_string(),
+            headers: Vec::new(),
+            body: Zeroizing::new(String::new()),
+            follow: true,
+            max_bytes: MAX_REPLY,
+            upload: None,
+            session_cookies: None,
+            tail: None,
+            read_only: None,
+            write: None,
+        }
     }
 
     pub fn header(mut self, name: &str, value: &str) -> HttpRequest {
@@ -125,12 +164,13 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
             return Err(format!("the header {} holds a line break or control character", name.trim()));
         }
     }
-    let plan = http_redirect::Plan { method: &req.method, url: &req.url, body: req.body.as_str(), upload: req.upload.as_deref().map(|path| http_curl::Upload::Raw { path }), grant: &account.grant, follow: req.follow };
+    // a write never follows a redirect (EXT-594)
+    let follow = req.follow && !req.write.as_ref().is_some_and(|pass| pass.covers(&req.method, &req.url, account.grant.base_path()));
+    let plan = http_redirect::Plan { method: &req.method, url: &req.url, body: req.body.as_str(), upload: req.upload.as_deref().map(|path| http_curl::Upload::Raw { path }), grant: &account.grant, follow };
+    let mut first = true;
     let mut send = |hop: &http_redirect::Hop| -> Result<http_redirect::Sent, HttpError> {
         // before anything is sent, and again for every address a redirect leads to
-        if let Some(posts) = &req.read_only {
-            read_only_allows(posts, hop.method, hop.url, hop.credentials, account.grant.base_path())?;
-        }
+        let writing = writes(req, hop, std::mem::replace(&mut first, false), account.grant.base_path())?;
         let (login, bearer) = login_for(account, hop.credentials)?;
         let mut lines: Vec<Zeroizing<String>> = req.headers.iter().map(|(k, v)| crate::secret::concat(&[k.trim(), ": ", v])).collect();
         let jar = req.session_cookies.as_ref().filter(|_| hop.credentials);
@@ -143,6 +183,10 @@ pub fn request(account: &ConnectAccount, req: &HttpRequest) -> Result<HttpReply,
             }
         }
         let lines: Vec<&str> = lines.iter().map(|l| l.as_str()).collect();
+        // used up right before the first byte leaves: of two requests at the same moment one passes
+        if writing && !req.write.as_ref().is_some_and(|pass| pass.claim()) {
+            return Err(refused_write());
+        }
         Ok(http_curl::request_hop(hop, &lines, &login, req.max_bytes, req.tail)?)
     };
     let (r, location) = http_redirect::follow(&plan, &http_redirect::SYSTEM, &mut send)?;

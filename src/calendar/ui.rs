@@ -268,6 +268,8 @@ struct ChipSpec<'a> {
     day: i64,
     /// what the pointer is measured on when it is dragged
     grid: Grid,
+    /// A day cell of the month: the entry has the smaller step of the marks (CFG-100).
+    small: bool,
 }
 
 /// A button of the header's right group.
@@ -343,6 +345,12 @@ impl CalendarView {
 
     fn rec(&mut self, key: impl Into<String>, r: Rect) {
         self.rects.push((key.into(), r));
+    }
+
+    /// The window draws this view where the keys are not its (a pane without the focus): Ctrl+Z then
+    /// takes nothing back (CAL-040).
+    pub fn set_keys_elsewhere(&mut self, elsewhere: bool) {
+        self.drag.keys_elsewhere = elsewhere;
     }
 
     fn week_start(&self, day: i64, monday: bool) -> i64 {
@@ -603,7 +611,8 @@ impl CalendarView {
     }
 
     fn chip(&mut self, ui: &mut Ui, chip: ChipSpec, store: &CalendarStore, clicked: &mut Option<(Occ, Pos2)>) {
-        let ChipSpec { rect, occ: o, key, show_time, day, grid } = chip;
+        let ChipSpec { rect, occ: o, key, show_time, day, grid, small } = chip;
+        let font = if small { theme::mark_font() } else { theme::body_font() };
         let Some(e) = store.event(o) else { return };
         let col = parse_hex(&store.sources[o.source].color);
         let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -614,9 +623,8 @@ impl CalendarView {
             p.rect_filled(Rect::from_min_size(rect.min, Vec2::new(3.0, rect.height())), CornerRadius::same(1), col);
         }
         let label = if show_time && !o.all_day { format!("{} {}", t::hhmm(t::utc_to_local(o.start).1), e.summary) } else { e.summary.clone() };
-        let size = (rect.height() * 0.68).clamp(9.0, 13.0);
-        p.text(rect.left_center() + Vec2::new(if o.all_day { 4.0 } else { 6.0 }, 0.0), Align2::LEFT_CENTER, label, crate::fonts::font(size), if o.all_day { Color32::WHITE } else { theme::palette().text });
-        let resp = ui.interact(rect, ui.scope_id().with((&key, o.start)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        p.text(rect.left_center() + Vec2::new(if o.all_day { 4.0 } else { 6.0 }, 0.0), Align2::LEFT_CENTER, label, font, if o.all_day { Color32::WHITE } else { theme::palette().text });
+        let resp = crate::clickable::ringed(ui, ui.interact(rect, ui.scope_id().with((&key, o.start)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand));
         self.rec(key, rect);
         self.mark_jump(o, rect);
         self.event_menu(&resp, o);
@@ -643,8 +651,7 @@ impl CalendarView {
                 by_day[(d - start) as usize].push(o);
             }
         }
-        let w = ui.available_width();
-        let cw = w / 7.0;
+        let (w, cw) = (ui.available_width(), ui.available_width() / 7.0);
         let avail_h = ui.available_height();
         let ch = match self.size {
             Size::Small => {
@@ -663,12 +670,14 @@ impl CalendarView {
                 }
             }
         };
+        // the cells hold text: they grow with it (a filled Large grid takes the room it has)
+        let ch = if matches!(self.size, Size::Large) && large { ch } else { crate::fonts::px(ch) };
         // weekday header
-        let (hr, _) = ui.allocate_exact_size(Vec2::new(w, 18.0), Sense::hover());
+        let (hr, _) = ui.allocate_exact_size(Vec2::new(w, crate::fonts::px(18.0)), Sense::hover());
         for i in 0..7 {
             let wd = if monday { i } else { (i + 6) % 7 };
             let name = if large { WEEKDAYS[wd] } else { &WEEKDAYS[wd][..2] };
-            ui.painter().text(Pos2::new(hr.min.x + cw * (i as f32 + 0.5), hr.center().y), Align2::CENTER_CENTER, name, crate::fonts::font(11.0), theme::palette().muted);
+            ui.painter().text(Pos2::new(hr.min.x + cw * (i as f32 + 0.5), hr.center().y), Align2::CENTER_CENTER, name, theme::body_font(), theme::palette().muted);
         }
         let today = t::today();
         let (grid, _) = ui.allocate_exact_size(Vec2::new(w, ch * rows as f32), Sense::hover());
@@ -678,7 +687,7 @@ impl CalendarView {
             let r = Rect::from_min_size(grid.min + Vec2::new(cw * (i % 7) as f32, ch * (i / 7) as f32), Vec2::new(cw, ch)).shrink(1.0);
             let in_month = civil_from_days(d).1 == m;
             let resp = ui.interact(r, ui.scope_id().with(("cal-day", d)), Sense::click());
-            let resp = crate::clickable::pointer(resp);
+            let resp = crate::clickable::ringed(ui, resp);
             self.rec(format!("day:{d}"), r);
             let p = ui.painter();
             let bg = if self.size == Size::Small {
@@ -692,9 +701,9 @@ impl CalendarView {
             if self.size == Size::Small && d == self.selected {
                 p.rect_stroke(r, CornerRadius::same(4), Stroke::new(1.0, theme::palette().accent), egui::StrokeKind::Inside);
             }
-            let num_pos = if self.size == Size::Small { Pos2::new(r.center().x, r.min.y + 10.0) } else { Pos2::new(r.min.x + 12.0, r.min.y + 9.0) };
+            let num_pos = if self.size == Size::Small { Pos2::new(r.center().x, r.min.y + crate::fonts::px(10.0)) } else { Pos2::new(r.min.x + crate::fonts::px(12.0), r.min.y + crate::fonts::px(9.0)) };
             if d == today {
-                p.circle_filled(num_pos, 9.0, theme::palette().accent);
+                p.circle_filled(num_pos, crate::fonts::px(9.0), theme::palette().accent);
             }
             let (_, _, dd) = civil_from_days(d);
             let numc = if d == today {
@@ -704,7 +713,7 @@ impl CalendarView {
             } else {
                 theme::palette().faint
             };
-            p.text(num_pos, Align2::CENTER_CENTER, dd.to_string(), crate::fonts::font(11.5), numc);
+            p.text(num_pos, Align2::CENTER_CENTER, dd.to_string(), theme::body_font(), numc);
             let list = &by_day[i as usize];
             match self.size {
                 Size::Small => {
@@ -723,20 +732,20 @@ impl CalendarView {
                     }
                 }
                 _ => {
-                    let chip_h = if self.size == Size::Medium { 15.0 } else { 18.0 };
-                    let fit = (((r.height() - 20.0) / (chip_h + 2.0)).floor() as usize).max(1);
+                    let chip_h = crate::fonts::px(if self.size == Size::Medium { 15.0 } else { 18.0 });
+                    let fit = (((r.height() - crate::fonts::px(20.0)) / (chip_h + 2.0)).floor() as usize).max(1);
                     let shown = if list.len() > fit { fit - 1 } else { list.len() };
                     for (k, o) in list.iter().take(shown).enumerate() {
-                        let cr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + 19.0 + k as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
+                        let cr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + crate::fonts::px(19.0) + k as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
                         let summary = store.event(o).map(|e| e.summary.clone()).unwrap_or_default();
                         let o2 = (*o).clone();
-                        self.chip(ui, ChipSpec { rect: cr, occ: &o2, key: format!("event:{summary}:{d}"), show_time: true, day: d, grid: Grid::Month }, store, clicked);
+                        self.chip(ui, ChipSpec { rect: cr, occ: &o2, key: format!("event:{summary}:{d}"), show_time: true, day: d, grid: Grid::Month, small: true }, store, clicked);
                     }
                     if list.len() > shown {
-                        let mr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + 19.0 + shown as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
+                        let mr = Rect::from_min_size(Pos2::new(r.min.x + 2.0, r.min.y + crate::fonts::px(19.0) + shown as f32 * (chip_h + 2.0)), Vec2::new(r.width() - 4.0, chip_h));
                         let more = ui.interact(mr, ui.scope_id().with(("more", d)), Sense::click()).on_hover_text("Show this day");
-                        let more = crate::clickable::pointer(more);
-                        ui.painter().text(mr.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, format!("+{} more", list.len() - shown), crate::fonts::font(11.0), theme::palette().muted);
+                        let more = crate::clickable::ringed(ui, more);
+                        ui.painter().text(mr.left_center() + Vec2::new(4.0, 0.0), Align2::LEFT_CENTER, format!("+{} more", list.len() - shown), theme::mark_font(), theme::palette().muted);
                         self.rec(format!("more:{d}"), mr);
                         if more.clicked() {
                             self.mode = Mode::Day;
@@ -753,19 +762,19 @@ impl CalendarView {
         if self.size == Size::Small {
             // the selected day's events under the small grid
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(t::long_date(self.selected)).size(crate::fonts::px(12.5)).color(theme::palette().text_strong));
+            ui.label(egui::RichText::new(t::long_date(self.selected)).color(theme::palette().text_strong));
             let day_occ: Vec<Occ> = store.occurrences(self.selected, self.selected);
             if day_occ.is_empty() {
-                ui.label(egui::RichText::new("No events").size(crate::fonts::px(12.0)).color(theme::palette().muted));
+                ui.label(egui::RichText::new("No events").color(theme::palette().muted));
             }
             for o in day_occ {
                 let Some(e) = store.event(&o) else { continue };
                 let summary = e.summary.clone();
                 let time = if o.all_day { "all day".to_string() } else { format!("{}–{}", t::hhmm(t::utc_to_local(o.start).1), t::hhmm(t::utc_to_local(o.end).1)) };
-                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 22.0), Sense::hover());
+                let (r, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), crate::fonts::px(22.0)), Sense::hover());
                 let label_o = Occ { all_day: o.all_day, ..o.clone() };
-                self.chip(ui, ChipSpec { rect: r, occ: &label_o, key: format!("agenda:{summary}"), show_time: false, day: self.selected, grid: Grid::Month }, store, clicked);
-                ui.painter().text(r.right_center() - Vec2::new(6.0, 0.0), Align2::RIGHT_CENTER, time, crate::fonts::font(11.0), if o.all_day { Color32::WHITE } else { theme::palette().muted });
+                self.chip(ui, ChipSpec { rect: r, occ: &label_o, key: format!("agenda:{summary}"), show_time: false, day: self.selected, grid: Grid::Month, small: false }, store, clicked);
+                ui.painter().text(r.right_center() - Vec2::new(6.0, 0.0), Align2::RIGHT_CENTER, time, theme::body_font(), if o.all_day { Color32::WHITE } else { theme::palette().muted });
             }
         }
     }
@@ -778,18 +787,18 @@ impl CalendarView {
         let today = t::today();
         let occs = store.occurrences(days[0], days[n - 1]);
         // day headers
-        let (hr, _) = ui.allocate_exact_size(Vec2::new(w, 22.0), Sense::hover());
+        let (hr, _) = ui.allocate_exact_size(Vec2::new(w, crate::fonts::px(22.0)), Sense::hover());
         for (i, d) in days.iter().enumerate() {
-            let r = Rect::from_min_size(Pos2::new(hr.min.x + gutter + col_w * i as f32, hr.min.y), Vec2::new(col_w, 22.0));
+            let r = Rect::from_min_size(Pos2::new(hr.min.x + gutter + col_w * i as f32, hr.min.y), Vec2::new(col_w, crate::fonts::px(22.0)));
             let (_, _, dd) = civil_from_days(*d);
             let label = format!("{} {dd}", WEEKDAYS[t::weekday(*d) as usize]);
             let resp = ui.interact(r, ui.scope_id().with(("cal-head", *d)), Sense::click()).on_hover_text("Show this day");
-            let resp = crate::clickable::pointer(resp);
+            let resp = crate::clickable::ringed(ui, resp);
             self.rec(format!("day:{d}"), r);
             if *d == today {
                 ui.painter().rect_filled(r.shrink(2.0), CornerRadius::same(4), theme::palette().accent.gamma_multiply(0.35));
             }
-            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, crate::fonts::font(12.0), if *d == today { theme::palette().text_strong } else { theme::palette().muted });
+            ui.painter().text(r.center(), Align2::CENTER_CENTER, label, theme::body_font(), if *d == today { theme::palette().text_strong } else { theme::palette().muted });
             if resp.clicked() && n > 1 {
                 self.mode = Mode::Day;
                 self.anchor = *d;
@@ -800,14 +809,14 @@ impl CalendarView {
         let lane: Vec<Vec<Occ>> = days.iter().map(|d| occs.iter().filter(|o| o.all_day && o.start_day() <= *d && o.end_day() >= *d).cloned().collect()).collect();
         let rows = lane.iter().map(|l| l.len()).max().unwrap_or(0).min(4);
         if rows > 0 {
-            let (lr, _) = ui.allocate_exact_size(Vec2::new(w, rows as f32 * 18.0 + 4.0), Sense::hover());
+            let (lr, _) = ui.allocate_exact_size(Vec2::new(w, rows as f32 * crate::fonts::px(18.0) + 4.0), Sense::hover());
             self.drag.lane = Some(drag::LaneGeom { bounds: lr, x0: lr.min.x + gutter, col_w, days: days.clone() });
-            ui.painter().text(Pos2::new(lr.min.x + 2.0, lr.min.y + 9.0), Align2::LEFT_CENTER, "all day", crate::fonts::font(10.0), theme::palette().faint);
+            ui.painter().text(Pos2::new(lr.min.x + 2.0, lr.min.y + 9.0), Align2::LEFT_CENTER, "all day", theme::mark_font(), theme::palette().faint);
             for (i, list) in lane.iter().enumerate() {
                 for (k, o) in list.iter().take(rows).enumerate() {
-                    let r = Rect::from_min_size(Pos2::new(lr.min.x + gutter + col_w * i as f32 + 1.0, lr.min.y + 2.0 + k as f32 * 18.0), Vec2::new(col_w - 2.0, 16.0));
+                    let r = Rect::from_min_size(Pos2::new(lr.min.x + gutter + col_w * i as f32 + 1.0, lr.min.y + 2.0 + k as f32 * crate::fonts::px(18.0)), Vec2::new(col_w - 2.0, crate::fonts::px(18.0) - 2.0));
                     let summary = store.event(o).map(|e| e.summary.clone()).unwrap_or_default();
-                    self.chip(ui, ChipSpec { rect: r, occ: o, key: format!("event:{summary}:{}", days[i]), show_time: false, day: days[i], grid: Grid::Lane }, store, clicked);
+                    self.chip(ui, ChipSpec { rect: r, occ: o, key: format!("event:{summary}:{}", days[i]), show_time: false, day: days[i], grid: Grid::Lane, small: false }, store, clicked);
                 }
             }
         }
@@ -844,7 +853,7 @@ impl CalendarView {
                 let y = gr.min.y + h as f32 * hour_h;
                 p.line_segment([Pos2::new(gr.min.x + gutter, y), Pos2::new(gr.max.x, y)], Stroke::new(1.0, theme::palette().border));
                 if h > 0 {
-                    p.text(Pos2::new(gr.min.x + gutter - 4.0, y), Align2::RIGHT_CENTER, format!("{h:02}:00"), crate::fonts::font(10.0), theme::palette().faint);
+                    p.text(Pos2::new(gr.min.x + gutter - 4.0, y), Align2::RIGHT_CENTER, format!("{h:02}:00"), theme::mark_font(), theme::palette().faint);
                 }
             }
             for i in 0..=n {
@@ -917,16 +926,16 @@ impl CalendarView {
         p.rect_filled(Rect::from_min_size(r.min, Vec2::new(3.0, r.height())), CornerRadius::same(1), col);
         let mut y = r.min.y + 2.0;
         let big = r.height() > 30.0;
-        p.text(Pos2::new(r.min.x + 6.0, y), Align2::LEFT_TOP, &e.summary, crate::fonts::font(11.5), theme::palette().text_strong);
+        p.text(Pos2::new(r.min.x + 6.0, y), Align2::LEFT_TOP, &e.summary, theme::body_font(), theme::palette().text_strong);
         y += 14.0;
         if big {
-            p.text(Pos2::new(r.min.x + 6.0, y), Align2::LEFT_TOP, format!("{} – {}", t::hhmm(t::utc_to_local(o.start).1), t::hhmm(t::utc_to_local(o.end).1)), crate::fonts::font(10.0), theme::palette().muted);
+            p.text(Pos2::new(r.min.x + 6.0, y), Align2::LEFT_TOP, format!("{} – {}", t::hhmm(t::utc_to_local(o.start).1), t::hhmm(t::utc_to_local(o.end).1)), theme::body_font(), theme::palette().muted);
             y += 13.0;
             if !e.location.is_empty() && r.height() > 44.0 {
-                p.text(Pos2::new(r.min.x + 6.0, y), Align2::LEFT_TOP, &e.location, crate::fonts::font(10.0), theme::palette().muted);
+                p.text(Pos2::new(r.min.x + 6.0, y), Align2::LEFT_TOP, &e.location, theme::body_font(), theme::palette().muted);
             }
         }
-        let resp = ui.interact(r, ui.scope_id().with((&key, o.start)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = crate::clickable::ringed(ui, ui.interact(r, ui.scope_id().with((&key, o.start)), Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::PointingHand));
         self.mark_jump(o, r);
         if resp.drag_started() {
             if let Some(d) = CalDrag::new(store, o) {
@@ -962,7 +971,7 @@ impl CalendarView {
     /// The right-click menu of an event: Import (CAL-034).
     fn event_menu(&mut self, resp: &egui::Response, o: &Occ) {
         let mut item = None;
-        resp.context_menu(|ui| {
+        crate::clickable::menu_key::context_menu(resp, false, |ui| {
             let b = ui.button("Import").on_hover_text("Import the event as a note");
             item = Some(b.rect);
             if b.clicked() {
@@ -1010,7 +1019,7 @@ impl CalendarView {
                     ui.painter().rect_filled(bar, CornerRadius::same(2), col);
                     ui.add_space(4.0);
                     ui.horizontal(|ui| {
-                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(if e.summary.is_empty() { "(no title)" } else { &e.summary }).size(crate::fonts::px(17.0)).color(theme::palette().text_strong)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(if e.summary.is_empty() { "(no title)" } else { &e.summary }).heading().color(theme::palette().text_strong)).wrap());
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| {
                             let b = ui.small_button("✕").on_hover_text("Close (Esc)");
                             rects.push(("popup-x".into(), b.rect));
@@ -1022,7 +1031,7 @@ impl CalendarView {
                     let row = |ui: &mut Ui, label: &str, value: &str| {
                         ui.horizontal_top(|ui| {
                             popup_key(ui, label);
-                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(value).size(crate::fonts::px(12.5)).color(theme::palette().text)).wrap());
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(value).color(theme::palette().text)).wrap());
                         });
                     };
                     row(ui, "When", &when_text(&occ));
@@ -1033,7 +1042,7 @@ impl CalendarView {
                         popup_key(ui, "Calendar");
                         let (dot, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
                         ui.painter().circle_filled(dot.center(), 4.5, col);
-                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&src.name).size(crate::fonts::px(12.5))));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&src.name)));
                     });
                     if !e.location.is_empty() {
                         row(ui, "Where", &e.location);
@@ -1057,7 +1066,7 @@ impl CalendarView {
                     if !e.description.is_empty() {
                         ui.separator();
                         egui::ScrollArea::vertical().max_height(180.0).show(ui, |ui| {
-                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&e.description).size(crate::fonts::px(12.5)).color(theme::palette().text)).wrap());
+                            crate::text_select::label(ui, egui::Label::new(egui::RichText::new(&e.description).color(theme::palette().text)).wrap());
                         });
                     }
                     ui.add_space(6.0);
@@ -1068,8 +1077,8 @@ impl CalendarView {
                             Confirm::All => format!("Delete “{name}”?"),
                             Confirm::One => format!("Delete only {} of “{name}”?", when_text(&occ)),
                         };
-                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(q).size(crate::fonts::px(13.0)).color(theme::palette().text_strong)).wrap());
-                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new("A copy is kept, so it can be brought back by hand.").size(crate::fonts::px(11.5)).color(theme::palette().muted)));
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new(q).color(theme::palette().text_strong)).wrap());
+                        crate::text_select::label(ui, egui::Label::new(egui::RichText::new("A copy is kept, so it can be brought back by hand.").color(theme::palette().muted)));
                         ui.horizontal(|ui| {
                             let b = ui.button(egui::RichText::new("Delete").color(theme::palette().link_missing));
                             rects.push(("popup-confirm".into(), b.rect));
@@ -1176,7 +1185,7 @@ fn popup_dismissed(ctx: &egui::Context, popup: Rect, just_opened: bool) -> bool 
 
 /// The word before a value of the event popup, in a column of one width.
 fn popup_key(ui: &mut Ui, label: &str) {
-    ui.add_sized([72.0, 16.0], |ui: &mut Ui| crate::text_select::label(ui, egui::Label::new(egui::RichText::new(label).size(crate::fonts::px(11.5)).color(theme::palette().muted))));
+    ui.add_sized([72.0, 16.0], |ui: &mut Ui| crate::text_select::label(ui, egui::Label::new(egui::RichText::new(label).color(theme::palette().muted))));
 }
 
 /// The buttons of a repeating event in the popup: change or delete this date only, or all repeats (CAL-007).

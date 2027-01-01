@@ -1,0 +1,31 @@
+format = 1
+name = "Dante input adapter"
+description = "Puts two analog signals onto a Dante network."
+role = "other"
+picture = "adapter"
+way = "between"
+keywords = ["dante", "adapter"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 2"
+
+[[ports]]
+id = "dante"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante (PoE in)"
+protocol = "Dante"

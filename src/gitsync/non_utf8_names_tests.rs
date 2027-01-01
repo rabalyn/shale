@@ -408,7 +408,8 @@ fn sync_140_the_key_of_the_checked_files_is_the_name_for_text_and_the_bytes_for_
     assert_ne!(names::key(&x), names::key(&y));
     assert_eq!(names::key(Path::new("A/b.md")), "A/b.md", "the file format of before");
     assert!(names::key(&x).starts_with('\u{0}'), "no file name can start with NUL");
-    let v = Env::new("nu-key").folder("vault");
+    let env = Env::new("nu-key");
+    let v = env.folder("vault");
     let finding = |at: &Path| guard::Finding { path: names::show(at), at: at.to_path_buf(), blob: "abc".into(), why: guard::Why::Linked, committed: false };
     guard::approve(crate::git::TreeGuard::shared_test(), &v, &[finding(&x)]).unwrap();
     let c = guard::Checked::load(&v);

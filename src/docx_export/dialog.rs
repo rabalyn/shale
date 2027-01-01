@@ -133,7 +133,7 @@ pub fn show(ui: &mut Ui, d: &mut DocxDialog) {
         rects.push((k.to_string(), r.rect));
         r
     };
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     let busy = d.working();
     ui.add_enabled_ui(!busy, |ui| {
         egui::Grid::new("export-docx-grid").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {

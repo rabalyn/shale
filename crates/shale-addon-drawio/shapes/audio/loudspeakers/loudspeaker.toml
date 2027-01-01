@@ -1,0 +1,14 @@
+format = 1
+name = "Loudspeaker"
+description = "A passive loudspeaker."
+role = "loudspeaker"
+keywords = ["speaker"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "speaker-in"
+kind = "speaker"
+dir = "in"
+side = "left"
+label = "Speaker in"

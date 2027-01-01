@@ -8,6 +8,7 @@ use crate::app::ShaleApp;
 use crate::callout::attendees;
 use crate::callout::custom::{check, parse_colour, CustomType};
 use crate::callout::{icons, palette, Kind};
+use crate::clickable::ComboBoxPointer;
 use eframe::egui::{self, Color32, Ui};
 use serde_json::Value;
 
@@ -61,7 +62,7 @@ impl ShaleApp {
                     let (swatch, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                     ui.painter().rect_filled(swatch, 3.0, bar);
                     let shown = if entry.icon.trim().is_empty() { "note".to_string() } else { entry.icon.clone() };
-                    egui::ComboBox::from_id_salt(("callout-icon", i)).selected_text(shown).width(100.0).show_ui(ui, |ui| {
+                    egui::ComboBox::from_id_salt(("callout-icon", i)).selected_text(shown).width(100.0).show_pointer(ui, |ui| {
                         for (name, _) in SHAPES {
                             changed |= ui.selectable_value(&mut entry.icon, name.to_string(), name).changed();
                         }
@@ -137,7 +138,7 @@ impl ShaleApp {
         let mut picked = false;
         ui.horizontal(|ui| {
             ui.label("Word for new lists");
-            egui::ComboBox::from_id_salt("attendee-word").selected_text(word.clone()).width(160.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("attendee-word").selected_text(word.clone()).width(160.0).show_pointer(ui, |ui| {
                 for w in std::iter::once(attendees::WORD).chain(own.iter().map(String::as_str)) {
                     picked |= ui.selectable_value(&mut word, w.to_string(), w).changed();
                 }

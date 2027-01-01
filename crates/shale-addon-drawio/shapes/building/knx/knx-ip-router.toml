@@ -1,0 +1,22 @@
+format = 1
+name = "KNX IP router"
+description = "Carries KNX telegrams between bus lines and the network."
+role = "router"
+keywords = ["backbone"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "right"
+label = "LAN"

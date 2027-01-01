@@ -1,0 +1,49 @@
+format = 1
+name = "Headphone amplifier"
+description = "Feeds several headphones from one source."
+role = "amplifier"
+keywords = ["monitoring"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Headphones 1"
+
+[[ports]]
+id = "out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Headphones 2"
+
+[[ports]]
+id = "out-3"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Headphones 3"
+
+[[ports]]
+id = "out-4"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Headphones 4"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power in"

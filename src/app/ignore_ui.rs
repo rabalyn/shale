@@ -4,6 +4,7 @@
 
 use super::ShaleApp;
 use crate::busy::{self, Key};
+use crate::clickable::ComboBoxPointer;
 use crate::git::ignore::{self, Doc, Exposure, Preview, Sources};
 use crate::git::{self, guard};
 use crate::theme;
@@ -273,7 +274,7 @@ impl ShaleApp {
                 }
             });
             let folders: Vec<String> = self.vault.as_ref().map(|v| v.folders.iter().map(|f| rel_to_string(f)).filter(|f| !f.is_empty()).collect()).unwrap_or_default();
-            egui::ComboBox::from_id_salt("ignore-folder").selected_text("Add a folder…").show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt("ignore-folder").selected_text("Add a folder…").show_pointer(ui, |ui| {
                 for f in &folders {
                     if ui.selectable_label(false, f).clicked() {
                         acts.push(Act::AddFolder(f.clone()));
@@ -296,7 +297,7 @@ impl ShaleApp {
                 theme::hint(ui, text);
                 egui::ScrollArea::vertical().id_salt("ignore-preview").max_height(140.0).show(ui, |ui| {
                     for f in &p.matched {
-                        ui.label(egui::RichText::new(f).size(12.0));
+                        ui.label(egui::RichText::new(f));
                     }
                 });
             }
@@ -354,7 +355,7 @@ impl ShaleApp {
         egui::ScrollArea::vertical().id_salt("ignore-blocked").max_height(160.0).show(ui, |ui| {
             for f in &blocked {
                 let held = if f.committed { "already in a commit on this computer" } else { "held back, not committed" };
-                ui.label(egui::RichText::new(format!("{}: {}; {held}", f.path, f.why.words())).size(12.0));
+                ui.label(egui::RichText::new(format!("{}: {}; {held}", f.path, f.why.words())));
             }
         });
         let can_exclude = blocked.iter().any(|f| !f.committed);
@@ -378,7 +379,7 @@ impl ShaleApp {
         theme::paragraph(ui, format!("{} file(s) match a rule but git tracks them, so the rule does nothing for them: they stay in the history and are synced.", files.len()));
         egui::ScrollArea::vertical().id_salt("ignore-tracked").max_height(120.0).show(ui, |ui| {
             for f in files.iter().take(200) {
-                ui.label(egui::RichText::new(git::names::show_exact(f)).size(12.0));
+                ui.label(egui::RichText::new(git::names::show_exact(f)));
             }
         });
         if self.sync.ignore.confirm_untrack {

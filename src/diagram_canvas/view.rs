@@ -2,7 +2,7 @@
 //! open, the wheel, the zoom buttons), the view that fits a content into a rect, the canvas
 //! background, the dotted grid and the zoom controls.
 
-use super::chrome::{panel_frame, UiRects};
+use super::chrome::UiRects;
 use eframe::egui::{self, Color32, Pos2, Rect, Ui, Vec2};
 
 const MIN_ZOOM: f32 = 0.1;
@@ -154,6 +154,7 @@ impl Camera {
     /// Wheel: scroll pans, ctrl+wheel / pinch zooms about the pointer.
     pub fn wheel(&mut self, ui: &Ui, rect: Rect, resp: &egui::Response) {
         if resp.contains_pointer() {
+            crate::interface_size::claim_wheel(ui.ctx());
             let (zoom_delta, scroll, hover) = ui.input(|i| (i.zoom_delta(), i.smooth_scroll_delta(), i.pointer.hover_pos()));
             if zoom_delta != 1.0 {
                 if let Some(hp) = hover {
@@ -186,30 +187,26 @@ pub fn paint_grid(painter: &egui::Painter, rect: Rect, view: &View, dark: bool) 
     }
 }
 
-/// The panel with the zoom buttons (zoom out, reset to 100%, zoom in, fit), recorded in `rects`.
-pub fn zoom_controls(ui: &mut Ui, canvas: Rect, dark: bool, camera: &mut Camera, rects: &mut UiRects) {
-    panel_frame(dark).show(ui, |ui| {
-        ui.horizontal(|ui| {
-            let b = ui.button(" − ");
-            rects.push("zoom-out", b.rect);
-            if b.on_hover_text("Zoom out").clicked() {
-                camera.zoom_about(canvas, 1.0 / 1.2);
-            }
-            let b = ui.button(format!("{:.0}%", camera.zoom * 100.0));
-            rects.push("zoom-reset", b.rect);
-            if b.on_hover_text("Reset zoom to 100%").clicked() {
-                camera.zoom_about(canvas, 1.0 / camera.zoom);
-            }
-            let b = ui.button(" + ");
-            rects.push("zoom-in", b.rect);
-            if b.on_hover_text("Zoom in").clicked() {
-                camera.zoom_about(canvas, 1.2);
-            }
-            let b = ui.button("Fit");
-            rects.push("fit", b.rect);
-            if b.on_hover_text("Show the whole drawing").clicked() {
-                camera.refit();
-            }
-        });
-    });
+/// The zoom buttons (zoom out, reset to 100%, zoom in, fit) as parts of a bar, recorded in `rects`.
+pub fn zoom_buttons(ui: &mut Ui, canvas: Rect, camera: &mut Camera, rects: &mut UiRects) {
+    let b = ui.button(" − ");
+    rects.push("zoom-out", b.rect);
+    if b.on_hover_text("Zoom out").clicked() {
+        camera.zoom_about(canvas, 1.0 / 1.2);
+    }
+    let b = ui.button(format!("{:.0}%", camera.zoom * 100.0));
+    rects.push("zoom-reset", b.rect);
+    if b.on_hover_text("Reset zoom to 100%").clicked() {
+        camera.zoom_about(canvas, 1.0 / camera.zoom);
+    }
+    let b = ui.button(" + ");
+    rects.push("zoom-in", b.rect);
+    if b.on_hover_text("Zoom in").clicked() {
+        camera.zoom_about(canvas, 1.2);
+    }
+    let b = ui.button("Fit");
+    rects.push("fit", b.rect);
+    if b.on_hover_text("Show the whole drawing").clicked() {
+        camera.refit();
+    }
 }

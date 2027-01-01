@@ -225,7 +225,8 @@ impl ShaleApp {
             dialog = dialog.anchored_above(r.left_top());
         }
         let resp = dialog.show(ctx, |ui| {
-            let keys = ListKeys::take(ui, &self.keymap);
+            // the menu of a row has the keyboard while it is open (UX-002)
+            let keys = if crate::clickable::menu_key::is_open(ui.ctx()) { ListKeys::default() } else { ListKeys::take(ui, &self.keymap) };
             keys.select(sel, n);
             if keys.enter {
                 pick = Some(*sel);
@@ -248,7 +249,7 @@ impl ShaleApp {
                     if r.clicked() && usable {
                         pick = Some(i);
                     }
-                    r.context_menu(|ui| {
+                    crate::clickable::menu_key::context_menu(&r, i == *sel && ui.memory(|m| m.focused()).is_none(), |ui| {
                         if ui.button("Rename").clicked() {
                             next = Next::Show(VaultModal::Rename { path: e.path.clone(), name: e.name.clone(), error: None });
                             ui.close();
@@ -289,7 +290,7 @@ impl ShaleApp {
                     pick = Some(create_row + 1);
                 }
             }
-            crate::theme::prose(ui, muted(ListKeys::hint(&self.keymap)).size(11.5));
+            crate::theme::prose(ui, muted(ListKeys::hint(&self.keymap)));
         });
         if let Some(p) = pick {
             *sel = p;
@@ -512,6 +513,7 @@ impl ShaleApp {
 /// from the visuals of the theme: rest, hover, pressed, and open while the dropdown is.
 fn vault_button(ui: &mut Ui, name: &str, path: &str, open: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(ui.available_width(), BUTTON_HEIGHT), Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     let w = &ui.visuals().widgets;
     let look = if resp.is_pointer_button_down_on() {
         w.active
@@ -531,7 +533,7 @@ fn vault_button(ui: &mut Ui, name: &str, path: &str, open: bool) -> egui::Respon
     let arrow_x = rect.right() - 8.0 - arrow.size().x;
     painter.galley(Pos2::new(arrow_x, rect.center().y - arrow.size().y / 2.0), arrow, color);
     let left = icon.right() + 6.0;
-    let mut job = egui::text::LayoutJob::single_section(name.to_string(), egui::TextFormat::simple(egui::FontId::proportional(13.0), color));
+    let mut job = egui::text::LayoutJob::single_section(name.to_string(), egui::TextFormat::simple(theme::body_font(), color));
     job.wrap = egui::text::TextWrapping { max_width: (arrow_x - 6.0 - left).max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
     let galley = painter.layout_job(job);
     let shortened = galley.rows.len() > 1 || galley.elided;

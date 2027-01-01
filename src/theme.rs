@@ -390,9 +390,36 @@ pub fn problem(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
     prose(ui, egui::RichText::new(text).color(palette().link_missing))
 }
 
-/// A grey 12-point hint or explanation, with [`LINE_GAP`] between its lines.
+/// The size of a heading inside a view or dialog, between normal text and `TextStyle::Heading`
+/// (CFG-100).
+pub fn subheading_size() -> f32 {
+    crate::fonts::px(16.0)
+}
+
+/// The size of the title of a full page, such as Tasks or Trash (CFG-100).
+pub fn title_size() -> f32 {
+    crate::fonts::px(28.0)
+}
+
+/// The font of read text for text that is painted by hand (CFG-100).
+pub fn body_font() -> FontId {
+    crate::fonts::font(14.0)
+}
+
+/// The font of marks (badges, key badges, counters, the status bar), the one smaller step
+/// (CFG-100).
+pub fn mark_font() -> FontId {
+    crate::fonts::font(11.5)
+}
+
+/// The monospace font of read text that is painted by hand (CFG-100).
+pub fn mono_font() -> FontId {
+    FontId::monospace(crate::fonts::px(13.5))
+}
+
+/// A grey hint or explanation in the size of normal text, with [`LINE_GAP`] between its lines.
 pub fn hint(ui: &mut egui::Ui, text: impl Into<String>) -> egui::Response {
-    prose(ui, egui::RichText::new(text).color(palette().muted).size(12.0))
+    prose(ui, egui::RichText::new(text).color(palette().muted))
 }
 
 /// Run `f` with `palette` as this thread's palette, then put the previous one back. For work that
@@ -662,8 +689,8 @@ mod tests {
     #[test]
     fn nav_043_a_hint_has_the_line_gap_between_its_lines_and_rich_text_without_it_has_none() {
         in_ui(200.0, |ui| {
-            let font = FontId::proportional(12.0);
-            let rich = || RichText::new(LONG).color(palette().muted).size(12.0);
+            let font = egui::TextStyle::Body.resolve(ui.style());
+            let rich = || RichText::new(LONG).color(palette().muted);
             let (plain_pitch, row) = pitch(ui, Label::new(rich()), &font);
             assert!((plain_pitch - row).abs() < 0.6, "rich text keeps the font's row height: {plain_pitch} vs {row}");
             let (spaced_pitch, _) = pitch(ui, Label::new(spaced(ui, rich())), &font);
@@ -675,7 +702,7 @@ mod tests {
     #[test]
     fn nav_043_hint_and_prose_draw_the_text_taller_by_the_line_gap_of_each_row() {
         in_ui(200.0, |ui| {
-            let plain = ui.label(RichText::new(LONG).color(palette().muted).size(12.0)).rect.height();
+            let plain = ui.label(RichText::new(LONG).color(palette().muted)).rect.height();
             let hint = hint(ui, LONG).rect.height();
             let row = ui.fonts_mut(|f| f.row_height(&FontId::proportional(12.0)));
             let rows = (plain / row).round();

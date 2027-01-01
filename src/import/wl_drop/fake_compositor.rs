@@ -24,7 +24,7 @@ use wayland_server::protocol::{wl_compositor, wl_surface};
 use wayland_server::{Client, DataInit, Dispatch, Display, DisplayHandle, GlobalDispatch, New, Resource};
 
 /// How long a test waits for anything before it fails (a bug must never hang the suite).
-const WAIT: Duration = Duration::from_secs(5);
+const WAIT: Duration = test_dir::HANG_GUARD;
 
 /// What the glue did, as the compositor saw it.
 #[derive(Debug, Clone, PartialEq)]
@@ -272,7 +272,7 @@ impl Rig {
         self.log.lock().unwrap().clone()
     }
 
-    /// Wait until `cond` holds for what the glue did so far; fails after a few seconds.
+    /// Wait until `cond` holds for what the glue did so far; fails when the hang guard is over.
     pub fn wait_for(&self, what: &str, cond: impl Fn(&[Seen]) -> bool) {
         let t = Instant::now();
         while !cond(&self.seen()) {
@@ -281,7 +281,7 @@ impl Rig {
         }
     }
 
-    /// The next event the glue sends; fails after a few seconds.
+    /// The next event the glue sends; fails when the hang guard is over.
     pub fn event(&self) -> DropEvent {
         self.events.recv_timeout(WAIT).expect("a drop event")
     }

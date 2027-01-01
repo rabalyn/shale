@@ -332,8 +332,10 @@ fn ppl_062_a_write_that_fails_at_any_step_loses_no_value_and_leaves_no_waiting_f
                 }
                 Ok(_) => {}
             }
-            env.sync(&b);
+            let r = env.sync(&b);
             assert!(kept(&b), "{step:?} {skip}");
+            // a sync that holds the push back ends well too: say so here, with what it held
+            assert!(r.pushed, "{step:?} {skip}: {r:?}");
             agree(&env, &remote, &a, &b);
         }
         assert!(undone + copied > 0, "{step:?}: none of the faults hit");

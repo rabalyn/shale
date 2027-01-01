@@ -116,7 +116,7 @@ fn group_head(ui: &mut Ui, group: &str, first: &mut bool) {
     }
     *first = false;
     if !group.is_empty() {
-        ui.label(muted(group).small());
+        ui.label(muted(group));
     }
 }
 
@@ -185,7 +185,7 @@ fn row(ui: &mut Ui, e: &Entry, inserting: bool) -> Option<Pick> {
                 picked = Some(Pick::Restore(e.id.clone()));
             }
             if newer {
-                ui.label(muted("newer original").small());
+                ui.label(muted("newer original"));
             }
         }
     });

@@ -243,6 +243,7 @@ fn line_row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), l: &MatchLine, base: f32
     let area = r.expand2(Vec2::new(4.0, 0.0));
     drawn.rows.push(area);
     let resp = ui.interact(area, id, Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &l.text));
     if resp.hovered() {
         ui.painter().rect_filled(area, CornerRadius::same(3), palette.bg_hover);
@@ -280,6 +281,7 @@ fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, (
     let area = r.expand2(Vec2::new(4.0, 0.0));
     drawn.rows.push(area);
     let resp = ui.interact(area, id, Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.title));
     if selected {
         ui.painter().rect_filled(area, CornerRadius::same(3), palette.selection_bg);
@@ -295,6 +297,7 @@ fn row(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, cols: &Cols, (
     if !entry.lines.is_empty() {
         let hit = Rect::from_min_size(Pos2::new(r.left() - 2.0, r.top()), Vec2::new(FOLD_W, r.height()));
         let arrow = ui.interact(hit, id.with("fold"), Sense::click());
+        crate::clickable::focus_ring(ui, &arrow);
         arrow.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, if folded { "Show the lines" } else { "Fold the lines" }));
         let c = Pos2::new(r.left() + 5.0, r.center().y);
         let s = cols.base * 0.28;
@@ -337,6 +340,7 @@ fn card(ui: &mut Ui, id: Id, (i, r): (usize, Rect), entry: &Entry, columns: &[St
     let area = r.shrink2(Vec2::new(0.0, 2.0));
     drawn.rows.push(area);
     let resp = ui.interact(area, id, Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, &entry.title));
     let fill = if selected {
         palette.selection_bg
@@ -397,7 +401,9 @@ fn cover_art(ui: &mut Ui, id: Id, into: Rect, cover: &Cover, base: f32) {
         Cover::Web(url) => match crate::web_images::look(ui.ctx(), url) {
             crate::web_images::Web::Click => {
                 placeholder(ui, &format!("Load from {}", crate::web_images::host_of(url)));
-                if ui.interact(into, id, Sense::click()).on_hover_text(format!("Click to load the image from {url}")).clicked() {
+                let load = ui.interact(into, id, Sense::click());
+                crate::clickable::focus_ring(ui, &load);
+                if load.on_hover_text(format!("Click to load the image from {url}")).clicked() {
                     crate::web_images::allow(ui.ctx(), url);
                 }
                 return;

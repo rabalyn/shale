@@ -19,7 +19,7 @@ impl ShaleApp {
         let own = self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.view.path().is_some());
         let vault = self.vault.as_ref().map(|v| rel.as_deref().filter(|_| own).map_or(VaultState { uid: v.uid, generation: v.generation, without: v.generation, index_epoch: v.index_epoch() }, |r| VaultState::of(v, r)));
         let live = rel.as_deref().and_then(|r| self.notes.get(r).map(|d| d.text.as_str()).or_else(|| self.vault.as_ref().and_then(|v| v.notes.get(r)).map(|n| n.text.as_str())));
-        let wants_keys = ctx.egui_wants_keyboard_input();
+        let wants_keys = crate::clickable::canvas_focus::typing(ctx);
         let pressed = ctx.input(|i| {
             i.pointer.any_down() || i.pointer.any_released() || i.pointer.any_pressed() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, modifiers, .. } if modifiers.command || modifiers.alt || !wants_keys))
         });

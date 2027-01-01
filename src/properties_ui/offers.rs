@@ -76,12 +76,12 @@ fn show(ui: &mut Ui, field: Id, open: bool, entries: &[Entry], typed: &str) -> O
     let drawn = ui.vertical(|ui| {
         for e in hits {
             ui.horizontal(|ui| {
-                let name = crate::clickable::clickable(ui, egui::Label::new(RichText::new(&e.label).small().color(theme::palette().tag)));
+                let name = crate::clickable::clickable(ui, egui::Label::new(RichText::new(&e.label).color(theme::palette().tag)));
                 if name.clicked() {
                     picked = Some(e.clone());
                 }
                 if !e.detail.is_empty() {
-                    ui.label(RichText::new(&e.detail).small().color(theme::palette().muted));
+                    ui.label(RichText::new(&e.detail).color(theme::palette().muted));
                 }
             });
         }

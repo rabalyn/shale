@@ -130,8 +130,9 @@ impl Picker {
         let offered = self.offered(lists);
         self.sel = self.sel.min(offered.len().saturating_sub(1));
         let id = ui.scope_id().with("board-blocker-field");
-        // (the keys are the field's only while it has the keyboard)
-        let focused = self.fresh || ui.memory(|m| m.has_focus(id));
+        // (the keys are the field's only while it has the keyboard, and not in the frame it first shows: the Enter that
+        // chose "Add blocker…" in the card's menu is still there, and would add the first note on offer)
+        let focused = !self.fresh && ui.memory(|m| m.has_focus(id));
         let (down, up, enter) = if focused { ui.input_mut(|i| (i.consume_key(Modifiers::NONE, Key::ArrowDown), i.consume_key(Modifiers::NONE, Key::ArrowUp), i.consume_key(Modifiers::NONE, Key::Enter))) } else { (false, false, false) };
         if down && self.sel + 1 < offered.len() {
             self.sel += 1;

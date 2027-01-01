@@ -86,6 +86,8 @@ fn run_job(f: impl FnOnce() -> Result<String, String> + Send + 'static, ctx: Opt
 }
 
 mod backend;
+#[cfg(test)]
+mod drive_tests;
 mod reschedule;
 #[cfg(test)]
 mod reschedule_tests;
@@ -188,6 +190,10 @@ fn in_vault(file: &std::path::Path, vault: Option<&std::path::Path>) -> bool {
 /// is made as before, its folder included (CAL-021). A file outside the vault is as before.
 fn local_update(file: &std::path::Path, vault: Option<&std::path::Path>, tree: &crate::git::TreeLock, seen: Option<u64>, name: &str, mut change: impl FnMut(Vec<Event>) -> Result<Option<Vec<Event>>, String>) -> Result<(), String> {
     let held = if in_vault(file, vault) { Some(tree.hold_for(Duration::from_secs(30)).ok_or("the sync is still changing files in the vault; try again in a moment")?) } else { None };
+    // the vault itself is looked at, whatever spelling of its path the calendar is set to (CAL-062)
+    if let (Some(_), Some(root)) = (&held, vault) {
+        crate::vault::place::check(root).map_err(|e| e.to_string())?;
+    }
     if let (Some(h), Some(n)) = (&held, seen) {
         let folder_there = file.parent().is_some_and(std::path::Path::exists);
         if !file.exists() && (!folder_there || h.moves() != n) {
@@ -232,11 +238,23 @@ fn local_write(file: &std::path::Path, vault: Option<&std::path::Path>, held: Op
     // a link at the file itself or in a folder of it below the base is refused, never written through (SEC-056)
     let root = link_base(file, vault);
     crate::fsutil::ensure_no_links(&root, file).map_err(|e| format!("could not save {}: {e}", file.display()))?;
-    std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(""))).map_err(|e| e.to_string())?;
+    let dir = file.parent().unwrap_or(std::path::Path::new(""));
+    // before a folder is made: not on the disk underneath a drive of the vault that is away (DATA-064)
+    if vault.is_some() {
+        crate::git::drives::refuse_write(&root, file).map_err(|e| format!("could not save {}: {e}", file.display()))?;
+    }
+    let made = match vault {
+        Some(vault) => crate::fsutil::make_dirs_for(vault, dir),
+        None => std::fs::create_dir_all(dir),
+    };
+    made.map_err(|e| e.to_string())?;
     let rel = file.strip_prefix(&root).map_err(|_| format!("could not save {}: it is not below its folder", file.display()))?;
     let text = ics::to_ics_with(name, events, other);
-    let written = match held {
-        Some(tree) if tree.covers(&root).is_ok() => crate::vault::write_file_bytes(tree, &root, rel, read, text.as_bytes()),
+    let covered = held.map(|tree| tree.covers(&root).map(|()| tree));
+    let written = match covered {
+        Some(Ok(tree)) => crate::vault::write_file_bytes(tree, &root, rel, read, text.as_bytes()),
+        // the folder of the vault is not there, or another one is at its place: nothing is written into that (CAL-062)
+        Some(Err(e)) if crate::vault::place::is_gone(&e) => Err(e),
         // held, but the file is reached through a link outside the vault, so its folder is not the vault's: the lock is held all the same
         _ => crate::vault::write_unlocked_bytes(vault.filter(|_| held.is_none()), &root, rel, read, text.as_bytes()),
     };
@@ -300,6 +318,16 @@ fn keep_copy(trash: &std::path::Path, parts: &[Event]) -> Result<PathBuf, String
 /// nothing is kept and nothing is written. A save does create the file again.
 fn ensure_not_gone(target: &Target) -> Result<(), String> {
     target.check_present()
+}
+
+/// The second half of a move, after `parts` were written to `target`: the event is removed from the old calendar only when the new one has it (CAL-062).
+/// `names` are those of the new and of the old calendar.
+fn finish_move(target: &Target, parts: &[Event], (new, old): (&str, &str), remove: impl FnOnce() -> Result<PathBuf, String>) -> Result<String, String> {
+    target.holds(parts).map_err(|e| format!("The event was saved to “{new}” but could not be read back: {e}. It stays in “{old}”"))?;
+    Ok(match remove() {
+        Ok(_) => format!("Moved to “{new}”"),
+        Err(e) => format!("⚠ Saved to “{new}”, but could not remove it from “{old}”: {e}. The event is now in both calendars."),
+    })
 }
 
 /// Remove an event from a calendar after a copy of `series` was kept. Returns where the copy is.
@@ -899,12 +927,8 @@ impl CalendarStore {
                     fixes.lock().unwrap().push((fix_source, uid, href, etag));
                 }
                 if let Some(((old_target, old_name), old)) = moved_from {
-                    // the event is safe in the new calendar either way
                     let remove = tracing::info_span!("flow.caldav_move.remove_old", peer = old_target.peer());
-                    return Ok(match remove.in_scope(|| remove_from(&old_target, &old, &trash, &old_series)) {
-                        Ok(_) => format!("Moved to “{target_name}”"),
-                        Err(e) => format!("⚠ Saved to “{target_name}”, but could not remove it from “{old_name}”: {e}. The event is now in both calendars."),
-                    });
+                    return finish_move(&target, &parts, (target_name.as_str(), old_name.as_str()), || remove.in_scope(|| remove_from(&old_target, &old, &trash, &old_series)));
                 }
                 Ok(format!("Saved to “{target_name}”"))
             },
@@ -1168,7 +1192,8 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn wait(j: &Job) -> Result<String, String> {
-        for _ in 0..500 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if let Some(r) = job_result(j) {
                 return r;
             }
@@ -1456,7 +1481,8 @@ pub(crate) mod tests {
     fn cal_053_a_file_in_the_vault_is_written_under_the_vaults_tree_lock_and_one_outside_is_not() {
         let vault = tmp("c53-vault");
         let inside = vault.join("cal").join("a.ics");
-        let outside = tmp("c53-outside").join("b.ics");
+        let elsewhere = tmp("c53-outside");
+        let outside = elsewhere.join("b.ics");
         assert!(in_vault(&inside, Some(&*vault)));
         assert!(!in_vault(&outside, Some(&*vault)));
         assert!(!in_vault(&inside, None));
@@ -1469,6 +1495,54 @@ pub(crate) mod tests {
         writer.join().unwrap().unwrap();
         assert!(inside.exists());
         assert!(tree.try_hold().is_some(), "the lock is given back");
+    }
+
+    // spec: CAL-062, DATA-050
+    // the break: leave out the look at the vault in `local_update` (the folder is made again through the other spelling, and written without the lock)
+    #[cfg(unix)]
+    #[test]
+    fn cal_062_a_calendar_reached_by_another_spelling_of_the_path_does_not_make_the_vault_again() {
+        let base = tmp("c62-spelling");
+        let vault = crate::known_vaults::canonical(&base).join("vault");
+        std::fs::create_dir(&vault).unwrap();
+        let elsewhere = tmp("c62-spelling-link");
+        std::os::unix::fs::symlink(&*base, elsewhere.join("link")).unwrap();
+        let file = elsewhere.join("link").join("vault").join("a.ics");
+        let tree = crate::git::TreeLock::for_vault(&vault);
+        local_update(&file, Some(&vault), &tree, None, "A", |_| Ok(Some(vec![]))).unwrap();
+        assert!(vault.join("a.ics").exists());
+        std::fs::remove_dir_all(&vault).unwrap();
+        assert!(local_update(&file, Some(&vault), &tree, None, "A", |_| Ok(Some(vec![]))).is_err());
+        assert!(!vault.exists(), "the folder is not made again");
+    }
+
+    // spec: CAL-062
+    // the break: leave out `target.holds` in `finish_move`: the event is removed from the old calendar though the new one does not have it
+    #[test]
+    fn cal_062_a_move_removes_the_event_from_the_old_calendar_only_after_the_file_was_read_back() {
+        let vault = tmp("c62-vault");
+        let file = vault.join("a.ics");
+        let local = backend::Local { file: file.clone(), name: "Home".into(), vault: Some(vault.to_path_buf()), tree: crate::git::TreeLock::for_vault(&vault), seen: Default::default(), noted: None };
+        let target: Target = Arc::new(local);
+        // a series with a changed date, and texts that the file writes in another form
+        let master = Event { uid: "m".into(), summary: "Plan; a, b".into(), description: "one\ntwo".into(), start: 1_800_000_000, end: 1_800_003_600, attendees: vec!["Ada <ada@example.org>".into()], ..Default::default() };
+        let parts = [Event { rrule: Some("FREQ=DAILY;COUNT=3".into()), ..master.clone() }, Event { recurrence_id: Some(1_800_086_400), summary: "Later".into(), start: 1_800_090_000, end: 1_800_093_600, ..master }];
+        write_to(&target, &parts, false, &[]).unwrap();
+        let removed = std::cell::Cell::new(0);
+        let finish = || {
+            finish_move(&target, &parts, ("Home", "Work"), || {
+                removed.set(removed.get() + 1);
+                Ok(PathBuf::new())
+            })
+        };
+        assert_eq!((finish().unwrap().as_str(), removed.get()), ("Moved to “Home”", 1));
+        // the file does not have it: another program put its own version there, or it went
+        std::fs::write(&file, ics::to_ics("", &[])).unwrap();
+        let why = finish().unwrap_err();
+        assert!(why.contains("could not be read back") && why.contains("It stays in “Work”"), "{why}");
+        std::fs::remove_file(&file).unwrap();
+        assert!(finish().is_err());
+        assert_eq!(removed.get(), 1, "nothing more was removed");
     }
 
     // spec: SYNC-145, CAL-053, CAL-021
@@ -1498,7 +1572,8 @@ pub(crate) mod tests {
         local_update(&fresh, Some(&*vault), &tree, seen, "B", |_| Ok(Some(vec![]))).unwrap();
         assert!(fresh.exists());
         // a file outside the vault is as before: no lock, no check
-        let outside = tmp("s145-outside").join("deep").join("c.ics");
+        let elsewhere = tmp("s145-outside");
+        let outside = elsewhere.join("deep").join("c.ics");
         local_update(&outside, Some(&*vault), &tree, Some(0), "C", |_| Ok(Some(vec![]))).unwrap();
         assert!(outside.exists());
     }

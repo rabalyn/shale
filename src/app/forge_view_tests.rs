@@ -5,6 +5,7 @@ use crate::app::{Options, ShaleApp};
 use crate::config::testing::TestConfig;
 use crate::forge::testkit::Silent;
 use crate::forge::ADDON;
+use crate::forge::{ForgeRef, ItemKind};
 use crate::sidebar::Item;
 use crate::ui_test_support::Headless;
 use eframe::egui::{Event, Key, Modifiers, PointerButton, Vec2};
@@ -16,6 +17,15 @@ struct W {
     hl: Headless,
     _dir: test_dir::TestDir,
     _t: TestConfig,
+}
+
+impl Drop for W {
+    fn drop(&mut self) {
+        // what the first frames started in the background (the tag words, the person colours) writes into the vault: waited for before the folder goes
+        if !std::thread::panicking() {
+            self.hl.settle(&mut self.app);
+        }
+    }
 }
 
 impl W {
@@ -64,6 +74,41 @@ fn frg_298_the_star_in_the_window_takes_a_favourite_off_by_mouse_and_the_star_ke
     w.key(Key::S);
     assert_eq!(w.favourites(), [""; 0], "the key does what the star does");
     assert!(w.app.toasts.iter().all(|(t, _)| !t.contains("was not changed")), "{:?}", w.app.toasts);
+}
+
+// spec: FRG-315, FRG-297
+#[test]
+fn frg_315_the_star_key_works_in_the_tree_of_the_second_pane() {
+    // the break: look for the focus on `tree_id(0)` in `forge_tree_keys`
+    let mut w = W::new("two-panes");
+    w.app.show_view(View::forge(None), true);
+    w.hl.frames(&mut w.app, 3);
+    w.app.split_right();
+    w.hl.frames(&mut w.app, 3);
+    // (the rectangles kept are those of the view drawn last: the second pane's)
+    w.click("forge:tree:f/a1/o/b");
+    w.key(Key::S);
+    assert_eq!(w.favourites(), ["o/a"]);
+}
+
+// spec: KEY-091, KEY-092, FRG-297
+// the break: in `poll_with` take the `if passed` block out: the "s" behind "/" takes the favourite off
+#[test]
+fn key_092_a_letter_behind_slash_is_for_the_filter_and_not_the_star_key() {
+    let mut w = W::new("typed-slash");
+    // a list is shown, so there is a filter that "/" opens
+    w.app.show_view(View::forge(Some(ForgeRef::new("a1", "o/b", ItemKind::Issue))), true);
+    w.hl.frames(&mut w.app, 3);
+    w.click("forge:tree:f/a1/o/b");
+    let mut events = Vec::new();
+    for (key, text) in [(Key::Slash, "/"), (Key::S, "s")] {
+        let ev = |pressed| Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: Modifiers::NONE };
+        events.extend([ev(true), Event::Text(text.to_string()), ev(false)]);
+    }
+    w.hl.frame(&mut w.app, events);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.favourites(), ["o/a", "o/b"]);
+    assert!(w.hl.ctx().text_edit_focused(), "the filter has the keyboard");
 }
 
 // spec: FRG-301, EXT-417

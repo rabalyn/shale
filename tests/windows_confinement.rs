@@ -8,8 +8,10 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
 const TRY: &str = "SHALE_CONFINE_TRY";
+/// A variable that names a file to the child, as the ones for a certificate file do.
+const FILE: &str = "SHALE_CONFINE_FILE";
 
-/// The child: does what `SHALE_CONFINE_TRY` says (`write:<file>`, `read:<file>`, `connect:<address>`, `sleep:<ms>`, `exit:<code>`, `say:<text>`, `args`) and ends with 0 when it worked
+/// The child: does what `SHALE_CONFINE_TRY` says (`write:<file>`, `read:<file>`, `connect:<address>`, `sleep:<ms>`, `exit:<code>`, `say:<text>`, `args`, `files:<folder>`) and ends with 0 when it worked
 /// and 1 when it did not. Without the variable it is a test that passes.
 #[test]
 fn child_of_the_windows_confinement_tests() {
@@ -28,6 +30,15 @@ fn child_of_the_windows_confinement_tests() {
             println!("SAID[{arg}]");
             true
         }
+        // tells in the folder which file its last argument and the variable name and what is in them, and waits there for the word to end
+        "files" => {
+            let named = [std::env::args_os().next_back().unwrap(), std::env::var_os(FILE).unwrap()];
+            let told: String = named.iter().map(|f| format!("{}|{}\n", Path::new(f).display(), std::fs::read_to_string(f).unwrap_or_else(|e| e.to_string()))).collect();
+            let folder = Path::new(arg);
+            std::fs::write(folder.join("part"), told).unwrap();
+            std::fs::rename(folder.join("part"), folder.join("told")).unwrap();
+            wait_for(&folder.join("end"))
+        }
         "args" => {
             for a in std::env::args().skip(1) {
                 println!("ARG[{a}]");
@@ -37,6 +48,18 @@ fn child_of_the_windows_confinement_tests() {
         _ => false,
     };
     std::process::exit(if worked { 0 } else { 1 });
+}
+
+/// Wait until `file` is there (the limit is a guard against a hang).
+fn wait_for(file: &Path) -> bool {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !file.exists() {
+        if std::time::Instant::now() > end {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    true
 }
 
 /// Run the child under the trampoline with the folders `write` and the extra arguments `extra`.
@@ -442,8 +465,8 @@ fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_withou
         let set = Command::new("icacls").arg(&input).args(args).output().unwrap();
         assert!(set.status.success(), "{set:?}");
     };
-    icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)"]);
-    icacls(&["/deny", "*S-1-1-0:(WDAC)"]);
+    // (in one call: after the first of two the owner could not make the second change)
+    icacls(&["/inheritance:r", "/grant:r", "*S-1-3-4:(RC,D)", "/deny", "*S-1-1-0:(WDAC)"]);
     // and the privileges of this token are taken out (a shell of the msys runtime enables the backup and restore privileges, the children
     // inherit them enabled, and an open with backup intent then ignores the permissions); the trampoline this test starts inherits the
     // reduced token
@@ -455,4 +478,48 @@ fn sec_060_a_grant_on_a_file_without_write_dac_fails_the_trampoline_start_withou
     grants[1] = ("read", input);
     assert_eq!(place.run(&grants, false, &what).status.code(), Some(125), "the permission cannot be added");
     assert!(!marker.exists(), "the program never ran");
+}
+
+// spec: SEC-120
+#[test]
+fn sec_120_a_small_file_that_the_arguments_or_a_variable_name_is_a_copy_and_the_file_itself_keeps_its_list_during_the_run() {
+    let place = Place::new("win-ac-copies");
+    let (input, certificate, work) = (place.at("input").join("in.txt"), place.at("secret").join("ca.pem"), place.at("work"));
+    std::fs::write(&certificate, b"certificate").unwrap();
+    let list = |file: &Path| {
+        let out = Command::new("icacls").arg(file).output().unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let before = (list(&input), list(&certificate));
+    let mut grants = place.usual();
+    grants.push(("read", certificate.clone()));
+    let start = || {
+        let mut run = place.command(&grants, false, &format!("files:{}", work.display()), &[&input.to_string_lossy()]).env(FILE, &certificate).spawn().unwrap();
+        if !wait_for(&work.join("told")) {
+            let _ = run.kill();
+            panic!("the program did not tell its files");
+        }
+        let told = std::fs::read_to_string(work.join("told")).unwrap();
+        std::fs::remove_file(work.join("told")).unwrap();
+        let files: Vec<(PathBuf, String)> = told.lines().map(|l| l.split_once('|').unwrap()).map(|(p, text)| (PathBuf::from(p), text.to_string())).collect();
+        (run, files)
+    };
+    let (mut run, files) = start();
+    let during = (list(&input), list(&certificate));
+    assert_eq!(files.iter().map(|(_, text)| text.as_str()).collect::<Vec<_>>(), ["in", "certificate"], "the program reads both");
+    assert!(files[0].0 != input && files[1].0 != certificate, "it reads copies: {files:?}");
+    assert_eq!((files[0].0.file_name(), files[1].0.file_name()), (input.file_name(), certificate.file_name()), "a copy has the name of the file");
+    assert_eq!(during, before, "the lists of the files are as they were while the program runs");
+    std::fs::write(work.join("end"), b"").unwrap();
+    assert!(run.wait().unwrap().success());
+    assert!(files.iter().all(|(copy, _)| !copy.exists()), "the copies go with the run");
+    std::fs::remove_file(work.join("end")).unwrap();
+    // a run that is killed leaves them for the next one, which removes them
+    let (mut run, files) = start();
+    run.kill().unwrap();
+    run.wait().unwrap();
+    assert_eq!(place.run(&[("read-tree", place.at("install"))], false, "say:clean").status.code(), Some(0));
+    assert!(files.iter().all(|(copy, _)| !copy.exists()), "the next run removes the copies of a killed one");
+    assert_eq!((list(&input), list(&certificate)), before);
 }

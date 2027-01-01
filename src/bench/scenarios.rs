@@ -252,7 +252,7 @@ impl Drop for Fixtures {
 }
 
 pub fn open(g: &Generated) -> Vault {
-    Vault::open(&g.root).expect("the benchmark vault opens")
+    Vault::open_existing(&g.root).expect("the benchmark vault opens")
 }
 
 // ---- the window ---------------------------------------------------------------------------
@@ -397,7 +397,7 @@ fn note_read_long(fx: &mut Fixtures) -> Body {
 fn note_save_long(fx: &mut Fixtures) -> Body {
     let dir = fx.scratch("note-save");
     std::fs::write(dir.join("Long.md"), long_note_text("a")).expect("the long note is written");
-    let mut v = Vault::open(&dir).expect("the benchmark vault opens");
+    let mut v = Vault::open_existing(&dir).expect("the benchmark vault opens");
     let rel = std::path::PathBuf::from("Long.md");
     let lock = crate::git::TreeLock::for_vault(&dir);
     let texts = [long_note_text("b"), long_note_text("c")];

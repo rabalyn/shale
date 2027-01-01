@@ -78,6 +78,7 @@ into text by themselves. A message that still cannot be read says why, with a bu
 helps: "this message was sent before this device was added" (enter the recovery key), "the sender did not
 share the key because this device is not verified" (verify), "the account has no key backup, so its key is
 gone", "sent before you joined the room". **Your devices** lists the account's devices and which are verified.
+A device counts as verified only after you did one of these two steps on it, also when another app has marked it already.
 
 Shale never creates or resets anything in this step: an account without a recovery key or a key backup is
 told so; set them up in another Matrix client. A QR code is not offered, the pictures do the same.
@@ -441,8 +442,8 @@ already written stay. Nothing is written before the consent.
     copies the link to the message itself, `[[Development 2026-11-27#^m-…]]`.
   - The first version wrote one note per month (`2026-11.md`): those
     notes stay as they are, and their messages are not written again.
-  - What you write above the first message of a note stays; a message you edited is not touched until it changes
-    on the server.
+  - What you write above the first message of a note stays, and so does what you write below the heading of a day
+    (`## 2026-11-20 Fri`) in a saved range or thread; a message you edited is not touched until it changes on the server.
 - **Attachments of an automatically archived room** are saved too, by themselves and in the background
   (Settings → Add-ons → Matrix → **Also save attachments of automatically archived rooms**, on by default): a picture or
   file goes into the chat folder's `data/` folder like one you save by hand and is linked in its message; until then, and for good
@@ -490,7 +491,7 @@ back with the sync, not at your click.
   Notes that were saved before this version have no record of what Shale wrote, so the first deletion in them asks too.
 - Its note says *Message deleted* (the open note changes in its tab). A reply that quotes it, in any note of the vault, keeps its link
   to it, but not the preview of its text; a copy of the message saved by hand loses it too.
-- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when anything else in your vault uses it: a note that links it by its path, by its short name or by a relative link, a canvas, a drawing, a base or a text file; when in doubt the file stays).
+- The picture or file that Shale saved for that message (in the chat folder's `data/` folder, or in `z_media/` for one saved by an older Shale) is deleted, and only that one (never a file the text of a message names, and not when anything else in your vault uses it: a note that links it by its path, by its short name or by a relative link, a canvas, a drawing, a diagram of an add-on such as draw.io, a base or a text file, also when the link is in an open file that is not saved yet; when in doubt the file stays: a compressed diagram, for example, cannot be searched, so its file stays and is named in the report).
 - The undo steps of that note are dropped, so no **Undo** brings the text back. The copies of the note and of the
   file in `.trash/` lose it too. If the clipboard holds the text, it is emptied.
 - **The file history and git history on your computer.** The older versions of the note are rewritten without the
@@ -518,6 +519,8 @@ form that cannot be read as text and may hold the message (a note that does not 
 cleaned it, a text that the note's encoding cannot hold, and a folder that cannot be listed. For such a note nothing is rewritten in the history (a save would write the text there again),
 and the status never says that everything is clean while a line of the report is open. **Shale keeps such a deletion in a small list** on this computer (next to the queue of the purge, never a text) and tries the note again when Shale starts and then every hour: when you have saved the note as UTF-8 again (or moved it), the deletion is made, the history is queued, and the entry goes. A note that still cannot be changed keeps its entry and says nothing new; so does a note somewhere in the vault that cannot be read and may hold the message (the entry stays until it can be told that nothing holds it). If Shale was closed, or the history queue could not be written, after the note was changed, the retry makes good what is missing (the saved file of such a message is not found again: delete it yourself). Messages that you deleted and whose note is in UTF-16 are asked for by Shale all the same, so the note is named. While the list has entries the status says that the history is not clean. Until a note is clean, nothing else is written into it: a sync leaves that day's note out, and says so, and a save into it stops with a message. The lines of the report stay until you press **Dismiss report**. **A saved attachment** of the deleted message is removed only when no note names it; a note in a single-byte encoding that names it keeps it, and a file that stays
 because a note or drawing that cannot be read may use it is named in the report as well.
+**While a drive or share inside the vault is not connected** ([[Git sync]] says how Shale knows), its notes may use the file or hold the message, so the file stays, the deletion waits
+in the list, the history is not rewritten and the search for messages deleted earlier is not finished. Connect the drive: Shale goes on by itself within the hour.
 
 **While the history is cleaned, you can keep working.** Searching the history and building the new one take a while for a long history or a very large chat note. Shale does that
 in the background **without holding up your saves and the autosave**: it holds your vault's files only for a moment, to check that nothing moved meanwhile (if it did, the work is

@@ -61,7 +61,7 @@ mod tests {
         // a connection that comes is taken, as a blocking stream
         let port = listener.local_addr().unwrap().port();
         let client = std::thread::spawn(move || TcpStream::connect(("127.0.0.1", port)).unwrap());
-        let (stream, from) = accept_within(&listener, Duration::from_secs(30)).unwrap();
+        let (stream, from) = accept_within(&listener, test_dir::HANG_GUARD).unwrap();
         assert_eq!(from, client.join().unwrap().local_addr().unwrap());
         assert!(stream.read_timeout().unwrap().is_some());
     }

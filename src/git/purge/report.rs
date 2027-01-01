@@ -57,9 +57,9 @@ pub enum Reason {
     NotRead,
     /// a note or file of the vault that holds the message and could not be changed or removed (it was saved by another program meanwhile, the write failed, or it is not Shale's to change)
     NotChanged,
-    /// a folder of the vault that could not be listed, so the notes in it were not looked through (CHAT-578)
+    /// a folder of the vault that could not be listed, or a drive in it that is away, so the notes in it were not looked through (CHAT-578, CHAT-586)
     FolderUnlisted,
-    /// the file of a deleted message was kept because a note or file that cannot be read may use it (SEC-033)
+    /// the file of a deleted message was kept because a note or file that cannot be read, or is on a drive that is away, may use it (SEC-033, CHAT-586)
     FileKept,
     /// a note of the vault of today that cannot be read as text and may hold the message (CHAT-578); not a version of the history
     FileUndecodable,
@@ -89,8 +89,8 @@ impl Reason {
             Reason::KeptByGit => "git still keeps an old version of it after the clean-up (a stash, an annotated tag or a pack that is kept holds it)",
             Reason::NotRead => "it could not be read, so it is not known whether the deleted text is in it",
             Reason::NotChanged => "it could not be changed or removed, so what was deleted may still be in it",
-            Reason::FolderUnlisted => "this folder could not be listed, so the notes in it were not looked through",
-            Reason::FileKept => "a note or file that cannot be read may use it, so it was kept",
+            Reason::FolderUnlisted => "this folder could not be listed or is not connected, so the notes in it were not looked through",
+            Reason::FileKept => "a note or file that cannot be read or is not connected may use it, so it was kept",
             Reason::FileUndecodable => "it cannot be read as text and may hold the deleted text",
             Reason::FileUnencodable => "the cleaned text cannot be written in its encoding",
             Reason::ReadFailed => "Shale had an error while reading it, so it was not changed",
@@ -116,8 +116,8 @@ impl Remain {
         match self.reason {
             Reason::NotRead => format!("“{n}” could not be read, so it is not known whether it holds the deleted text"),
             Reason::NotChanged => format!("“{n}” could not be changed or removed, so what was deleted may still be in it"),
-            Reason::FolderUnlisted => format!("The folder “{n}” could not be listed, so the notes in it were not looked through"),
-            Reason::FileKept => format!("The file “{n}” was kept because a note or drawing that cannot be read may use it"),
+            Reason::FolderUnlisted => format!("The folder “{n}” could not be listed or is not connected, so the notes in it were not looked through"),
+            Reason::FileKept => format!("The file “{n}” was kept because a note or drawing that cannot be read or is not connected may use it"),
             Reason::FileUndecodable => format!("“{n}” cannot be read as text and may hold the deleted text; it was left as it is"),
             Reason::ReadFailed => format!("“{n}” was not changed: Shale had an error while reading it (its file is as it was, and the deletion is tried again)"),
             Reason::FileUnencodable => format!("“{n}” was left as it is: the cleaned text cannot be written in its encoding"),

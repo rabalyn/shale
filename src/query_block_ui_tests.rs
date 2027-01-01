@@ -261,6 +261,42 @@ fn query_049_an_obsidian_query_block_lists_the_matching_lines_under_each_note_an
     assert!(w.painted("mix flour and water"), "unfolded: {:?}", w.hl.text);
 }
 
+// spec: QUERY-055, QUERY-049
+#[test]
+fn query_055_folded_lines_stay_folded_when_the_note_the_host_or_their_folder_moves() {
+    // the break: leave out `crate::query_block::ui::moved` in `after_move`. In `Folds::moved`, leaving out the loop over
+    // the sets fails the first step, leaving out the new keys of the hosts fails the second and the third
+    let host = "# Host\n\n```query\nflour\n```\n";
+    let mut w = W::with("folds-move", host, false, &[("Bread.md", "mix flour and water\n"), ("Cake.md", "flour for cake\n")]);
+    let root = w.app.vault.as_ref().unwrap().root.clone();
+    for folder in ["Recipes", "Archive"] {
+        std::fs::create_dir(root.join(folder)).unwrap();
+    }
+    w.app.vault.as_mut().unwrap().rescan();
+    let recipes = Path::new("Recipes");
+    for name in ["Host.md", "Bread.md"] {
+        w.app.move_into(Path::new(name), recipes).unwrap();
+    }
+    w.reading();
+    w.shows("mix flour and water");
+    let arrow = w.at("Bread") + egui::vec2(-11.0, 6.0);
+    w.hl.click(&mut w.app, arrow, PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(!w.painted("mix flour and water"), "folded: {:?}", w.hl.text);
+    // the other note's line says that the lines are painted again, so what is not painted is folded
+    let still_folded = |w: &mut W, step: &str| {
+        w.shows("Loaf");
+        w.shows("flour for cake");
+        assert!(!w.painted("mix flour and water"), "{step}: {:?}", w.hl.text);
+    };
+    w.app.rename(&recipes.join("Bread.md"), "Loaf").unwrap();
+    still_folded(&mut w, "the folded note renamed");
+    w.app.rename(&recipes.join("Host.md"), "Home").unwrap();
+    still_folded(&mut w, "the host renamed");
+    w.app.move_into(recipes, Path::new("Archive")).unwrap();
+    still_folded(&mut w, "the folder moved");
+}
+
 // spec: QUERY-035, CFG-086
 #[test]
 fn query_035_the_pointer_resting_on_an_entry_peeks_the_note_and_a_click_makes_it_stay() {

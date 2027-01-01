@@ -292,7 +292,7 @@ impl ShaleApp {
                 let (built, mine) = one_state::read(&root, one_state::Side::Window, &|| cancel.is_cancelled(), &|| {}, || {
                     let vault_settings = rules::read_settings(&root)?;
                     let mine = settings::read(&vault_settings, &addon, &decl.id);
-                    let vault = Vault::open(&root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
+                    let vault = Vault::open_existing(&root).map_err(|e| format!("could not open {}: {e}", root.display()))?;
                     let property = decl.note_property.clone().unwrap_or_default();
                     let overlay: HashMap<PathBuf, String> = mark.iter().filter_map(|k| vault.notes.get(&PathBuf::from(k)).map(|n| (PathBuf::from(k), links::marked(&n.text, &property)))).collect();
                     let make = super::sink_marks::cached_make(&cache, crate::actions::sink::render_version());

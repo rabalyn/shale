@@ -1,0 +1,16 @@
+format = 1
+name = "DMX terminator"
+description = "Plug that ends a DMX line."
+role = "other"
+picture = "terminator"
+way = "support"
+keywords = ["termination"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dmx-in"
+kind = "dmx"
+dir = "in"
+side = "left"
+label = "DMX in"

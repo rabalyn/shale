@@ -81,6 +81,7 @@ impl ShaleApp {
             }
             Target::Web(url) => self.actions.push(Action::OpenUrl(url)),
             Target::Setting(id) => self.open_setting(id),
+            Target::Tick { rel, at, line } => self.tick_listed(&rel, at, &line),
             Target::Restore { trash_rel, orig } => {
                 if self.vault.as_ref().is_some_and(|v| std::fs::symlink_metadata(v.abs(&trash_rel)).is_ok()) {
                     self.start_restore(&trash_rel, &orig, false);
@@ -171,8 +172,9 @@ impl ShaleApp {
             theme::hint(ui, tr("messages-none"));
         }
         let here = self.vault.as_ref().map(|v| v.root.as_path());
-        let height = (ui.ctx().content_rect().height() * 0.3).min(240.0);
-        egui::ScrollArea::vertical().id_salt("messages").max_height(height).show(ui, |ui| {
+        // the rest of the window's height (NOTIF-026)
+        let height = ui.available_height().max(24.0);
+        egui::ScrollArea::vertical().id_salt("messages").max_height(height).min_scrolled_height(24.0).auto_shrink([false, true]).show(ui, |ui| {
             for kept in self.toasts.kept() {
                 let mut line = crate::notify::when(i64::try_from(kept.time).unwrap_or(i64::MAX));
                 if kept.count > 1 {
@@ -181,7 +183,7 @@ impl ShaleApp {
                 if let Some(other) = kept.vault.as_deref().filter(|v| Some(*v) != here) {
                     line = format!("{line} · {}", vault_name(other));
                 }
-                ui.label(egui::RichText::new(line).size(11.0).color(theme::palette().muted));
+                ui.label(egui::RichText::new(line).color(theme::palette().muted));
                 ui.push_id(("message", kept.id), |ui| {
                     if let Some(i) = body(ui, &kept.text, &kept.links, true) {
                         followed = kept.links.get(i).map(|l| (l.clone(), kept.vault.clone()));

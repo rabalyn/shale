@@ -222,6 +222,11 @@ impl ShaleApp {
     /// else it is shown in place of the open one. No other code writes `ShaleApp::modal` with a dialog (`tests/modal_gate.rs`).
     pub(crate) fn open_modal(&mut self, next: Modal) {
         if !self.refuse_for_dialog() {
+            // what is typed behind the key that opens a field waits for the field (KEY-092)
+            let field = matches!(next, Modal::Picker(_) | Modal::QuickSwitch { .. } | Modal::Headings { .. } | Modal::Rename { .. } | Modal::NewFolder { .. } | Modal::Capture(_));
+            if let Some(ctx) = self.ctx.as_ref().filter(|_| field) {
+                crate::typed_ahead::opened(ctx);
+            }
             self.modal = Some(next);
         }
     }

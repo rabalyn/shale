@@ -19,6 +19,9 @@ pub struct Entry {
     pub event_id: String,
     /// When it was left (seconds since 1970).
     pub time: i64,
+    /// The saved files of the message that stayed because a drive inside the vault was away (CHAT-586), as keys: the retry looks at them again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -75,8 +78,33 @@ pub fn add(dir: &Path, rel: &Path, event_id: &str, now: i64) -> io::Result<bool>
     if all.iter().any(|e| e.note == key && e.event_id == event_id) {
         return Ok(false);
     }
-    all.push(Entry { note: key, event_id: event_id.to_string(), time: now });
+    all.push(Entry { note: key, event_id: event_id.to_string(), time: now, files: vec![] });
     write(dir, all).map(|()| true)
+}
+
+/// [`add`] with the saved `files` (keys) that stayed; they are added to an entry that is there already.
+pub fn add_with(dir: &Path, rel: &Path, event_id: &str, files: &[String], now: i64) -> io::Result<()> {
+    add(dir, rel, event_id, now)?;
+    let _lock = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let key = names::key(rel);
+    let mut all = read(dir)?;
+    let mut changed = false;
+    for e in all.iter_mut().filter(|e| e.note == key && e.event_id == event_id) {
+        for f in files.iter().filter(|f| !e.files.contains(f)).collect::<Vec<_>>() {
+            e.files.push(f.clone());
+            changed = true;
+        }
+    }
+    if changed {
+        write(dir, all)?;
+    }
+    Ok(())
+}
+
+/// The files that the entry of `event_id` in the note `rel` names.
+pub fn files_of(dir: &Path, rel: &Path, event_id: &str) -> io::Result<Vec<String>> {
+    let key = names::key(rel);
+    Ok(read(dir)?.into_iter().filter(|e| e.note == key && e.event_id == event_id).flat_map(|e| e.files).collect())
 }
 
 pub fn remove(dir: &Path, gone: &Entry) -> io::Result<()> {

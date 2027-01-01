@@ -172,6 +172,112 @@ fn forge_025_the_benchmarks_are_built_with_read_access_and_uploaded_by_another_j
     assert!(!steps(bench).iter().any(|s| run(s).contains("gh release upload")), "the bench job does not write the release");
 }
 
+/// The jobs of `wf` whose outputs another of its jobs takes.
+fn jobs_handing_on_outputs(wf: &Value) -> Vec<String> {
+    let all = jobs(wf);
+    let text = |j: &Value| serde_yaml::to_string(j).unwrap();
+    all.iter().map(|(n, _)| n.clone()).filter(|n| all.iter().any(|(other, j)| other != n && text(j).contains(&format!("needs.{n}.outputs")))).collect()
+}
+
+fn needs(job: &Value) -> Vec<String> {
+    match get(job, "needs") {
+        Some(Value::String(one)) => vec![one.clone()],
+        Some(Value::Sequence(many)) => many.iter().filter_map(Value::as_str).map(str::to_string).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// A result handed from job to job must not get lost, and what it says must still turn the run red.
+/// GitHub passes on the outputs of a failed job; Forgejo likely does not, so there the job that hands
+/// on writes its outputs in its last step (nothing after it can fail) and a job that always runs
+/// decides the run.
+fn result_order(name: &str, text: &str, forgejo: bool) -> Vec<String> {
+    let wf: Value = serde_yaml::from_str(text).unwrap_or_else(|e| panic!("{name} is not YAML: {e}"));
+    let all = jobs(&wf);
+    let mut bad = Vec::new();
+    for producer in jobs_handing_on_outputs(&wf) {
+        let Some((_, job)) = all.iter().find(|(n, _)| *n == producer) else { continue };
+        let at = format!("{name}: job {producer}");
+        if get(job, "continue-on-error").is_some() {
+            bad.push(format!("{at}: hands on outputs and hides its own failure"));
+        }
+        if !forgejo {
+            continue;
+        }
+        let writes: Vec<bool> = steps(job).iter().map(|s| run(s).contains("GITHUB_OUTPUT")).collect();
+        if writes.last() != Some(&true) {
+            bad.push(format!("{at}: hands on outputs, and a step after the one that writes them can fail the job"));
+        }
+        if !all.iter().any(|(_, j)| get(j, "if").and_then(Value::as_str) == Some("always()") && needs(j).contains(&producer)) {
+            bad.push(format!("{at}: no job with `if: always()` needs it, to turn the run red"));
+        }
+    }
+    bad
+}
+
+// spec: BUILD-009, BUILD-021: every workflow keeps the results its jobs hand on
+#[test]
+fn build_009_a_job_that_hands_on_a_result_does_not_lose_it() {
+    let mut bad = Vec::new();
+    for (name, text) in workflows(".github/workflows") {
+        bad.extend(result_order(&name, &text, false));
+    }
+    for (name, text) in workflows(".forgejo/workflows") {
+        bad.extend(result_order(&name, &text, true));
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+// spec: BUILD-009: the rule notices what it is for
+#[test]
+fn build_009_the_result_rule_notices_its_own_breach() {
+    let good = "jobs:\n  a:\n    steps:\n      - run: echo x=1 >>\"$GITHUB_OUTPUT\"\n  b:\n    needs: a\n    steps:\n      - run: echo ${{ needs.a.outputs.x }}\n  c:\n    needs: [a, b]\n    if: always()\n    steps:\n      - run: echo hi\n";
+    assert_eq!(result_order("s.yml", good, true), Vec::<String>::new());
+    let late = good.replace("  b:\n", "      - run: exit \"$status\"\n  b:\n");
+    assert!(result_order("s.yml", &late, true).iter().any(|l| l.contains("can fail the job")));
+    assert_eq!(result_order("s.yml", &late, false), Vec::<String>::new(), "GitHub passes on the outputs of a failed job");
+    let unjudged = good.replace("if: always()", "if: success()");
+    assert!(result_order("s.yml", &unjudged, true).iter().any(|l| l.contains("turn the run red")));
+    let hidden = good.replace("  a:\n", "  a:\n    continue-on-error: true\n");
+    assert!(result_order("s.yml", &hidden, false).iter().any(|l| l.contains("hides its own failure")));
+}
+
+// spec: BUILD-009, BUILD-021: audit hands its result on and stays green, report opens the issues,
+// verdict turns the run red
+#[test]
+fn build_009_the_security_workflow_reports_before_it_turns_red() {
+    let sec = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "security.yml").expect("security.yml").1;
+    let wf: Value = serde_yaml::from_str(&sec).unwrap();
+    let all = jobs(&wf);
+    let find = |n: &str| all.iter().find(|(j, _)| j == n).unwrap_or_else(|| panic!("no job {n}")).1;
+    let text = |job: &Value, key: &str| get(job, key).and_then(Value::as_str).map(str::to_string);
+    assert_eq!(all.len(), 3);
+    assert!(!sec.contains("continue-on-error"), "no step hides a failure");
+    assert!(all.iter().all(|(_, j)| steps(j).iter().all(|s| !run(s).contains("needs."))), "values of other jobs reach a shell through `env:`");
+
+    let last = *steps(find("audit")).last().expect("steps of audit");
+    assert_eq!(text(last, "id").as_deref(), Some("result"));
+    assert!(run(last).contains("cargo-audit audit --json >audit.json || status=$?"), "a finding does not stop the step");
+    assert!(run(last).contains("sh .forgejo/scripts/security-result.sh audit \"$status\" audit.json >>\"$GITHUB_OUTPUT\""));
+    for output in ["status", "json"] {
+        let got = get(find("audit"), "outputs").and_then(|o| get(o, output)).and_then(Value::as_str);
+        assert_eq!(got.map(str::to_string), Some(format!("${{{{ steps.result.outputs.{output} }}}}")));
+    }
+
+    assert_eq!(needs(find("report")), ["audit"]);
+    assert_eq!(text(find("report"), "if").as_deref(), Some("always() && needs.audit.outputs.json != ''"));
+
+    let verdict = find("verdict");
+    assert_eq!(needs(verdict), ["audit", "report"]);
+    assert_eq!(text(verdict, "if").as_deref(), Some("always()"));
+    assert!(!serde_yaml::to_string(verdict).unwrap().contains("secrets."), "the deciding job holds no secret");
+    let decide = *steps(verdict).last().expect("steps of verdict");
+    assert_eq!(run(decide), "sh .forgejo/scripts/security-result.sh verdict");
+    for (var, value) in [("AUDIT_RESULT", "${{ needs.audit.result }}"), ("AUDIT_STATUS", "${{ needs.audit.outputs.status }}"), ("AUDIT_HAS_RESULT", "${{ needs.audit.outputs.json != '' }}"), ("REPORT_RESULT", "${{ needs.report.result }}")] {
+        assert_eq!(get(decide, "env").and_then(|e| get(e, var)).and_then(Value::as_str), Some(value), "{var}");
+    }
+}
+
 const PIN: &str = "0123456789abcdef0123456789abcdef01234567";
 const DIGEST: &str = "@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94";
 
@@ -359,6 +465,37 @@ fn build_076_the_env_tests_job_limits_the_memory_of_its_build() {
     let jobs_setting = get(env, "CARGO_BUILD_JOBS").and_then(Value::as_str).expect("CARGO_BUILD_JOBS");
     assert!(jobs_setting.parse::<u32>().is_ok_and(|n| (1..=2).contains(&n)), "at most two compile jobs, got {jobs_setting}");
     assert_eq!(get(env, "CARGO_PROFILE_DEV_DEBUG").and_then(Value::as_str), Some("0"));
+}
+
+// spec: BUILD-084: no job of the Forgejo CI can take the memory of the machine it runs on: each has a cap of at most 12 GB (the runner
+// refuses more), the ones that compile limit their jobs, and `build` compiles the program on its own before its tests
+#[test]
+fn build_084_every_job_of_the_forgejo_ci_has_a_memory_cap_below_the_machine() {
+    let (_, text) = workflows(".forgejo/workflows").into_iter().find(|(n, _)| n == "ci.yml").expect("ci.yml");
+    let wf: Value = serde_yaml::from_str(&text).unwrap();
+    let mut seen = 0;
+    for (name, job) in jobs(&wf) {
+        let options = get(get(job, "container").expect("container"), "options").and_then(Value::as_str).unwrap_or_else(|| panic!("{name} has no cap"));
+        let gigabytes: u32 = options.strip_prefix("--memory=").and_then(|o| o.strip_suffix('g')).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("{name}: {options}"));
+        assert!((1..=12).contains(&gigabytes), "{name}: {options}");
+        seen += 1;
+    }
+    assert_eq!(seen, 7, "the jobs of ci.yml");
+    // spec: FORGE-002 (ADR-0094): the jobs a tag runs ask for little
+    for name in ["unused-deps", "checks", "tested-here"] {
+        let job = jobs(&wf).into_iter().find(|(n, _)| n == name).expect("a light job").1;
+        assert_eq!(get(get(job, "container").expect("container"), "options").and_then(Value::as_str), Some("--memory=4g"), "{name}");
+    }
+    for (name, most) in [("build", 4), ("checks", 2), ("coverage", 2), ("env-tests", 2)] {
+        let job = jobs(&wf).into_iter().find(|(n, _)| n == name).expect("a job that compiles").1;
+        let limit = get(job, "env").and_then(|e| get(e, "CARGO_BUILD_JOBS")).and_then(Value::as_str).and_then(|n| n.parse::<u32>().ok());
+        assert!(limit.is_some_and(|n| (1..=most).contains(&n)), "{name}: {limit:?} compile jobs");
+    }
+    // never two compilers of `shale` at once: the program that ships, then the program with the features of the tests, then the tests
+    let build = jobs(&wf).into_iter().find(|(n, _)| n == "build").expect("build").1;
+    let steps = get(build, "steps").and_then(Value::as_sequence).expect("steps");
+    let runs: Vec<&str> = steps.iter().filter_map(|s| get(s, "run").and_then(Value::as_str)).map(str::trim).filter(|r| r.starts_with("cargo build") || r.starts_with("cargo test")).collect();
+    assert_eq!(runs, ["cargo build --release --locked", "cargo build --release --locked --bins --examples", "cargo test --release --locked"]);
 }
 
 // spec: CHAT-560: ci.yml has no volume for the Matrix CI tenant's folder: a bind mount of a missing host folder keeps the job from starting, and

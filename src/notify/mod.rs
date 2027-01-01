@@ -28,6 +28,9 @@ pub(crate) mod mail;
 mod mail_tests;
 #[cfg(test)]
 mod policy_tests;
+pub(crate) mod popup;
+#[cfg(test)]
+mod popup_tests;
 mod sound;
 #[cfg(test)]
 mod sound_tests;
@@ -113,6 +116,9 @@ pub struct NotifyConfig {
     pub system: SystemMode,
     /// How long a message and a notification card stay, in seconds; 0: until they are closed (NOTIF-177).
     pub message_seconds: u32,
+    /// The size of the bell's window in points, as dragged on this computer (NOTIF-026).
+    pub popup_width: u32,
+    pub popup_height: u32,
     /// The policies of the sources that extensions registered, by their key `<addon-id>/<name>` (EXT-063). Each entry
     /// is kept as it was read, so the policy of an extension that is not installed, or a field of a newer version of
     /// Shale, is written back unchanged; [`NotifyConfig::extension_policy`] reads one.
@@ -149,6 +155,8 @@ impl Default for NotifyConfig {
             dnd: DndConfig::default(),
             system: SystemMode::default(),
             message_seconds: crate::messages::DEFAULT_SECS,
+            popup_width: popup::DEFAULT_WIDTH,
+            popup_height: popup::DEFAULT_HEIGHT,
             extensions: Default::default(),
         }
     }
@@ -279,6 +287,7 @@ pub struct Notifier {
     pub(crate) popup_open: bool,
     /// Where the bell was drawn, so that a click on it does not count as one outside the popup.
     pub(crate) bell: Option<egui::Rect>,
+    pub(crate) popup: popup::Popup,
     /// The entry the cycle shortcut opened last (NOTIF-052).
     cycled: Option<u64>,
     /// What the Tasks source looked at last.
@@ -345,6 +354,7 @@ impl Notifier {
             banners: Vec::new(),
             popup_open: false,
             bell: None,
+            popup: Default::default(),
             cycled: None,
             tasks_seen: Default::default(),
             calendar_seen: Default::default(),

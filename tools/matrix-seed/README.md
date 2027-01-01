@@ -37,6 +37,7 @@ The Forgejo CI has a tenant of its own (#1103, CHAT-560): other users (`alice-ci
 ## Running
 
 - `matrix-seed seed [--force]`, `status`, `verify-responder` (the other device of the verification tests),
+  `sign-device` (that device signs another one without a comparison),
   `check-restore`; `--help` says the rest.
 - The local stack of `tests/matrix-env` (DEV-178, #1349): `SHALE_MATRIX_TEST_LOGIN=password` in the env file (with `SHALE_MATRIX_TEST_<NAME>_PASSWORD` for alice,
   bob and carol, who are `anna`, `tom` and `grace` there) makes the tool log in with the homeserver's password login instead of the MAS admin API;

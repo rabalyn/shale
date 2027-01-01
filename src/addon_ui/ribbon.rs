@@ -2,6 +2,9 @@
 //! one, whatever way its view is drawn. In use means: switched on, installed, an account, and the vault records it (its
 //! `requires`, EXT-088, or its `sync-device`, EXT-103). Name and icon come from the manifest; the host draws the icon
 //! (ADR-0056). Nothing here starts an add-on, and a manifest is read only when the installed set changed (EXT-155).
+//!
+//! An add-on that offers shared lists has its icon for them instead (EXT-570): it is there while the add-on is on and has an
+//! account, whether or not the vault records it.
 
 use super::view::ViewRef;
 use crate::app::{ShaleApp, View};
@@ -51,7 +54,8 @@ impl AddonIcon {
 
     /// The view a click opens in a new tab.
     pub fn open(&self) -> Option<View> {
-        self.source().map(|s| View::source(s, Payload::new(ViewRef::default())))
+        let lists = self.view.name() == crate::app::shared_lists::NAME;
+        self.source().map(|s| View::source(s, if lists { Payload::none() } else { Payload::new(ViewRef::default()) }))
     }
 
     /// Does `view` show this add-on's view.
@@ -81,6 +85,7 @@ pub(crate) fn icon_named(name: Option<&str>) -> Icon {
         Some("paperless") => Icon::Files,
         Some("picture") => Icon::Picture,
         Some("server") => Icon::Server,
+        Some("shopping-cart") => Icon::Cart,
         Some("tasks") => Icon::Tasks,
         Some("ticket") => Icon::Ticket,
         _ => Icon::Addon,
@@ -95,12 +100,17 @@ pub(crate) fn declared(id: &str, manifest: &Manifest) -> Option<Declared> {
     }
     let family = manifest.families.iter().find(|f| !matches!(f, Family::Icalendar | Family::ChatEvent | Family::Rfc5322 | Family::Post) && Key::new(id, f.as_str()).is_ok())?;
     let view = Key::new(id, family.as_str()).ok()?;
-    let mut name: String = crate::remote_text::plain_name(manifest.name.as_deref().unwrap_or_default()).chars().take(MAX_NAME).collect();
+    Some(Declared { name: short_name(manifest.name.as_deref().unwrap_or_default(), id), icon: icon_named(manifest.icon.as_deref()), view })
+}
+
+/// A name of an add-on as an icon shows it: one line, not too long, the id when there is none.
+fn short_name(raw: &str, id: &str) -> String {
+    let mut name: String = crate::remote_text::plain_name(raw).chars().take(MAX_NAME).collect();
     name.truncate(name.trim_end().len());
     if name.is_empty() {
         name = id.to_string();
     }
-    Some(Declared { name, icon: icon_named(manifest.icon.as_deref()), view })
+    name
 }
 
 /// The names to show, one for each add-on of `wanted`: one that a built-in icon or an earlier add-on has already gets the id
@@ -143,6 +153,17 @@ impl ShaleApp {
         }
     }
 
+    /// The icon of an add-on that offers shared lists opens them, and stands for the add-on alone (EXT-570).
+    fn add_list_icons(&self, found: &mut Vec<(String, Declared)>) {
+        for offer in self.shared_lists.source.offers() {
+            let Some(view) = crate::app::shared_lists::view_of(&offer.addon) else { continue };
+            found.retain(|(id, _)| *id != offer.addon);
+            let declared = Declared { name: short_name(&offer.name, &offer.addon), icon: icon_named(Some(&offer.icon)), view: view.key().clone() };
+            found.push((offer.addon, declared));
+        }
+        found.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
     /// Every frame: which add-ons have an icon (EXT-417), and an icon that is new gets its place at the end of the ribbon.
     pub(crate) fn addon_icons_tick(&mut self) {
         let generation = self.addons_app.installed_generation();
@@ -152,14 +173,15 @@ impl ShaleApp {
         let mut ids: Vec<String> = self.cfg.enabled_addons.iter().filter(|id| self.addons_app.is_installed(id) && self.addon_used_here(id)).cloned().collect();
         ids.sort();
         ids.dedup();
-        let mut found: Vec<(&String, Declared)> = Vec::new();
+        let mut found: Vec<(String, Declared)> = Vec::new();
         for id in &ids {
             let app = &self.addons_app;
             let declared = self.side.addons.declared.1.entry(id.clone()).or_insert_with(|| app.manifest(id).and_then(|m| declared(id, &m)));
             if let Some(d) = declared.clone().filter(|d| ViewSource::of_key(&d.view).is_some()) {
-                found.push((id, d));
+                found.push((id.clone(), d));
             }
         }
+        self.add_list_icons(&mut found);
         let names = distinct_names(&found.iter().map(|(id, d)| (id.as_str(), d.name.as_str())).collect::<Vec<_>>());
         let in_use: BTreeMap<&'static str, AddonIcon> = found.into_iter().zip(names).map(|((id, d), name)| (leak_str(&format!("{id}/view")), AddonIcon { name: leak_str(&name), icon: d.icon, view: d.view })).collect();
         self.side.addons.in_use = in_use;

@@ -207,7 +207,7 @@ pub fn scene_svg(scene: &Scene, pictures: &HashMap<String, image::RgbaImage>, hr
             text_element(e, &view, &mut part);
         } else {
             let mut shapes = Vec::new();
-            drawing::paint_element(&painter, e, &view, false, &no_textures, &mut shapes);
+            drawing::paint_element(&painter, e, &view, false, &no_textures, None, &mut shapes);
             shapes.iter().for_each(|s| shape(s, &mut part));
         }
         match link_of(scene, e).and_then(|l| href(&l)).filter(|_| !part.is_empty()) {

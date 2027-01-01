@@ -51,6 +51,7 @@ mod quote_ui_tests;
 mod requests;
 #[cfg(test)]
 mod selection_tests;
+mod table_menu;
 pub(crate) mod view;
 #[cfg(test)]
 mod view_tests;
@@ -567,6 +568,12 @@ fn paint_math(ui: &Ui, marks: &[MathMark], view: &View, resp: &egui::Response) {
             }
         }
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// how often the menu key made the editor search its text (DEV-130)
+    static MENU_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The formula of the preview under the point `p` of the screen (the galley is at `pos`, the column ends at `right`): where it is
@@ -1166,6 +1173,11 @@ pub struct NoteEditor {
     page_pending: Option<(usize, f32)>,
     /// `gt` was typed this frame: follow the link under vim's cursor (EDIT-023)
     vim_follow: bool,
+    /// the key "follow the link under the cursor" was pressed there (EDIT-023)
+    follow_at: Option<(usize, u64)>,
+    /// The action "Picture at the cursor: wider / narrower" asked for this change of its width.
+    /// With the frame it was asked in: see `drop_old_requests`.
+    pub(crate) width_step: Option<(f32, u64)>,
     /// where vim's block cursor was drawn this frame (normal mode with the keyboard): the link preview hangs below it (EDIT-033)
     pub vim_cursor_rect: Option<Rect>,
     /// The character at the cursor as it was last drawn with the keyboard in the text, in any mode (EXT-438).
@@ -1211,6 +1223,10 @@ pub struct NoteEditor {
     /// a button of a table grid was clicked: the table (by its number in the note) and the change
     /// to make at the start of the next frame (EDIT-025, EDIT-030)
     table_edit: Option<(usize, crate::table::Change)>,
+    /// the menu of a table cell that the menu key opened
+    table_menu: Option<table_menu::TableMenu>,
+    /// the size of the note's text and the width a table has, as drawn last
+    table_room: (f32, f32),
     /// editing cells and resizing in the grids of tables (EDIT-030, EDIT-031)
     grid: crate::table_grid::TableGrid,
     /// a click on a table's grid edits a cell, for tables that do not say otherwise (set from the app's settings, EDIT-030)
@@ -1301,6 +1317,8 @@ impl NoteEditor {
             page_col: None,
             page_pending: None,
             table_edit: None,
+            table_menu: None,
+            table_room: (14.0, 600.0),
             grid: Default::default(),
             table_cell_edit: true,
             focus_before_press: false,
@@ -1308,6 +1326,8 @@ impl NoteEditor {
             properties_view: crate::config::PropertiesView::Folded,
             card_lines: crate::config::DEFAULT_CARD_LINES,
             vim_follow: false,
+            follow_at: None,
+            width_step: None,
             vim_cursor_rect: None,
             caret_rect: None,
             cursor_style: crate::cursor_style::CursorStyle::default(),
@@ -1430,23 +1450,27 @@ impl NoteEditor {
         None
     }
 
-    /// The key "Insert menu" (KEY-090): the list opens with the keyboard in it, at the cursor or at the toolbar's button.
-    pub fn key_insert_menu(&mut self) {
-        self.bar.key_insert();
+    /// The key "Insert menu" or "Link menu" (KEY-090): the list opens with the keyboard in it, at the cursor or at the toolbar's button.
+    pub fn key_insert_menu(&mut self, link: bool) {
+        self.thesis_bar.close_keys();
+        self.bar.key_list(link);
         self.request_focus = self.grid.cell.is_none();
     }
 
+    /// Is a list of a menu key open, of the toolbar or of the thesis bar?
     pub fn insert_keys_open(&self) -> bool {
-        self.bar.keys_open()
+        self.bar.keys_open() || self.thesis_bar.keys_open()
     }
 
     pub fn close_insert_keys(&mut self) {
         self.bar.close_keys();
+        self.thesis_bar.close_keys();
     }
 
     /// Once a frame before the list is drawn: an entry never goes into a note that changed or was left meanwhile.
     pub fn keep_insert_keys(&mut self, note: u64, frame: u64) {
         self.bar.keep_keys(note, frame);
+        self.thesis_bar.keep_keys(note, frame);
     }
 
     /// One frame of the list of the key while the toolbar is hidden: it stands below the cursor.
@@ -1494,6 +1518,11 @@ impl NoteEditor {
         self.fold.copy_code = true;
     }
 
+    /// The key "follow the link under the cursor", at the char `at`: done at the next frame (EDIT-023).
+    pub fn key_follow(&mut self, at: usize, frame: u64) {
+        self.follow_at = Some((at, frame));
+    }
+
     /// The line (from 0) the cursor is in: vim's cursor in normal mode, else the text box's.
     /// The folds follow the cursor: a front matter or a block that the cursor entered is opened, but not by a key that only moved it (EDIT-081). Returns
     /// the line of the cursor while the text box has the keyboard.
@@ -1527,11 +1556,7 @@ impl NoteEditor {
     /// edited in the grid the bar works on the text of the cell, where only the formula button is on (EDIT-150).
     pub fn thesis_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote>, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
         let in_cell = self.grid.cell.is_some();
-        let (shown, sel) = match &self.grid.cell {
-            Some(c) => (c.buf.as_str(), c.selection_bytes()),
-            None => (text, self.selection_bytes(ui.ctx(), text)),
-        };
-        let info = crate::thesis_bar::Info { text: shown, sel, cell: in_cell, in_book, note: text, captions_in };
+        let info = thesis_info(&self.grid, || self.selection_bytes(ui.ctx(), text), text, in_book, captions_in);
         let bar = ui.scope(|ui| self.thesis_bar.show(ui, &info, look));
         // a press on this bar does not end the editing of the cell either
         let pressed = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
@@ -1539,11 +1564,27 @@ impl NoteEditor {
         bar.inner
     }
 
-    /// The key of a menu of the thesis bar (KEY-015): it opens; greyed out in a cell.
-    pub fn key_thesis_menu(&mut self, menu: crate::thesis_bar::Menu) {
-        if self.grid.cell.is_none() {
-            self.thesis_bar.open(menu);
+    /// One frame of the list of a thesis key while the bar is not shown: it stands below the cursor.
+    pub fn thesis_keys_without_toolbar(&mut self, ui: &mut Ui, text: &str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote>, look: crate::thesis_bar::Look) -> Option<crate::thesis_bar::Request> {
+        let at = self.caret_rect.or(self.vim_cursor_rect).map_or_else(|| ui.cursor().min, |r| r.left_bottom());
+        let info = thesis_info(&self.grid, || self.selection_bytes(ui.ctx(), text), text, in_book, captions_in);
+        self.thesis_bar.keys_at(ui, at, &info, look)
+    }
+
+    /// Is the list of a key of the thesis bar open?
+    pub fn thesis_keys_open(&self) -> bool {
+        self.thesis_bar.keys_open()
+    }
+
+    /// The key of a menu of the thesis bar (KEY-015, KEY-090): its list opens, where its entries make sense: not in a
+    /// table cell, Part only where a part can be set.
+    pub fn key_thesis_menu(&mut self, ctx: &egui::Context, menu: crate::thesis_bar::Menu, text: &str, in_book: bool) {
+        if self.grid.cell.is_some() || menu == crate::thesis_bar::Menu::Part && !crate::thesis_bar::edit::part_applies(text, self.selection_bytes(ctx, text), in_book) {
+            return;
         }
+        self.bar.close_keys();
+        self.thesis_bar.key_list(menu);
+        self.request_focus = true;
     }
 
     /// Whether a table cell is edited in the grid (the thesis bar's buttons but the formula one are off then).
@@ -1597,7 +1638,7 @@ impl NoteEditor {
 
     /// Does an open list of suggestions take keys now (KEY-089)?
     pub fn suggestions_take_keys(&self) -> bool {
-        self.assist.takes_keys() || self.bar.keys_open()
+        self.assist.takes_keys() || self.insert_keys_open()
     }
 
     /// Do a toolbar command to the text: one undo step (EDIT-021), the result selected, the keyboard
@@ -1833,6 +1874,19 @@ impl NoteEditor {
     }
 
     /// Put vim's cursor or selection into the text box.
+    /// The cursor was put somewhere (a jump, a click on the card of the front matter): vim's cursor goes there in the same frame, so
+    /// that nothing reads the old place (EDIT-084); a selection of vim's ends. In insert mode the box's cursor is the one that counts.
+    fn vim_goes_along(&mut self, text: &str, cursor: usize) {
+        if !self.vim_enabled || self.vim.mode == crate::vim::Mode::Insert {
+            return;
+        }
+        if self.vim.visual() {
+            self.vim.reset(text, cursor);
+        } else {
+            self.vim.move_to(text, cursor);
+        }
+    }
+
     fn vim_apply_cursor(&mut self, ui: &Ui, text: &str) {
         let range = if self.vim.visual() {
             let (a, b) = self.vim.selection(text);
@@ -1889,7 +1943,7 @@ impl NoteEditor {
                 if self.vim.visual() {
                     self.vim.reset(text, tc.0);
                 } else {
-                    self.vim.set_cursor(text, tc.0);
+                    self.vim.move_to(text, tc.0);
                 }
                 self.vim_apply_cursor(ui, text);
             }
@@ -2137,6 +2191,41 @@ impl NoteEditor {
         (link, web)
     }
 
+    /// `gt` in vim normal mode, or the key "follow the link under the cursor": the click's action for the link there (EDIT-023).
+    fn keyed_follow(&mut self, (text, vault, rel): (&str, &Vault, &Path), is_image: &dyn Fn(&Range<usize>) -> bool) -> Option<EditorAction> {
+        let by_vim = std::mem::take(&mut self.vim_follow).then_some(self.vim.cursor);
+        let at = by_vim.or(self.follow_at.take().map(|f| f.0))?;
+        let (link, web) = self.link_at((text, vault, rel), markdown::char_to_byte(text, at), is_image);
+        Self::follow_action(link.as_ref(), web.as_ref(), false)
+    }
+
+    /// The menus of a formula and of a link to the Paperless server: a right click on a formula opens its menu at the pointer
+    /// (EDIT-151), the menu key the one of what the cursor is in, below the cursor (UX-003).
+    fn note_menus(&mut self, ctx: &egui::Context, view: &View, (text, vault, rel): (&str, &Vault, &Path), (resp, cursor): (&egui::Response, Option<CCursorRange>), (right_click, marks): (Option<Pos2>, &[MathMark])) {
+        use crate::clickable::menu_key;
+        if let Some((p, hit)) = right_click.and_then(|p| math_mark_hit(marks, view, resp.rect.right(), p).map(|h| (p, h))) {
+            crate::formula_menu::open(ctx, p, rel, hit);
+        }
+        // (the searches below read the text: only for a frame with the key)
+        let Some(cursor) = cursor.filter(|_| resp.has_focus() && menu_key::pressed(ctx)) else { return };
+        #[cfg(test)]
+        MENU_SEARCHES.with(|c| c.set(c.get() + 1));
+        let byte = self.byte_of_char(text, cursor.primary.index.0);
+        let Some(pos) = view.byte_rect(byte).map(|r| r.left_bottom()) else { return };
+        let (_, web) = self.link_at((text, vault, rel), byte, &|_| false);
+        if let Some(web) = web.filter(|w| crate::dms::links::recognise_in(ctx, &w.url).is_some()) {
+            if menu_key::take(ctx) {
+                crate::dms::links::open_menu_by_key(ctx, pos, rel, &web.url);
+            }
+        } else if self.raw_table_menu(ctx, pos, (text, byte, rel), &|l| vault.exists(&l.target, Some(rel))) {
+            // (a cell of a table has its own menu, with the entries of its formula)
+        } else if let Some(hit) = crate::formula_menu::hit_at_byte(text, byte, crate::math::svg::embedded) {
+            if menu_key::take(ctx) {
+                crate::formula_menu::open_by_key(ctx, pos, rel, hit);
+            }
+        }
+    }
+
     /// The caption of an embed shown inside the editor (EDIT-053), one line of muted text below
     /// `art` (the picture's rectangle), shortened to the room it has. A click on it opens the
     /// link's target. `outside` is None for a file of the vault, else whether the outside file is
@@ -2157,6 +2246,7 @@ impl NoteEditor {
         let rect = Rect::from_min_size(Pos2::new(art.min.x, art.max.y + crate::caption::GAP), galley.size());
         // click and drag, as the player's controls: the text box under it would take a plain click
         let mut resp = crate::clickable::pointer(ui.interact(rect, id, egui::Sense::click_and_drag()));
+        crate::clickable::focus_ring(ui, &resp);
         if outside.is_some() {
             resp = resp.on_hover_text(crate::media::outside::NOT_SYNCED);
         }
@@ -2170,7 +2260,7 @@ impl NoteEditor {
         if let Some(g) = copy {
             let rect = Rect::from_min_size(Pos2::new(art.min.x + room - g.size().x, art.max.y + crate::caption::GAP), g.size());
             let button = ui.interact(rect, id.with("copy-into-vault"), egui::Sense::click_and_drag());
-            let button = crate::clickable::pointer(button);
+            let button = crate::clickable::ringed(ui, button);
             button.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crate::media::outside::COPY_LABEL));
             let button = button.on_hover_text("Copy the file into the vault, in the media folder, and link the copy. Files outside the vault are not synced.");
             if button.hovered() {
@@ -2206,7 +2296,7 @@ impl NoteEditor {
             let hint = if ctrl_to_follow { crate::i18n::tr("calendar-link-hint-ctrl") } else { crate::i18n::tr("calendar-link-hint") };
             resp.clone().on_hover_ui_at_pointer(|ui| {
                 crate::event_link::hover_ui(ui, &w.url);
-                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                ui.label(egui::RichText::new(hint).color(theme::palette().muted));
             });
             return false;
         }
@@ -2222,7 +2312,7 @@ impl NoteEditor {
                     crate::dms::links::preview_ui(ui, &crate::dms::links::peek_in(ui.ctx(), doc), &w.label);
                 }
                 crate::link_chip::card_ui(ui, &card, &w.url);
-                ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                ui.label(egui::RichText::new(hint).color(theme::palette().muted));
             });
         }
         paperless.is_some()
@@ -2493,7 +2583,7 @@ impl NoteEditor {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
                 fix = cite::peek_ui(ui, mark, &view, true);
                 crate::editor::menu::popup::more_entries(ui);
-                ui.label(egui::RichText::new("Esc closes").small().color(theme::palette().faint));
+                ui.label(egui::RichText::new("Esc closes").color(theme::palette().faint));
             });
         });
         if fix {
@@ -2571,8 +2661,16 @@ impl NoteEditor {
         }
     }
 
+    /// What an action asked of the editor is done by its next frame or never: an editor that was not drawn then (another view
+    /// of its tab, another tab) must not change the note or leave it when the person comes back.
+    fn drop_old_requests(&mut self, frame: u64) {
+        self.follow_at = self.follow_at.filter(|f| frame <= f.1 + 1);
+        self.width_step = self.width_step.filter(|w| frame <= w.1 + 1);
+    }
+
     fn frame_start(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
+        self.drop_old_requests(ui.ctx().cumulative_frame_nr());
         // where the text box starts in the note is known after the edits of the keys: see `place_window` (EDIT-245)
         let note_top = ui.cursor().min.y;
         // the size of what is not text of a line: pictures' captions, tables, the line numbers
@@ -2665,6 +2763,7 @@ impl NoteEditor {
                 None => CCursorRange::one(CCursor::new(c)),
             };
             self.set_selection(ui.ctx(), range);
+            self.vim_goes_along(text, c);
             // the selection the keyboard comes back to is this one, not that of the note this editor showed before (TPL-091)
             self.last_selection = Some((range.primary.index.0, range.secondary.index.0));
             ui.ctx().memory_mut(|m| m.request_focus(self.id));
@@ -2771,21 +2870,8 @@ impl NoteEditor {
         let (embed_keys, embed_tex): (Vec<_>, Vec<_>) =
             window_links.iter().filter(|(l, ok)| l.embed && *ok).filter_map(|(l, _)| svg_embeds.get(&l.target).map(|f| ((text[l.range.clone()].to_string(), 0.0), (f.tex.clone(), f.display)))).unzip();
         // the tables away from the cursor are drawn as grids (EDIT-024); their text is hidden
-        let mut tables: Vec<Shown> = Vec::new();
-        if let Some(raw) = planning {
-            let width = (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0);
-            let found = self.win.summary(text).tables.clone();
-            for (ordinal, b) in found.iter().enumerate() {
-                if lines_overlap(&b.lines, raw) || fold.view.hides_any(&b.lines) || b.lines.start < lines.start || b.lines.end > lines.end {
-                    continue;
-                }
-                let src = text[self.bytes_of_lines(text, &b.lines)].to_string();
-                let sizes = self.grid.sizes(ordinal, &b.meta.sizes);
-                let laid = crate::table::layout(ui.ctx(), &b.table, sizes, base_size, width, &|l| vault.exists(&l.target, Some(rel)));
-                let cells = b.meta.cells.unwrap_or(self.table_cell_edit);
-                tables.push(Shown { height: laid.size().y + TABLE_GAP, src, laid, cells, block: b.clone(), ordinal });
-            }
-        }
+        self.table_room = (base_size, (ui.available_width() - gutter - 8.0 - TABLE_SIDE).max(120.0));
+        let tables = planning.map_or_else(Vec::new, |raw| self.grid_tables(ui.ctx(), (text, vault, rel), (raw, &lines), &fold.view));
         let table_keys: Vec<(String, f32)> = tables.iter().map(|t| (t.src.clone(), t.height)).collect();
         // the query blocks away from the cursor, and the one vim's cursor is in (normal mode), are drawn as their result (QUERY-033, QUERY-036)
         let vim_line = (focused && self.vim_enabled && self.vim.mode == crate::vim::Mode::Normal && !self.vim.visual() && !self.vim.typing_command()).then(|| self.line_at(text, markdown::char_to_byte(text, self.vim.cursor)));
@@ -2806,7 +2892,7 @@ impl NoteEditor {
         };
         let diagram_keys = mermaid_ui::keys(&diagrams);
         let diagram_starts = mermaid_ui::drawn_starts(&diagrams);
-        let Embeds { mut images, mut outside_embeds, car_shown, car_links } = if self.inline_images && planning.is_some() == preview.is_some() {
+        let Embeds { mut images, mut outside_embeds, car_shown, car_links, as_text } = if self.inline_images && planning.is_some() == preview.is_some() {
             self.plan_embeds(ui, &embeds::EmbedCx { text, vault, rel, preview: &preview, fold: &fold, cars: &cars, links: &window_links, base_line: base.line, base_size, caption_h, max_w, base_byte: base.byte, base_end: base.end })
         } else {
             Embeds::default()
@@ -2992,9 +3078,7 @@ impl NoteEditor {
         paint_math(ui, &formula_marks, &view, resp);
         // a right click on a formula opens its menu (EDIT-151): at the press, the text box moves its cursor there and the line shows its text then
         let right_click = ui.input(|i| i.pointer.button_pressed(egui::PointerButton::Secondary).then(|| i.pointer.interact_pos()).flatten()).filter(|p| resp.rect.contains(*p) && ui.ctx().layer_id_at(*p) == Some(ui.layer_id()));
-        if let Some(hit) = right_click.and_then(|p| math_mark_hit(&formula_marks, &view, resp.rect.right(), p).map(|h| (p, h))) {
-            crate::formula_menu::open(ui.ctx(), hit.0, rel, hit.1);
-        }
+        self.note_menus(ui.ctx(), &view, (text, vault, rel), (resp, cursor_range), (right_click, &formula_marks));
         paint_line_marks(ui, &view, resp.rect.right(), preview.as_ref(), &hidden_bytes);
         // (the byte of each check is a byte of the note)
         let task_boxes: Vec<(Rect, usize)> = crate::task_box::paint_in_galley(&ui.painter().with_clip_rect(ui.clip_rect()), (view.galley(), view.index()), view.pos()).into_iter().map(|(r, at)| (r, view.to_note_byte(at))).collect();
@@ -3003,10 +3087,8 @@ impl NoteEditor {
         }
         self.task_boxes = task_boxes.clone();
         // paint the inline pictures over their (invisible) link text
-        if !images.is_empty() {
-            let draw = EmbedDraw { images: &images, image_keys: &image_keys, outside_embeds: &outside_embeds, bars: &bars, cars: &cars, car_shown: &car_shown, base_size, max_w, vault, rel };
-            self.paint_embeds(ui, &view, &draw, (&mut *text, &mut changed, &mut action));
-        }
+        let draw = EmbedDraw { images: &images, image_keys: &image_keys, outside_embeds: &outside_embeds, bars: &bars, cars: &cars, car_shown: &car_shown, as_text: &as_text, base_size, max_w, vault, rel };
+        self.paint_embeds(ui, &view, &draw, (&mut *text, &mut changed, &mut action, undo.of(rel)));
         // paint the tables over their hidden text
         self.paint_tables_and_menu(ui, (&view, text), &TableCx { preview: &preview, tables: &tables, table_keys: &table_keys, folds: &shown_folds.view }, rel, right_click);
         // the result of the query blocks, over their hidden lines (QUERY-033)
@@ -3160,9 +3242,9 @@ impl NoteEditor {
                             }
                             ui.label(egui::RichText::new(tip).color(colour));
                             if let Some(n) = &note {
-                                ui.label(egui::RichText::new(n).small().color(theme::palette().text));
+                                ui.label(egui::RichText::new(n).color(theme::palette().text));
                             }
-                            ui.label(egui::RichText::new(hint).small().color(theme::palette().muted));
+                            ui.label(egui::RichText::new(hint).color(theme::palette().muted));
                         });
                     }
                 }
@@ -3181,14 +3263,7 @@ impl NoteEditor {
             }
         }
         self.show_pinned_peek(ui, &cite_marks, base, resp.clicked() && !modifiers.command);
-        // `gt` in vim normal mode: the click's action for the link under vim's cursor (EDIT-023)
-        if std::mem::take(&mut self.vim_follow) {
-            let byte = markdown::char_to_byte(text, self.vim.cursor);
-            let (link, web) = self.link_at((text, vault, rel), byte, &|r| images.iter().any(|(i, ..)| i == r));
-            if let Some(a) = Self::follow_action(link.as_ref(), web.as_ref(), false) {
-                action = Some(a);
-            }
-        }
+        action = self.keyed_follow((text, vault, rel), &|r| images.iter().any(|(i, ..)| i == r)).or(action);
         if resp.middle_clicked() {
             if let Some(hp) = hover {
                 if let Some(byte) = view.char_under(hp).map(|c| markdown::char_to_byte(text, c)) {
@@ -3249,6 +3324,15 @@ const TABLE_BTN: f32 = 16.0;
 const TABLE_GAP: f32 = 8.0;
 
 /// Whether the lines of a table and the raw lines (EDIT-017) share a line.
+/// What the thesis bar needs to know: of the note, or of the table cell being edited in the grid.
+fn thesis_info<'a>(grid: &'a crate::table_grid::TableGrid, selection: impl FnOnce() -> Range<usize>, text: &'a str, in_book: bool, captions_in: Option<crate::thesis_bar::TopNote<'a>>) -> crate::thesis_bar::Info<'a> {
+    let (shown, sel) = match &grid.cell {
+        Some(c) => (c.buf.as_str(), c.selection_bytes()),
+        None => (text, selection()),
+    };
+    crate::thesis_bar::Info { text: shown, sel, cell: grid.cell.is_some(), in_book, note: text, captions_in }
+}
+
 fn lines_overlap(a: &Range<usize>, b: &Range<usize>) -> bool {
     a.start < b.end && b.start < a.end
 }
@@ -3420,6 +3504,13 @@ fn take_vim_events(ui: &mut Ui, paste_pending: bool, typing_command: bool, fulls
                 }
                 false
             }
+            // Ctrl+Home and Ctrl+End go to the ends of the note; while a `:` or `/` line is typed they do nothing
+            egui::Event::Key { key: key @ (Key::Home | Key::End), pressed, modifiers, .. } if (modifiers.ctrl || modifiers.command) && !modifiers.alt && !modifiers.shift => {
+                if *pressed {
+                    keys.push(if *key == Key::Home { VimKey::NoteStart } else { VimKey::NoteEnd });
+                }
+                false
+            }
             egui::Event::Key { key, pressed, modifiers, .. } if !(modifiers.ctrl || modifiers.command || modifiers.alt || modifiers.mac_cmd) => {
                 if *pressed {
                     let k = match key {
@@ -3430,6 +3521,8 @@ fn take_vim_events(ui: &mut Ui, paste_pending: bool, typing_command: bool, fulls
                         Key::ArrowRight => Some(VimKey::Right),
                         Key::ArrowUp => Some(VimKey::Up),
                         Key::ArrowDown => Some(VimKey::Down),
+                        Key::Home => Some(VimKey::Home),
+                        Key::End => Some(VimKey::End),
                         _ => None,
                     };
                     keys.extend(k);
@@ -3494,7 +3587,8 @@ mod tests {
         pub(super) fn settle(&mut self, ed: &mut NoteEditor, text: &mut String, vault: &Vault, rel: &Path) {
             let looks = crate::media::look::Looks::of(&self.ctx);
             let mut idle = 0;
-            for _ in 0..500 {
+            let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+            while std::time::Instant::now() < end {
                 self.frame(ed, text, vault, rel, vec![]);
                 idle = if looks.busy() { 0 } else { idle + 1 };
                 if idle >= 3 {
@@ -4528,6 +4622,36 @@ mod tests {
         assert!(find(&h, "missing.png").is_none() && h.texts.iter().any(|t| t.contains("![[missing.png]]")));
     }
 
+    // spec: EDIT-052, UX-002
+    #[test]
+    fn edit_052_the_width_of_the_picture_at_the_cursor_is_changed_without_the_mouse() {
+        let (v, d) = vault_for_tests("resize-keys");
+        image::RgbaImage::from_pixel(200, 120, image::Rgba([200, 30, 30, 255])).save(d.join("pic.png")).unwrap();
+        let mut v = v;
+        v.rescan();
+        let rel = Path::new("Start here.md");
+        let mut text = String::from("intro\n![[pic.png]]\nafter");
+        let mut ed = NoteEditor::new(egui::Id::unique("resize-keys"));
+        ed.inline_images = true;
+        let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
+        h.settle(&mut ed, &mut text, &v, rel);
+        ed.set_selection(&h.ctx, CCursorRange::one(CCursor::new(7)));
+        // asked long ago, while the editor was not drawn: dropped, though the cursor is in the link
+        ed.width_step = Some((50.0, 0));
+        assert!(h.ctx.cumulative_frame_nr() > 2);
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(text, "intro\n![[pic.png]]\nafter", "an old request");
+        ed.width_step = Some((50.0, h.ctx.cumulative_frame_nr()));
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(text, "intro\n![[pic.png|250]]\nafter");
+        h.settle(&mut ed, &mut text, &v, rel);
+        ed.set_selection(&h.ctx, CCursorRange::one(CCursor::new(0)));
+        ed.width_step = Some((-50.0, h.ctx.cumulative_frame_nr()));
+        h.frame(&mut ed, &mut text, &v, rel, vec![]);
+        assert_eq!(text, "intro\n![[pic.png|250]]\nafter", "no picture on this line");
+        assert_eq!(ed.width_step, None);
+    }
+
     // spec: EDIT-052
     #[test]
     fn dragging_a_corner_sets_the_width_in_the_link_and_the_buttons_do_their_work() {
@@ -5089,7 +5213,8 @@ mod tests {
             let mut ed = NoteEditor::new(egui::Id::unique(("inline-art", what)));
             ed.inline_images = true;
             let mut tall = 0.0;
-            for _ in 0..200 {
+            let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+            while std::time::Instant::now() < end {
                 h.frame(&mut ed, &mut text, &v, rel, vec![]);
                 tall = ed.last_layout().as_ref().unwrap().0.size().y;
                 if tall > 120.0 {
@@ -6207,6 +6332,46 @@ mod tests {
         }
     }
 
+    // spec: EDIT-031
+    #[test]
+    fn edit_031_the_menu_key_on_a_cell_changes_its_column_in_the_box_and_in_the_raw_table() {
+        let original = note_with(TABLE);
+        let mut g = Grid::new("cell-menu", &original, false);
+        let three = g.centre_of("3");
+        g.click(three);
+        let menu_and_enter = |g: &mut Grid| {
+            crate::clickable::menu_key::frame(&g.ctx, true);
+            g.frames(3);
+            g.key(Key::Enter, Modifiers::NONE);
+            g.frames(3);
+        };
+        // the box of the cell: the first entry, Column wider, has the keyboard
+        menu_and_enter(&mut g);
+        let first = g.meta().sizes.cols.clone();
+        assert_eq!(first.len(), 2, "{}", g.text);
+        assert_eq!(g.editing(), Some((2, 0)), "the cell is still edited");
+        assert!(g.ctx.memory(|m| m.has_focus(crate::table_grid::TableGrid::cell_id(g.ed.id))), "and has the keyboard again");
+        menu_and_enter(&mut g);
+        assert_eq!(g.meta().sizes.cols, vec![first[0] + 20.0, first[1]]);
+        // Escape closes the menu and changes nothing
+        let before = g.text.clone();
+        crate::clickable::menu_key::frame(&g.ctx, true);
+        g.frames(3);
+        g.key(Key::Escape, Modifiers::NONE);
+        g.frames(3);
+        assert_eq!((g.text.as_str(), g.editing()), (before.as_str(), Some((2, 0))));
+        // the raw table with the cursor on a cell of the second column
+        g.key(Key::Escape, Modifiers::NONE);
+        g.frames(2);
+        let at = g.text[..g.text.find("4 |").unwrap()].chars().count();
+        g.ed.set_selection(&g.ctx, egui::text::CCursorRange::one(egui::text::CCursor::new(at)));
+        g.ctx.memory_mut(|m| m.request_focus(g.ed.id));
+        g.frames(3);
+        menu_and_enter(&mut g);
+        assert!(g.meta().sizes.cols[1] > first[1] + 10.0, "{}", g.text);
+        assert_eq!(g.editing(), None);
+    }
+
     // spec: EDIT-030
     #[test]
     fn a_click_on_a_cell_edits_it_in_the_grid_and_the_keys_move_between_cells() {
@@ -7078,7 +7243,7 @@ mod tests {
         // a plain text is pasted whatever the lock is doing
         paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::Paste("xy".into())]);
         assert_eq!(text, "abxy cd");
-        assert_eq!(lock.waits(), 0, "the window's thread did not wait for the lock");
+        assert_eq!(lock.waits_here(), 0, "the window's thread did not wait for the lock");
         drop(held);
         // let go: the same paste saves the picture once and links it
         let a = paste_frame(&ctx, &mut t, &mut ed, &mut text, &v, vec![Event::PasteImage(Arc::new(img))]);

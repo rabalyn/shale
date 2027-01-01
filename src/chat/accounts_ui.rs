@@ -9,6 +9,7 @@ use super::signin_ui::{Change, Phase};
 use super::state::waiting::{Act, Removal};
 use super::state::ChatState;
 use super::{fake, ChatAccountEntry};
+use crate::clickable::ComboBoxPointer;
 use crate::theme;
 use eframe::egui::{self, Rect, RichText, TextEdit, Ui};
 
@@ -418,7 +419,7 @@ pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(St
         let shown = if super::composer::SendKey::parse(&s.send_key) == super::composer::SendKey::Enter { "Enter" } else { "Ctrl+Enter" };
         egui::ComboBox::from_id_salt("chat-send-key")
             .selected_text(shown)
-            .show_ui(ui, |ui| {
+            .show_pointer(ui, |ui| {
                 ui.selectable_value(&mut s.send_key, "ctrl_enter".to_string(), "Ctrl+Enter");
                 ui.selectable_value(&mut s.send_key, "enter".to_string(), "Enter");
             })
@@ -429,7 +430,7 @@ pub fn sending_section(ui: &mut Ui, s: &mut SendingSettings, rects: &mut Vec<(St
         let shown = RECEIPTS.iter().find(|r| r.0 == receipts_value(&s.read_receipts)).map_or("", |r| r.1);
         egui::ComboBox::from_id_salt("chat-read-receipts")
             .selected_text(shown)
-            .show_ui(ui, |ui| {
+            .show_pointer(ui, |ui| {
                 for (value, words) in RECEIPTS {
                     ui.selectable_value(&mut s.read_receipts, value.to_string(), words);
                 }

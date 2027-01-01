@@ -1,18 +1,15 @@
 //! The icons of the callout types: Shale's own shapes, once, as path data on a grid of 24 by 24
 //! (EDIT-161, ADR-0044). The painter draws them in the window; the exports read the same data
-//! (PDF path operators, TikZ, inline SVG).
+//! (PDF path operators, TikZ, inline SVG). The reader and painter are [`crate::path_data`].
 
 use super::Kind;
-use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke};
+use crate::path_data::{self, Poly};
+use eframe::egui::{self, Color32, Rect};
 
-/// The side of the grid the shapes are drawn on.
-pub const GRID: f32 = 24.0;
+pub use crate::path_data::{segments, Seg, GRID};
+
 /// The width of the stroke on the grid.
 pub const STROKE: f32 = 1.75;
-/// How many straight lines a curve becomes.
-const CURVE_STEPS: usize = 8;
-/// A line this short on the grid is a dot: it is drawn as a filled circle.
-const DOT: f32 = 0.5;
 
 /// A circle of radius 9 round the middle of the grid, as four curves.
 macro_rules! circle {
@@ -55,108 +52,13 @@ pub fn path(kind: Kind) -> &'static str {
     }
 }
 
-/// One command of a path.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Seg {
-    Move(f32, f32),
-    Line(f32, f32),
-    /// two control points and the end
-    Cubic([f32; 6]),
-    Close,
-}
-
-/// The next `n` numbers of path data.
-fn numbers(n: usize, tokens: &mut std::str::SplitWhitespace) -> Option<Vec<f32>> {
-    (0..n).map(|_| tokens.next()?.parse().ok()).collect()
-}
-
-/// The commands of path data. `H` and `V` become lines; data that is not well formed ends the
-/// list where it goes wrong.
-pub fn segments(d: &str) -> Vec<Seg> {
-    let spaced: String = d.chars().map(|c| if c.is_ascii_alphabetic() { format!(" {c} ") } else { c.to_string() }).collect();
-    let mut tokens = spaced.split_whitespace();
-    let mut out = Vec::new();
-    let (mut x, mut y) = (0.0f32, 0.0f32);
-    while let Some(t) = tokens.next() {
-        let seg = match t {
-            "M" => numbers(2, &mut tokens).map(|n| Seg::Move(n[0], n[1])),
-            "L" => numbers(2, &mut tokens).map(|n| Seg::Line(n[0], n[1])),
-            "H" => numbers(1, &mut tokens).map(|n| Seg::Line(n[0], y)),
-            "V" => numbers(1, &mut tokens).map(|n| Seg::Line(x, n[0])),
-            "C" => numbers(6, &mut tokens).map(|n| Seg::Cubic([n[0], n[1], n[2], n[3], n[4], n[5]])),
-            "Z" => Some(Seg::Close),
-            _ => None,
-        };
-        let Some(seg) = seg else { break };
-        match seg {
-            Seg::Move(a, b) | Seg::Line(a, b) => (x, y) = (a, b),
-            Seg::Cubic(c) => (x, y) = (c[4], c[5]),
-            Seg::Close => {}
-        }
-        out.push(seg);
-    }
-    out
-}
-
-/// One line of a shape on the grid: its points, and whether it is closed.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Poly {
-    pub points: Vec<(f32, f32)>,
-    pub closed: bool,
-}
-
-/// The shape of `kind` as straight lines on the grid (the curves cut into [`CURVE_STEPS`] lines).
+/// The shape of `kind` as straight lines on the grid.
 pub fn polylines(kind: Kind) -> Vec<Poly> {
-    let mut out: Vec<Poly> = Vec::new();
-    for seg in segments(path(kind)) {
-        match seg {
-            Seg::Move(x, y) => out.push(Poly { points: vec![(x, y)], closed: false }),
-            Seg::Line(x, y) => {
-                if let Some(p) = out.last_mut() {
-                    p.points.push((x, y));
-                }
-            }
-            Seg::Cubic([x1, y1, x2, y2, x, y]) => {
-                if let Some(p) = out.last_mut() {
-                    let (x0, y0) = p.points.last().copied().unwrap_or((x, y));
-                    for k in 1..=CURVE_STEPS {
-                        let t = k as f32 / CURVE_STEPS as f32;
-                        let u = 1.0 - t;
-                        let at = |a: f32, b: f32, c: f32, d: f32| u * u * u * a + 3.0 * u * u * t * b + 3.0 * u * t * t * c + t * t * t * d;
-                        p.points.push((at(x0, x1, x2, x), at(y0, y1, y2, y)));
-                    }
-                }
-            }
-            Seg::Close => {
-                if let Some(p) = out.last_mut() {
-                    p.closed = true;
-                    // a shape closed by a curve that ends on its start does not repeat that point
-                    if p.points.len() > 2 && p.points.first() == p.points.last() {
-                        p.points.pop();
-                    }
-                }
-            }
-        }
-    }
-    out
+    path_data::cut(&segments(path(kind)))
 }
 
 /// Draws the icon of `kind` in `rect` (the grid is scaled to its smaller side and centred) with a
 /// round-ish stroke of `colour`.
 pub fn paint(painter: &egui::Painter, rect: Rect, kind: Kind, colour: Color32) {
-    let scale = rect.width().min(rect.height()) / GRID;
-    let origin = rect.center() - egui::Vec2::splat(GRID * scale / 2.0);
-    let at = |(x, y): (f32, f32)| Pos2::new(origin.x + x * scale, origin.y + y * scale);
-    let stroke = Stroke::new((STROKE * scale).max(1.0), colour);
-    for poly in polylines(kind) {
-        let length: f32 = poly.points.windows(2).map(|w| ((w[1].0 - w[0].0).powi(2) + (w[1].1 - w[0].1).powi(2)).sqrt()).sum();
-        let points: Vec<Pos2> = poly.points.iter().copied().map(at).collect();
-        if length < DOT && !poly.closed {
-            painter.circle_filled(points[0], stroke.width / 2.0, colour);
-        } else if poly.closed {
-            painter.add(Shape::closed_line(points, stroke));
-        } else {
-            painter.add(Shape::line(points, stroke));
-        }
-    }
+    path_data::paint_lines(&polylines(kind), painter, rect, STROKE, colour);
 }

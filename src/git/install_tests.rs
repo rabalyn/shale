@@ -299,7 +299,7 @@ fn cancel_stops_a_running_download_and_leaves_nothing_behind() {
     let handle = Handle::default();
     let h = handle.clone();
     let stopper = std::thread::spawn(move || {
-        let started = started.recv_timeout(Duration::from_secs(60));
+        let started = started.recv_timeout(test_dir::HANG_GUARD);
         h.cancel();
         started.expect("the server began the incomplete response");
     });
@@ -435,7 +435,7 @@ fn a_failed_or_cancelled_update_leaves_the_working_install_as_it_was() {
     let handle = Handle::default();
     let h = handle.clone();
     let stopper = std::thread::spawn(move || {
-        let started = started.recv_timeout(Duration::from_secs(60));
+        let started = started.recv_timeout(test_dir::HANG_GUARD);
         h.cancel();
         started.expect("the server began the incomplete response");
     });

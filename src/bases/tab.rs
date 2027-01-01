@@ -7,6 +7,7 @@ use crate::query_block::{target_of, Block, Spec};
 use crate::theme;
 use crate::vault::Vault;
 use eframe::egui::{self, Ui};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -35,6 +36,14 @@ impl BaseTab {
             None => Err(String::new()),
         }
     }
+}
+
+/// What the tabs of bases remember follows a rename or a move (QUERY-055): what moved takes its new
+/// path and replaces what was still kept there.
+pub fn moved(tabs: &mut HashMap<PathBuf, BaseTab>, remap: impl Fn(&Path) -> Option<PathBuf>) {
+    let at: Vec<(PathBuf, PathBuf)> = tabs.keys().filter_map(|rel| Some((rel.clone(), remap(rel)?))).collect();
+    let taken: Vec<_> = at.into_iter().filter_map(|(from, to)| Some((to, tabs.remove(&from)?))).collect();
+    tabs.extend(taken);
 }
 
 /// Draw the base `rel` in the tab; the note a double click opens comes back, and whether in a new tab.

@@ -187,7 +187,7 @@ fn build_048_the_release_carries_both_packages_with_checksums_and_an_attestation
     assert!(gh.contains(r#"echo "extchromium=shale-web-clipper-${LABEL}-chromium.zip" >> "$GITHUB_OUTPUT""#));
     assert!(gh.contains(r#"echo "extfirefox=shale-web-clipper-${LABEL}-firefox.zip" >> "$GITHUB_OUTPUT""#));
     assert!(gh.contains("outputs.guidesite }} ${{ steps.files.outputs.extchromium }} ${{ steps.files.outputs.extfirefox }}"), "the release job does not check the files");
-    assert!(gh.contains(r#"test "$(ls | wc -l)" = 18"#), "the release holds eighteen files");
+    assert!(gh.contains(r#"test "$(ls | wc -l)" = 14"#), "the release holds fourteen files (BUILD-086)");
     for f in ["extchromium", "extfirefox"] {
         assert!(gh.contains(&format!("release/${{{{ steps.files.outputs.{f} }}}}\n")) && gh.contains(&format!("release/${{{{ steps.files.outputs.{f} }}}}.sha256\n")), "{f} is not attested");
     }

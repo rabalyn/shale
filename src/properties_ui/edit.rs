@@ -3,6 +3,7 @@
 //! text a field holds while it has the focus.
 
 use super::offers;
+use crate::clickable::ComboBoxPointer;
 use crate::properties::{self, Card, PropType, Value};
 use crate::reader::ReaderAction;
 use crate::theme;
@@ -25,7 +26,7 @@ fn open_id(rel: &Path) -> Id {
 
 /// The "Edit" / "Done" button of a card; true when it was clicked.
 pub fn toggle(ui: &mut Ui, on: bool) -> bool {
-    let t = RichText::new(if on { "Done" } else { "Edit" }).small().color(theme::palette().muted);
+    let t = RichText::new(if on { "Done" } else { "Edit" }).color(theme::palette().muted);
     let r = crate::clickable::clickable(ui, egui::Label::new(t));
     r.on_hover_text(if on { "Stop editing the properties" } else { "Edit the properties" }).clicked()
 }
@@ -67,7 +68,7 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
             // safe, EDIT-182): the row says why
             if let Some(declared) = vault.prop_types.get(key).filter(|d| *d != ty) {
                 if let properties::Conversion::Left(why) = properties::convert(values, plain, declared) {
-                    ui.label(RichText::new(why).small().color(theme::palette().muted));
+                    ui.label(RichText::new(why).color(theme::palette().muted));
                 }
             }
         });
@@ -80,7 +81,7 @@ pub fn rows(ui: &mut Ui, c: &Card, text: &str, vault: &Vault, rel: &Path, out: &
 /// cannot be typed here.
 fn type_button(ui: &mut Ui, key: &str, ty: PropType, by_obsidian: bool) -> Option<ReaderAction> {
     let mut chosen = None;
-    let r = ui.menu_button(RichText::new(ty.label()).small().color(theme::palette().muted), |ui| {
+    let r = ui.menu_button(RichText::new(ty.label()).color(theme::palette().muted), |ui| {
         for t in PropType::ALL {
             if ui.add_enabled(!by_obsidian, egui::Button::selectable(t == ty, t.label())).clicked() {
                 chosen = Some(ReaderAction::DeclareType { key: key.to_string(), ty: t });
@@ -125,7 +126,7 @@ fn add_property(ui: &mut Ui, vault: &Vault, rel: &Path, present: &[&str], out: &
         let declared = vault.prop_types.get(&typed);
         let ty = declared.unwrap_or(chosen);
         ui.add_enabled_ui(declared.is_none(), |ui| {
-            egui::ComboBox::from_id_salt(type_id).selected_text(ty.label()).width(110.0).show_ui(ui, |ui| {
+            egui::ComboBox::from_id_salt(type_id).selected_text(ty.label()).width(110.0).show_pointer(ui, |ui| {
                 for t in PropType::ALL {
                     ui.selectable_value(&mut chosen, t, t.label());
                 }
@@ -237,8 +238,8 @@ fn list(ui: &mut Ui, rel: &Path, key: &str, values: &[String]) -> Option<ReaderA
             .inner_margin(egui::Margin::symmetric(7, 1))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new(item).small().color(theme::palette().tag));
-                    crate::clickable::clickable(ui, egui::Label::new(RichText::new("✕").small().color(theme::palette().muted))).on_hover_text("Remove").clicked()
+                    ui.label(RichText::new(item).color(theme::palette().tag));
+                    crate::clickable::clickable(ui, egui::Label::new(RichText::new("✕").color(theme::palette().muted))).on_hover_text("Remove").clicked()
                 })
                 .inner
             })

@@ -7,8 +7,9 @@ use crate::busy::Busy;
 use crate::clickable::ComboBoxPointer;
 use crate::fonts::field::{font_field, FamilyList};
 use crate::fonts::resolve::{Role, Values};
+use crate::paper::{MAX_PERCENT, MIN_PERCENT};
 use crate::pdf::book_dialog::{BookExport, PDF_EXPORT};
-use crate::pdf::export::{Background, ExportOptions, Paper};
+use crate::pdf::export::{pages, Background, DrawingFacts, ExportOptions, Paper, Tiles};
 use crate::pdf::note_export::NoteExport;
 use crate::pdf::tex::dialog::TexExport;
 use crate::theme;
@@ -65,6 +66,8 @@ pub struct ExportDialog {
     pub drawing: bool,
     pub name: String,
     pub opts: ExportOptions,
+    /// what the pages of a drawing are counted from; none for a note or folder
+    pub facts: Option<DrawingFacts>,
     pub path: String,
     pub open_after: bool,
     pub error: Option<String>,
@@ -214,6 +217,7 @@ impl ExportDialog {
             drawing,
             name,
             opts,
+            facts: None,
             path: default_path.to_string_lossy().into_owned(),
             open_after: false,
             error: None,
@@ -239,6 +243,11 @@ impl ExportDialog {
             folder_note_asked: None,
             rects: vec![],
         }
+    }
+
+    /// The drawing cannot be split into the chosen pages, and the dialog says why.
+    fn pages_refused(&self) -> bool {
+        self.opts.tiled().is_some() && self.facts.as_ref().is_some_and(|facts| pages::said(facts, &self.opts).is_err())
     }
 
     /// The registry the exports of this dialog are tasks of (the window's; a dialog made without
@@ -580,6 +589,91 @@ pub(crate) fn thesis_boxes(ui: &mut Ui, opts: &mut ExportOptions, rec: &mut dyn 
     });
 }
 
+/// The rows that only the export of a drawing has.
+fn drawing_rows(ui: &mut Ui, d: &mut ExportDialog, fit: bool, muted: &dyn Fn(&str) -> egui::RichText, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    ui.label(muted("Background"));
+    ui.horizontal(|ui| {
+        for (b, t) in [(Background::White, "White"), (Background::Dark, "Dark"), (Background::None, "Transparent")] {
+            if rec(&format!("bg:{t}"), ui.selectable_label(d.opts.background == b, t)).clicked() {
+                d.opts.background = b;
+            }
+        }
+    });
+    ui.end_row();
+    ui.label(muted("Size"));
+    size_choices(ui, d, fit, rec);
+    ui.end_row();
+    page_rows(ui, d, rec);
+    ui.label("");
+    rec("notices", crate::clickable::pointer(ui.checkbox(&mut d.opts.notices, crate::i18n::tr("export-notices"))));
+    ui.end_row();
+}
+
+/// How large a drawing is on the paper: on one page, or in pages at a print scale (DRAW-064).
+fn size_choices(ui: &mut Ui, d: &mut ExportDialog, fit: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    let (din, paged) = (d.opts.sheet().is_some(), d.opts.tiled().is_some());
+    ui.horizontal(|ui| {
+        ui.add_enabled_ui(!fit, |ui| {
+            for (key, fill, label) in [("scale:fill", true, "Fill the page"), ("scale:actual", false, "Actual size")] {
+                if rec(key, ui.selectable_label(d.opts.fill_page == fill && !paged, label)).clicked() {
+                    d.opts.fill_page = fill;
+                    d.opts.tiles = None;
+                }
+            }
+        });
+        ui.add_enabled_ui(din, |ui| {
+            let choice = ui.selectable_label(paged, crate::i18n::tr("export-pages-at-scale"));
+            if rec("scale:pages", choice).on_disabled_hover_text(crate::i18n::tr("export-pages-needs-din")).clicked() {
+                d.opts.tiles.get_or_insert(Tiles { percent: 100.0, anchor: None, overlap: false });
+            }
+        });
+    });
+}
+
+/// The print scale and the strip for gluing of a drawing in pages, and how many pages come out.
+fn page_rows(ui: &mut Ui, d: &mut ExportDialog, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    let quiet = |t: String| egui::RichText::new(t).color(theme::palette().muted);
+    let din = d.opts.sheet().is_some();
+    if let Some(tiles) = d.opts.tiles.as_mut().filter(|_| din) {
+        ui.label(quiet(crate::i18n::tr("export-scale")));
+        rec("scale-percent", ui.add(egui::DragValue::new(&mut tiles.percent).range(MIN_PERCENT..=MAX_PERCENT).speed(1.0).max_decimals(0).suffix(" %")));
+        ui.end_row();
+        ui.label("");
+        rec("overlap", crate::clickable::pointer(ui.checkbox(&mut tiles.overlap, crate::i18n::tr("export-overlap"))));
+        ui.end_row();
+    }
+    let Some(facts) = &d.facts else { return };
+    match pages::said(facts, &d.opts) {
+        Ok(said) => {
+            ui.label("");
+            rec("pages-count", ui.label(quiet(said)));
+            ui.end_row();
+        }
+        Err(why) if d.opts.tiled().is_some() => {
+            ui.label("");
+            rec("pages-refused", crate::theme::problem(ui, why));
+            ui.end_row();
+        }
+        Err(_) => {}
+    }
+}
+
+/// The border around a drawing. Pages at a scale have the paper's own 10 mm.
+fn drawing_margin(ui: &mut Ui, d: &mut ExportDialog, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    ui.add_enabled_ui(d.opts.tiled().is_none(), |ui| {
+        let mut all = d.opts.margins_mm[0];
+        if rec("margin", ui.add(egui::Slider::new(&mut all, 0.0..=40.0).suffix(" mm").step_by(1.0))).changed() {
+            d.opts.margins_mm = [all; 4];
+        }
+    });
+}
+
+/// The boxes of what a drawing and an embed bring with them: the pictures, and the line of the makers below a drawing (SHAPE-113).
+pub(crate) fn embed_boxes(ui: &mut Ui, opts: &mut ExportOptions, embeds: &str, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
+    rec("embeds", crate::clickable::pointer(ui.checkbox(&mut opts.embeds, embeds)));
+    rec("notices", crate::clickable::pointer(ui.checkbox(&mut opts.notices, crate::i18n::tr("export-notices"))));
+}
+
 /// The "Save as" field, with the button that picks the place and name with the file picker (PICK-010).
 fn path_field(ui: &mut Ui, path: &mut String, rec: &mut impl FnMut(&str, egui::Response) -> egui::Response) {
     ui.horizontal(|ui| {
@@ -596,7 +690,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         rects.push((k.to_string(), r.rect));
         r
     };
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     top_notes(ui, d, &muted, &mut rec);
     if d.tex.is_some() || d.typst_offered() {
         let busy = d.tex.as_ref().is_some_and(|t| t.working()) || d.book.as_ref().is_some_and(|b| b.working()) || d.note_working();
@@ -679,10 +773,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
 
         ui.label(muted(if fit { "Border" } else { "Margins" }));
         if d.drawing {
-            let mut all = d.opts.margins_mm[0];
-            if rec("margin", ui.add(egui::Slider::new(&mut all, 0.0..=40.0).suffix(" mm").step_by(1.0))).changed() {
-                d.opts.margins_mm = [all; 4];
-            }
+            drawing_margin(ui, d, &mut rec);
         } else {
             // top, right, bottom, left (PDF-018)
             ui.horizontal(|ui| {
@@ -695,27 +786,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
         ui.end_row();
 
         if d.drawing {
-            ui.label(muted("Background"));
-            ui.horizontal(|ui| {
-                for (b, t) in [(Background::White, "White"), (Background::Dark, "Dark"), (Background::None, "Transparent")] {
-                    if rec(&format!("bg:{t}"), ui.selectable_label(d.opts.background == b, t)).clicked() {
-                        d.opts.background = b;
-                    }
-                }
-            });
-            ui.end_row();
-            ui.label(muted("Size"));
-            ui.horizontal(|ui| {
-                ui.add_enabled_ui(!fit, |ui| {
-                    if rec("scale:fill", ui.selectable_label(d.opts.fill_page, "Fill the page")).clicked() {
-                        d.opts.fill_page = true;
-                    }
-                    if rec("scale:actual", ui.selectable_label(!d.opts.fill_page, "Actual size")).clicked() {
-                        d.opts.fill_page = false;
-                    }
-                });
-            });
-            ui.end_row();
+            drawing_rows(ui, d, fit, &muted, &mut rec);
         } else {
             ui.label(muted("Text size"));
             rec("font", ui.add(egui::Slider::new(&mut d.opts.font_pt, 4.0..=72.0).suffix(" pt").step_by(0.5)));
@@ -748,7 +819,7 @@ pub fn show(ui: &mut Ui, d: &mut ExportDialog) {
                     thesis_boxes(ui, &mut d.opts, &mut rec);
                 }
                 rec("pagenumbers", crate::clickable::pointer(ui.checkbox(&mut d.opts.page_numbers, "Page numbers")));
-                rec("embeds", crate::clickable::pointer(ui.checkbox(&mut d.opts.embeds, "Embedded pictures, drawings, PDFs, videos and sounds")));
+                embed_boxes(ui, &mut d.opts, "Embedded pictures, drawings, PDFs, videos and sounds", &mut rec);
                 rec("web-images", crate::clickable::pointer(ui.checkbox(&mut d.opts.web_images, "Include images from the web"))).on_hover_text("Downloads the images that the note links from the web and prints them. Off: they stay links.");
                 rec("plain-tables", crate::clickable::pointer(ui.checkbox(&mut d.opts.plain_tables, "Export plain text (tables as raw text lines)")));
             });
@@ -793,7 +864,7 @@ pub fn footer(ui: &mut Ui, d: &mut ExportDialog) -> DialogResult {
     let note_free = d.latex() || d.book.is_some() || (d.note.is_none() && !d.busy.is_running(&PDF_EXPORT));
     // the engine Typst needs its add-on (EXT-227)
     let engine_ready = d.typst().is_none() || d.typst_missing.is_none();
-    let ready = engine_ready && (!d.latex() || d.tex.as_ref().is_some_and(|t| t.can_export(&d.busy))) && d.book.as_ref().is_none_or(|b| b.can_export()) && note_free && d.fonts_wait.is_none();
+    let ready = engine_ready && !d.pages_refused() && (!d.latex() || d.tex.as_ref().is_some_and(|t| t.can_export(&d.busy))) && d.book.as_ref().is_none_or(|b| b.can_export()) && note_free && d.fonts_wait.is_none();
     ui.horizontal(|ui| {
         let mut rec = |k: &str, r: egui::Response| -> egui::Response {
             d.rects.push((k.to_string(), r.rect));
@@ -875,6 +946,118 @@ mod tests {
         h.frame(&mut d, vec![]);
         h.frame(&mut d, vec![]);
         (h, d)
+    }
+
+    fn has(d: &ExportDialog, key: &str) -> bool {
+        d.rects.iter().any(|r| r.0 == key)
+    }
+
+    /// The dialog of the sample drawing with what the window gives it, with `wide` one more element that far to the right.
+    fn drawing_dialog(wide: Option<f64>) -> (H, ExportDialog) {
+        let (mut h, mut d) = setup(true);
+        let mut scene = crate::drawing::Scene::parse(crate::drawing::SAMPLE_SCENE).unwrap();
+        if let Some(x) = wide {
+            let mut far = scene.elements[0].clone();
+            far.id = "far".into();
+            far.x = x;
+            scene.elements.push(far);
+        }
+        d.facts = Some(DrawingFacts::of(&scene));
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        (h, d)
+    }
+
+    // spec: DRAW-064
+    #[test]
+    fn draw_064_pages_at_a_scale_are_a_choice_of_a_din_paper_and_the_dialog_says_how_many() {
+        let (mut h, mut d) = drawing_dialog(None);
+        assert!(d.opts.tiles.is_none() && has(&d, "pages-count") && !has(&d, "scale-percent"), "one page unless it is chosen");
+        h.click(&mut d, "scale:pages");
+        assert!(d.opts.tiles.is_none(), "not on a page that fits the drawing");
+        h.click(&mut d, "paper");
+        h.click(&mut d, &format!("paper:{}", Paper::A4.label()));
+        h.click(&mut d, "scale:pages");
+        assert_eq!(d.opts.tiles, Some(Tiles { percent: 100.0, anchor: None, overlap: false }));
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "scale-percent") && has(&d, "pages-count"));
+        h.click(&mut d, "overlap");
+        assert!(d.opts.tiles.is_some_and(|t| t.overlap));
+        let margins = d.opts.margins_mm;
+        let slider = d.rects.iter().find(|r| r.0 == "margin").unwrap().1;
+        h.click_at(&mut d, Pos2::new(slider.min.x + 3.0, slider.center().y));
+        assert_eq!(d.opts.margins_mm, margins, "the pages have the paper's margins");
+        h.click(&mut d, "scale:fill");
+        assert!(d.opts.tiles.is_none() && d.opts.fill_page);
+        h.click(&mut d, "paper");
+        for p in [Paper::A2, Paper::A1, Paper::A0] {
+            assert!(has(&d, &format!("paper:{}", p.label())), "{p:?} is offered");
+        }
+    }
+
+    // spec: DRAW-064
+    #[test]
+    fn draw_064_with_too_many_pages_the_dialog_says_so_and_export_is_off() {
+        let (mut h, mut d) = drawing_dialog(Some(200_000.0));
+        h.click(&mut d, "paper");
+        h.click(&mut d, &format!("paper:{}", Paper::A4.label()));
+        h.click(&mut d, "scale:pages");
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert!(has(&d, "pages-refused") && !has(&d, "pages-count"));
+        h.last = DialogResult::Open;
+        h.click(&mut d, "export");
+        assert_eq!(h.last, DialogResult::Open, "Export is off");
+    }
+
+    // spec: DRAW-075
+    #[test]
+    fn draw_075_the_dialog_counts_the_pages_again_only_when_something_changes() {
+        let (mut h, mut d) = drawing_dialog(None);
+        d.opts.paper = Paper::A4;
+        d.opts.tiles = Some(Tiles { percent: 100.0, anchor: None, overlap: false });
+        h.frame(&mut d, vec![]);
+        let counted = |d: &ExportDialog| d.facts.as_ref().map(DrawingFacts::times_counted);
+        let before = counted(&d);
+        for _ in 0..5 {
+            h.frame(&mut d, vec![]);
+        }
+        assert!(has(&d, "pages-count") && counted(&d) == before, "{before:?} {:?}", counted(&d));
+        d.opts.tiles = Some(Tiles { percent: 200.0, anchor: None, overlap: false });
+        h.frame(&mut d, vec![]);
+        h.frame(&mut d, vec![]);
+        assert_eq!(counted(&d), before.map(|n| n + 1));
+    }
+
+    /// Tab until the focused control is the one recorded as `key`.
+    fn tab_to(h: &mut H, d: &mut ExportDialog, key: &str) {
+        for _ in 0..80 {
+            h.key(d, egui::Key::Tab, Modifiers::NONE);
+            let focused = h.ctx.memory(|m| m.focused()).and_then(|id| h.ctx.read_response(id)).map(|r| r.rect);
+            let wanted = d.rects.iter().find(|r| r.0 == key).map(|r| r.1);
+            if focused.zip(wanted).is_some_and(|(at, wanted)| wanted.expand(1.0).contains(at.center())) {
+                return;
+            }
+        }
+        panic!("Tab does not reach {key}");
+    }
+
+    // spec: DRAW-064, UX-002
+    #[test]
+    fn draw_064_pages_at_a_scale_work_with_the_keyboard_alone() {
+        let (mut h, mut d) = drawing_dialog(None);
+        d.opts.paper = Paper::A4;
+        h.frame(&mut d, vec![]);
+        tab_to(&mut h, &mut d, "scale:pages");
+        h.key(&mut d, egui::Key::Space, Modifiers::NONE);
+        assert!(d.opts.tiles.is_some(), "chosen with Space");
+        h.frame(&mut d, vec![]);
+        tab_to(&mut h, &mut d, "scale-percent");
+        h.key(&mut d, egui::Key::ArrowUp, Modifiers::NONE);
+        assert_eq!(d.opts.tiles.map(|t| t.percent), Some(101.0));
+        tab_to(&mut h, &mut d, "overlap");
+        h.key(&mut d, egui::Key::Space, Modifiers::NONE);
+        assert!(d.opts.tiles.is_some_and(|t| t.overlap));
     }
 
     // spec: TYP-004
@@ -979,6 +1162,10 @@ mod tests {
         }
         h.click(&mut d, "landscape");
         assert!(d.opts.landscape);
+        // the line of the makers (SHAPE-113) is on, and can be turned off
+        assert!(d.opts.notices);
+        h.click(&mut d, "notices");
+        assert!(!d.opts.notices);
         h.click(&mut d, "portrait");
         assert!(!d.opts.landscape);
         for side in ["top", "right", "bottom", "left"] {
@@ -1409,7 +1596,7 @@ mod tests {
         let archive = fixture_archive();
         let entry: &'static _ = Box::leak(Box::new(fixture_entry(&sha256_hex(&archive))));
         let wait = |d: &mut ExportDialog| {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            let until = std::time::Instant::now() + test_dir::HANG_GUARD;
             while !d.typst_install_tick() {
                 assert!(std::time::Instant::now() < until, "the install ends");
                 std::thread::sleep(std::time::Duration::from_millis(5));

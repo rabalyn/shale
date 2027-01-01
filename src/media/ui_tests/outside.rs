@@ -601,10 +601,10 @@ fn held_drive(ctx: &egui::Context) -> (Arc<crate::media::look::tests::Gate>, Arc
 
 /// Frames until one draws `n` pictures, or a generous deadline passes.
 fn until_drawn(fx: &mut Fx, n: usize) -> usize {
-    let start = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     loop {
         let out = fx.hl.frame(&mut fx.app, vec![]);
-        if pictures(&out) == n || start.elapsed() > std::time::Duration::from_secs(60) {
+        if pictures(&out) == n || std::time::Instant::now() > end {
             return pictures(&out);
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
@@ -639,8 +639,8 @@ fn a_drive_that_does_not_answer_does_not_stop_the_window_it_shows_loading_and_th
         asked.sort();
         asked
     };
-    let wait = std::time::Instant::now();
-    while noted().len() < 2 && wait.elapsed() < std::time::Duration::from_secs(60) {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while noted().len() < 2 && std::time::Instant::now() < end {
         fx.hl.frame(&mut fx.app, vec![]);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -708,9 +708,9 @@ fn a_picture_that_is_still_decoding_has_its_own_size_from_the_header_and_the_pag
         fx.show(reading);
         // the decoder is held; the header is read
         let looks = crate::media::look::Looks::of(fx.hl.ctx());
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !matches!(looks.picture(fx.hl.ctx(), &path), crate::media::look::Pic::Loading(Some(_))) {
-            assert!(start.elapsed() < std::time::Duration::from_secs(60), "the header was not read");
+            assert!(std::time::Instant::now() < end, "the header was not read");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         assert!(matches!(looks.picture(fx.hl.ctx(), &path), crate::media::look::Pic::Loading(Some(s)) if s == egui::vec2(80.0, 40.0)), "the size of the file, from its header");
@@ -739,8 +739,8 @@ fn a_file_that_is_not_there_says_so_after_the_check_and_is_found_when_it_appears
     assert_eq!(until_drawn(&mut fx, 1), 1, "the picture appears");
     assert!(!said(&fx, "Not found"));
     std::fs::remove_file(o.folder.join("later.png")).unwrap();
-    let start = std::time::Instant::now();
-    while !said(&fx, &gone) && start.elapsed() < std::time::Duration::from_secs(60) {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while !said(&fx, &gone) && std::time::Instant::now() < end {
         fx.hl.frame(&mut fx.app, vec![]);
         std::thread::sleep(std::time::Duration::from_millis(20));
     }

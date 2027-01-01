@@ -150,11 +150,15 @@ fn cfg_062_a_theme_chosen_between_dark_and_light_lays_the_note_out_again_in_the_
         assert_eq!(w.editor_colour("plainwords"), palette.text, "{when}");
         assert_eq!(w.editor_colour("fn main"), palette.syntax_keyword, "{when}");
         w.assert_glyphs_current(when);
+        // code that another test of this process colours meanwhile makes a layout with code again, once each time (EDIT-121)
+        let coloured = crate::syntax::generation();
+        w.hl.frame(&mut w.app, vec![]);
         let after = w.builds();
         for _ in 0..3 {
             w.hl.frame(&mut w.app, vec![]);
         }
-        assert_eq!(w.builds(), after, "{when}: frames without a change lay nothing out");
+        let again = u64::from(w.builds() - after);
+        assert!(again <= crate::syntax::generation() - coloured, "{when}: frames without a change lay nothing out, but {again} did");
     }
 }
 

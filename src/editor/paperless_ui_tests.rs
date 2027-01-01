@@ -40,7 +40,7 @@ fn frame(ed: &mut NoteEditor, h: &mut Harness, v: &Vault, text: &mut String, eve
 /// Type `typed`, then frame until the search of the debounce is answered (DEV-058: until the condition, with a bound).
 fn type_and_wait(ed: &mut NoteEditor, h: &mut Harness, v: &Vault, text: &mut String, typed: &str, done: impl Fn(&NoteEditor) -> bool) {
     frame(ed, h, v, text, vec![Event::Text(typed.into())]);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while !done(ed) {
         assert!(std::time::Instant::now() < end, "the list did not come: {:?}", h.texts);
         frame(ed, h, v, text, vec![]);
@@ -166,7 +166,7 @@ fn ext_444_the_paperless_list_opens_at_a_place_and_the_selection_is_the_label_of
     ed.set_selection(&h.ctx, egui::text::CCursorRange::two(egui::text::CCursor::new(4), egui::text::CCursor::new(7)));
     frame(&mut ed, &mut h, &v, &mut text, vec![]);
     ed.open_link_list(crate::dms::completion::OWNER);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while ed.assist.dms.rows.is_empty() {
         assert!(std::time::Instant::now() < end, "the list did not come: {:?}", h.texts);
         frame(&mut ed, &mut h, &v, &mut text, vec![]);
@@ -187,7 +187,7 @@ fn nbx_015_selected_words_with_a_bar_still_get_a_broken_bar_in_a_paperless_link(
     ed.set_selection(&h.ctx, egui::text::CCursorRange::two(egui::text::CCursor::new(4), egui::text::CCursor::new(7)));
     frame(&mut ed, &mut h, &v, &mut text, vec![]);
     ed.open_link_list(crate::dms::completion::OWNER);
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while ed.assist.dms.rows.is_empty() {
         assert!(std::time::Instant::now() < end, "the list did not come: {:?}", h.texts);
         frame(&mut ed, &mut h, &v, &mut text, vec![]);
@@ -283,7 +283,7 @@ fn paged() -> (Backend, Arc<std::sync::Mutex<Vec<u32>>>) {
 
 /// Frames until `done`, with a bound (DEV-130).
 fn wait(ed: &mut NoteEditor, h: &mut Harness, v: &Vault, text: &mut String, done: impl Fn(&NoteEditor) -> bool) {
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while !done(ed) {
         assert!(std::time::Instant::now() < end, "it did not come: {:?}", h.texts);
         frame(ed, h, v, text, vec![]);
@@ -403,4 +403,42 @@ fn dms_067_with_no_row_and_nothing_more_the_down_key_is_the_editors() {
     frame(&mut ed, &mut h, &v, &mut text, vec![Event::Text("!".into())]);
     assert_eq!(text, "a [[d rech\nbelow!");
     assert_eq!(*pages.lock().unwrap(), [1]);
+}
+
+/// An editor on `note` with the cursor `right` chars into its first line.
+fn cursor_in(tag: &str, note: &str, right: usize) -> (NoteEditor, Harness, Vault, test_dir::TestDir, String) {
+    let (mut ed, mut h, v, d, _) = setup(tag, None);
+    let mut text = note.to_string();
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    for k in [Key::Home].into_iter().chain(std::iter::repeat_n(Key::ArrowRight, right)) {
+        frame(&mut ed, &mut h, &v, &mut text, vec![key(k)]);
+    }
+    assert_eq!(ed.selection_bytes(&h.ctx, &text), right..right);
+    (ed, h, v, d, text)
+}
+
+// spec: UX-003, DEV-130
+#[test]
+fn ux_003_the_text_is_searched_for_a_menu_only_when_the_menu_key_is_pressed() {
+    let (mut ed, mut h, v, _d, mut text) = cursor_in("menu-searches", "a $x^2$ b", 4);
+    let searches = || MENU_SEARCHES.with(|c| c.get());
+    for _ in 0..3 {
+        frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    }
+    assert_eq!(searches(), 0, "no key, no search");
+    crate::clickable::menu_key::frame(&h.ctx, true);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    assert_eq!(searches(), 1);
+    assert!(crate::formula_menu::is_open(&h.ctx));
+}
+
+// spec: UX-003
+#[test]
+fn ux_003_the_menu_key_in_plain_text_stays_free_and_changes_nothing() {
+    let (mut ed, mut h, v, _d, mut text) = cursor_in("menu-plain", "plain words", 3);
+    crate::clickable::menu_key::frame(&h.ctx, true);
+    frame(&mut ed, &mut h, &v, &mut text, vec![]);
+    assert!(crate::clickable::menu_key::pressed(&h.ctx), "nothing took the press");
+    assert!(!crate::formula_menu::is_open(&h.ctx));
+    assert_eq!((text.as_str(), ed.selection_bytes(&h.ctx, &text)), ("plain words", 3..3));
 }

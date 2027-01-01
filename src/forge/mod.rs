@@ -264,6 +264,8 @@ pub struct Detail {
     pub milestone: String,
     /// The whole message of a commit (its first line is the title).
     pub message: String,
+    /// The files a commit changed; none: not known.
+    pub files: Option<u32>,
     pub checks: Vec<Check>,
     pub reactions: Vec<Reaction>,
 }

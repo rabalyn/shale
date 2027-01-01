@@ -12,6 +12,10 @@ Shale keeps earlier versions of your notes and drawings, so that you can go back
   Only saved text is kept, never what is still being typed. Two saves with the same text make one version.
 - Notes and drawings are kept, and so are the **text files you edit in Shale** ([[Text and code files]]) up to 2 MiB: the file as it was before your first edit is the first version, and every save is kept like a note's, in the file's own encoding and line ends. Sounds, videos and pictures are not kept (they are big, and they do not change).
   Temporary files of cloud folders and network shares are never kept.
+- A version **another program** wrote into a file that you have open is kept before Shale saves over it, so
+  you can undo that change and type on without losing it. It goes into the history; when the history is off or
+  cannot take its exact bytes, into the trash ([[Notes and links#The trash]]) as *Name (from another program)*, and when the
+  trash cannot take it, into a conflict copy next to the file, which a message names.
 - A history kept on this computer is **thinned** once a day: every version of the last day stays, of the
   last month one per hour (the newest of each hour), of the six months before that one per day, up to two years
   one per week (the newest of each week) and before that one per month. Versions that you restored,
@@ -72,6 +76,7 @@ which file it is, as before. When the check is switched off for your own server,
   (`+12 −3`). Hold the pointer on a version for the exact time and "12 lines added, 3 removed". A file that is not text just says
   "changed".
 - Without history (switched off, or no git) the panel says why and has a button to Settings → Add-ons → Sync.
+- When the versions can't be read, the panel says why. **Try again** reads them again.
 - The history holds notes, drawings and the text files you edit only; restoring an old version of a text file writes its bytes back as they were. Media files that a note links from outside the vault ([[Sounds and videos]]) are never part of it.
 
 ![[file-history.webm]]

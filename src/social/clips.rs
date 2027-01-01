@@ -204,7 +204,8 @@ mod tests {
     }
 
     fn wait(c: &Clips, s: &Source) -> Clip {
-        for _ in 0..500 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             match c.get(s) {
                 Clip::Loading => std::thread::sleep(std::time::Duration::from_millis(10)),
                 done => return done,

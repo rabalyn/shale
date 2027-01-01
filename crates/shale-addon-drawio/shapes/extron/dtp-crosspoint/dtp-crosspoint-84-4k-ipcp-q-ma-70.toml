@@ -1,0 +1,371 @@
+format = 1
+name = "DTP CrossPoint 84 4K IPCP Q MA 70"
+title = "4K scaling presentation matrix"
+description = "Presentation matrix with 70 V amplifier and control processor."
+role = "matrix"
+keywords = ["dtp", "crosspoint", "matrix"]
+source = "Specifications DTP CrossPoint 4K Series, 5794-D22; DTP CrossPoint 4K brochure rev. F (article numbers, rear views); panel drawing dtpcp4k84.gif (media.extron.com/public/product/panel/img/dtpcp4k84.gif)"
+body = "rack-2u"
+
+[[variants]]
+article = "60-1515-93"
+
+[[variants]]
+article = "60-1515-93A"
+label = "With LL UI upgrade"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "hdmi-in-3"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 3"
+
+[[ports]]
+id = "hdmi-in-4"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 4"
+
+[[ports]]
+id = "hdmi-in-5"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 5"
+
+[[ports]]
+id = "hdmi-in-6"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 6"
+
+[[ports]]
+id = "tp-in-7"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP/XTP in 7"
+modes = ["xtp"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-in-8"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP/XTP in 8"
+modes = ["xtp"]
+protocol = "DTP"
+
+[[ports]]
+id = "audio-in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "audio-in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 2"
+
+[[ports]]
+id = "audio-in-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 3"
+
+[[ports]]
+id = "audio-in-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 4"
+
+[[ports]]
+id = "audio-in-5"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 5"
+
+[[ports]]
+id = "audio-in-6"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 6"
+
+[[ports]]
+id = "mic-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 1"
+
+[[ports]]
+id = "mic-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 2"
+
+[[ports]]
+id = "mic-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 3"
+
+[[ports]]
+id = "mic-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line 4"
+
+[[ports]]
+id = "hdmi-out-1"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 1"
+
+[[ports]]
+id = "hdmi-out-2"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 2"
+
+[[ports]]
+id = "hdmi-out-3a"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 3A"
+
+[[ports]]
+id = "hdmi-out-4a"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 4A"
+
+[[ports]]
+id = "tp-out-3b"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP/XTP/HDBT out 3B"
+modes = ["xtp", "hdbaset"]
+protocol = "DTP"
+
+[[ports]]
+id = "tp-out-4b"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP/XTP/HDBT out 4B"
+modes = ["xtp", "hdbaset"]
+protocol = "DTP"
+
+[[ports]]
+id = "audio-out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 1"
+
+[[ports]]
+id = "audio-out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 2"
+
+[[ports]]
+id = "audio-out-3"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 3"
+
+[[ports]]
+id = "audio-out-4"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 4"
+
+[[ports]]
+id = "spdif-out"
+kind = "audio-digital"
+dir = "out"
+side = "right"
+label = "S/PDIF out"
+
+[[ports]]
+id = "amp-out"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Amp out, 70 V mono"
+
+[[ports]]
+id = "rs232-in-7"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, in 7"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-in-8"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, in 8"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-out-3b"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, out 3B"
+modes = ["ir"]
+
+[[ports]]
+id = "rs232-out-4b"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP, out 4B"
+modes = ["ir"]
+
+[[ports]]
+id = "dmp-exp"
+kind = "other"
+dir = "both"
+side = "bottom"
+label = "DMP EXP"
+
+[[ports]]
+id = "rs232-remote"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 remote"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "com-1"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "COM 1"
+
+[[ports]]
+id = "com-2"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "COM 2"
+
+[[ports]]
+id = "com-3"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "COM 3"
+
+[[ports]]
+id = "ir-serial"
+kind = "ir"
+dir = "out"
+side = "bottom"
+label = "IR/serial 1-2 (one-way)"
+modes = ["rs232"]
+
+[[ports]]
+id = "relays"
+kind = "relay"
+dir = "out"
+side = "bottom"
+label = "Relays 1-4"
+
+[[ports]]
+id = "digital-io"
+kind = "contact"
+dir = "both"
+side = "bottom"
+label = "Digital I/O 1-4"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN"
+
+[[ports]]
+id = "av-lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "AV LAN 1"
+
+[[ports]]
+id = "av-lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "AV LAN 2"
+
+[[ports]]
+id = "av-lan-3"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "AV LAN 3"
+
+[[ports]]
+id = "ebus"
+kind = "other"
+dir = "both"
+side = "bottom"
+label = "eBUS"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

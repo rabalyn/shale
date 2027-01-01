@@ -4,7 +4,7 @@
 
 use crate::inline::{Cx, Finding};
 use crate::report::{report_note, Report, REPORT_PATH};
-use crate::source::{self, Changes};
+use crate::source::{self, Changes, Limits};
 use crate::syntax::{self, Converted};
 use crate::{names, ID};
 use sha2::{Digest, Sha256};
@@ -31,15 +31,21 @@ pub trait Run {
 ///
 /// `left_out` are the links of an archive that the host did not make and that lay in what is read (EXT-145): the report says them.
 pub fn convert(input: &Path, output: &Path, folder_name: &str, source_name: &str, left_out: &[String], run: &mut dyn Run) -> Result<Proposals, String> {
-    let mut loaded = source::load(input)?;
-    loaded.notes.extend(left_out.iter().map(|p| source::left_out_note(p)));
+    convert_within(input, output, folder_name, source_name, left_out, run, Limits::DEFAULT)
+}
+
+/// [`convert`] with the limits of IMP-112 as a parameter.
+pub(crate) fn convert_within(input: &Path, output: &Path, folder_name: &str, source_name: &str, left_out: &[String], run: &mut dyn Run, limits: Limits) -> Result<Proposals, String> {
+    let mut loaded = source::load_within(input, limits)?;
+    loaded.archive_links(left_out);
     let ids: Vec<String> = loaded.pages.iter().map(|p| p.id.clone()).collect();
     let (pages, renamed) = names::note_paths(&ids, &loaded.names.start, if folder_name.is_empty() { "DokuWiki" } else { folder_name });
     let media_ids: HashSet<String> = loaded.media.iter().map(|m| m.id.clone()).collect();
-    let mut report = Report { pages: loaded.pages.len(), media: loaded.media.len(), notes: loaded.notes.clone(), plugins: loaded.plugins.clone(), renamed, ..Report::default() };
+    let mut report = Report { pages: loaded.pages.len(), media: loaded.media.len(), notes: loaded.notes.clone(), plugins: loaded.plugins.clone(), renamed, left_out: std::mem::take(&mut loaded.left_out), ..Report::default() };
     let mut entries = Vec::new();
     run.progress(&format!("converting {} pages", loaded.pages.len()));
-    for page in &loaded.pages {
+    // each source text is dropped when its note is made, so that a page is not held twice (IMP-112)
+    for page in std::mem::take(&mut loaded.pages) {
         if run.cancelled() {
             return Err("cancelled".into());
         }

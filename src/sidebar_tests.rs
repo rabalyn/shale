@@ -491,6 +491,33 @@ fn lay_012_dragging_a_split_border_resizes_two_views_and_the_heights_come_back()
     assert!(w.bar(1).height() + w.body(1).height() >= crate::sidebar::MIN_VIEW_H - 8.0);
 }
 
+// spec: LAY-012
+#[test]
+fn lay_012_the_menu_of_a_view_title_changes_its_height_by_keyboard() {
+    let mut w = W::new("view-height");
+    w.two_views();
+    let heights = |w: &W| (w.body(0).height(), w.body(1).height());
+    let (h0, h1) = heights(&w);
+    let pick = |w: &mut W, view: usize, entry: &str| {
+        let icon = w.bar(view).left_center() + Vec2::new(14.0, 0.0);
+        w.right_click_at(icon);
+        w.frames(2);
+        let at = w.hl.text.iter().find(|(t, _)| t == entry).unwrap_or_else(|| panic!("no {entry:?} in the menu")).1 + Vec2::new(4.0, 4.0);
+        w.click_at(at);
+        w.frames(2);
+    };
+    pick(&mut w, 0, "Taller");
+    let (n0, n1) = heights(&w);
+    assert!((n0 - (h0 + 40.0)).abs() < 2.0 && (n1 - (h1 - 40.0)).abs() < 2.0, "{h0} {h1} -> {n0} {n1}");
+    // the last view takes from the one above it
+    pick(&mut w, 1, "Taller");
+    assert!((heights(&w).0 - h0).abs() < 2.0, "{:?}", heights(&w));
+    pick(&mut w, 0, "Lower");
+    pick(&mut w, 0, "Equal heights");
+    assert_eq!(w.app.side.layout.views[0].weight, w.app.side.layout.views[1].weight);
+    assert_eq!(w.app.cfg.sidebars.right[0].weight, w.app.side.layout.views[0].weight, "stored");
+}
+
 // spec: LAY-013, LAY-014
 #[test]
 fn lay_013_the_icon_menu_removes_restores_and_resets() {

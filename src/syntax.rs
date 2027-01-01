@@ -661,7 +661,7 @@ mod tests {
         jobs::run(prewarm, move |r| tx.send(r).unwrap());
         let during = run_syntect(syntax_for("ts").unwrap(), code);
         assert_eq!(during, before, "the result does not depend on who compiled the grammar");
-        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(60)).unwrap(), Ok(PREWARM.len()));
+        assert_eq!(rx.recv_timeout(test_dir::HANG_GUARD).unwrap(), Ok(PREWARM.len()));
         prewarm_in_background();
     }
 
@@ -703,9 +703,9 @@ mod tests {
         (0..n).map(|i| format!("const {tag}{i}: number = {i} + f(\"s{i}\"); // c\n")).collect()
     }
 
-    /// Ask until the block is no longer pending (the worker has it), at most 30 s.
+    /// Ask until the block is no longer pending (the worker has it), at most the hang guard.
     fn settle(word: &str, code: &str) -> Shown {
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             let s = highlight_shown(word, code);
             if !s.pending || std::time::Instant::now() > end {

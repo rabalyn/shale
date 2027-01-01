@@ -188,7 +188,7 @@ mod tests {
             program: std::env::current_exe().unwrap(),
             args: ["--exact", "cli::instance::tests::helper_that_runs_a_shale", "--nocapture"].map(OsString::from).to_vec(),
             env: vec![("SHALE_TEST_START_DIR".into(), data.clone().into_os_string())],
-            wait: Duration::from_secs(20),
+            wait: test_dir::HANG_GUARD,
         };
         let mut world = env(&d);
         world.window = Some(window);

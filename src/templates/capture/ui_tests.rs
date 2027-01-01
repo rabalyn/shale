@@ -716,6 +716,16 @@ fn tpl_092_a_differing_value_is_asked_and_each_answer_is_applied() {
     }
 }
 
+// spec: TPL-114
+#[test]
+fn tpl_114_a_capture_does_not_ask_about_a_list_the_note_holds() {
+    // the break: take `held_lists_are_same` out of the capture in `app/capture.rs`
+    let project = "---\nstatus: open\ntags: [x, Decision]\n---\n# Decisions\n\nold\n";
+    let mut w = W::new("props-held", &[("templates/notes/Decision.md", DECISION), ("Project.md", project), ("Host.md", HOST)]);
+    w.capture_asking("d", &["x"]);
+    assert!(w.painted_part_of("Capture \"Decision\" · key 1 of 1 that differ"), "{:?}", w.hl.text);
+}
+
 impl W {
     fn painted_part_of(&self, part: &str) -> bool {
         self.hl.text.iter().any(|(t, _)| t.contains(part))

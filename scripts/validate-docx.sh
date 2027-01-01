@@ -129,7 +129,7 @@ for file in "${files[@]}"; do
         fi
         if [ $ok = no ]; then
             echo "  $name:"
-            sed -e "s|$tmp/part/||" -e 's|{http://schemas.openxmlformats.org/wordprocessingml/2006/main}|w:|g' "$part.errors" | head -n "$SHOWN" | sed 's/^/    /'
+            sed -e "s|$tmp/part/||" -e 's|{http://schemas.openxmlformats.org/wordprocessingml/2006/main}|w:|g' "$part.errors" | awk -v n="$SHOWN" 'NR <= n { print "    " $0 }'
             bad=$((bad + 1))
         fi
     done <<< "$parts"

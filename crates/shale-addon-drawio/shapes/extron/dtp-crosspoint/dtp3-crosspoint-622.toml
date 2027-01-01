@@ -1,0 +1,211 @@
+format = 1
+name = "DTP3 CrossPoint 622"
+title = "4K/60 scaling presentation matrix"
+description = "Presentation matrix with DTP3 ports and audio processing."
+role = "matrix"
+keywords = ["dtp3", "crosspoint", "matrix"]
+source = "Specifications DTP3 CrossPoint Series, 6695-D12; DTP3 CrossPoint brochure (article numbers, rear views)"
+body = "rack-2u"
+
+[[variants]]
+article = "60-1570-01"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "hdmi-in-3"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 3"
+
+[[ports]]
+id = "hdmi-in-4"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 4"
+
+[[ports]]
+id = "hdmi-in-5"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 5"
+
+[[ports]]
+id = "hdmi-in-6"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 6"
+
+[[ports]]
+id = "tp-in-5"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP3/XTP in 5"
+modes = ["xtp"]
+works_with = [{ kind = "dtp", note = "DTP endpoints up to 4K at 30 Hz 4:4:4 or 4K at 60 Hz 4:2:0" }]
+protocol = "DTP3"
+
+[[ports]]
+id = "tp-in-6"
+kind = "dtp"
+dir = "in"
+side = "left"
+label = "DTP3/XTP in 6"
+modes = ["xtp"]
+works_with = [{ kind = "dtp", note = "DTP endpoints up to 4K at 30 Hz 4:4:4 or 4K at 60 Hz 4:2:0" }]
+protocol = "DTP3"
+
+[[ports]]
+id = "mic-in-1-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 1-2"
+
+[[ports]]
+id = "mic-in-3-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic/line in 3-4"
+
+[[ports]]
+id = "line-in-1-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Line in 1-2"
+
+[[ports]]
+id = "tp-io-7"
+kind = "dtp"
+dir = "both"
+side = "left"
+label = "DTP3 in/out 7"
+works_with = [{ kind = "dtp", note = "DTP endpoints up to 4K at 30 Hz; as input also 60 Hz 4:2:0" }]
+protocol = "DTP3"
+
+[[ports]]
+id = "tp-io-8"
+kind = "dtp"
+dir = "both"
+side = "left"
+label = "DTP3 in/out 8"
+works_with = [{ kind = "dtp", note = "DTP endpoints up to 4K at 30 Hz; as input also 60 Hz 4:2:0" }]
+protocol = "DTP3"
+
+[[ports]]
+id = "tp-out-1a"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP3/XTP/HDBT out 1A"
+modes = ["xtp", "hdbaset"]
+works_with = [{ kind = "dtp", note = "DTP endpoints up to 4K at 30 Hz" }]
+protocol = "DTP3"
+
+[[ports]]
+id = "tp-out-2a"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP3/XTP/HDBT out 2A"
+modes = ["xtp", "hdbaset"]
+works_with = [{ kind = "dtp", note = "DTP endpoints up to 4K at 30 Hz" }]
+protocol = "DTP3"
+
+[[ports]]
+id = "hdmi-out-1b"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 1B"
+
+[[ports]]
+id = "hdmi-out-2b"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 2B"
+
+[[ports]]
+id = "line-out-1-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Line out 1-2"
+
+[[ports]]
+id = "dante-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante 1 (primary, PoE)"
+protocol = "Dante"
+
+[[ports]]
+id = "dante-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante 2"
+protocol = "Dante"
+
+[[ports]]
+id = "dmp-exp"
+kind = "other"
+dir = "both"
+side = "bottom"
+label = "DMP EXP"
+
+[[ports]]
+id = "usb-audio"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB audio (USB-C)"
+
+[[ports]]
+id = "rs232-remote"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "Remote RS-232"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN control"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

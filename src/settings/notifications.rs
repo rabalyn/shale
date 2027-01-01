@@ -134,6 +134,7 @@ impl ShaleApp {
         crate::theme::hint(ui, "A desktop notification of your system, in addition to the banner. It shows the source, the place, the sender and the title, never the text of a message; a click on it brings Shale forward and opens the item. Do not disturb holds it too. It makes no sound of its own: the sound of the source plays.");
         changed |= anchor(ui, "notifications.message_seconds", |ui| stay_row(ui, &mut n.message_seconds));
         changed |= anchor(ui, "notifications.system", |ui| system_row(ui, &mut n.system));
+        changed |= anchor(ui, "notifications.popup_size", |ui| size_row(ui, n));
         crate::theme::section(ui, "Sounds");
         crate::theme::hint(ui, "A sound plays once for each notification that is shown, never for a bundle's items one by one and never more than once in 3 seconds. The focus timer plays its own sounds (Settings → Focus timer).");
         let pick = &self.pick;
@@ -147,4 +148,20 @@ impl ShaleApp {
         changed |= anchor(ui, "notifications.dnd", |ui| dnd_section(ui, &mut n.dnd));
         changed
     }
+}
+
+/// The size of the bell's window, which dragging its edges changes too (NOTIF-026).
+fn size_row(ui: &mut Ui, n: &mut crate::notify::NotifyConfig) -> bool {
+    use crate::notify::popup::{DEFAULT_HEIGHT, DEFAULT_WIDTH, MIN_HEIGHT, MIN_WIDTH};
+    let mut changed = false;
+    ui.horizontal(|ui| {
+        ui.label("Size of the bell's window");
+        changed |= ui.add(egui::DragValue::new(&mut n.popup_width).range(MIN_WIDTH as u32..=4000).suffix(" wide")).changed();
+        changed |= ui.add(egui::DragValue::new(&mut n.popup_height).range(MIN_HEIGHT as u32..=4000).suffix(" high")).changed();
+        if ui.button("Reset size").on_hover_text("The window of the bell is 360 x 460 points; dragging its edges changes the size too").clicked() {
+            (n.popup_width, n.popup_height) = (DEFAULT_WIDTH, DEFAULT_HEIGHT);
+            changed = true;
+        }
+    });
+    changed
 }

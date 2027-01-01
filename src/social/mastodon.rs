@@ -146,9 +146,15 @@ fn timeline_path(server: &str, token: &str, feed: &Feed, me: &mut Option<String>
     }
 }
 
-/// The id of the newest of the timeline entries (ids are numbers, longer is newer).
+/// The order of two ids of a server: shorter is older, then by character. That is the order of numbers by value
+/// and of ids of one length, ULIDs among them (SOC-069).
+pub(super) fn id_order(a: &str, b: &str) -> std::cmp::Ordering {
+    a.len().cmp(&b.len()).then_with(|| a.cmp(b))
+}
+
+/// The id of the newest of the timeline entries.
 pub(super) fn newest_id(items: &[Value]) -> Option<String> {
-    items.iter().map(|s| text(&s["id"])).filter(|c| !c.is_empty()).max_by(|a, b| a.len().cmp(&b.len()).then_with(|| a.cmp(b)))
+    items.iter().map(|s| text(&s["id"])).filter(|c| !c.is_empty()).max_by(|a, b| id_order(a, b))
 }
 
 /// One page of a timeline (20 posts). `cursor`: the last id of the page before.

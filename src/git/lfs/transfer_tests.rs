@@ -781,6 +781,12 @@ fn sec_105_a_file_address_elsewhere_on_the_local_network_is_refused() {
 #[test]
 fn sec_105_expired_ssh_headers_are_asked_for_once_more() {
     let Some(mut f) = fixture("lfs-ssh-expired") else { return };
+    let ssh = || server::classify("ssh://git@localhost:2222/a/b.git", true).unwrap_or_else(|e| panic!("{e}"));
+    if cfg!(windows) {
+        // no ssh runs there yet (#1257): the person is told so, and nothing is sent
+        assert_eq!(f.send(ssh(), wanted(CONTENT, "a.mp3")).unwrap_err(), crate::git::SSH_WINDOWS);
+        return;
+    }
     let seen = Arc::new(Mutex::new(Vec::new()));
     let note = seen.clone();
     // the first request of the first run is refused, then every request of the second run
@@ -800,7 +806,6 @@ fn sec_105_expired_ssh_headers_are_asked_for_once_more() {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let path = std::env::join_paths(script.parent().map(Path::to_path_buf).into_iter().chain(std::env::split_paths(&path))).unwrap();
     f.env.git.env.push(("PATH".into(), path));
-    let ssh = || server::classify("ssh://git@localhost:2222/a/b.git", true).unwrap_or_else(|e| panic!("{e}"));
     f.send(ssh(), wanted(CONTENT, "a.mp3")).unwrap();
     let error = f.send(ssh(), wanted(CONTENT, "a.mp3")).unwrap_err();
     assert!(error.contains("did not accept the login"), "{error}");

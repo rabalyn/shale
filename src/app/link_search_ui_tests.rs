@@ -13,19 +13,16 @@ use std::path::Path;
 const BEFORE: &str = "plain words\n\n";
 const URL: &str = "https://box.example.org/dcim/devices/1/";
 
-/// The most steps a wait of these tests takes. Each step may run a frame of the window, and a wait for something that never comes must not run frames
-/// without end.
-const STEPS: usize = 1000;
-
-/// Runs `step` until it holds, at most [`STEPS`] times; fails naming `what` after that.
+/// Runs `step` until it holds, for at most the guard against a hang; fails naming `what` after that.
 fn steps_until(what: &str, mut step: impl FnMut() -> bool) {
-    for _ in 0..STEPS {
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+    while std::time::Instant::now() < end {
         if step() {
             return;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    panic!("not reached after {STEPS} steps: {what}");
+    panic!("not reached: {what}");
 }
 
 struct W {
@@ -367,10 +364,25 @@ fn ext_461_the_arrow_keys_bring_the_further_pages_and_a_row_of_one_can_be_picked
     });
     assert_eq!(w.cursors()[1], ("p2".to_string(), 20));
     assert!(w.shows(17), "the chosen row stays in sight");
-    w.down(23);
+    // rows that were never in sight ask nothing, however slow the machine is ("at rest" is the real clock, so rows passed may ask on a
+    // slow one; that they ask nothing before the rest is ext_458_no_picture_is_asked_before_the_list_came_to_rest, with a given clock).
+    // At most nine rows are in sight, so with row 22 chosen none below row 30 ever was.
+    // the break: in `draw_source_rows` of link_prefix.rs, also call `self.pictures(ui.ctx(), 0..rows);`
+    let picture = |n: usize| format!("https://box.example.org/dcim/devices/{n}/");
+    w.down(5);
+    steps_until("the picture of row 22", || {
+        w.hl.frames(&mut w.app, 1);
+        w.pictures_asked().contains(&picture(22))
+    });
+    for _ in 0..40 {
+        w.hl.frames(&mut w.app, 1);
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let asked = w.pictures_asked();
+    assert!((31..=40).all(|n| !asked.contains(&picture(n))), "a row that was never in sight asked: {asked:?}");
+    w.down(18);
     assert!(w.shows(40) && w.painted("These are all results."));
     assert_eq!(w.cursors().len(), 2);
-    assert!(w.pictures_asked().len() < 40, "no picture for rows that were never drawn at rest: {}", w.pictures_asked().len());
     w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(w.body(), format!("{BEFORE}[Thing 40](https://box.example.org/dcim/devices/40/)"));
 }

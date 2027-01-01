@@ -1,8 +1,8 @@
 #!/bin/bash
 # Makes a check tag (FORGE-013, ADR-0018): a pre-release `vX.Y.Z-rc.N` of the current
-# `origin/main`, for when the work is done for now. Forgejo's CI runs for it once; when it is
-# green (all four check jobs, #461), its `mirror` job pushes `main` to GitHub, where
-# `.github/workflows/main-check.yml` tests macOS and Windows and warms the Rust cache (ADR-0025,
+# `origin/main`, for when the work is done for now. Forgejo's light checks run for it once; when they are
+# green (#461, ADR-0094), its `mirror` job pushes `main` to GitHub, where
+# `.github/workflows/main-check.yml` tests Linux, macOS and Windows and warms the Rust cache (ADR-0025,
 # BUILD-039); the tag stays on Forgejo.
 #
 #   scripts/make-tag.sh [--dry-run] [--issue N] [patch|minor|major|X.Y.Z-rc.N]
@@ -21,6 +21,8 @@
 # Before anything is changed it needs a passed coverage check of the code of `origin/main` (DEV-128, #979): scripts/coverage-check.sh
 # keeps a record by the content of the code, so the version bump of this run keeps it valid; without one it stops and names the command
 # (`--dry-run` reports it and goes on).
+# It also needs a full check of that code (FORGE-042): `scripts/land.sh --check-only --release --all-tests <branch>`, whose record the
+# tag's message names; scripts/tested-here.sh.
 # --dry-run prints the tag and stops. A release is scripts/make-release.sh.
 set -euo pipefail
 . "$(cd "$(dirname "$0")" && pwd)/release-lib.sh"

@@ -271,6 +271,8 @@ fn ext_356_a_change_after_a_conflict_copy_does_not_go_over_the_other_version() {
 fn ext_367_what_is_left_of_partly_applied_kept_edits_is_kept_after_the_rest_is_saved() {
     let _clock = HeldClock::new();
     let (mut w, _recovery) = offered_with("diagram-refused-left", serde_json::json!({"op": "move", "ids": ["zz"], "dx": 1.0, "dy": 0.0}));
+    // the worker still writes below the add-on's folder while it ends
+    w.ended.wait = true;
     w.until("written", |w| !saving(w));
     let before = on_disk(&w);
     w.app.diagram_tabs.forget(Path::new("Plan.boxes"));

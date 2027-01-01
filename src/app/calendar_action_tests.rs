@@ -66,11 +66,11 @@ fn editing(c: &Cal) -> (String, Option<i64>, String) {
 /// Run frames until the jobs of the calendar are all done.
 fn finish_jobs(c: &mut Cal) {
     let ctx = egui::Context::default();
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while !c.app.cal.jobs.is_empty() {
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| c.app.run_frame(ui));
         out.textures_delta.clear();
-        assert!(start.elapsed() < Duration::from_secs(40), "the calendar job did not end");
+        assert!(Instant::now() < end, "the calendar job did not end");
         std::thread::sleep(Duration::from_millis(5));
     }
 }
@@ -274,6 +274,32 @@ fn cal_040_the_undo_action_writes_the_series_back_and_a_second_one_says_there_is
     assert_eq!(key(&stored(&c)), key(&before));
     assert_eq!(c.app.toasts.last().unwrap().0, "Undone: “Standup” is back as it was");
     assert!(c.app.calendar.undo_title().is_none());
+    let _ = std::fs::remove_dir_all(&c.dir);
+}
+
+// spec: CAL-040, NAV-032
+// the break: take `!self.keys_elsewhere &&` out of the Ctrl+Z of `drag::State::frame`
+#[test]
+fn cal_040_ctrl_z_takes_nothing_back_from_a_calendar_without_the_focus() {
+    let mut c = with_series("undo-pane");
+    let o = occ(&c, PLAIN);
+    c.app.calendar_action(CalAction::Reschedule { occ: o, start: PLAIN + 7_200, end: PLAIN + 7_200 + 1800, scope: crate::calendar::store::Scope::This });
+    finish_jobs(&mut c);
+    assert_eq!(c.app.calendar.undo_title(), Some("Standup"));
+    let mut hl = crate::ui_test_support::Headless::new();
+    c.app.show_view(View::calendar(), false);
+    c.app.open_in_split_right(View::Unlinked);
+    hl.frames(&mut c.app, 3);
+    let over = c.app.panes.rects[0].center();
+    let undo = || egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+    hl.frame(&mut c.app, vec![egui::Event::PointerMoved(over)]);
+    hl.frame(&mut c.app, vec![undo()]);
+    assert_eq!(c.app.calendar.undo_title(), Some("Standup"), "the pointer alone gives the calendar no keys");
+    c.app.focus_pane(0);
+    hl.frames(&mut c.app, 3);
+    hl.frame(&mut c.app, vec![undo()]);
+    finish_jobs(&mut c);
+    assert!(c.app.calendar.undo_title().is_none(), "with its pane focused the move is taken back");
     let _ = std::fs::remove_dir_all(&c.dir);
 }
 

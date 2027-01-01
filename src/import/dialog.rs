@@ -331,7 +331,7 @@ fn continues_line(ui: &mut Ui, i: usize, c: &mut import::Continues, in_import: O
     let label = |p: &std::path::Path| format!("[[{}]]", name(p));
     let (was_on, was) = (c.on, c.chosen);
     ui.horizontal_wrapped(|ui| {
-        rec(format!("continues:{i}"), crate::clickable::pointer(ui.checkbox(&mut c.on, egui::RichText::new("Continues").size(12.5))))
+        rec(format!("continues:{i}"), crate::clickable::pointer(ui.checkbox(&mut c.on, egui::RichText::new("Continues"))))
             .on_hover_text("Found by the reply headers of the mail or the reply ids of the post (never the subject or the text). Ticked: the new note is linked into the thread (previous and next) and goes in the folder of that note. Unticked: it gets its ids only and no other note is touched");
         if c.candidates.len() > 1 {
             let shown = c.anchor().map(label).unwrap_or_default();
@@ -341,15 +341,15 @@ fn continues_line(ui: &mut Ui, i: usize, c: &mut import::Continues, in_import: O
                 }
             });
         } else if let Some(a) = c.anchor() {
-            ui.label(egui::RichText::new(label(a)).size(12.5).color(theme::palette().link)).on_hover_text(a.to_string_lossy());
+            ui.label(egui::RichText::new(label(a)).color(theme::palette().link)).on_hover_text(a.to_string_lossy());
         }
         if let Some(t) = &in_import {
-            ui.label(egui::RichText::new(format!("{t} (in this import)")).size(12.5));
+            ui.label(egui::RichText::new(format!("{t} (in this import)")));
         }
     });
     if let (true, Some(n)) = (c.on, ask) {
         ui.horizontal_wrapped(|ui| {
-            ui.label(egui::RichText::new(format!("Keep the thread in date order? This changes the previous and next of {n} note{}.", if n == 1 { "" } else { "s" })).size(12.0).color(theme::palette().muted));
+            ui.label(egui::RichText::new(format!("Keep the thread in date order? This changes the previous and next of {n} note{}.", if n == 1 { "" } else { "s" })).color(theme::palette().muted));
             if rec(format!("continues-update:{i}"), ui.selectable_label(c.update, "Update")).on_hover_text("Insert it at its place: it gets both links and its neighbours get a new next / previous line").clicked() {
                 c.update = true;
             }
@@ -370,7 +370,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
     };
     let mut action = None;
     d.follow_mode();
-    let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+    let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
     // ---- what
     if d.items.is_empty() {
         crate::theme::prose(ui, muted("Nothing to import yet. Drop e-mails, calendar events, pictures or other files on the window, or add a file below."));
@@ -385,7 +385,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
                 rec(format!("include:{i}"), crate::clickable::pointer(ui.checkbox(&mut it.include, ""))).on_hover_text("Import this one");
-                ui.label(egui::RichText::new(it.kind()).size(11.0).color(theme::palette().accent));
+                ui.label(egui::RichText::new(it.kind()).small().color(theme::palette().accent));
                 let linked = outside_media && matches!(it.source, Source::Media { how: Choice::Link, .. });
                 let tip = if linked {
                     "A file that is linked where it is keeps its name"
@@ -412,20 +412,19 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             if let Some(p) = &it.already {
                 ui.label(
                     egui::RichText::new(format!("Imported before as “{}”. Tick it to import it again: that note is replaced.", crate::markdown::strip_md_ext(&p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())))
-                        .size(12.0)
                         .color(theme::palette().link_missing),
                 );
             }
             if let Some(w) = it.warning() {
-                ui.add(egui::Label::new(egui::RichText::new(w).size(12.0).color(theme::palette().link_missing)).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(w).color(theme::palette().link_missing)).wrap());
             }
             if !it.people.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.spacing_mut().item_spacing = egui::vec2(6.0, 2.0);
-                    ui.label(egui::RichText::new("People").size(12.0).color(theme::palette().muted)).on_hover_text("Ticked people are linked from the note; those without a contact note get one in the people folder");
+                    ui.label(egui::RichText::new("People").color(theme::palette().muted)).on_hover_text("Ticked people are linked from the note; those without a contact note get one in the people folder");
                     for (k, p) in it.people.iter_mut().enumerate() {
                         let what = if p.existing.is_some() { "" } else { " (new)" };
-                        let label = egui::RichText::new(format!("{}{what}", p.name)).size(12.5).color(if p.existing.is_some() { theme::palette().link } else { theme::palette().text });
+                        let label = egui::RichText::new(format!("{}{what}", p.name)).color(if p.existing.is_some() { theme::palette().link } else { theme::palette().text });
                         let tip = format!("{} · {}{}", p.role.label(), if p.email.is_empty() { "no address" } else { p.email.as_str() }, if p.existing.is_some() { " · has a contact note" } else { " · a contact note will be made" });
                         rec(format!("person:{i}:{k}"), crate::clickable::pointer(ui.checkbox(&mut p.on, label))).on_hover_text(tip);
                     }
@@ -433,12 +432,12 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             }
             if let Source::Markdown { text, lift, .. } = &mut it.source {
                 if crate::markdown::lift_headings(text).is_some() {
-                    rec(format!("lift:{i}"), crate::clickable::pointer(ui.checkbox(lift, egui::RichText::new("Lift headings (## → #, ### → ##, …)").size(12.5))))
+                    rec(format!("lift:{i}"), crate::clickable::pointer(ui.checkbox(lift, egui::RichText::new("Lift headings (## → #, ### → ##, …)"))))
                         .on_hover_text("The text has no # heading: every heading moves up by the same number of levels so that the highest becomes #");
                 }
             }
             if let Source::Docx { lift, pandoc: Some(_), .. } = &mut it.source {
-                rec(format!("lift:{i}"), crate::clickable::pointer(ui.checkbox(lift, egui::RichText::new("Lift headings (## → #, ### → ##, …)").size(12.5))))
+                rec(format!("lift:{i}"), crate::clickable::pointer(ui.checkbox(lift, egui::RichText::new("Lift headings (## → #, ### → ##, …)"))))
                     .on_hover_text("When the document has no # heading: every heading moves up by the same number of levels so that the highest becomes #");
             }
             let mut follow = false;
@@ -452,17 +451,17 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             if let Source::Email { mail, .. } = &it.source {
                 for (k, (a, on)) in mail.attachments.iter().zip(it.att_on.iter_mut()).enumerate() {
                     let label = format!("{}  ({}, {}{}{})", a.name, a.mime, size_text(a.data.len()), if a.inline { ", in the text" } else { "" }, crate::mail::signature::reason(a).map(|r| format!(", {r}")).unwrap_or_default());
-                    rec(format!("att:{i}:{k}"), crate::clickable::pointer(ui.checkbox(on, egui::RichText::new(label).size(12.5))));
+                    rec(format!("att:{i}:{k}"), crate::clickable::pointer(ui.checkbox(on, egui::RichText::new(label))));
                 }
             }
             if let Source::Social { saved, replies, .. } = &mut it.source {
                 if !saved.replies.is_empty() {
-                    rec(format!("replies:{i}"), crate::clickable::pointer(ui.checkbox(replies, egui::RichText::new(format!("Include replies from others ({})", saved.replies.len())).size(12.5))))
+                    rec(format!("replies:{i}"), crate::clickable::pointer(ui.checkbox(replies, egui::RichText::new(format!("Include replies from others ({})", saved.replies.len())))))
                         .on_hover_text("Adds a Replies section with other people's answers to the thread, nested; their pictures are only linked");
                 }
                 for (k, (m, on)) in saved.media.iter().zip(it.att_on.iter_mut()).enumerate() {
                     let label = format!("{}  ({})", m.file_name, size_text(m.data.len()));
-                    rec(format!("att:{i}:{k}"), crate::clickable::pointer(ui.checkbox(on, egui::RichText::new(label).size(12.5)))).on_hover_text("Untick to leave this file out; the note then links to its web address");
+                    rec(format!("att:{i}:{k}"), crate::clickable::pointer(ui.checkbox(on, egui::RichText::new(label)))).on_hover_text("Untick to leave this file out; the note then links to its web address");
                 }
             }
         });
@@ -472,7 +471,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
         d.follow_continued_folder();
     }
     for n in &d.notes {
-        ui.add(egui::Label::new(egui::RichText::new(n).size(12.0).color(theme::palette().link_missing)).wrap());
+        ui.add(egui::Label::new(egui::RichText::new(n).color(theme::palette().link_missing)).wrap());
     }
     ui.horizontal(|ui| {
         if rec("browse".into(), ui.button("Add files…")).on_hover_text("Choose one or more files: mails, events, notes, pictures, PDFs, sounds, videos, Word files or any other file").clicked() {
@@ -549,7 +548,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                     for t in tag_choices.iter().take(24) {
                         let on = current.iter().any(|c| c.eq_ignore_ascii_case(t));
-                        if rec(format!("tag:{t}"), ui.selectable_label(on, egui::RichText::new(format!("#{t}")).size(12.0))).clicked() {
+                        if rec(format!("tag:{t}"), ui.selectable_label(on, egui::RichText::new(format!("#{t}")))).clicked() {
                             d.toggle_tag(t);
                         }
                     }
@@ -561,7 +560,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
             ui.label(muted("Suggested"));
             ui.vertical(|ui| {
                 if !d.auto_tags.is_empty() {
-                    ui.label(egui::RichText::new(format!("Added because they appear in the text: {}", d.auto_tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "))).size(11.5).color(theme::palette().faint));
+                    ui.label(egui::RichText::new(format!("Added because they appear in the text: {}", d.auto_tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "))).color(theme::palette().faint));
                 }
                 let current = import::parse_tags(&d.tags);
                 let mut add = None;
@@ -569,7 +568,7 @@ pub fn show(ui: &mut Ui, d: &mut ImportDialog, folders: &[String], tag_choices: 
                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
                     for (t, why) in &d.suggested {
                         let on = current.iter().any(|c| c.eq_ignore_ascii_case(t));
-                        if rec(format!("suggest:{t}"), ui.selectable_label(on, egui::RichText::new(format!("#{t}")).size(12.0))).on_hover_text(format!("Notes with this tag often mention: {}", why.join(", "))).clicked() {
+                        if rec(format!("suggest:{t}"), ui.selectable_label(on, egui::RichText::new(format!("#{t}")))).on_hover_text(format!("Notes with this tag often mention: {}", why.join(", "))).clicked() {
                             add = Some(t.clone());
                         }
                     }
@@ -644,7 +643,7 @@ fn working_notice(ui: &mut Ui, d: &ImportDialog) {
     };
     ui.horizontal(|ui| {
         ui.add(crate::spinner::Spinner::new().size(14.0));
-        ui.label(egui::RichText::new(words).size(12.0).color(theme::palette().muted));
+        ui.label(egui::RichText::new(words).color(theme::palette().muted));
     });
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
 }
@@ -672,7 +671,7 @@ pub fn footer(ui: &mut Ui, d: &mut ImportDialog, importers: &[(String, String, O
     });
     // the row "More ways to import" (EXT-239, EXT-244): the links of the add-ons, then the importers whose add-on has no link here (EXT-144)
     if !importers.is_empty() || !links.is_empty() {
-        ui.label(egui::RichText::new(tr("import-more-ways")).size(12.0).color(theme::palette().muted));
+        ui.label(egui::RichText::new(tr("import-more-ways")).color(theme::palette().muted));
         if let Some(click) = crate::link_row::show(ui, links) {
             action = Some(ImportAction::AddonLink(click));
         }
@@ -941,7 +940,7 @@ mod tests {
         // the job runs pandoc, which is not there: the file fails with the words for it
         let work = test_dir::TestDir::new("dialog-conv-never-used");
         assert_eq!(d.start_conversion(work.to_path_buf()), Ok(true));
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !d.poll_conversion() {
             assert!(std::time::Instant::now() < end);
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -953,7 +952,7 @@ mod tests {
         // a job that crashed
         d.forget_conversions();
         d.converting = Some(Busy::default().spawn(IMPORT_CONVERT, "x", || -> Vec<Converted> { panic!("boom") }, || {}).unwrap());
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !d.poll_conversion() {
             assert!(std::time::Instant::now() < end);
             std::thread::sleep(std::time::Duration::from_millis(10));
@@ -993,7 +992,7 @@ mod tests {
         assert!(busy.cancel(busy.list()[0].id));
         wait_idle(&busy);
         // the task is off the list a moment before the result is sent (JOB-002): the result is waited for
-        let end = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while !d.poll_conversion() {
             assert!(std::time::Instant::now() < end, "the result of the job arrives");
             std::thread::sleep(std::time::Duration::from_millis(10));

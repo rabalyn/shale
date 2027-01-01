@@ -9,7 +9,7 @@ use crate::format::Cmd;
 use crate::i18n::tr;
 use crate::markdown;
 use crate::theme;
-use eframe::egui::{self, layers::ShapeIdx, text::CCursor, Align2, FontId, Galley, Pos2, Rect, Shape, Stroke, Ui, Vec2};
+use eframe::egui::{self, layers::ShapeIdx, text::CCursor, Align2, Galley, Pos2, Rect, Shape, Stroke, Ui, Vec2};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
@@ -130,7 +130,7 @@ fn paint(ui: &Ui, from: ShapeIdx, view: &View, text: &str, (old, galley): (&Rang
     painter.rect_filled(area, 3.0, palette.accent.gamma_multiply(0.14));
     painter.line_segment([area.left_top(), area.left_bottom()], Stroke::new(3.0, palette.accent));
     // at the left: the menu opens at the click and covers what is right of it
-    painter.text(area.left_top() + Vec2::new(6.0, 1.0), Align2::LEFT_TOP, tr("menu-preview"), FontId::proportional(11.0), palette.accent);
+    painter.text(area.left_top() + Vec2::new(6.0, 1.0), Align2::LEFT_TOP, tr("menu-preview"), theme::mark_font(), palette.accent);
     painter.galley(Pos2::new(left, top + MARK), galley, palette.text);
 }
 

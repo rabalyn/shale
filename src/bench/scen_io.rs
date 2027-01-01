@@ -34,7 +34,7 @@ pub fn docx_files(fx: &mut Fixtures) -> Result<Vec<PathBuf>, String> {
 /// Import Word files into the vault at `root` the way the import dialog does; the notes' paths.
 pub fn import_docx(root: &Path, files: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
     let pandoc = pandoc()?;
-    let mut vault = Vault::open(root).map_err(|e| e.to_string())?;
+    let mut vault = Vault::open_existing(root).map_err(|e| e.to_string())?;
     let cancel = AtomicBool::new(false);
     let mut reserved = std::collections::HashSet::new();
     let mut notes = vec![];
@@ -72,17 +72,22 @@ pub fn imported_vault(fx: &mut Fixtures) -> Result<PathBuf, String> {
 
 // ---- PDF -------------------------------------------------------------------------------------
 
+/// No library: the benchmarks export no drawing with shapes.
+fn nobody() -> std::sync::Arc<crate::shapes::makers::Lookup> {
+    std::sync::Arc::new(crate::shapes::makers::Lookup::seeded(Default::default(), Vec::new(), Default::default()))
+}
+
 fn pdf_export_note(fx: &mut Fixtures) -> Body {
     let g = fx.vault(Size::Large);
     let vault = super::scenarios::open(&g);
     let text = fx.long_text(Size::Large);
     Box::new(move || {
-        black_box(crate::pdf::export::export_note_until(&vault, &g.long_note, &text, &crate::pdf::export::ExportOptions::for_note(), None).expect("the note exports"));
+        black_box(crate::pdf::export::export_note_until(&vault, &g.long_note, &text, &crate::pdf::export::ExportOptions::note(nobody()), None).expect("the note exports"));
     })
 }
 
 fn book_of(vault: &Vault, dir: &str) -> Vec<u8> {
-    crate::pdf::book_export::export_book_made(vault, Path::new(dir), &crate::pdf::export::ExportOptions::for_note(), None).expect("the book exports").bytes
+    crate::pdf::book_export::export_book_made(vault, Path::new(dir), &crate::pdf::export::ExportOptions::note(nobody()), None).expect("the book exports").bytes
 }
 
 fn pdf_export_book(fx: &mut Fixtures) -> Body {
@@ -93,7 +98,7 @@ fn pdf_export_book(fx: &mut Fixtures) -> Body {
 }
 
 fn pdf_export_book_docx(fx: &mut Fixtures) -> Prep {
-    let vault = Vault::open(&imported_vault(fx)?).map_err(|e| e.to_string())?;
+    let vault = Vault::open_existing(&imported_vault(fx)?).map_err(|e| e.to_string())?;
     Ok(Box::new(move || {
         black_box(book_of(&vault, ""));
     }))
@@ -119,7 +124,7 @@ impl crate::pdf::typst::compile::Engine for FillOnly {
 }
 
 fn typst_options(engine: crate::pdf::typst::compile::Slot) -> crate::pdf::export::ExportOptions {
-    crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(engine), ..crate::pdf::export::ExportOptions::for_note() }
+    crate::pdf::export::ExportOptions { typst: Some("thesis"), engine: Some(engine), ..crate::pdf::export::ExportOptions::note(nobody()) }
 }
 
 /// The writer and the preparation of the folder for the long note, without the compile.
@@ -225,11 +230,11 @@ fn pdf_export_note_latex(fx: &mut Fixtures) -> Prep {
     std::fs::write(dir.join("Long.md"), &text).map_err(|e| e.to_string())?;
     let request = import::Request { vault: dir.clone(), what: import::What::Thesis, helpers: Vec::new(), tree: TreeLock::for_vault(&dir), tree_wait: import::TREE_WAIT };
     import::import(request, &crate::pdf::tex::install::Handle::default(), &|| {}).map_err(|e| format!("the thesis set could not be made: {e}"))?;
-    let vault = Vault::open(&dir).map_err(|e| format!("the vault of the benchmark could not be opened: {e}"))?;
+    let vault = Vault::open_existing(&dir).map_err(|e| format!("the vault of the benchmark could not be opened: {e}"))?;
     Ok(Box::new(move || {
         let export = crate::pdf::tex::dialog::TexExport::new(&dir, "Long".to_string(), &text, None);
         let (set, kind) = (export.current_set().expect("the thesis set is in the vault"), export.current_kind().expect("the set has a kind"));
-        let opts = crate::pdf::export::ExportOptions::for_note();
+        let opts = crate::pdf::export::ExportOptions::note(nobody());
         // (the thesis set asks for an author, which the dialog would have filled in)
         let mut fields = export.values.clone();
         fields.insert("author".to_string(), "Ada Lovelace".to_string());

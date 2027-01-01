@@ -53,13 +53,16 @@ fn frg_280_an_answer_over_512_kib_is_read_in_chunks_and_arrives_whole() {
 fn frg_280_an_answer_that_is_too_big_is_said_so_and_not_asked_again() {
     // over the limit with `http-read`, and over 512 KiB with a host that has not got it
     for (size, large) in [(MAX_BODY / 30 + 1, true), (30_000, false)] {
-        let r = overridden(&issues_target(1), rows(30, size));
+        let body = rows(30, size);
+        let last = body.len() as u64 - 1;
+        let r = overridden(&issues_target(1), body);
         if !large {
             r.fake.without_large_answers();
         }
         let error = r.engine.list(&r.net, list_params(ForgeItemKind::Issue, 1)).unwrap_err();
         assert_eq!(error, ForgeError::TooLarge);
-        assert_eq!((r.fake.count(), r.fake.reads().len()), (1, 0), "one request, no retry, and nothing of it is read");
+        // (the last byte only, so that the host drops what it kept)
+        assert_eq!((r.fake.count(), r.fake.reads()), (1, if large { vec![last] } else { Vec::new() }), "one request, no retry, and nothing of it is taken");
         let said = error.rpc();
         assert_eq!((said.code, said.message.as_str()), (ANSWER_TOO_BIG, "The forge's answer is too big for Shale to show."));
     }

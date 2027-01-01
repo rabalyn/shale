@@ -5,6 +5,17 @@ use std::fs;
 
 pub(crate) const STAMP: &str = "2026-11-14 1200";
 
+/// The Shale executable that cargo built for the tests: a bin target is built in a folder above the
+/// test binary (`target/debug/shale`); `SHALE_ENV_TESTS_BIN` names another.
+pub(crate) fn shale_binary() -> PathBuf {
+    if let Some(p) = std::env::var_os("SHALE_ENV_TESTS_BIN") {
+        return PathBuf::from(p);
+    }
+    let exe = std::env::current_exe().unwrap();
+    let name = if cfg!(windows) { "shale.exe" } else { "shale" };
+    exe.ancestors().skip(1).map(|d| d.join(name)).find(|c| c.is_file() && *c != exe).unwrap_or_else(|| panic!("the shale executable is not built above {} (cargo test builds it)", exe.display()))
+}
+
 /// A temporary folder with a hermetic git: no user or system configuration, branch `main`.
 pub(crate) struct Env {
     pub(crate) root: test_dir::TestDir,

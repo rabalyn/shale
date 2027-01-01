@@ -10,6 +10,7 @@ use super::tests::post;
 use super::ui_tests::{wait_for, W};
 use super::write_tests::{compose, ctrl_enter, send_it, toast_has, type_text};
 use super::{demo, Account, Network, SocialAccountEntry};
+use eframe::egui;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -466,6 +467,41 @@ fn soc_085_the_post_is_written_while_it_is_typed_and_goes_when_it_is_out_or_the_
     w.frames(2);
     assert!(file.exists());
     w.click("compose:cancel");
+    assert!(w.app.social.compose.is_none() && !file.exists(), "closed on purpose");
+}
+
+// spec: SOC-085, NAV-032
+// the break: in `social/compose_ui.rs::show` read the keys with `tab.keys || c.stage != Stage::Sending` again
+#[test]
+fn soc_085_esc_in_another_pane_keeps_the_post_and_its_kept_copy() {
+    let _held = crate::ui_test_support::HeldClock::new();
+    let store = test_dir::TestDir::new("draft-pane-keys");
+    let file = store.join("p").join(FILE);
+    let mut w = W::new("pane-keys");
+    w.app.social.keep = Keeper::at(store.join("p"));
+    w.click("new-post");
+    type_text(&mut w, "not sent yet");
+    crate::scheduler::advance(Duration::from_secs(2));
+    w.frames(2);
+    assert!(file.exists());
+    w.app.open_in_split_right(crate::app::View::calendar());
+    w.frames(3);
+    let esc = || egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+    ctrl_enter(&mut w);
+    assert_eq!(compose(&w).stage, Stage::Edit, "no question from another pane");
+    w.frame(vec![esc()]);
+    w.frames(2);
+    assert_eq!(compose(&w).text, "not sent yet");
+    assert!(read_text(&file).contains("not sent yet"), "the kept copy stays");
+    w.app.focus_pane(0);
+    w.frames(3);
+    ctrl_enter(&mut w);
+    assert_eq!(compose(&w).stage, Stage::Confirm, "with its pane focused the keys act");
+    w.frame(vec![esc()]);
+    w.frames(2);
+    assert_eq!(compose(&w).stage, Stage::Edit);
+    w.frame(vec![esc()]);
+    w.frames(2);
     assert!(w.app.social.compose.is_none() && !file.exists(), "closed on purpose");
 }
 

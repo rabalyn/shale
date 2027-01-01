@@ -10,28 +10,47 @@ use crate::extension::engine::run::EngineError;
 use crate::pdf::export::ExportOptions;
 use crate::pdf::export_dialog::TYPST_TEMPLATES;
 use crate::pdf::note_export::{self, What, Work};
+use crate::shapes::makers::Lookup;
 use crate::site_export::cli::{self as site, Args, PublishArgs};
 use serde_json::json;
 use std::path::Path;
+use std::sync::Arc;
 
-/// `export site <out> [--dry-run] [--web-images]` (SITE-009, SITE-011, EDIT-186, CLI-036).
+/// Who made the shapes of the drawings (SHAPE-113): every installed add-on, on or off, and the vault at `root`.
+pub(super) fn shape_makers(ctx: &Ctx, root: &Path) -> Arc<Lookup> {
+    let addons = crate::extension::app::AddonsApp::real(ctx.env.data_dir.clone());
+    crate::app::makers_lookup(addons.installer(), root)
+}
+
+/// `export site <out> [--dry-run] [--web-images] [--no-notices]` (SITE-009, SITE-011, EDIT-186, CLI-036, SHAPE-113).
 pub fn site(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = Args { data_dir: ctx.own_data_dir(), vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run };
+    let args = Args { data_dir: ctx.own_data_dir(), vault, out: ctx.path(inv.arg(0).unwrap_or_default()), dry_run: ctx.global.dry_run, no_notices: inv.flag("no-notices") };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    let counts = site::export(&args, &ctx.env.config.media_libraries, inv.flag("web-images"), &ctx.cancel, &mut text, &mut sink)?;
+    let makers = shape_makers(ctx, &args.vault);
+    let counts = site::export(&args, &ctx.env.config.media_libraries, &makers, inv.flag("web-images"), &ctx.cancel, &mut text, &mut sink)?;
     let data = json!({ "notes": counts.notes, "media": counts.media, "links": counts.links, "plainLinks": counts.plain, "out": args.out });
     Ok(Outcome { warnings: sink.warnings, ..Outcome::new(String::from_utf8_lossy(&text).trim_end(), data) })
 }
 
-/// `publish site [--take-over] [--confirm-target] [--personal-data-checked] [--dry-run]` (SITE-066, SEC-030, SITE-094, SITE-101).
+/// `publish site [--take-over] [--without-notes] [--confirm-target] [--personal-data-checked] [--no-notices] [--dry-run]` (SITE-066, SEC-030, SITE-094, SITE-101, SITE-109, SHAPE-113).
 pub fn publish(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let vault = ctx.vault(None)?;
-    let args = PublishArgs { data_dir: ctx.own_data_dir(), vault, take_over: inv.flag("take-over"), confirm_target: inv.flag("confirm-target"), personal_data_checked: inv.flag("personal-data-checked"), dry_run: ctx.global.dry_run };
+    let args = PublishArgs {
+        data_dir: ctx.own_data_dir(),
+        vault,
+        take_over: inv.flag("take-over"),
+        without_notes: inv.flag("without-notes"),
+        confirm_target: inv.flag("confirm-target"),
+        personal_data_checked: inv.flag("personal-data-checked"),
+        no_notices: inv.flag("no-notices"),
+        dry_run: ctx.global.dry_run,
+    };
     let mut text = Vec::new();
     let mut sink = LineSink::new(ctx.say);
-    site::publish(&args, &ctx.env.git, &ctx.env.config.media_libraries, &ctx.env.base, &ctx.cancel, &mut text, &mut sink).map_err(|e| match e {
+    let makers = shape_makers(ctx, &args.vault);
+    site::publish(&args, &ctx.env.git, (&ctx.env.config.media_libraries, &makers), &ctx.env.base, &ctx.cancel, &mut text, &mut sink).map_err(|e| match e {
         site::PublishError::Refused(m) => Failure::new(Exit::Refused, m),
         site::PublishError::Failed(m) => Failure::failed(m),
     })?;
@@ -93,7 +112,7 @@ fn refuse_existing(inv: &Invocation, file: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// `export pdf <note|folder> -o <file> [--engine builtin|latex|typst] [--template <name>]` (BOOK-011, PDF-001, CLI-037): a note, or a
+/// `export pdf <note|folder> -o <file> [--engine builtin|latex|typst] [--template <name>] [--no-notices]` (BOOK-011, PDF-001, CLI-037, SHAPE-113): a note, or a
 /// folder as one book.
 pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let file = inv.value("out").unwrap_or_default();
@@ -123,6 +142,7 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     let from = crate::cli::vault::rebased(&root, &from);
     let rel = from.strip_prefix(&root).unwrap_or(Path::new("")).to_path_buf();
     let web_images = inv.flag("web-images");
+    let notices = !inv.flag("no-notices");
     // no window gives the colours of the people here (PPL-019); the LaTeX export sets them where it opens the vault
     if engine != Engine::Latex {
         crate::people::colour::export::use_root(&root).map_err(Failure::failed)?;
@@ -142,15 +162,20 @@ pub fn pdf(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
         }
         if engine == Engine::Latex {
             let text = if note { Some(read_note(&from)?) } else { None };
-            let made = export_tex::export(ctx, &root, &rel, text.as_deref(), web_images, template)?;
+            let made = export_tex::export(ctx, &root, &rel, text.as_deref(), web_images, notices, template)?;
             Ok((made.pdf, made.warnings))
         } else if note {
             let name = from.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let work = Work { root: root.clone(), rel: rel.clone(), name, opts: ExportOptions { web_images, typst, engine: slot.clone(), ..ExportOptions::for_note() }, what: What::Note(read_note(&from)?) };
+            let text = read_note(&from)?;
+            // what the dialog starts with (CLI-021, PDF-013): the setting of numbered headings and the note's `print-*` properties
+            let fonts = Some(crate::pdf::export_fonts::ask_for_command(&root, &crate::fonts::resolve::Values::of_note(&text)));
+            let opts = ExportOptions { web_images, notices, typst, engine: slot.clone(), fonts, numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::note(shape_makers(ctx, &root)) }.with_note_properties(&text);
+            let work = Work { root: root.clone(), rel: rel.clone(), name, opts, what: What::Note(text) };
             let made = note_export::make(&work, &ctx.cancel)?;
             Ok((made.bytes, made.warnings))
         } else {
-            let made = crate::pdf::book_export::export_folder_made(&root, &rel, web_images, typst, slot.clone())?;
+            let opts = ExportOptions { web_images, notices, typst, engine: slot.clone(), numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::note(shape_makers(ctx, &root)) };
+            let made = crate::pdf::book_export::export_folder_made(&root, &rel, opts)?;
             Ok((made.bytes, made.warnings))
         }
     })?;
@@ -197,12 +222,12 @@ pub fn docx(inv: &Invocation, ctx: &Ctx) -> Result<Outcome, Failure> {
     // the note and its pictures are read as one state of the vault (DATA-040); the file is written after that is proven
     let (bytes, job) = ctx.one_state(&root, || {
         let text = read_note(&from)?;
-        let mut vault = crate::vault::Vault::open(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
+        let mut vault = crate::vault::Vault::open_existing(&root).map_err(|e| Failure::failed(format!("could not open {}: {e}", root.display())))?;
         vault.set_libraries(&ctx.env.config.media_libraries);
         // no window gives the colours of the people here (PPL-019)
         crate::people::colour::export::use_vault(&vault);
         let original = crate::docx_export::original_of(&vault, &rel, &text);
-        let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::for_note() }.with_note_properties(&text);
+        let opts = ExportOptions { numbered_headings: ctx.env.config.numbered_headings, ..ExportOptions::note(shape_makers(ctx, &root)) }.with_note_properties(&text);
         let mut job = crate::docx_export::Job::new(pandoc.clone(), &vault, &rel, &text, original.as_deref(), opts.toc, opts.toc_break);
         job.web_images = inv.flag("web-images");
         (ctx.say)(&format!("writing {}", file.display()));
@@ -702,6 +727,40 @@ mod tests {
         assert_eq!(code, 2);
         assert!(err.contains("There is no LaTeX template “nope/x” in this vault: mine/article, mine/book"), "{err}");
         assert!(!d.join("no.pdf").exists());
+    }
+
+    // spec: CLI-021, CLI-037
+    #[cfg(unix)]
+    #[test]
+    fn cli_021_export_pdf_engine_latex_follows_the_print_toc_of_the_note_and_the_setting_of_numbered_headings() {
+        let (d, bin) = latex_vault("cli-engine-latex-options");
+        std::fs::write(d.join("v/Plain.md"), "# Alpha\n\nText.\n").unwrap();
+        std::fs::write(d.join("v/NoToc.md"), "---\nprint-toc: false\n---\n\n# Alpha\n\nText.\n").unwrap();
+        let made = |source: &str, numbered: bool, template: &str| {
+            let mut e = tex_at(&d, &bin);
+            e.config.numbered_headings = numbered;
+            let (code, _, err) = cli(&["export", "pdf", source, "-o", "../out.pdf", "--replace", "--engine", "latex", "--template", template], e);
+            assert_eq!(code, 0, "{err}");
+            std::fs::read_to_string(d.join("tex/main.tex")).unwrap()
+        };
+        let contents = |tex: &str| tex.lines().any(|l| l == "\\tableofcontents");
+        // the break: in `export_tex::export` give a note `base.with_toc_break_property(text)` instead of `base.with_note_properties(text)`
+        assert!(contents(&made("Plain.md", true, "mine/article")));
+        let tex = made("NoToc.md", true, "mine/article");
+        assert!(!contents(&tex), "{tex}");
+        // the break: leave `numbered_headings: ctx.env.config.numbered_headings` out of `export_tex::export`
+        let (on, off) = (made("Plain.md", true, "mine/article"), made("Plain.md", false, "mine/article"));
+        assert!(on.contains("\\section{Alpha}") && off.contains("\\section*{Alpha}"), "{off}");
+        // the fonts of a note's properties, from the vault's `fonts/`
+        const BASE: &[u8] = include_bytes!("../../assets/fonts/LiberationSerif-Regular.ttf");
+        crate::fonts::test_fonts::Spec::new("Test Own", 400, false).write_on(BASE, &d.join("v/fonts"), "own.ttf");
+        std::fs::write(d.join("v/Fonted.md"), "---\nprint-font: fonts/own.ttf\n---\n\n# Alpha\n\nText.\n").unwrap();
+        // the break: give `writer::write` in `export_tex::export` `fonts: None`
+        let tex = made("Fonted.md", true, "mine/article");
+        assert!(tex.lines().any(|l| l.starts_with("\\setmainfont{") && l.contains("Path=./")), "{tex}");
+        // a folder is numbered by the setting too
+        let (on, off) = (made("Sub", true, "mine/book"), made("Sub", false, "mine/book"));
+        assert!(on.contains("\\chapter{C}") && off.contains("\\chapter*{C}"), "{off}");
     }
 
     // spec: CLI-037, TEX-001

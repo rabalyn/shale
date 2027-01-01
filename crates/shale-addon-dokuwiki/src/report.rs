@@ -1,6 +1,7 @@
 //! What the import found that the person should know about (IMP-097): the report note of the import folder, and the summary the
 //! host prints (CLI-039). A link in the report is a reference to a note of the import (EXT-147), like every link of the add-on.
 
+use crate::source::LeftOut;
 use shale_source_protocol::ImporterSummary;
 use std::collections::{BTreeMap, HashMap};
 
@@ -20,6 +21,8 @@ pub struct Report {
     pub renamed: Vec<(String, String)>,
     /// notes about the source itself (a file left out, the settings that were read)
     pub notes: Vec<String>,
+    /// the pages, media files and links that are not taken: with any the import is not complete (IMP-112)
+    pub left_out: Vec<LeftOut>,
     /// the plugins `conf/` names
     pub plugins: Vec<String>,
 }
@@ -60,9 +63,28 @@ fn counts(n: usize, what: &str) -> String {
 }
 
 impl Report {
-    /// How many things the report lists.
+    /// How many things the report lists; all that was left out is one.
     pub fn findings(&self) -> usize {
-        self.unknown.len() + self.lossy.len() + self.broken.len()
+        self.unknown.len() + self.lossy.len() + self.broken.len() + usize::from(!self.left_out.is_empty())
+    }
+
+    /// The counts; for an import that is not complete they say so, as the host shows this line first (IMP-112).
+    fn headline(&self) -> String {
+        let mut headline = format!("{} ({} of them folder notes) and {}", counts(self.pages, "page"), self.folder_notes, counts(self.media, "media file"));
+        let total: usize = self.left_out.iter().map(|l| l.ids.len()).sum();
+        if total > 0 {
+            let mut of = Vec::new();
+            for what in ["page", "media file", "link"] {
+                let n: usize = self.left_out.iter().filter(|l| l.what == what).map(|l| l.ids.len()).sum();
+                if n > 0 {
+                    of.push(counts(n, what));
+                }
+            }
+            let last = of.pop().unwrap_or_default();
+            let of = if of.is_empty() { last } else { format!("{} and {last}", of.join(", ")) };
+            headline.push_str(&format!("; NOT complete: {of} {} left out, listed in the report", if total == 1 { "was" } else { "were" }));
+        }
+        headline
     }
 
     /// What the host tells the person (CLI-039): the counts, a line for each of the things the report lists, the notes about the
@@ -84,13 +106,27 @@ impl Report {
         if self.notes.len() > SUMMARY_NOTES {
             notes.push(format!("and {} more notes about the source, listed in the report", self.notes.len() - SUMMARY_NOTES));
         }
-        ImporterSummary {
-            headline: format!("{} ({} of them folder notes) and {}", counts(self.pages, "page"), self.folder_notes, counts(self.media, "media file")),
-            lines,
-            findings: self.findings() as u64,
-            notes,
-            report: Some(REPORT_PATH.to_string()),
+        ImporterSummary { headline: self.headline(), lines, findings: self.findings() as u64, notes, report: Some(REPORT_PATH.to_string()) }
+    }
+}
+
+/// The first section of a report of an import that is not complete (IMP-112): why, and every id that was left out, one a line, up to
+/// [`REPORT_BYTES`].
+fn left_out_section(t: &mut String, left_out: &[LeftOut]) {
+    if left_out.is_empty() {
+        return;
+    }
+    t.push_str("## This import is not complete\n\n");
+    for l in left_out {
+        t.push_str(&format!("Left out because {}: {}.\n\n", l.why, counts(l.ids.len(), l.what)));
+        for (n, id) in l.ids.iter().enumerate() {
+            if t.len() > REPORT_BYTES {
+                t.push_str(&format!("- and {} more\n", l.ids.len() - n));
+                break;
+            }
+            t.push_str(&format!("- `{}`\n", clipped(id, REPORT_TEXT).replace('`', "'")));
         }
+        t.push('\n');
     }
 }
 
@@ -102,6 +138,7 @@ pub fn report_note(r: &Report, pages: &HashMap<String, String>, source: &str) ->
     t.push_str("# DokuWiki import report\n\n");
     let from = if source.is_empty() { "the source".to_string() } else { source.replace('`', "'") };
     t.push_str(&format!("Imported from `{from}`: {} ({} of them folder notes), {}.\n\n", counts(r.pages, "page"), r.folder_notes, counts(r.media, "media file")));
+    left_out_section(&mut t, &r.left_out);
     let mut section = |title: &str, intro: &str, items: &BTreeMap<String, Vec<String>>| {
         if items.is_empty() {
             return;

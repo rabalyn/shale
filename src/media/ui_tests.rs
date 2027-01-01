@@ -94,8 +94,8 @@ impl Fx {
 
     /// Like `until`, with the window's egui context for what the look-ups say (MEDIA-024).
     fn until_in(&mut self, what: &str, mut ok: impl FnMut(&ShaleApp, &egui::Context) -> bool) {
-        let start = std::time::Instant::now();
-        while start.elapsed() < Duration::from_secs(60) {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             self.hl.frame(&mut self.app, vec![]);
             if ok(&self.app, self.hl.ctx()) {
                 return;
@@ -108,11 +108,11 @@ impl Fx {
     /// Frames until a text on the screen contains `needle`, or a generous deadline passes (a look
     /// by ffmpeg takes as long as the machine is busy); the texts of the last frame are returned.
     fn until_text(&mut self, needle: &str) -> Vec<String> {
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         loop {
             self.hl.frame(&mut self.app, vec![]);
             let texts: Vec<String> = self.hl.text.iter().map(|(t, _)| t.clone()).collect();
-            if texts.iter().any(|t| t.contains(needle)) || start.elapsed() > Duration::from_secs(60) {
+            if texts.iter().any(|t| t.contains(needle)) || std::time::Instant::now() > end {
                 return texts;
             }
             std::thread::sleep(Duration::from_millis(20));
@@ -490,13 +490,13 @@ fn the_state_stays_when_the_view_switches_and_the_window_repaints_only_while_pla
     fx.hl.frames(&mut fx.app, 8);
     // paused, the window goes idle; a background job of the test vault (a sync, a toast) may still
     // ask for a few repaints under load, so wait for idle instead of one look after a fixed sleep
-    let start = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     loop {
         let out = fx.hl.frame(&mut fx.app, vec![]);
         if delay(&out) > Duration::from_secs(1) {
             break;
         }
-        assert!(start.elapsed() < Duration::from_secs(60), "paused again, still repainting after 60 s: {:?}", delay(&out));
+        assert!(std::time::Instant::now() < end, "paused again, still repainting when the hang guard was over: {:?}", delay(&out));
         std::thread::sleep(Duration::from_millis(50));
     }
 }

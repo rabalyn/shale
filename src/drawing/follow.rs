@@ -94,3 +94,7 @@ impl Followed {
         self.0.remove(&(line.to_string(), start)).is_some_and(|base| base.is_none_or(|b| b.shape == shape))
     }
 }
+
+#[cfg(test)]
+#[path = "follow_tests.rs"]
+pub(super) mod tests;

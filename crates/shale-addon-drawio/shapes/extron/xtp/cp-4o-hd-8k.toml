@@ -1,0 +1,68 @@
+format = 1
+name = "XTP II CP 4o HD 8K"
+title = "XTP II matrix output board"
+description = "Four HDMI outputs with analog stereo audio."
+role = "board"
+way = "between"
+keywords = ["xtp", "board"]
+source = "XTP II systems brochure rev. G6 (article number, connectors)"
+fits = "xtp-ii-output-board"
+
+[[variants]]
+article = "70-1263-01"
+
+[[ports]]
+id = "hdmi-out-1"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 1"
+
+[[ports]]
+id = "hdmi-out-2"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 2"
+
+[[ports]]
+id = "hdmi-out-3"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 3"
+
+[[ports]]
+id = "hdmi-out-4"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 4"
+
+[[ports]]
+id = "audio-out-1"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 1"
+
+[[ports]]
+id = "audio-out-2"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 2"
+
+[[ports]]
+id = "audio-out-3"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 3"
+
+[[ports]]
+id = "audio-out-4"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out 4"

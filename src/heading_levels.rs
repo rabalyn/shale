@@ -101,7 +101,7 @@ impl Bar {
         egui::Frame::new().fill(p.warn_bg).corner_radius(CornerRadius::same(4)).inner_margin(egui::Margin::symmetric(10, 2)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                ui.label(RichText::new(&warning.message).size(12.5).color(p.warn));
+                ui.label(RichText::new(&warning.message).color(p.warn));
                 if warning.shift > 0 {
                     let by = warning.shift;
                     let moved = ui.small_button(format!("Move all up by {by}")).on_hover_text(format!("Take {by} # off the start of every heading, so the highest becomes #"));

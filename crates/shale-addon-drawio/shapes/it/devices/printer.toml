@@ -1,0 +1,29 @@
+format = 1
+name = "Printer"
+description = "A network printer."
+role = "other"
+picture = "printer"
+keywords = ["print"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN"
+
+[[ports]]
+id = "usb"
+kind = "usb"
+dir = "in"
+side = "left"
+label = "USB"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

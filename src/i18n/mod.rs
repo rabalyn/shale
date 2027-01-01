@@ -15,22 +15,30 @@
 //! (LANG-010). [`I18n`] itself holds no global state: the tests of the fallback build their own.
 //!
 //! Dates and numbers are not Fluent's job (ADR-0071 §5): [`format`] composes them from messages of the language file.
+//! Texts that are not Shale's own, such as those of an add-on, live in [`spaces`], each with its own files.
 
 mod format;
 mod load;
+mod spaces;
 
 #[cfg(test)]
 mod hostile_tests;
+#[cfg(test)]
+mod space_tests;
 #[cfg(test)]
 mod tests;
 
 use fluent_bundle::{FluentArgs, FluentBundle, FluentResource};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
+pub use format::{amount, decimal, moment};
 pub use load::Failed;
+#[cfg(test)]
+pub use spaces::content as cut_content;
+pub use spaces::{drop_space, english_of, set_space, tr_space, Unit, Value};
 
 /// The setting value that means "the language of the system" (LANG-009).
 pub const SYSTEM: &str = "system";
@@ -67,6 +75,13 @@ pub struct I18n {
     /// what was chosen: [`SYSTEM`] or a tag
     setting: String,
     chain: Vec<Bundle>,
+    /// the tags of the chosen language: itself, then its base language
+    wanted: Vec<String>,
+    /// counts the changes of the chain
+    generation: u64,
+    spaces: BTreeMap<String, spaces::Space>,
+    /// the missing texts of spaces that were logged already
+    logged: RefCell<BTreeSet<(String, String)>>,
 }
 
 thread_local! {
@@ -106,11 +121,22 @@ fn system_locale() -> String {
     found.unwrap_or_else(|| ENGLISH.to_string())
 }
 
+/// The tags a chosen tag stands for: itself in the form of a file name, then its base language (`de-AT`, then `de`).
+fn tags_of(wanted: &str) -> Vec<String> {
+    let wanted = wanted.replace('_', "-").to_ascii_lowercase();
+    let wanted = wanted.split(['.', '@']).next().unwrap_or_default();
+    let mut tags = vec![wanted.to_string()];
+    if let Some(base) = wanted.split('-').next().filter(|b| *b != wanted) {
+        tags.push(base.to_string());
+    }
+    tags
+}
+
 impl I18n {
     /// The embedded languages, English chosen.
     pub fn embedded() -> I18n {
         let en = FluentResource::try_new(EN_FTL.to_string()).unwrap_or_else(|(partial, _)| partial);
-        let mut i18n = I18n { langs: BTreeMap::new(), en: Rc::new(en), failed: vec![], setting: String::new(), chain: vec![] };
+        let mut i18n = I18n { langs: BTreeMap::new(), en: Rc::new(en), failed: vec![], setting: String::new(), chain: vec![], wanted: vec![], generation: 0, spaces: BTreeMap::new(), logged: RefCell::default() };
         for (tag, text) in EMBEDDED {
             if let Err(why) = i18n.add_file(tag, text.as_bytes()) {
                 tracing::error!("i18n: the embedded language {tag} is refused: {why}");
@@ -126,20 +152,19 @@ impl I18n {
             return false;
         }
         let wanted = if setting == SYSTEM { system_locale() } else { setting.to_string() };
-        self.chain = self.chain_for(&wanted);
+        self.wanted = tags_of(&wanted);
+        self.chain = self.chain_for(&self.wanted);
+        for space in self.spaces.values_mut() {
+            space.rechain(&self.langs, &self.wanted);
+        }
+        self.generation += 1;
         self.setting = setting.to_string();
         true
     }
 
-    /// The bundles for a tag such as `de-AT`: that language if it is loaded, then its base language (`de`), then English.
-    fn chain_for(&self, wanted: &str) -> Vec<Bundle> {
-        let wanted = wanted.replace('_', "-").to_ascii_lowercase();
-        let wanted = wanted.split(['.', '@']).next().unwrap_or_default();
-        let mut tags = vec![wanted];
-        if let Some(base) = wanted.split('-').next().filter(|b| b != &wanted) {
-            tags.push(base);
-        }
-        let mut chain: Vec<Bundle> = tags.into_iter().filter_map(|t| self.langs.get(t)).filter_map(|l| bundle(&l.tag, &l.res)).collect();
+    /// The bundles for the tags of the chosen language ([`tags_of`]): those that are loaded, then English.
+    fn chain_for(&self, wanted: &[String]) -> Vec<Bundle> {
+        let mut chain: Vec<Bundle> = wanted.iter().filter_map(|t| self.langs.get(t)).filter_map(|l| bundle(&l.tag, &l.res)).collect();
         chain.extend(bundle(ENGLISH, &self.en));
         chain
     }
@@ -232,6 +257,11 @@ pub fn tr_count(key: &str, count: usize) -> String {
 /// Choose this thread's language by the setting (see [`I18n::select`]); the app calls it every frame (LANG-010).
 pub fn select(setting: &str) -> bool {
     CURRENT.with_borrow_mut(|i| i.select(setting))
+}
+
+/// A number that changes with each change of this thread's language: what was made from texts is made again (LANG-028).
+pub fn language_generation() -> u64 {
+    CURRENT.with_borrow(|i| i.generation)
 }
 
 /// [`I18n::tag`] of this thread: the language that the labels an add-on gives per language are picked for (EXT-238).

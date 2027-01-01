@@ -156,6 +156,8 @@ struct Open {
     rel: PathBuf,
     /// the pass it was opened in: the click that opened it does not close it
     pass: u64,
+    /// when the menu key opened it
+    keys: Option<crate::clickable::menu_key::Keys>,
     /// where it was drawn last frame
     rect: Option<egui::Rect>,
 }
@@ -167,8 +169,21 @@ fn id() -> egui::Id {
 /// Open the menu at `pos` on `hit`, a formula of the note `rel`.
 pub fn open(ctx: &egui::Context, pos: Pos2, rel: &Path, hit: Hit) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { pos, hit, rel: rel.to_path_buf(), pass, rect: None })));
+    // a click that stands for a key: the menu has the keyboard (TXT-013)
+    let keys = crate::clickable::menu_key::by_key(ctx).then(|| crate::clickable::menu_key::Keys::new(ctx));
+    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { pos, hit, rel: rel.to_path_buf(), pass, rect: None, keys })));
     ctx.request_repaint();
+}
+
+/// [`open`] for the menu key: the first entry gets the keyboard (UX-003).
+pub fn open_by_key(ctx: &egui::Context, pos: Pos2, rel: &Path, hit: Hit) {
+    let keys = crate::clickable::menu_key::Keys::new(ctx);
+    open(ctx, pos, rel, hit);
+    ctx.data_mut(|d| {
+        if let Some(open) = d.get_temp_mut_or_default::<Option<Open>>(id()) {
+            open.keys = Some(keys);
+        }
+    });
 }
 
 /// Whether the pointer is on the menu that is open (as it was drawn last frame): a press there takes the keyboard from a
@@ -194,37 +209,66 @@ pub const COPY_TEXT: &str = "Copy as text";
 pub const COPY_IMAGE: &str = "Copy as image";
 pub const EDIT: &str = "Edit formula…";
 
+/// The entries of a formula, for this menu and the menu of a table cell that has one: the first one and what was chosen.
+pub fn entries(ui: &mut egui::Ui, hit: &Hit) -> (egui::Response, Option<Choice>) {
+    let mut choice = None;
+    let text = ui.button(COPY_TEXT).on_hover_text(&hit.text);
+    if text.clicked() {
+        choice = Some(Choice::CopyText);
+    }
+    let image = ui.add_enabled(hit.error.is_none(), egui::Button::new(COPY_IMAGE));
+    let image = match &hit.error {
+        Some(why) => image.on_disabled_hover_text(format!("This formula cannot be typeset: {why}")),
+        None => image.on_hover_text("A picture of the formula, 4 times the size of a formula SVG"),
+    };
+    if image.clicked() {
+        choice = Some(Choice::CopyImage);
+    }
+    if ui.button(EDIT).clicked() {
+        choice = Some(Choice::Edit);
+    }
+    (text, choice)
+}
+
+fn chosen_id() -> egui::Id {
+    egui::Id::unique("formula-menu-chosen")
+}
+
+/// A choice made in another menu that holds [`entries`]: the next [`show`] returns it.
+pub fn choose(ctx: &egui::Context, pick: Pick) {
+    ctx.data_mut(|d| d.insert_temp(chosen_id(), Some(pick)));
+    ctx.request_repaint();
+}
+
 /// Draw the menu if it is open; the item that was chosen closes it and is returned. A click elsewhere or Escape closes it.
 pub fn show(ctx: &egui::Context) -> Option<Pick> {
+    if let Some(pick) = ctx.data_mut(|d| d.remove_temp::<Option<Pick>>(chosen_id())).flatten() {
+        return Some(pick);
+    }
     let open = ctx.data(|d| d.get_temp::<Option<Open>>(id()).flatten())?;
     let (mut choice, mut chose_text) = (None, false);
+    let mut keys = open.keys;
     let area = egui::Area::new(id().with("area")).order(egui::Order::Foreground).fixed_pos(open.pos).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_min_width(150.0);
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
-                if ui.button(COPY_TEXT).on_hover_text(&open.hit.text).clicked() {
-                    choice = Some(Choice::CopyText);
+                let (text, picked) = entries(ui, &open.hit);
+                if let Some(k) = &mut keys {
+                    k.give(ui, &text);
                 }
-                let image = ui.add_enabled(open.hit.error.is_none(), egui::Button::new(COPY_IMAGE));
-                let image = match &open.hit.error {
-                    Some(why) => image.on_disabled_hover_text(format!("This formula cannot be typeset: {why}")),
-                    None => image.on_hover_text("A picture of the formula, 4 times the size of a formula SVG"),
-                };
-                if image.clicked() {
-                    choice = Some(Choice::CopyImage);
-                }
-                if ui.button(EDIT).clicked() {
-                    choice = Some(Choice::Edit);
-                }
+                choice = picked;
                 chose_text = crate::text_select::more_entries(ui) | crate::editor::menu::popup::more_entries(ui);
             });
         });
     });
-    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { rect: Some(area.response.rect), ..open.clone() })));
+    ctx.data_mut(|d| d.insert_temp(id(), Some(Open { rect: Some(area.response.rect), keys, ..open.clone() })));
     let pressed_outside = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten()).is_some_and(|p| !area.response.rect.contains(p) && !crate::editor::menu::popup::on_popup(ctx, p));
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if choice.is_some() || chose_text || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
         close(ctx);
+        if let Some(k) = keys {
+            k.give_back(ctx);
+        }
     }
     choice.map(|choice| Pick { choice, hit: open.hit, rel: open.rel })
 }

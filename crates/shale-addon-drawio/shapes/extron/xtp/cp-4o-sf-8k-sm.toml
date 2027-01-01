@@ -1,0 +1,100 @@
+format = 1
+name = "XTP II CP 4o SF 8K SM"
+title = "XTP II matrix output board"
+description = "Four fibre XTP outputs (singlemode) with local HDMI and LAN; two fibres per port (duplex LC)."
+role = "board"
+way = "between"
+keywords = ["xtp", "board", "fibre"]
+source = "XTP II systems brochure rev. G6 (article number, connectors); panel drawing on the maker's product page (duplex connector)"
+fits = "xtp-ii-output-board"
+
+[[variants]]
+article = "70-1301-02"
+
+[[ports]]
+id = "xtp-out-1"
+kind = "fibre-sm"
+dir = "out"
+side = "right"
+label = "XTP out 1 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-out-1"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 1"
+
+[[ports]]
+id = "lan-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 1"
+
+[[ports]]
+id = "xtp-out-2"
+kind = "fibre-sm"
+dir = "out"
+side = "right"
+label = "XTP out 2 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-out-2"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 2"
+
+[[ports]]
+id = "lan-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 2"
+
+[[ports]]
+id = "xtp-out-3"
+kind = "fibre-sm"
+dir = "out"
+side = "right"
+label = "XTP out 3 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-out-3"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 3"
+
+[[ports]]
+id = "lan-3"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 3"
+
+[[ports]]
+id = "xtp-out-4"
+kind = "fibre-sm"
+dir = "out"
+side = "right"
+label = "XTP out 4 (LC)"
+protocol = "XTP"
+
+[[ports]]
+id = "hdmi-out-4"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out 4"
+
+[[ports]]
+id = "lan-4"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN 4"

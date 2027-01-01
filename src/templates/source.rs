@@ -194,7 +194,7 @@ fn make_copy(tree: &TreeGuard, root: &Path, key: &str, original: &str) -> io::Re
         return Ok(rel);
     }
     if let Some(dir) = abs.parent() {
-        std::fs::create_dir_all(dir)?;
+        crate::fsutil::make_dirs_in(root, dir)?;
     }
     crate::fsutil::create_new(&abs, with_origin(original, key).as_bytes())?;
     Ok(rel)

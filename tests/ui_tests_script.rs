@@ -823,9 +823,9 @@ fn dev_090_ctrl_c_after_a_scenario_that_changed_a_stack_still_resets_it() {
     let shale = rig.dir.join("shale");
     let out = rig.out();
     let mut child = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
-    let begun = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while rig.fence_calls().len() < 2 {
-        assert!(begun.elapsed().as_secs() < 30, "the second run did not begin");
+        assert!(std::time::Instant::now() < end, "the second run did not begin");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let killed = Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();
@@ -867,9 +867,9 @@ fn dev_090_ctrl_c_stops_the_stacks_started_here() {
     let out = rig.out();
     let mut child = rig.command(&["--shale", shale.to_str().unwrap(), "--out", out.to_str().unwrap()]).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap();
     // wait until the run has begun, then interrupt the runner
-    let begun = std::time::Instant::now();
+    let end = std::time::Instant::now() + test_dir::HANG_GUARD;
     while !rig.log().iter().any(|l| l.starts_with("ui-env run ")) {
-        assert!(begun.elapsed().as_secs() < 30, "the run did not begin");
+        assert!(std::time::Instant::now() < end, "the run did not begin");
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
     let killed = Command::new("kill").args(["-INT", &child.id().to_string()]).status().unwrap();

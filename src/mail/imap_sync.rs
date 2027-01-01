@@ -1420,7 +1420,7 @@ mod tests {
         let c: Arc<dyn Connector> = Arc::new(connector(&server));
         let busy = crate::busy::Busy::default();
         let rx = start(store.clone(), "acct1".into(), "T".into(), c, opts(), Arc::new(AtomicBool::new(false)), busy.begin(MAIL_SYNC.with("acct1"), "Syncing T…").unwrap());
-        let last = std::iter::from_fn(|| rx.recv_timeout(std::time::Duration::from_secs(20)).ok()).last().unwrap();
+        let last = std::iter::from_fn(|| rx.recv_timeout(test_dir::HANG_GUARD).ok()).last().unwrap();
         assert!(matches!(&last, Progress::Finished(s) if s.messages_added == 6), "{last:?}");
         // a connector that panics still ends with a Finished event
         struct Boom;
@@ -1430,7 +1430,7 @@ mod tests {
             }
         }
         let rx = start(store, "acct1".into(), "T".into(), Arc::new(Boom), opts(), Arc::new(AtomicBool::new(false)), busy.begin(MAIL_SYNC.with("acct1"), "Syncing T…").expect("the first task ended with its job"));
-        let last = rx.recv_timeout(std::time::Duration::from_secs(20)).unwrap();
+        let last = rx.recv_timeout(test_dir::HANG_GUARD).unwrap();
         assert!(matches!(&last, Progress::Finished(s) if !s.errors.is_empty()), "{last:?}");
     }
 
@@ -1444,7 +1444,7 @@ mod tests {
         fn connect(&self) -> Result<Client, ImapError> {
             // only the first connection waits; the workers of the folders connect again afterwards
             if let Some(gate) = self.gate.lock().unwrap().take() {
-                let _ = gate.recv_timeout(std::time::Duration::from_secs(20));
+                let _ = gate.recv_timeout(test_dir::HANG_GUARD);
             }
             self.inner.connect()
         }
@@ -1457,7 +1457,7 @@ mod tests {
 
     fn finished(rx: &Receiver<Progress>) -> SyncSummary {
         loop {
-            if let Progress::Finished(s) = rx.recv_timeout(std::time::Duration::from_secs(30)).expect("the sync ends") {
+            if let Progress::Finished(s) = rx.recv_timeout(test_dir::HANG_GUARD).expect("the sync ends") {
                 return s;
             }
         }
@@ -1493,7 +1493,7 @@ mod tests {
         // Cancel after the first batch has been stored (the next fetch waits for a token): the sync stops between batches
         let mut summary = None;
         let mut cancelled = false;
-        while let Ok(e) = rx.recv_timeout(std::time::Duration::from_secs(30)) {
+        while let Ok(e) = rx.recv_timeout(test_dir::HANG_GUARD) {
             match e {
                 Progress::Folder { .. } if !cancelled => {
                     cancelled = true;

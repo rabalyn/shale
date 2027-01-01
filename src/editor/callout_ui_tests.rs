@@ -581,3 +581,50 @@ fn edit_160_one_character_typed_as_the_title_changes_nothing_of_the_picture_but_
         }
     }
 }
+
+// spec: EDIT-500
+#[test]
+fn edit_500_two_enters_leave_a_callout_one_undo_step_each() {
+    // the break: take `quote_enter::enter` out of the closure in `smart_edit_keys`
+    let note = "> [!note] T\n> hello\n\nAfter\n";
+    let mut fx = Fx::new("quote-enter", note);
+    fx.put_cursor(fx.line_end(1));
+    fx.press(Key::Enter, Modifiers::NONE);
+    let one = "> [!note] T\n> hello\n> \n\nAfter\n";
+    assert_eq!(fx.text(), one);
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(fx.text(), "> [!note] T\n> hello\n\n\nAfter\n");
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), one);
+    fx.press(Key::Z, CTRL);
+    assert_eq!(fx.text(), note);
+}
+
+// spec: EDIT-500, EDIT-501
+#[test]
+fn edit_500_vim_o_and_capital_o_keep_the_quote_marks() {
+    // the break: take `quote_enter::enter` out of `'o'` or `quote_enter::above` out of `'O'` in vim.rs
+    let mut fx = Fx::new("quote-vim", "> [!note] T\n> - one\n\nAfter\n");
+    fx.app.cfg.vim_mode = true;
+    fx.frames(3);
+    fx.put_cursor(fx.line_start(1));
+    fx.press(Key::Escape, Modifiers::NONE);
+    fx.type_text("o");
+    assert_eq!(fx.text(), "> [!note] T\n> - one\n> - \n\nAfter\n");
+    fx.press(Key::Escape, Modifiers::NONE);
+    fx.type_text("O");
+    assert_eq!(fx.text(), "> [!note] T\n> - one\n> \n> - \n\nAfter\n");
+}
+
+// spec: EDIT-500
+#[test]
+fn edit_500_enter_behind_the_marks_of_a_head_line_keeps_the_callout() {
+    // the break: take the `starts_callout` branch out of `quote_enter::enter`
+    let note = "> [!note] T\n> hello\n";
+    let mut fx = Fx::new("quote-head", note);
+    fx.put_cursor(2);
+    fx.press(Key::Enter, Modifiers::NONE);
+    assert_eq!(fx.text(), "\n> [!note] T\n> hello\n");
+    fx.type_text("x");
+    assert_eq!(fx.text(), "\n> x[!note] T\n> hello\n", "the cursor stayed behind the marks of the head line");
+}

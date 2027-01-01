@@ -3,6 +3,7 @@
 //! between panes and fold (KEY-075, KEY-077). Called from `ShaleApp::shortcuts`.
 
 use super::{LeftPanel, ShaleApp};
+use crate::draw_editor::{Document, LineColouring};
 use crate::keys::Action as KeyAction;
 use eframe::egui::{self, Ui};
 
@@ -14,12 +15,96 @@ impl ShaleApp {
             Some(KeyAction::ReopenTab) => self.reopen_tab(),
             Some(KeyAction::PreviewLink) => self.link_preview_key(ctx),
             Some(KeyAction::NewDiagram) => self.new_diagram_command(),
+            Some(a @ (KeyAction::ShapePanel | KeyAction::ShapePicker | KeyAction::UpdateShapes)) => self.shape_command(a),
+            Some(KeyAction::ShapeNotices) => self.shape_notices(ctx),
+            Some(KeyAction::CableColours) => self.cable_colour_command(None),
+            Some(KeyAction::CableColoursOff) => self.cable_colour_command(Some(LineColouring::Off)),
+            Some(KeyAction::CableColoursOwn) => self.cable_colour_command(Some(LineColouring::Own)),
+            Some(KeyAction::CableColoursByKind) => self.cable_colour_command(Some(LineColouring::ByKind)),
+            Some(KeyAction::SignalTints) => self.signal_tint_command(),
+            Some(KeyAction::SharedListsShow) => self.show_next_shared_lists(),
+            Some(KeyAction::StraightenConnection) => self.drawing_command(crate::draw_editor::commands::Command::Straighten),
+            Some(KeyAction::RemoveBends) => self.drawing_command(crate::draw_editor::commands::Command::RemoveBends),
+            Some(KeyAction::ConnectDrawing) => self.drawing_command(crate::draw_editor::commands::Command::Connect),
             Some(a) => {
                 if let Some(n) = a.pane_number() {
                     self.focus_pane_number(ctx, n);
                 }
             }
             None => {}
+        }
+    }
+
+    /// A command of the drawing editor (DRAW-059, DRAW-066): for the drawing that is shown, else nothing.
+    fn drawing_command(&mut self, command: crate::draw_editor::commands::Command) {
+        let Some(super::View::Drawing(rel)) = self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) else { return };
+        if let Some(doc) = self.drawings.get_mut(rel) {
+            command.run(doc, None);
+        }
+    }
+
+    /// The command of the tints of the signal way (DRAW-057): for the drawing that is shown, else nothing.
+    fn signal_tint_command(&mut self) {
+        let Some(super::View::Drawing(rel)) = self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) else { return };
+        let rel = rel.clone();
+        if let Some(doc) = self.drawings.get_mut(&rel) {
+            doc.set_signal_tints(self.cfg.interface.signal_tints);
+            crate::draw_editor::Document::toggle_signal_tints(doc);
+        }
+        self.note_tint_choice(&rel);
+    }
+
+    /// Keeps what the person chose for the tints in the settings, so that every drawing has it.
+    pub(crate) fn note_tint_choice(&mut self, rel: &std::path::Path) {
+        let Some(on) = self.drawings.get_mut(rel).and_then(|d| d.take_tint_choice()) else { return };
+        if self.cfg.interface.signal_tints != on {
+            self.cfg.interface.signal_tints = on;
+            self.save_config();
+        }
+    }
+
+    /// The commands of the coloured cables (DRAW-051, DRAW-056), `None` for on or off: for the drawing that is shown, else nothing.
+    fn cable_colour_command(&mut self, to: Option<LineColouring>) {
+        let Some(super::View::Drawing(rel)) = self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) else { return };
+        let rel = rel.clone();
+        if let Some(doc) = self.drawings.get_mut(&rel) {
+            match to {
+                Some(to) => doc.set_cable_colouring(to),
+                None => doc.toggle_cable_colours(),
+            }
+        }
+        self.note_cable_choice(&rel);
+    }
+
+    /// Keeps what the person last chose for the coloured cables in the settings, so that a drawing opened later begins with it.
+    pub(crate) fn note_cable_choice(&mut self, rel: &std::path::Path) {
+        let Some((on, by_kind)) = self.drawings.get_mut(rel).and_then(|d| d.take_cable_choice()) else { return };
+        if (self.cfg.interface.cable_colours, self.cfg.interface.cable_colours_by_kind) != (on, by_kind) {
+            (self.cfg.interface.cable_colours, self.cfg.interface.cable_colours_by_kind) = (on, by_kind);
+            self.save_config();
+        }
+    }
+
+    /// The commands of the shape panel, its picker and Update shapes (SHAPE-018, SHAPE-020, SHAPE-119): for the drawing that is shown, else nothing.
+    fn shape_command(&mut self, action: KeyAction) {
+        if !self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| matches!(t.view, super::View::Drawing(_))) {
+            return;
+        }
+        match action {
+            KeyAction::ShapePicker => self.shape_panel.ask_picker(),
+            KeyAction::UpdateShapes => self.shape_panel.ask_update(),
+            _ => self.shape_panel.toggle(),
+        }
+    }
+
+    /// The window with the notices of the drawing that is shown (SHAPE-113); where there is none to show, a sentence says so.
+    fn shape_notices(&mut self, ctx: &eframe::egui::Context) {
+        let drawing = match self.tabbar.tabs.get(self.tabbar.active).map(|t| &t.view) {
+            Some(super::View::Drawing(rel)) => self.drawings.get_mut(rel),
+            _ => None,
+        };
+        if !drawing.is_some_and(|d| d.editor_mut().show_notices(ctx)) {
+            self.toast(crate::i18n::tr("credits-none"));
         }
     }
 
@@ -141,6 +226,32 @@ impl ShaleApp {
 
     /// The action of `scope` for the keys of this frame; `single`: no sequence begins. While a list of the note takes keys (KEY-089)
     /// none begins either and a waiting one is dropped: Ctrl+J and Ctrl+K are the list's.
+    /// The menu key of the focused or selected row (UX-003), also in the lists of a dialog, then the other shortcuts, which
+    /// wait while a menu that the key opened has the keyboard.
+    pub(crate) fn menu_and_shortcuts(&mut self, ui: &Ui) {
+        // (in its place among the keys of the frame; in a menu of the key there is nothing to order)
+        let (open, menu) = (crate::clickable::menu_key::is_open(ui.ctx()), crate::keys::Action::MAIL_MENU);
+        let pressed = ui.input_mut(|i| if open { self.keymap.take_untyped(i, menu) } else { self.keymap.take_untyped_in_order(i, menu) });
+        if pressed && !open {
+            // what follows is for the menu; where none opens it is dropped (KEY-092)
+            crate::typed_ahead::opened(ui.ctx());
+        }
+        crate::clickable::menu_key::frame(ui.ctx(), pressed);
+        crate::clickable::menu_key::set_name(ui.ctx(), self.keymap.hint(crate::keys::Action::MAIL_MENU).unwrap_or_else(|| "—".to_string()));
+        if !crate::clickable::menu_key::is_open(ui.ctx()) {
+            self.shortcuts(ui);
+        }
+        // handed over here, so that what a view keeps later goes in front of it: that was typed first (KEY-091)
+        crate::typed_ahead::keep(ui.ctx(), self.keymap.take_rest());
+    }
+
+    /// May the view being drawn act on a key that changes, sends, discards or deletes something (NAV-032)? Only
+    /// the pane with the focus has the keys, and none has them while the file list or the sidebar search is
+    /// browsed or a widget beside the panes has the keyboard.
+    pub(crate) fn pane_has_keys(&self) -> bool {
+        self.tree.sel.is_none() && self.search.sel.is_none() && !self.panes.keys_beside() && self.panes.drawn() == self.panes.focused
+    }
+
     pub(crate) fn poll_beside_list(&mut self, ui: &Ui, scope: crate::keys::Scope, single: bool) -> Option<KeyAction> {
         let list = self.note_keys_active(ui.ctx()) && self.tabbar.tabs.get(self.tabbar.active).is_some_and(|t| t.editor.suggestions_take_keys());
         if list {

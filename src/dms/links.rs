@@ -346,7 +346,7 @@ pub(crate) fn peek_in(ctx: &egui::Context, doc: &Doc) -> Peek {
 pub(crate) fn preview_ui(ui: &mut Ui, peek: &Peek, label: &str) {
     match peek {
         Peek::Loading => {
-            ui.label(RichText::new("Reading the document from Paperless…").small().color(crate::theme::palette().muted));
+            ui.label(RichText::new("Reading the document from Paperless…").color(crate::theme::palette().muted));
         }
         Peek::Failed => {
             ui.label(RichText::new(label).strong());
@@ -358,7 +358,7 @@ pub(crate) fn preview_ui(ui: &mut Ui, peek: &Peek, label: &str) {
                 ui.label(RichText::new(detail).color(crate::theme::palette().text));
             }
             if !p.tags.is_empty() {
-                ui.label(RichText::new(p.tags.join(" · ")).small().color(crate::theme::palette().muted));
+                ui.label(RichText::new(p.tags.join(" · ")).color(crate::theme::palette().muted));
             }
         }
     }
@@ -394,6 +394,8 @@ struct Open {
     url: String,
     /// the pass it was opened in: the click that opened it does not close it
     pass: u64,
+    /// when the menu key opened it
+    keys: Option<crate::clickable::menu_key::Keys>,
 }
 
 fn menu_id() -> egui::Id {
@@ -403,8 +405,21 @@ fn menu_id() -> egui::Id {
 /// Open the menu at `pos` on the recognised link `url` of the note `rel` (a right click in the editor or the reading view).
 pub(crate) fn open_menu(ctx: &egui::Context, pos: Pos2, rel: &Path, url: &str) {
     let pass = ctx.cumulative_pass_nr();
-    ctx.data_mut(|d| d.insert_temp(menu_id(), Some(Open { pos, rel: rel.to_path_buf(), url: url.to_string(), pass })));
+    // a click that stands for a key: the menu has the keyboard (TXT-013)
+    let keys = crate::clickable::menu_key::by_key(ctx).then(|| crate::clickable::menu_key::Keys::new(ctx));
+    ctx.data_mut(|d| d.insert_temp(menu_id(), Some(Open { pos, rel: rel.to_path_buf(), url: url.to_string(), pass, keys })));
     ctx.request_repaint();
+}
+
+/// [`open_menu`] for the menu key: the first entry gets the keyboard (UX-003).
+pub(crate) fn open_menu_by_key(ctx: &egui::Context, pos: Pos2, rel: &Path, url: &str) {
+    let keys = crate::clickable::menu_key::Keys::new(ctx);
+    open_menu(ctx, pos, rel, url);
+    ctx.data_mut(|d| {
+        if let Some(open) = d.get_temp_mut_or_default::<Option<Open>>(menu_id()) {
+            open.keys = Some(keys);
+        }
+    });
 }
 
 /// Whether the menu is open.
@@ -421,11 +436,16 @@ fn close_menu(ctx: &egui::Context) {
 pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
     let open = ctx.data(|d| d.get_temp::<Option<Open>>(menu_id()).flatten())?;
     let (mut choice, mut chose_text) = (None, false);
+    let mut keys = open.keys;
     let area = egui::Area::new(menu_id().with("area")).order(egui::Order::Foreground).fixed_pos(open.pos).constrain(true).show(ctx, |ui| {
         egui::Frame::popup(ui.style()).show(ui, |ui| {
             ui.set_min_width(180.0);
             ui.with_layout(egui::Layout::top_down_justified(egui::Align::LEFT), |ui| {
-                if ui.button(OPEN).on_hover_text(&open.url).clicked() {
+                let first = ui.button(OPEN).on_hover_text(&open.url);
+                if let Some(k) = &mut keys {
+                    k.give(ui, &first);
+                }
+                if first.clicked() {
                     choice = Some(Choice::Open);
                 }
                 if ui.button(DOWNLOAD).on_hover_text("Saves the archived PDF in the media folder; the link stays beside the file").clicked() {
@@ -442,6 +462,11 @@ pub(crate) fn show_menu(ctx: &egui::Context) -> Option<Pick> {
     let escape = ctx.input(|i| i.key_pressed(egui::Key::Escape));
     if choice.is_some() || chose_text || escape || (pressed_outside && ctx.cumulative_pass_nr() != open.pass) {
         close_menu(ctx);
+        if let Some(k) = keys {
+            k.give_back(ctx);
+        }
+    } else {
+        ctx.data_mut(|d| d.insert_temp(menu_id(), Some(Open { keys, ..open.clone() })));
     }
     choice.map(|choice| Pick { choice, rel: open.rel, url: open.url })
 }

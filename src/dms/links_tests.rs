@@ -116,7 +116,7 @@ fn dms_059_a_preview_is_asked_for_once_read_on_a_task_kept_and_a_failed_read_is_
     );
     let shared = previews.shared.clone();
     let settled = |previews: &mut Previews, id: u64| {
-        let deadline = Instant::now() + Duration::from_secs(60);
+        let deadline = Instant::now() + test_dir::HANG_GUARD;
         loop {
             previews.pump(&busy, &ctx);
             if shared.peek(id).is_some_and(|p| p != Peek::Loading) {

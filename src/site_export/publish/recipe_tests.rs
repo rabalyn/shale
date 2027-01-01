@@ -76,7 +76,23 @@ impl Server {
 
     fn publish(&self) {
         let base = self.f.root.join("data");
-        let r = publish(&self.git, &Request { vault: &self.f.dir, libraries: &[], base: &base, device: "laptop", take_over: false, checked: false, side: crate::one_state::Side::Window }, &Cancel::default(), &|_| {});
+        let r = publish(
+            &self.git,
+            &Request {
+                vault: &self.f.dir,
+                libraries: &[],
+                makers: &crate::shapes::makers::Lookup::new(Default::default(), Vec::new()),
+                base: &base,
+                device: "laptop",
+                take_over: false,
+                without_notes: false,
+                checked: false,
+                notices: true,
+                side: crate::one_state::Side::Window,
+            },
+            &Cancel::default(),
+            &|_| {},
+        );
         assert!(r.is_ok(), "the publish failed");
     }
 

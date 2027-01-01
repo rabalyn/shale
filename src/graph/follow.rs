@@ -15,6 +15,7 @@ const STEP: f32 = 0.3;
 /// “Follow the open note” and says whether it is on, for a screen reader, and shows its tooltip.
 pub(super) fn pin_button(ui: &mut Ui, on: bool) -> Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::splat(SIDE), Sense::click());
+    crate::clickable::focus_ring(ui, &resp);
     let p = crate::theme::palette();
     if on {
         ui.painter().rect_filled(rect, 5.0, p.bg_active);

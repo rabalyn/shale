@@ -16,7 +16,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 use test_dir::TestDir;
 
-const LIMIT: Duration = Duration::from_secs(120);
+const LIMIT: Duration = test_dir::HANG_GUARD;
 
 fn vault(tag: &str) -> (Vault, TestDir) {
     let d = TestDir::new(&format!("ext-writer-{tag}"));
@@ -665,4 +665,18 @@ fn sync_145_a_note_whose_folder_was_renamed_while_the_writer_waited_for_the_lock
     assert!(path.starts_with("addons/Tickets"), "the note is at the new place: {path:?}");
     assert!(dir.join(path).is_file());
     assert!(!dir.join("addons/Zammad").exists(), "nothing was made at the old place");
+}
+
+// spec: DATA-064, EXT-118
+#[test]
+fn data_064_an_add_on_writes_no_note_to_a_drive_that_is_away() {
+    // the break: the writer's notes written without `write_path`
+    let (mut v, _dir) = vault("drive");
+    crate::git::drives::testing::away_drive(&v.root, "addons");
+    let propose = layout_propose(None);
+    propose.set_grant(grant());
+    propose.propose(&params(1)).unwrap();
+    let (out, _) = frames(&propose, &mut v);
+    assert!(matches!(&out[..], [Outcome::Refused { .. }]), "{out:?}");
+    assert_eq!(std::fs::read_dir(v.root.join("addons")).unwrap().count(), 0);
 }

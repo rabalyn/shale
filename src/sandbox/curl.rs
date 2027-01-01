@@ -275,13 +275,67 @@ pub fn version_policy(macos: bool) -> Policy {
 
 /// [`check_version_run`] for the curl of this computer, asked once per run of Shale (confined, no network).
 pub(crate) fn installed_version_ok() -> Result<(), String> {
-    static OK: std::sync::OnceLock<Result<(), String>> = std::sync::OnceLock::new();
-    OK.get_or_init(|| {
-        let mut cmd = crate::program::confined("curl", &version_policy(cfg!(target_os = "macos")));
-        let out = cmd.args(["--max-redirs", "0", "--version"]).output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
-        check_version_run(&out.status, &out.stdout, &out.stderr)
-    })
-    .clone()
+    installed_version().map(|_| ())
+}
+
+/// The version of the curl of this computer when it can use the broker, else why not; asked once per run of Shale.
+fn installed_version() -> Result<[u32; 3], String> {
+    static ASKED: std::sync::OnceLock<Result<[u32; 3], String>> = std::sync::OnceLock::new();
+    ASKED
+        .get_or_init(|| {
+            let mut cmd = crate::program::confined("curl", &version_policy(cfg!(target_os = "macos")));
+            let out = cmd.args(["--max-redirs", "0", "--version"]).output().map_err(|e| format!("could not run curl ({e}) — is curl installed?"))?;
+            check_version_run(&out.status, &out.stdout, &out.stderr)?;
+            version_of(&String::from_utf8_lossy(&out.stdout)).ok_or_else(|| "the version of curl could not be read".to_string())
+        })
+        .clone()
+}
+
+/// The oldest curl with `--out-null` (2025-09).
+const OUT_NULL_VERSION: [u32; 3] = [8, 16, 0];
+
+/// Where the answers of a run of curl go that nobody reads (SYNC-250). Keep it until curl ended.
+pub enum Discard {
+    /// `--out-null`, which opens nothing: on every system whose curl has it
+    OutNull,
+    /// the null device, which every program of a Unix system may open
+    Device,
+    /// files in a folder of this run alone, removed with it: an older curl of Windows, where a confined program may not open the null device on
+    /// every system (seen on Server 2025, #1575), and curl would end the transfer with an error although the server has done it
+    Folder(crate::work_dir::WorkDir),
+}
+
+impl Discard {
+    /// The way that the curl of this computer can take.
+    pub fn new() -> Result<Discard, String> {
+        Discard::for_version(cfg!(windows), installed_version().ok())
+    }
+
+    /// [`Self::new`] for a curl of `version`.
+    pub fn for_version(windows: bool, version: Option<[u32; 3]>) -> Result<Discard, String> {
+        match version {
+            Some(v) if v >= OUT_NULL_VERSION => Ok(Discard::OutNull),
+            _ if windows => crate::work_dir::WorkDir::new().map(Discard::Folder).map_err(|e| format!("no temporary folder could be made ({e})")),
+            _ => Ok(Discard::Device),
+        }
+    }
+
+    /// The arguments of transfer `n` of the run: each has a file of its own, as they run side by side.
+    pub fn args(&self, n: usize) -> Vec<OsString> {
+        match self {
+            Discard::OutNull => vec!["--out-null".into()],
+            Discard::Device => vec!["-o".into(), "/dev/null".into()],
+            Discard::Folder(dir) => vec!["-o".into(), dir.path().join(format!("answer-{n}")).into()],
+        }
+    }
+
+    /// The folder that curl must be let write in.
+    pub fn folder(&self) -> Option<&Path> {
+        match self {
+            Discard::Folder(dir) => Some(dir.path()),
+            _ => None,
+        }
+    }
 }
 
 /// What curl exit code `code` means when curl went through the broker (SEC-071). A connection the broker did not make is curl's
@@ -319,10 +373,16 @@ pub fn confined_curl(f: &Fetch, target: Target, who: &str, budget: u64) -> Resul
 }
 
 /// The arguments that point curl at the broker's socket (SEC-071): `--proxy socks5h://localhost/<socket>` (the broker resolves the
-/// name) and an empty `--noproxy`, so no `no_proxy` of an environment keeps a host from it. Added after `-q`, which must be first.
-pub fn proxy_args(socket: &Path) -> [String; 4] {
-    ["--proxy".into(), format!("socks5h://localhost{}", socket_url_path(socket, true)), "--noproxy".into(), String::new()]
+/// name) and an empty `--noproxy`, so no `no_proxy` of an environment keeps a host from it; and [`REVOCATION`]. Added after `-q`, which must be first.
+pub fn proxy_args(socket: &Path) -> Vec<String> {
+    let proxy = ["--proxy".into(), format!("socks5h://localhost{}", socket_url_path(socket, true)), "--noproxy".into(), String::new()];
+    proxy.into_iter().chain(REVOCATION.iter().map(|a| a.to_string())).collect()
 }
+
+/// What curl is told about withdrawn certificates (SEC-107). On Windows the system looks the list of withdrawn certificates up over a connection of its
+/// own, which a program without a network cannot make, and curl refuses a server when it cannot find out. With this it refuses only a certificate
+/// that is known as withdrawn. git of Windows does the same unasked, and elsewhere curl looks up no list at all.
+pub const REVOCATION: &[&str] = if cfg!(windows) { &["--ssl-revoke-best-effort"] } else { &[] };
 
 /// The path of the broker's socket in a proxy address `socks5h://localhost<path>` (SEC-103): percent-encoded, so that a folder of
 /// any name (a space, `~`, `ü`, `%`, `#`, `?`) arrives as it is; curl and git decode it. On Windows curl and git hand Windows the
@@ -384,3 +444,7 @@ pub fn tar(archive: &Path, into: &Path, timeout: Duration) -> Policy {
 #[cfg(test)]
 #[path = "curl_tests.rs"]
 mod tests;
+
+#[cfg(all(test, windows))]
+#[path = "curl_revocation_tests.rs"]
+mod revocation_tests;

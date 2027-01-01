@@ -11,6 +11,11 @@ use std::path::Path;
 /// An embed that is drawn in place of its link: the link's range, the height of its row, what is drawn and its size.
 pub(super) type Image = (Range<usize>, f32, Art, Vec2);
 
+/// Whether a new width in its link changes how large `art` is drawn: a picture or a video.
+pub(super) fn resizable(art: &Art) -> bool {
+    matches!(art, Art::Tex(_)) || matches!(art, Art::Audio(abs) if crate::media::is_video(abs))
+}
+
 /// What a frame plans to draw in place of embed links.
 #[derive(Default)]
 pub(super) struct Embeds {
@@ -22,6 +27,9 @@ pub(super) struct Embeds {
     pub car_shown: Vec<Option<usize>>,
     /// the embed of the image each carousel shows, and the carousel's number
     pub car_links: Vec<(Range<usize>, usize)>,
+    /// when a new width was asked for by a key: the pictures and videos that show their link because the cursor is on it,
+    /// with the width they are drawn at otherwise (EDIT-052)
+    pub as_text: Vec<(Range<usize>, f32)>,
 }
 
 /// What planning the embeds of a frame reads.
@@ -55,6 +63,7 @@ impl NoteEditor {
         let mut images: Vec<Image> = Vec::new();
         let mut outside_embeds: Vec<(Range<usize>, bool)> = Vec::new();
         let mut car_links: Vec<(Range<usize>, usize)> = Vec::new();
+        let mut as_text: Vec<(Range<usize>, f32)> = Vec::new();
         let focused = ui.ctx().memory(|m| m.has_focus(self.id));
         let sel = self.selection_in(ui.ctx(), text);
         // a carousel shows one of its images; the cursor in it makes all its lines raw (EDIT-144)
@@ -74,7 +83,13 @@ impl NoteEditor {
             let inside = focused && sel.as_ref().is_some_and(|s| s.start <= super::cite::caret_end(text, l.range.clone()) && s.end >= l.range.start);
             let line = cx.base_line + text[base_byte..l.range.start].matches('\n').count();
             let raw_line = preview.as_ref().is_some_and(|r| r.contains(&line));
-            if inside || raw_line || fold.view.is_hidden(line) {
+            if fold.view.is_hidden(line) {
+                continue;
+            }
+            if inside || raw_line {
+                if *ok && self.width_step.is_some() {
+                    as_text.extend(self.width_when_drawn(ui, cx, l));
+                }
                 continue;
             }
             let slide_of = cars.iter().enumerate().find_map(|(k, c)| c.slides.iter().position(|s| s.line == line).map(|n| (k, n)));
@@ -111,7 +126,15 @@ impl NoteEditor {
                 images.push((l.range.clone(), size.y + 6.0 + caption_h, Art::Notice(format!("{} can't be shown here", slide.target)), size));
             }
         }
-        Embeds { images, outside_embeds, car_shown, car_links }
+        Embeds { images, outside_embeds, car_shown, car_links, as_text }
+    }
+
+    /// The width the picture or video of `l` has when it is drawn in place of its link: none for anything else.
+    fn width_when_drawn(&self, ui: &Ui, cx: &EmbedCx, l: &LinkSpan) -> Option<(Range<usize>, f32)> {
+        let (mut images, mut outside) = (Vec::new(), Vec::new());
+        self.plan_file_embed(ui, cx, l, None, (&mut images, &mut outside));
+        let (range, _, art, size) = images.pop()?;
+        resizable(&art).then_some((range, size.x))
     }
 
     /// The embed `l` of a file (a picture, a drawing, a player, a PDF or lines of a text file), alone or as a slide of a carousel.

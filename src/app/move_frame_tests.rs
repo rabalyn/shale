@@ -508,7 +508,7 @@ fn findings(w: &mut W, names: &[(&str, &str)]) {
 
 /// Take the result of the check that runs again after "Rename all", as the settings tab does.
 fn checked(w: &mut W) {
-    crate::ui_test_support::settle_within(std::time::Duration::from_secs(60), || if w.app.vault_check.poll() { vec!["the vault check"] } else { vec![] });
+    crate::ui_test_support::settle_within(test_dir::HANG_GUARD, || if w.app.vault_check.poll() { vec!["the vault check"] } else { vec![] });
 }
 
 // spec: VAULT-072, VAULT-028

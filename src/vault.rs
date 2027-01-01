@@ -4,7 +4,7 @@ use crate::encoding::Charset;
 use crate::fsutil;
 use crate::git::TreeGuard;
 use crate::markdown::{self, LinkSpan, Task};
-use crate::media::outside::{self, Library, Outside};
+use crate::media::outside::{self as media_outside, Library, Outside};
 use crate::vault_path::VaultPath;
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -292,6 +292,10 @@ pub fn settle_hidden(tree: &TreeGuard, root: &Path, now: SystemTime) -> Settled 
     // the conflict copies made for each note, to tell the person once per note (a share that left 39 swap files tells it once, not 39 times, #1421)
     let mut kept: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
     for s in swaps.ready {
+        // below a drive that is away nothing is removed or renamed: what lies there is looked at when it is back (DATA-064)
+        if crate::git::drives::refuse_write(root, &s.swap).is_err() {
+            continue;
+        }
         let bytes = fsutil::read(&s.swap).ok();
         // nothing in it: no text can be lost by removing it (the placeholder a file system without a rename that never replaces makes, #1421)
         if bytes.as_ref().is_some_and(|b| b.is_empty()) && fs::remove_file(&s.swap).is_ok() {
@@ -766,6 +770,8 @@ fn settle_replaced(root: &Path, rel: &Path, abs: &Path, replaced: fsutil::Replac
 /// number added when the name is taken. Never replaces a file. Returns the path (relative).
 pub fn write_conflict_copy(tree: &TreeGuard, root: &Path, rel: &Path, bytes: &[u8]) -> io::Result<PathBuf> {
     tree.covers(root)?;
+    // the folder and not the file: a link that took the note's place does not keep its text from being copied
+    write_path(root, root.join(rel).parent().unwrap_or(root))?;
     let stamp = crate::git::stamp_now();
     let mut tried: Vec<PathBuf> = Vec::new();
     loop {
@@ -852,6 +858,8 @@ pub struct Vault {
     pub(crate) claims: Option<move_claims::Claims>,
     /// Paths of open buffers of which a failed move could not tell where the file is now (VAULT-072): nothing creates a file there.
     pub(crate) unplaced: std::collections::HashSet<PathBuf>,
+    /// The files whose version on disk Shale did not write and has not kept yet (DATA-047): the next checked save keeps it first.
+    pub(crate) outside: outside::OutsideVersions,
     /// The types of properties the vault declares (EDIT-183, ADR-0051): Obsidian's `.obsidian/types.json`, read with every scan
     pub prop_types: crate::properties::Declared,
     /// The library folders of this device (`@Videos/…` links, MEDIA-014): not part of the vault but
@@ -887,6 +895,12 @@ pub(crate) use print::print_of_disk;
 
 /// The copy of the index for a job (VAULT-072).
 mod detached;
+pub mod outside;
+
+/// What a note that cannot be read may link (ADDON-036, SYNC-141).
+pub(crate) mod unread_links;
+
+pub(crate) mod unread_folders;
 
 /// The window's index with a count of its changes (VAULT-072).
 pub mod watched;
@@ -895,6 +909,9 @@ pub mod watched;
 pub(crate) mod move_journal;
 
 pub(crate) mod move_claims;
+
+/// Whether the folder of an open vault is still there (DATA-050).
+pub mod place;
 
 /// From this many notes on, a vault is parsed on several threads.
 const PARALLEL_FROM: usize = 256;
@@ -1195,9 +1212,12 @@ pub fn trash_origin(trash_rel: &Path) -> Option<PathBuf> {
 
 /// `path` (inside the vault `root`) for something Shale writes: an error when it, or a folder of it
 /// below the vault root, is a link (a symbolic link, on Windows also a junction), so a write never
-/// leaves the vault (SEC-047, VAULT-018). Parts that do not exist yet are fine.
+/// leaves the vault (SEC-047, VAULT-018). Parts that do not exist yet are fine. An error too when it lies below a drive inside the vault that is away:
+/// the write would go to the disk underneath (DATA-064), and when the folder of a noted vault is not the vault any more (DATA-050).
 pub fn write_path(root: &Path, path: &Path) -> io::Result<PathBuf> {
     fsutil::ensure_no_links(root, path)?;
+    place::check_noted(root)?;
+    crate::git::drives::refuse_write(root, path)?;
     Ok(path.to_path_buf())
 }
 
@@ -1275,7 +1295,10 @@ pub(crate) fn abs_checked_in(root: &Path, rel: &Path) -> io::Result<PathBuf> {
     }
     let abs = root.join(rel);
     // a folder that is a link leads out of the vault: nothing is written through it (SEC-047)
-    write_path(root, abs.parent().unwrap_or(root))?;
+    fsutil::ensure_no_links(root, abs.parent().unwrap_or(root))?;
+    place::check_noted(root)?;
+    // `abs` itself, not its folder: it may be the drive, and then it is not made again (DATA-064)
+    crate::git::drives::refuse_write(root, &abs)?;
     Ok(abs)
 }
 
@@ -1334,7 +1357,12 @@ impl<'a> ExportPlace<'a> {
     pub fn of(root: &Path, file: &'a Path, tree: Option<&'a TreeGuard>) -> io::Result<ExportPlace<'a>> {
         match (Self::lies_in(root, file), tree) {
             (false, _) => Ok(ExportPlace::Outside(file)),
-            (true, Some(tree)) => Ok(ExportPlace::InVault(tree, file)),
+            (true, Some(tree)) => {
+                // before a folder is made for the file: not where the vault is gone or another folder stands (DATA-050)
+                tree.covers(root)?;
+                crate::git::drives::refuse_write(root, file)?;
+                Ok(ExportPlace::InVault(tree, file))
+            }
             (true, None) => Err(io::Error::other("The file is in the vault, whose files are not held for this write, so nothing was written.")),
         }
     }
@@ -1374,7 +1402,8 @@ pub fn write_export(root: &Path, place: ExportPlace, bytes: &[u8]) -> io::Result
         if inside {
             write_path(root, dir)?;
         }
-        fs::create_dir_all(dir).map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
+        let made = if inside { fsutil::make_dirs_in(root, dir) } else { fs::create_dir_all(dir) };
+        made.map_err(|e| io::Error::new(e.kind(), format!("Could not create the folder: {e}")))?;
     }
     if inside {
         fsutil::write_atomic_in(root, file, bytes)
@@ -1393,7 +1422,8 @@ pub fn write_export_new(root: &Path, place: ExportPlace, bytes: &[u8]) -> io::Re
             write_path(root, dir)?;
         }
         // (a file where the folder should be is `AlreadyExists` of the folder: that is no taken name, so it must not read as one)
-        fs::create_dir_all(dir).map_err(|e| {
+        let made = if inside { fsutil::make_dirs_in(root, dir) } else { fs::create_dir_all(dir) };
+        made.map_err(|e| {
             let kind = if e.kind() == io::ErrorKind::AlreadyExists { io::ErrorKind::Other } else { e.kind() };
             io::Error::new(kind, format!("Could not create the folder: {e}"))
         })?;
@@ -1415,11 +1445,12 @@ pub fn move_to_trash(tree: &TreeGuard, root: &Path, rel: &Path) -> io::Result<Pa
     let day = Path::new(TRASH_DIR).join(crate::today::today_string());
     write_path(root, &root.join(&day))?;
     write_path(root, root.join(rel).parent().unwrap_or(root))?;
+    crate::git::drives::refuse_move(root, &root.join(rel))?;
     let is_dir = fs::symlink_metadata(root.join(rel)).map(|m| m.is_dir()).unwrap_or(false);
     for n in 1..=1000 {
         let dest = day.join(numbered(rel, n, is_dir));
         if let Some(parent) = root.join(&dest).parent() {
-            fs::create_dir_all(parent)?;
+            fsutil::make_dirs_in(root, parent)?;
         }
         match fsutil::rename_noreplace(&root.join(rel), &root.join(&dest)) {
             Ok(()) => {
@@ -1444,10 +1475,11 @@ pub fn copy_to_trash(tree: &TreeGuard, root: &Path, rel: &Path) -> io::Result<Pa
     let day = Path::new(TRASH_DIR).join(crate::today::today_string());
     write_path(root, &root.join(&day))?;
     write_path(root, root.join(rel).parent().unwrap_or(root))?;
+    crate::git::drives::refuse_move(root, &root.join(rel))?;
     for n in 1..=1000 {
         let dest = day.join(numbered(rel, n, false));
         if let Some(parent) = root.join(&dest).parent() {
-            fs::create_dir_all(parent)?;
+            fsutil::make_dirs_in(root, parent)?;
         }
         match fsutil::copy_new(&root.join(rel), &root.join(&dest)) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -1471,7 +1503,7 @@ thread_local! {
 }
 
 /// For one note, during a rename or move: its path after the change, its text, and each link
-/// that resolved with the file it must point to after the change.
+/// that resolved with the file it must point to after the change. No link at all: the note could not be read (VAULT-081).
 type RewritePlan = (PathBuf, String, Vec<(LinkSpan, PathBuf)>);
 
 /// The links of a vault noted before a batch of moves ([`Vault::link_snapshot`], ADDON-038).
@@ -1621,6 +1653,8 @@ struct ReadDrawing {
     links: String,
     /// Shale's reading of the drawing failed: it has no links (DATA-034)
     failed: bool,
+    /// why the file could not be read (another program holds it, no permission): the next scan tries again (VAULT-081)
+    unread: Option<String>,
 }
 
 /// An SVG file the scan had to read, with the stamp the index held when the scan began.
@@ -1682,6 +1716,7 @@ impl Scan {
         self.links.hash(h);
         self.prop_types.in_order().hash(h);
         let mut unreadable: Vec<(&PathBuf, &String)> = self.notes.iter().filter_map(|(rel, n)| Some((rel, n.text.as_ref().err()?))).collect();
+        unreadable.extend(self.drawings.iter().filter_map(|(rel, d)| Some((rel, d.unread.as_ref()?))));
         unreadable.sort();
         unreadable.hash(h);
         h.finish()
@@ -1690,7 +1725,7 @@ impl Scan {
     /// The scan with its print, compared with what was applied last.
     fn compared_with(mut self, applied: Option<u64>) -> Scan {
         self.print = self.print_of();
-        let read = !self.drawings.is_empty() || !self.formulas.is_empty() || !self.bases.is_empty() || self.notes.values().any(|n| n.known.is_some() || n.text.is_ok());
+        let read = self.drawings.values().any(|d| d.known.is_some() || d.unread.is_none()) || !self.formulas.is_empty() || !self.bases.is_empty() || self.notes.values().any(|n| n.known.is_some() || n.text.is_ok());
         self.news = read || applied != Some(self.print);
         self
     }
@@ -1783,10 +1818,13 @@ fn read_drawing(root: &Path, rel: &Path, known: Option<FileStamp>) -> Option<Rea
         return None;
     }
     // an unreadable drawing simply has no links, and neither has one whose reading fails with an error in Shale (DATA-034)
-    let text = fsutil::read_to_string(&abs).ok();
-    let read = guarded(text.as_deref().unwrap_or_default(), || text.as_deref().and_then(|t| crate::drawing::Scene::from_file_text(rel, t).ok()).map(|s| crate::drawing::link_lines(&s)).unwrap_or_default());
+    let text = fsutil::read_to_string(&abs);
+    // (a file that is no text stays one until it changes)
+    let unread = text.as_ref().err().filter(|e| e.kind() != io::ErrorKind::InvalidData).map(|e| e.to_string());
+    let text = text.ok();
+    let read = guarded(text.as_deref().unwrap_or_default(), || text.as_deref().and_then(|t| crate::drawing::Scene::from_file_text(rel, t).ok().map(|s| crate::drawing::link_lines(&s, rel, t))).unwrap_or_default());
     let failed = read.is_err();
-    Some(ReadDrawing { known, stamp, links: read.unwrap_or_default(), failed })
+    Some(ReadDrawing { known, stamp: stamp.filter(|_| unread.is_none()), links: read.unwrap_or_default(), failed, unread })
 }
 
 /// The types of properties a vault declares: Obsidian's `.obsidian/types.json` (EDIT-183). A file that is missing,
@@ -1808,14 +1846,60 @@ pub fn rescan_interval(last: Duration) -> Duration {
 /// The time between rescans (DATA-002).
 pub const RESCAN_EVERY: Duration = Duration::from_secs(3);
 
+#[cfg(test)]
+thread_local! {
+    /// What a test does between the scan of [`Vault::open_existing`] and its second look at the folder.
+    pub(crate) static AFTER_SCAN: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+    /// What a test does between the write of a checked save and its second look at the folder, once.
+    pub(crate) static AFTER_WRITE: std::cell::Cell<Option<fn(&Path)>> = const { std::cell::Cell::new(None) };
+}
+
+fn missing(root: &Path) -> io::Error {
+    io::Error::new(io::ErrorKind::NotFound, crate::i18n::tr_args("vault-missing", &[("folder", &root.display().to_string())]))
+}
+
 impl Vault {
-    pub fn open(root: &Path) -> io::Result<Vault> {
+    /// A vault for a test: a folder that is missing is made. The program has no call that makes one while it opens (DATA-050).
+    #[cfg(test)]
+    pub(crate) fn open(root: &Path) -> io::Result<Vault> {
         if !root.is_dir() {
             fs::create_dir_all(root)?;
         }
+        Vault::open_existing(root)
+    }
+
+    /// Open a vault that must be there: a folder that is missing is an error and nothing is made (VAULT-001, DATA-050). Every
+    /// caller of the program opens with this one, except the window's own load ([`Vault::open_chosen`]).
+    pub fn open_existing(root: &Path) -> io::Result<Vault> {
+        let v = Vault::read_folder(root)?;
+        // (a folder that went while it was read reads as empty, and an open vault may have been replaced: an export or a publish
+        // must not take that for the vault)
+        place::check(root)?;
+        Ok(v)
+    }
+
+    /// The open of the folder the person chose in the window: whatever is at that path is taken, also when the vault that was open
+    /// there was another folder. The window notes it ([`place::set`]) when it has taken it in.
+    pub(crate) fn open_chosen(root: &Path) -> io::Result<Vault> {
+        let v = Vault::read_folder(root)?;
+        if !root.is_dir() {
+            return Err(missing(root));
+        }
+        Ok(v)
+    }
+
+    fn read_folder(root: &Path) -> io::Result<Vault> {
+        if !root.is_dir() {
+            return Err(missing(root));
+        }
         static NEXT_UID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let mut v = Vault { root: root.to_path_buf(), uid: NEXT_UID.fetch_add(1, std::sync::atomic::Ordering::Relaxed), ..Default::default() };
-        v.rescan();
+        let scan = v.walk();
+        v.merge(scan);
+        #[cfg(test)]
+        if let Some(run) = AFTER_SCAN.with(std::cell::Cell::take) {
+            run(root);
+        }
         Ok(v)
     }
 
@@ -1849,10 +1933,18 @@ impl Vault {
     /// Returns the notes whose content changed on disk. The window uses [`Vault::scan_input`]
     /// and [`Vault::apply_scan`] instead, so the file system is not touched on the UI thread (NET-013).
     pub fn rescan(&mut self) -> Vec<PathBuf> {
+        let scan = self.walk();
+        // a folder that is gone reads as an empty vault: the index keeps what it has (DATA-050)
+        if place::check(&self.root).is_err() {
+            return Vec::new();
+        }
+        self.merge(scan)
+    }
+
+    fn walk(&self) -> Scan {
         #[cfg(test)]
         RESCANS.with(|c| c.set(c.get() + 1));
-        let scan = self.scan_input().run();
-        self.merge(scan)
+        self.scan_input().run()
     }
 
     /// What a scan needs to know of the index, copied so the scan can run on another thread.
@@ -2038,6 +2130,7 @@ impl Vault {
         }
         let entry = self.drawings.entry(rel.to_path_buf()).or_default();
         entry.mtime = read.stamp;
+        entry.unreadable = read.unread;
         let differs = entry.text != read.links;
         entry.text = read.links;
         differs
@@ -2222,12 +2315,13 @@ impl Vault {
         let want = day.join(rel);
         write_path(&self.root, &self.abs(&day))?;
         write_path(&self.root, self.abs(&want).parent().unwrap_or(&self.root))?;
+        crate::git::drives::refuse_move(&self.root, &self.abs(rel))?;
         let mut tried: Vec<PathBuf> = Vec::new();
         loop {
             // (the copy keeps the bytes of the name, #1535; the conflict copies of SYNC-140 keep `numbered_name`)
             let dest = crate::git::numbered_name_exact(&want, label, |p| fs::symlink_metadata(self.abs(p)).is_ok() || tried.contains(&p.to_path_buf()));
             if let Some(parent) = self.abs(&dest).parent() {
-                fs::create_dir_all(parent)?;
+                fsutil::make_dirs_in(&self.root, parent)?;
             }
             match fsutil::create_new(&self.abs(&dest), bytes) {
                 Ok(()) => return Ok(dest),
@@ -2317,14 +2411,7 @@ impl Vault {
     fn index_drawing(&mut self, rel: &Path) -> bool {
         let known = self.current_drawing_stamp(rel);
         let Some(read) = read_drawing(&self.root, rel, known) else { return false };
-        if read.failed {
-            self.note_read_failure(rel);
-        }
-        let entry = self.drawings.entry(rel.to_path_buf()).or_default();
-        entry.mtime = read.stamp;
-        let differs = entry.text != read.links;
-        entry.text = read.links;
-        differs
+        self.apply_drawing_read(rel, read)
     }
 
     fn reparse_drawing(&mut self, rel: &Path) {
@@ -2820,24 +2907,24 @@ impl Vault {
     /// Never use the result to write: an outside path is for the players, the picture loader and
     /// `opener` only (VAULT-018).
     pub fn resolve_media(&self, target: &str, from: Option<&Path>) -> Shown {
-        self.shown(target, from, |spot| Shown::Outside(outside::resolve(spot, &self.libraries)))
+        self.shown(target, from, |spot| Shown::Outside(media_outside::resolve(spot, &self.libraries)))
     }
 
     /// [`Vault::resolve_media`] for a frame (MEDIA-024): an outside file is looked up on a worker and
     /// the answer kept, so the window never waits for its drive; until the first answer the link is
     /// `Shown::Checking`.
     pub fn look_media(&self, ctx: &eframe::egui::Context, target: &str, from: Option<&Path>) -> Shown {
-        self.shown(target, from, |spot| match outside::look(ctx, spot, &self.libraries) {
-            outside::Seen::Is(o) => Shown::Outside(o),
-            outside::Seen::Checking { abs, kind } => Shown::Checking { abs, kind },
+        self.shown(target, from, |spot| match media_outside::look(ctx, spot, &self.libraries) {
+            media_outside::Seen::Is(o) => Shown::Outside(o),
+            media_outside::Seen::Checking { abs, kind } => Shown::Checking { abs, kind },
         })
     }
 
-    fn shown(&self, target: &str, from: Option<&Path>, outside: impl FnOnce(&outside::Spot) -> Shown) -> Shown {
+    fn shown(&self, target: &str, from: Option<&Path>, outside: impl FnOnce(&media_outside::Spot) -> Shown) -> Shown {
         if let Some(rel) = self.resolve(target, from) {
             return Shown::Vault(rel);
         }
-        outside::spot(target).map_or(Shown::Nothing, |spot| outside(&spot))
+        media_outside::spot(target).map_or(Shown::Nothing, |spot| outside(&spot))
     }
 
     /// For a link by name that several files share: how many, and the one it opens (LINK-008).
@@ -2858,7 +2945,7 @@ impl Vault {
     pub fn fix_candidates(&self, target: &str, from: Option<&Path>) -> Vec<PathBuf> {
         let t = target.trim();
         // an outside link is no vault path (MEDIA-016)
-        if !t.contains('/') || self.resolve(t, from).is_some() || outside::spot(t).is_some() {
+        if !t.contains('/') || self.resolve(t, from).is_some() || media_outside::spot(t).is_some() {
             return vec![];
         }
         let name = t.rsplit('/').next().unwrap_or(t);
@@ -2890,7 +2977,7 @@ impl Vault {
     /// Whether a link is not red: it reaches a file of the vault, or it is an outside link
     /// (MEDIA-016), which never makes a note even when its file is not there.
     pub fn exists(&self, target: &str, from: Option<&Path>) -> bool {
-        self.resolve(target, from).is_some() || outside::spot(target).is_some()
+        self.resolve(target, from).is_some() || media_outside::spot(target).is_some()
     }
 
     /// Notes and drawings linking to `rel`: (source, [(line number, line text)]). For a drawing
@@ -2955,7 +3042,7 @@ impl Vault {
     /// for a list that is not a text, such as the pictures of a drawing (MEDIA-031).
     pub fn outside_among<'a>(&self, targets: impl Iterator<Item = &'a str>, rel: &Path) -> Vec<String> {
         let mut seen = HashSet::new();
-        targets.filter(|t| outside::spot(t).is_some() && self.resolve(t, Some(rel)).is_none() && seen.insert(*t)).map(str::to_string).collect()
+        targets.filter(|t| media_outside::spot(t).is_some() && self.resolve(t, Some(rel)).is_none() && seen.insert(*t)).map(str::to_string).collect()
     }
 
     /// Every outside link of the vault, from the index (no file system access): for the background
@@ -3042,7 +3129,7 @@ impl Vault {
         tree.covers(&self.root)?;
         let abs = self.abs_checked(rel)?;
         if let Some(p) = abs.parent() {
-            fs::create_dir_all(p)?;
+            fsutil::make_dirs_in(&self.root, p)?;
         }
         let content = new_note_text(rel, content)?;
         fsutil::create_new(&abs, content.as_bytes())?;
@@ -3076,7 +3163,7 @@ impl Vault {
         tree.covers(&self.root)?;
         let abs = self.abs_checked(rel)?;
         if let Some(p) = abs.parent() {
-            fs::create_dir_all(p)?;
+            fsutil::make_dirs_in(&self.root, p)?;
         }
         let content = new_note_text(rel, content)?;
         fsutil::create_new_private(&abs, content.as_bytes())?;
@@ -3086,7 +3173,8 @@ impl Vault {
 
     pub fn create_folder(&mut self, tree: &TreeGuard, rel: &VaultPath) -> io::Result<()> {
         tree.covers(&self.root)?;
-        fs::create_dir_all(self.abs(rel.as_path()))?;
+        write_path(&self.root, &self.abs(rel.as_path()))?;
+        fsutil::make_dirs_in(&self.root, &self.abs(rel.as_path()))?;
         self.rescan();
         Ok(())
     }
@@ -3139,9 +3227,11 @@ impl Vault {
         let text = stamped.as_deref().unwrap_or(text);
         let bytes = encode_saved(is_note, text, form)?;
         let decode = |b: &[u8]| disk_note_text(b, single, is_note).map(std::borrow::Cow::into_owned);
+        self.keep_outside(tree, rel, disk.as_deref(), &bytes)?;
         if let Some(conflict) = self.write_checked(tree, rel, &abs, disk.as_deref(), &bytes, &decode)? {
             return Ok(conflict);
         }
+        self.still_there(tree, rel, &abs, Stamp::of(text))?;
         self.index_written(rel, text);
         if is_note {
             self.set_note_form(rel, form);
@@ -3174,8 +3264,9 @@ impl Vault {
             }
             Err(e) => return Err(self.settle_trash_copy(&kept, &abs, &bytes, e)),
         }
-        self.index_written(rel, text);
+        // (the form first: what is in the file is UTF-8 now, and `index_written` reads it in the form of the index)
         self.set_note_form(rel, None);
+        self.index_written(rel, text);
         Ok(kept)
     }
 
@@ -3184,7 +3275,7 @@ impl Vault {
         self.notes.get(rel).and_then(|n| n.form).and_then(NoteForm::single)
     }
 
-    /// Keep the form of the note `rel` in the index as the file now has it, after a write that [`Vault::index_written`] followed (it takes the text only).
+    /// Keep the form of the note `rel` in the index as the file now has it, beside a write that [`Vault::index_written`] follows (it takes the text only).
     fn set_note_form(&mut self, rel: &Path, form: Option<NoteForm>) {
         if let Some(n) = self.notes.get_mut(rel).filter(|n| n.form != form) {
             Arc::make_mut(n).form = form;
@@ -3216,8 +3307,19 @@ impl Vault {
             (Some(label), Some(on_disk)) if on_disk != bytes => Some(self.trash_bytes(tree, rel, label, on_disk)?),
             _ => None,
         };
+        // the copy of `keep` holds the very bytes a mark asks for: no second one (DATA-047). The mark goes only once the write is done, since
+        // the copy of `keep` is removed again when it is not
+        if kept.is_none() {
+            self.keep_outside(tree, rel, disk.as_deref(), bytes)?;
+        }
         match self.write_checked(tree, rel, &abs, disk.as_deref(), bytes, &|_| None) {
-            Ok(None) => {}
+            Ok(None) => {
+                // (the copy of `keep` stays when this fails: the file it holds may be nowhere else)
+                self.still_there(tree, rel, &abs, Stamp::of_bytes(bytes))?;
+                if kept.is_some() {
+                    self.outside.kept(rel);
+                }
+            }
             Ok(Some(conflict)) => {
                 // another program saved in the same moment: nothing was written, the copy of the original is not needed
                 if let Some(copy) = &kept {
@@ -3236,6 +3338,30 @@ impl Vault {
         }
         self.index_written(rel, std::str::from_utf8(bytes).unwrap_or_default());
         Ok((Saved::Written(Stamp::of_bytes(bytes)), kept))
+    }
+
+    /// Keep the version of `rel` that another program wrote, before a checked save writes `bytes` over it (DATA-047): `disk` is what the file
+    /// holds now. It goes to the trash, without a word; when the trash cannot take it, to a conflict copy beside the file, which the window
+    /// tells ([`outside::OutsideVersions::take_copies`]). An error: no file could be made, and nothing was replaced. A file that is not marked
+    /// costs one look into the set.
+    fn keep_outside(&mut self, tree: &TreeGuard, rel: &Path, disk: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        if !self.outside.is_marked(rel) {
+            return Ok(());
+        }
+        #[cfg(test)]
+        outside::KEEP_WORK.with(|n| n.set(n.get() + 1));
+        // (not there, or the save changes nothing: the version is where it was, and so is the mark)
+        let Some(on_disk) = disk.filter(|d| *d != bytes) else { return Ok(()) };
+        let Err(trash) = self.trash_bytes(tree, rel, "from another program", on_disk) else {
+            self.outside.kept(rel);
+            return Ok(());
+        };
+        let copy = write_conflict_copy(tree, &self.root, rel, on_disk)
+            .map_err(|copy| io::Error::new(copy.kind(), format!("the version another program wrote could be kept neither in the trash ({trash}) nor as a copy beside the file ({copy}), so nothing was replaced")))?;
+        self.outside.told_later(rel, copy);
+        self.outside.kept(rel);
+        self.rescan();
+        Ok(())
     }
 
     /// A write of the note at `abs` failed after the bytes `original` of it were copied to the trash as `kept`: the copy is removed only when the file
@@ -3267,13 +3393,31 @@ impl Vault {
             Some(t) => (Stamp::of(t), t == text),
             None => (Stamp::of_bytes(on_disk), on_disk == &*mine()?),
         };
-        if stamp == base || same {
+        if stamp == base || same || self.outside.is_own_unsure(rel, stamp) {
             return Ok(None);
         }
         let copy = write_conflict_copy(tree, &self.root, rel, &mine()?)?;
         let theirs = disk_text.map(str::to_string).ok_or_else(|| unreadable_reason(rel, on_disk));
         self.rescan();
         Ok(Some(Saved::Conflict { copy, theirs }))
+    }
+
+    /// The second look of a checked save, once the file is written (DATA-050, DATA-064): the vault folder, or a drive inside it, may have gone between the
+    /// first look and the write, which then went to the disk underneath. Then the save does not count: the buffer stays unsaved with its base as it was,
+    /// and the error says where the text went. The written file is never removed. `stamp` is remembered, so that the next save takes it for Shale's own.
+    fn still_there(&self, tree: &TreeGuard, rel: &Path, abs: &Path, stamp: Stamp) -> io::Result<()> {
+        #[cfg(test)]
+        if let Some(between) = AFTER_WRITE.with(std::cell::Cell::take) {
+            between(&self.root);
+        }
+        if let Err(why) = tree.covers(&self.root).and_then(|()| crate::git::drives::refuse_write(&self.root, abs)) {
+            self.outside.wrote_unsure(rel, stamp);
+            // (a new error, not the one of the look: it must be shown, DATA-050)
+            let told = format!("the text was written to {}, but the folder went while it was written, so it counts as unsaved and stays in the window ({why})", abs.display());
+            return Err(io::Error::other(told));
+        }
+        self.outside.settled(rel);
+        Ok(())
     }
 
     /// The safe write of a checked save, unless the file already holds `bytes`: the file is replaced only if it still is what `disk` says (it
@@ -3285,7 +3429,7 @@ impl Vault {
             return Ok(None);
         }
         if let Some(p) = abs.parent() {
-            fs::create_dir_all(p)?;
+            fsutil::make_dirs_in(&self.root, p)?;
         }
         match fsutil::replace_if_unchanged_in(&self.root, abs, disk, bytes)? {
             fsutil::Replaced::Done => Ok(None),
@@ -3365,7 +3509,11 @@ impl Vault {
         if !self.notes.contains_key(rel) && !self.abs(rel).is_file() {
             return;
         }
-        let mtime = FileStamp::of(&self.abs(rel));
+        // the stamp first, then the file: a write of another program between the two gives no stamp (the next scan reads the file) or an old
+        // one, never a new one beside our text (DATA-002, #1900)
+        let (abs, single) = (self.abs(rel), self.note_charset(rel));
+        let holds = |b: Vec<u8>| disk_note_text(&b, single, true).is_some_and(|on_disk| on_disk == text);
+        let mtime = FileStamp::of(&abs).filter(|_| fsutil::read(&abs).is_ok_and(holds));
         self.touched.insert(rel.to_path_buf());
         self.set_note_text(rel, text);
         self.snapshot.clear();
@@ -3472,6 +3620,9 @@ impl Vault {
     /// moved). After the change, each link that would now resolve somewhere else is rewritten to
     /// the shortest form that resolves to that file. Links that were red are left alone.
     fn relocate(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool) -> io::Result<LinkUpdate> {
+        if update_links {
+            self.try_unread_again();
+        }
         let formulas = self.formulas_of_rename(from, to, update_links);
         self.relocate_with(tree, from, to, update_links, formulas)
     }
@@ -3609,6 +3760,7 @@ impl Vault {
     /// rewritten is in [`Vault::failed_rewrites`]. `to` has a name of no meaning (a hash), so a link without display
     /// text gets the name of `from` as its text (ADDON-033, [`markdown::replace_target_showing`]); a rename does not.
     pub fn redirect_links(&mut self, tree: &TreeGuard, from: &Path, to: &Path) -> io::Result<LinkUpdate> {
+        self.try_unread_again();
         self.relocate_files_as(tree, from, to, true, true)
     }
 
@@ -3622,6 +3774,11 @@ impl Vault {
     fn relocate_files_as(&mut self, tree: &TreeGuard, from: &Path, to: &Path, update_links: bool, copied: bool) -> io::Result<LinkUpdate> {
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        if !copied {
+            // a folder around a drive that is away does not move either: the drive would lose its place (DATA-064)
+            crate::git::drives::refuse_move(&self.root, &self.abs(from))?;
+            crate::git::drives::refuse_move(&self.root, &self.abs(to))?;
+        }
         if copied && (!self.abs(from).is_file() || !self.abs(to).is_file()) {
             return Err(io::Error::new(io::ErrorKind::NotFound, "the file and its copy must both be there"));
         }
@@ -3632,11 +3789,11 @@ impl Vault {
         }
         let is_dir = self.abs(from).is_dir();
         let moved = |p: &Path| moved_path(p, from, to, is_dir);
-        let plan = if update_links { self.plan_rewrites(&moved) } else { Vec::new() };
+        let plan = if update_links { self.plan_rewrites(&moved, from.file_stem().and_then(|s| s.to_str())) } else { Vec::new() };
         self.failed_rewrites.clear();
         if !copied {
             if let Some(p) = self.abs(to).parent() {
-                fs::create_dir_all(p)?;
+                fsutil::make_dirs_in(&self.root, p)?;
             }
             fsutil::rename_noreplace(&self.abs(from), &self.abs(to))?;
         }
@@ -3646,7 +3803,8 @@ impl Vault {
 
     /// For every note and drawing: its path after the change, its text, and each link that resolves with the file it
     /// must point to after the change (`moved` gives where a path is after the change, `None` when it stays).
-    fn plan_rewrites(&self, moved: &dyn Fn(&Path) -> Option<PathBuf>) -> Vec<RewritePlan> {
+    /// A note that cannot be read is in it without a link, so that it is told (`name`: see [`Vault::unread_linkers`]).
+    fn plan_rewrites(&self, moved: &dyn Fn(&Path) -> Option<PathBuf>, name: Option<&str>) -> Vec<RewritePlan> {
         let mut plan: Vec<RewritePlan> = Vec::new();
         for (src, n) in self.linkers() {
             let links: Vec<(LinkSpan, PathBuf)> = n.links.iter().zip(&n.resolved).filter_map(|(l, r)| r.as_ref().map(|r| (l.clone(), moved(r).unwrap_or_else(|| r.clone())))).collect();
@@ -3654,13 +3812,37 @@ impl Vault {
                 plan.push((moved(src).unwrap_or_else(|| src.clone()), n.text.clone(), links));
             }
         }
+        plan.extend(self.unread_linkers(name).map(|src| (moved(src).unwrap_or_else(|| src.clone()), String::new(), Vec::new())));
         plan
+    }
+
+    /// The notes and drawings whose links the index does not know because they could not be read, and that may link to what moves (VAULT-081): the
+    /// file still cannot be read, or its bytes hold `name`, the name of what moves (with none, any link).
+    fn unread_linkers<'a>(&'a self, name: Option<&'a str>) -> impl Iterator<Item = &'a PathBuf> {
+        let encoded = name.map(|n| n.replace(' ', "%20"));
+        let may_link = move |bytes: &[u8]| match (name, &encoded) {
+            (Some(n), Some(e)) => bytes_may_hold(bytes, n) || bytes_may_hold(bytes, e),
+            _ => bytes_may_hold(bytes, "[[") || bytes_may_hold(bytes, "]("),
+        };
+        self.linkers().filter(|(_, n)| n.unreadable.is_some()).map(|(src, _)| src).filter(move |src| fsutil::read(self.abs(src)).map_or(true, |b| may_link(&b)))
+    }
+
+    /// Before the links of a move are planned: a file that another program held when it was scanned is tried again (VAULT-081). The folder is
+    /// scanned only when one of them can be read now, so a note that is never text costs a rename one read and no scan.
+    fn try_unread_again(&mut self) {
+        let readable = |src: &Path| match self.notes.contains_key(src) {
+            true => scan_note_file(&self.abs(src)).is_ok(),
+            false => fsutil::read(self.abs(src)).is_ok(),
+        };
+        if self.linkers().any(|(src, n)| n.unreadable.is_some() && n.parse_failed.is_none() && readable(src)) {
+            self.rescan();
+        }
     }
 
     /// The links of the vault as they are now, to be rewritten after a batch of moves ([`Vault::move_only`],
     /// [`Vault::finish_moves`], ADDON-038): taken before the first file moves.
     pub fn link_snapshot(&self) -> LinkSnapshot {
-        LinkSnapshot(self.plan_rewrites(&|_| None))
+        LinkSnapshot(self.plan_rewrites(&|_| None, None))
     }
 
     /// Move the file or folder `from` to `to` on disk, never replacing anything, and touch nothing else: no scan, no link
@@ -3669,11 +3851,13 @@ impl Vault {
         tree.covers(&self.root)?;
         self.abs_checked(from)?;
         self.abs_checked(to)?;
+        crate::git::drives::refuse_move(&self.root, &self.abs(from))?;
+        crate::git::drives::refuse_move(&self.root, &self.abs(to))?;
         if self.abs(to).exists() && !fsutil::is_case_only_rename(&self.abs(from), &self.abs(to)) {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file with that name already exists"));
         }
         if let Some(p) = self.abs(to).parent() {
-            fs::create_dir_all(p)?;
+            fsutil::make_dirs_in(&self.root, p)?;
         }
         fsutil::rename_noreplace(&self.abs(from), &self.abs(to))
     }
@@ -3788,7 +3972,7 @@ impl Vault {
         let t = target.trim();
         match resolved {
             Some(r) => lookup(&name_key(&rel_to_string(r))).filter(|_| self.abs(r).is_file()),
-            None if t.contains('/') && outside::spot(t).is_none() => {
+            None if t.contains('/') && media_outside::spot(t).is_none() => {
                 let cands = if is_relative_link(t) {
                     vec![normalize_path(old_dir, t)]
                 } else {
@@ -3835,6 +4019,10 @@ impl Vault {
         }
         let mut prepared: Vec<Prepared> = Vec::new();
         for (src, text, links) in plan {
+            if links.is_empty() {
+                self.failed_rewrites.push((src, crate::i18n::tr("move-job-note-unread")));
+                continue;
+            }
             let is_drawing = self.drawings.contains_key(&src);
             // changed on disk in the meantime: leave it alone rather than edit the wrong place
             if self.notes.get(&src).map(|n| &**n).or_else(|| self.drawings.get(&src)).map(|n| n.text != text).unwrap_or(true) {
@@ -4117,11 +4305,12 @@ impl Vault {
         }
         self.abs_checked(trash_rel)?;
         let to = self.abs_checked(&orig)?;
+        crate::git::drives::refuse_move(&self.root, &to)?;
         if fs::symlink_metadata(self.abs(trash_rel)).is_err() {
             return Err(io::Error::new(io::ErrorKind::NotFound, "it is no longer in the trash"));
         }
         if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent)?;
+            fsutil::make_dirs_in(&self.root, parent)?;
         }
         match fsutil::rename_noreplace(&self.abs(trash_rel), &to) {
             Ok(()) => {
@@ -4343,6 +4532,11 @@ mod bom_tests;
 
 #[cfg(test)]
 mod unreadable_tests;
+
+#[cfg(test)]
+mod own_write_tests;
+#[cfg(test)]
+mod second_look_tests;
 
 #[cfg(test)]
 mod tests {
@@ -4702,7 +4896,8 @@ mod tests {
         // the disk answers: found, and missing
         gate.open();
         let answered = |target: &str| {
-            for _ in 0..1000 {
+            let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+            while std::time::Instant::now() < end {
                 let shown = v.look_media(&ctx, target, from);
                 if shown.checking().is_none() {
                     return shown;

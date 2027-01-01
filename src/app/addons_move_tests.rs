@@ -77,9 +77,9 @@ fn until(app: &mut ShaleApp, ctx: &egui::Context, phase: Phase) {
 
 /// Frames until the move has ended.
 fn settle(app: &mut ShaleApp, ctx: &egui::Context) {
-    let t = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while app.addons_move.running() {
-        assert!(t.elapsed() < Duration::from_secs(30), "the move did not end");
+        assert!(Instant::now() < end, "the move did not end");
         std::thread::sleep(Duration::from_millis(10));
         app.addons_move_tick(ctx);
     }

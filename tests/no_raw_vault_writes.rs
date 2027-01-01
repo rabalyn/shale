@@ -17,23 +17,13 @@ const CALLS: &[&str] = &["fs::write(", "File::create(", "create_dir_all("];
 /// `(file, trimmed text of the line, reason)`: single raw calls that are fine.
 const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/git.rs", "let _ = std::fs::create_dir_all(&dir);", "the folder of the hooks blocker, in Shale's own data folder"),
-    ("src/import/addon.rs", "std::fs::create_dir_all(&abs)?;", "the files folder of an imported item, whose path went through `vault::write_path` just before"),
-    ("src/media/in_folder.rs", "fs::create_dir_all(vault_root.join(dir))?;", "the files folder of a chat note, whose path went through `vault::write_path` just before; the file itself is made with `create_new_private`"),
     (
         "src/gitsync/foreign.rs",
         r#"std::fs::create_dir_all(parent).map_err(|e| Cant::other(format!("could not make {}: {e}", parent.display()), true))?;"#,
         "the folder of a file that comes back after a merge, whose path went through `vault::write_path` just before (a link in an existing part of it is refused there); the file itself is made with `create_new`",
     ),
-    ("src/media/mod.rs", "fs::create_dir_all(p)?;", "the media folder, whose path went through `vault::write_path` just before"),
-    (
-        "src/calendar/store.rs",
-        "std::fs::create_dir_all(file.parent().unwrap_or(std::path::Path::new(\"\"))).map_err(|e| e.to_string())?;",
-        "the calendar's folder (below the vault root or its own folder), after `ensure_no_links`; the file itself is written with `write_atomic_in`",
-    ),
-    ("src/board/file_notice.rs", "let _ = std::fs::create_dir_all(dir);", "the local-state folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
-    ("src/import/tagwords.rs", "std::fs::create_dir_all(d)?;", "the `.shale` folder; the file itself is written with `write_atomic_in`"),
+    ("src/calendar/store.rs", "None => std::fs::create_dir_all(dir),", "a calendar in a folder of its own, which is in no vault; in a vault `make_dirs_for` makes it (DATA-050)"),
     ("src/git/guard.rs", r#"std::fs::create_dir_all(d).map_err(|e| format!("The list of checked files could not be saved: {e}"))?;"#, "the `.shale` folder; the file itself is written with `write_atomic_in`"),
-    ("src/media/dedup/index.rs", "fs::create_dir_all(dir)?;", "the `.shale` folder, after `ensure_no_links`; the file itself is written with `write_atomic_in`"),
     (
         "src/git/incoming.rs",
         r#"std::fs::create_dir_all(path).map_err(|e| format!("could not make {}: {e}", path.display()))"#,
@@ -53,8 +43,6 @@ const ALLOWED_LINES: &[(&str, &str, &str)] = &[
     ("src/git/ignore.rs", r#"std::fs::create_dir_all(&dir).map_err(|e| format!("No place for the preview: {e}"))?;"#, "a scratch folder in a private temp folder, never the vault"),
 ];
 
-/// Files whose raw calls all work outside the vault (Shale's own folders, the person's `~/.ssh`,
-/// the history store, a private temp folder) or in a path that went through the vault's checks.
 const ALLOWED_FILES: &[(&str, &str)] = &[
     ("src/gitsync/trail/keep.rs", "the folder of the key on this device, in Shale's own data folder, never the vault"),
     ("src/git/host/hostkey.rs", "`~/.ssh` of the person, not the vault"),
@@ -62,8 +50,10 @@ const ALLOWED_FILES: &[(&str, &str)] = &[
     ("src/git/install.rs", "the download of git-lfs into Shale's own data folder"),
     ("src/gitsync/moveout.rs", "the folder the history store moves to, never the vault"),
     ("src/git/known.rs", "Shale's own list of trusted repositories"),
+    ("src/git/drives.rs", "Shale's own note of the drives of a vault, in its data folder"),
     ("src/git/own_server.rs", "the switch \"this server is mine\" of this device, in Shale's data folder"),
     ("src/git/purge.rs", "the pending purge, in the history store (outside the vault)"),
+    ("src/git/transfer/folder.rs", "the private temp folder of a transfer, never the vault"),
     ("src/git/history.rs", "the history store, and the id file, whose path went through `write_path`"),
     ("src/import/docx.rs", "`prepare` checks the month folder with `vault::write_path` before `create_dir_all`; the temp folder is below it"),
     ("src/import/docx_look.rs", "a private temp folder of the look conversion"),
@@ -206,6 +196,7 @@ const WRITES: &[&str] = &[
     "create_new_private(",
     "replace_unchanged_with(",
     "remove_if_unchanged_in(",
+    "remove_if_in(",
     "copy_new(",
     "copy_new_plain(",
     "copy_new_plain_from(",
@@ -282,6 +273,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/extension/diagram/worker/index.rs", "put_copies", "the target is in no vault: the copies that a diagram helper reads, in the run folder"),
     ("src/extension/diagram/files.rs", "put_session", "the target is in no vault: the copy that a diagram helper reads, in the run folder"),
     ("src/extension/diagram/files.rs", "sweep", "the target is in no vault: run folders that ended processes left in the data folder"),
+    ("src/extension/lists/kept.rs", "forget", "the kept state of an account's shared lists, in the data folder of the computer (EXT-567)"),
     ("src/extension/diagram/index_cache.rs", "flush", "the cache file of the diagram texts, in the data folder of the computer"),
     ("src/extension/diagram/files.rs", "drop_session", "the target is in no vault: a temporary folder of Shale's own (the run folder of a diagram helper)"),
     ("src/extension/engine/folder.rs", "clear", "the target is in no vault: a temporary folder of Shale's own (the job folder of an engine)"),
@@ -326,8 +318,15 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/git/install.rs", "unpack", "the target is in no vault: the git Shale installs for itself"),
     ("src/git/interrupted.rs", "end", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
     ("src/git/interrupted.rs", "write", "the target is in no vault: Shale's own files in the git folder, which no sync of the files carries"),
+    ("src/git/login/store.rs", "drop", "removes the lock file beside the person's git credential file, which is in no vault (SEC-122)"),
+    ("src/git/login/store.rs", "take", "makes the lock file beside the person's git credential file, which is in no vault (SEC-122)"),
     ("src/git/lfs/transfer.rs", "drop", "the target is in no vault: a temporary file of the LFS folder of the git folder"),
+    ("src/git/transfer/folder.rs", "drop", "removes the private folder of a transfer, which is in no vault (SEC-121)"),
+    ("src/git/transfer/folder.rs", "sweep", "removes private folders of transfers that were left behind, which are in no vault (SEC-121)"),
+    ("src/git/transfer/keep.rs", "drop", "removes only a `.keep` marker of Shale's own in the object folder of git, never a note, a position or an object; git locks what it does there itself (SYNC-251)"),
+    ("src/git/transfer/keep.rs", "sweep", "removes only an old `.keep` marker with Shale's own text in the object folder of git, never a note, a position or an object (SYNC-251)"),
     ("src/git/known.rs", "record", "the target is in no vault: Shale's data folder"),
+    ("src/git/drives.rs", "write", "the target is in no vault: Shale's data folder"),
     ("src/git/own_server.rs", "write", "the target is in no vault: Shale's data folder"),
     ("src/git/purge.rs", "read_queue_to_write", "the target is in no vault: Shale's data folder or the git folder (the queue of a chat purge)"),
     ("src/git/purge.rs", "recover_synced", "only reached from functions that hold the guard: the cycle of the sync"),
@@ -356,7 +355,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/graph/views.rs", "forget", "only reached from functions that hold the guard: `GraphViews::forget`"),
     ("src/graph/views.rs", "keep_copy", "only reached from functions that hold the guard: the save of the views"),
     ("src/import/docx.rs", "copy_folder", "only reached from functions that hold the guard: `Prepared::commit`"),
-    ("src/import/docx.rs", "move_folder", "only reached from functions that hold the guard: `Prepared::commit`"),
+    ("src/import/docx.rs", "place_folder", "only reached from functions that hold the guard: `Prepared::commit`"),
     ("src/import/docx.rs", "prepare", "the target is in no vault: a temporary folder of Shale's own (the conversion runs outside the vault; an empty month folder of a failed commit goes under its guard)"),
     ("src/import/docx.rs", "remove_empty_above", "the target is in no vault: a temporary folder of Shale's own (the conversion runs outside the vault; an empty month folder of a failed commit goes under its guard)"),
     ("src/import/docx.rs", "remove_temp", "the target is in no vault: a temporary folder of Shale's own (the conversion runs outside the vault; an empty month folder of a failed commit goes under its guard)"),
@@ -364,6 +363,7 @@ const UNLOCKED: &[(&str, &str, &str)] = &[
     ("src/import/docx_look.rs", "write_zip", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/import/tagwords.rs", "save", "only reached from functions that hold the guard: `TagLearner::keep`"),
     ("src/media/dedup/index.rs", "write_cache", "the cache of the duplicate check, which is rebuilt when it is lost and no sync carries; a writer flushes it after its own writes"),
+    ("src/media/take_back.rs", "take_back", "only reached from functions that hold the guard: `import::docx::import_item`, and the importers' `write`, whose caller holds the exclusive lock of the vault"),
     ("src/pdf/tex/compile.rs", "keep_failed_log", "the target is in no vault: a temporary folder of Shale's own"),
     ("src/pdf/tex/import.rs", "clean_up", "the target is in no vault: Shale's data folder (the template sets)"),
     ("src/pdf/tex/import.rs", "write", "the target is in no vault: Shale's data folder (the template sets)"),
@@ -492,4 +492,75 @@ fn sync_160_the_scan_finds_a_write_without_the_guard_and_accepts_one_with_it() {
     let code = "fn bare(p: &Path) { crate::fsutil::write_atomic(p, b\"}\"); }\nfn held(tree: &TreeGuard, p: &Path) { create_new(p, b); }\nfn takes(p: &Path) { let g = lock.try_hold(); create_new(p, b); }\nfn outer(tree: &TreeGuard) { fn inner(p: &Path) { remove_file(p); } }\n#[cfg(test)]\nfn t() { create_new(p, b); }\n";
     let files = [("src/app/a.rs".to_string(), code.to_string()), ("src/other.rs".to_string(), code.to_string())];
     assert_eq!(unlocked_writes(&files), [("src/app/a.rs".to_string(), "bare".to_string())]);
+}
+
+/// Files that write into a vault. A folder in a vault is made with `fsutil::make_dirs_in` (or `make_dirs_for`, `make_state_dirs`), which never
+/// makes the root of the vault; `create_dir_all` would make a vault that is gone again (DATA-050, #1933).
+const VAULT_WRITERS: &[&str] = &[
+    "src/addons/layout_note/files.rs",
+    "src/addons/layout_note/write.rs",
+    "src/addons/migrate.rs",
+    "src/addons/migrate/open_links.rs",
+    "src/addons/migrate/retry.rs",
+    "src/addons/migrate_xwiki.rs",
+    "src/addons/shared.rs",
+    "src/app/history.rs",
+    "src/app/shared_edit.rs",
+    "src/app/tex_newdoc.rs",
+    "src/board/file_notice.rs",
+    "src/calendar/store.rs",
+    "src/clip/import.rs",
+    "src/device_details_vault.rs",
+    "src/dms/origin.rs",
+    "src/extension/sink/export.rs",
+    "src/graph/views.rs",
+    "src/import/addon.rs",
+    "src/import/docx.rs",
+    "src/import/tagwords.rs",
+    "src/importers/write.rs",
+    "src/media/dedup/index.rs",
+    "src/media/in_folder.rs",
+    "src/media/mod.rs",
+    "src/note_create.rs",
+    "src/palette/recent.rs",
+    "src/pdf/tex/dialog.rs",
+    "src/pdf/tex/sets.rs",
+    "src/people/colour/auto.rs",
+    "src/people/waiting/store.rs",
+    "src/personal_data/clean.rs",
+    "src/personal_data/memory.rs",
+    "src/sinks/writeback.rs",
+    "src/templates/examples.rs",
+    "src/templates/source.rs",
+    "src/vault.rs",
+    "src/vault_state.rs",
+];
+
+/// `(file, trimmed text of the line, reason)`: the `create_dir_all` calls of the vault writers that reach no vault root.
+const ALLOWED_DIRS: &[(&str, &str, &str)] = &[
+    ("src/calendar/store.rs", "None => std::fs::create_dir_all(dir),", "a calendar in a folder of its own, outside every vault"),
+    ("src/templates/examples.rs", "std::fs::create_dir_all(under(root, &f))?;", "`create`: the examples of a vault that was made just now"),
+    ("src/vault.rs", "let made = if inside { fsutil::make_dirs_in(root, dir) } else { fs::create_dir_all(dir) };", "an export outside the vault"),
+];
+
+/// The `create_dir_all` calls of `files` (vault writers) that are not listed.
+fn made_folders(files: &[(String, String)]) -> Vec<(String, String)> {
+    let writers = files.iter().filter(|(rel, _)| VAULT_WRITERS.contains(&rel.as_str()));
+    writers.flat_map(|(rel, text)| production_lines(text).into_iter().filter(|(_, l)| l.contains("create_dir_all(")).map(|(_, l)| (rel.clone(), l.trim().to_string()))).collect()
+}
+
+// spec: DATA-050
+#[test]
+fn data_050_no_vault_writer_makes_folders_that_can_make_the_vault_again() {
+    // the break: `fsutil::make_dirs_in(&self.root, p)?` in `write_checked` of vault.rs put back to `std::fs::create_dir_all(p)?`
+    let files = read_sources();
+    for f in VAULT_WRITERS {
+        assert!(files.iter().any(|(rel, _)| rel == f), "{f} is listed but does not exist");
+    }
+    let found = made_folders(&files);
+    let listed = |f: &(String, String)| ALLOWED_DIRS.iter().any(|(file, line, _)| *file == f.0 && *line == f.1);
+    let new: Vec<String> = found.iter().filter(|f| !listed(f)).map(|(f, l)| format!("{f}: {l}")).collect();
+    assert!(new.is_empty(), "a folder in a vault is made with `fsutil::make_dirs_in`; another `create_dir_all` is listed with its reason:\n{}", new.join("\n"));
+    let stale: Vec<&str> = ALLOWED_DIRS.iter().filter(|(file, line, _)| !found.iter().any(|f| f.0 == *file && f.1 == *line)).map(|(file, ..)| *file).collect();
+    assert!(stale.is_empty(), "listed in ALLOWED_DIRS and no longer there: {stale:?}");
 }

@@ -1,0 +1,15 @@
+format = 1
+name = "KNX push button"
+description = "Wall switch on the KNX bus."
+role = "control-panel"
+keywords = ["switch", "keypad"]
+source = "General shape, not a product"
+body = "wallplate"
+
+[[ports]]
+id = "knx"
+kind = "knx"
+dir = "both"
+side = "left"
+label = "KNX"
+cables = "several"

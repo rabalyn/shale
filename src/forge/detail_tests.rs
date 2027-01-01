@@ -317,3 +317,13 @@ fn txt_012_the_tab_key_does_not_stop_at_the_texts_of_the_forge_detail() {
         assert!(stops.iter().any(|r| r.rect.intersects(open_button)), "{kind:?}: the buttons are stops");
     }
 }
+
+// spec: FRG-280
+#[test]
+fn frg_280_a_commit_says_how_many_files_it_changed_and_nothing_when_that_is_not_known() {
+    // the break: in `detail::header` take out the `d.files` label
+    let h = open(ItemKind::Commit, &commit_sha(1));
+    assert!(h.has("3 files"), "{:?}", h.text);
+    let h = open(ItemKind::Commit, &commit_sha(2));
+    assert!(!h.text.iter().any(|t| t.ends_with(" files") || t.ends_with(" file")), "{:?}", h.text);
+}

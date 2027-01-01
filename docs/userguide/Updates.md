@@ -69,6 +69,9 @@ The release page also has the build attestation, which shows that GitHub's workf
 
 # How Shale was installed decides what an update does
 
+For now new releases have files for Linux (x86_64) only. On macOS and Windows the notice says that a new version is available
+and that the release has no file for this system; nothing is downloaded.
+
 Settings → Updates shows how this copy was installed and, if it cannot update itself, why.
 
 | Installed as | An update |

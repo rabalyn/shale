@@ -179,7 +179,7 @@ impl ShaleApp {
             return self.capture_window(name, dest, (made.text, made.cursor, given), None, String::new(), back);
         }
         let note = self.capture_target_text(rel);
-        let plan = merge::plan(&note, front, &self.merge_owned());
+        let plan = merge::plan(&note, front, &self.merge_owned()).held_lists_are_same();
         let (body, cursor) = (body.to_string(), made.cursor.saturating_sub(front.len()));
         let title = tr_args("tpl-merge-title-capture", &[("template", name.as_str())]);
         let (questions, summary) = (plan.questions(), plan.summary());

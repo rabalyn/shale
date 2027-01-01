@@ -224,7 +224,7 @@ impl BookExport {
                     if let Some(engine) = &opts.engine {
                         engine.ready()?;
                     }
-                    let vault = Vault::open(&root).map_err(|e| format!("Could not read the vault: {e}"))?;
+                    let vault = Vault::open_existing(&root).map_err(|e| format!("Could not read the vault: {e}"))?;
                     if board {
                         export_board(&vault, &folder, &opts, Some(&p))
                     } else {
@@ -288,7 +288,7 @@ impl BookExport {
     /// The collapsible *Reading order* and the state of the export. The lines can be moved among their siblings,
     /// by dragging the handle or with Alt+Up and Alt+Down on the selected line (BOOK-037).
     pub fn show(&mut self, ui: &mut Ui, include_books: bool, rec: &mut dyn FnMut(&str, egui::Response) -> egui::Response) {
-        let muted = |t: &str| egui::RichText::new(t).size(12.0).color(theme::palette().muted);
+        let muted = |t: &str| egui::RichText::new(t).color(theme::palette().muted);
         if let Some(file) = &self.picked_bib {
             rec("picked-bib", ui.label(muted(&format!("Bibliography: {} (the only .bib file of the folder)", file.display()))));
         }
@@ -309,7 +309,7 @@ impl BookExport {
                                 None if l.book => format!("{}  (a book of its own, left out)", l.title),
                                 None => format!("{}  (left out: export: false)", l.title),
                             };
-                            let mut rich = egui::RichText::new(text).size(12.5);
+                            let mut rich = egui::RichText::new(text);
                             rich = if l.left_out {
                                 rich.color(theme::palette().muted)
                             } else if l.part {
@@ -383,9 +383,9 @@ mod tests {
     }
 
     fn wait_until_idle(busy: &Busy) {
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         while busy.is_running(&PDF_EXPORT) {
-            assert!(start.elapsed().as_secs() < 30, "the job ends");
+            assert!(std::time::Instant::now() < end, "the job ends");
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
     }
@@ -423,12 +423,12 @@ mod tests {
         gate.store(true, Ordering::SeqCst);
         book.gate = Some(gate);
         assert!(book.start(dir.to_path_buf(), ExportOptions::for_note(), || {}));
-        let start = std::time::Instant::now();
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
         let made = loop {
             if let Some(m) = book.poll() {
                 break m;
             }
-            assert!(start.elapsed().as_secs() < 30, "the job ends");
+            assert!(std::time::Instant::now() < end, "the job ends");
             std::thread::sleep(std::time::Duration::from_millis(5));
         };
         assert!(made.unwrap().starts_with(b"%PDF") && book.poll().is_none() && !book.working());

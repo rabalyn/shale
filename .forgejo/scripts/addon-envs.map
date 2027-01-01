@@ -15,3 +15,5 @@ forge tests/forge-env/ forge_env package(shale) & test(/^addon_forge::/)
 # behind the real host against the real servers are the modules of `src/link_env_tests/`, which env-tests.sh selects with them; it builds the helper first.
 netbox tests/netbox-env/ netbox_env package(shale) & binary(netbox_env_files)
 immich tests/immich-env/ immich_env package(shale) & binary(immich_env_files)
+# KitchenOwl (#1781): the suite `kitchenowl_env` of `tests/kitchenowl-env/`; the cases are the integration test `env` of the crate itself (`crates/shale-addon-kitchenowl/tests/env.rs`, `#[ignore]`, in process) and, with the real helper behind the real host, the module `src/link_env_tests/kitchenowl_env.rs`; env-tests.sh builds the helper first.
+kitchenowl tests/kitchenowl-env/ kitchenowl_env package(shale) & binary(kitchenowl_env_files)

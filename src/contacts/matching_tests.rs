@@ -141,6 +141,18 @@ fn snapshot(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     files.into_iter().map(|p| (p.clone(), std::fs::read(&p).unwrap())).collect()
 }
 
+// spec: ZAM-064, DATA-022
+// the break: in `notes_below` delete the look at `is_save_leftover`
+#[test]
+fn zam_064_the_hidden_file_of_an_interrupted_save_is_no_second_person() {
+    let (_d, root) = disk("contacts-hidden");
+    let (book, hidden) = (root.join("Adressbuch"), ".shale-swap-1-1-0-0000000000000000-Hans Meier.md");
+    std::fs::write(book.join("Hans Meier.md"), "# Hans Meier\n").unwrap();
+    std::fs::write(book.join(hidden), "# Hans Meier\n").unwrap();
+    let files: Vec<PathBuf> = snapshot(&book).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(files, [book.join("Hans Meier.md")]);
+}
+
 // spec: ZAM-065, ZAM-063, ZAM-067
 #[test]
 fn zam_065_a_run_writes_only_the_zammad_notes_follows_a_changed_own_note_and_keeps_a_decision() {
@@ -158,20 +170,20 @@ fn zam_065_a_run_writes_only_the_zammad_notes_follows_a_changed_own_note_and_kee
     let contacts = [lena.clone(), max.clone()];
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     // the ID of Max fits Hans (below the book folder), the address of Lena fits her note
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 2);
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("personalnummer")), &contacts, &Default::default()).unwrap(), 2);
     assert!(read(&max).contains("own-contact: \"[[Adressbuch/Kunden/Hans Meier|Hans Meier]]\"\nown-contact-match: id\n"), "{}", read(&max));
     assert!(read(&lena).contains("own-contact: \"[[Adressbuch/Lena Support|Lena Support]]\"\nown-contact-match: email\n"), "{}", read(&lena));
     assert_eq!(snapshot(&root.join("Adressbuch")), before, "no own note was written (ZAM-067)");
     // a run again writes nothing
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 0);
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("personalnummer")), &contacts, &Default::default()).unwrap(), 0);
     // the setting is off: the ID is not used, the address of Max fits nobody, his name fits no note
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("")), &contacts).unwrap(), 1);
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("")), &contacts, &Default::default()).unwrap(), 1);
     assert!(!read(&max).contains("own-contact"), "the link that fits no more is taken away:\n{}", read(&max));
     // the person decides about Lena: a run keeps it, although her own note is gone
     std::fs::write(&lena, decide(&read(&lena), &Decision::Reject)).unwrap();
     std::fs::remove_file(root.join("Adressbuch/Lena Support.md")).unwrap();
     std::fs::write(root.join("Adressbuch/Lena Support Neu.md"), "lena@example.com\n").unwrap();
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("personalnummer")), &contacts).unwrap(), 1, "only Max, the link by ID, is back");
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &read_own(&root, &with_id("personalnummer")), &contacts, &Default::default()).unwrap(), 1, "only Max, the link by ID, is back");
     assert!(read(&lena).contains("own-contact: none\n") && !read(&lena).contains("own-contact-match"), "{}", read(&lena));
 }
 
@@ -188,7 +200,7 @@ fn zam_064_two_zammad_contacts_with_one_name_are_possible_matches_of_the_one_own
     std::fs::write(&b, note(2)).unwrap();
     std::fs::write(root.join("Adressbuch/Max Mustermann.md"), "# Max\n").unwrap();
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &[a.clone(), b.clone()]).unwrap(), 2);
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &[a.clone(), b.clone()], &Default::default()).unwrap(), 2);
     for p in [&a, &b] {
         let t = std::fs::read_to_string(p).unwrap();
         assert!(t.contains("own-contact-possible:\n  - \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\n") && !t.contains("own-contact:"), "{t}");
@@ -208,7 +220,7 @@ fn zam_063_a_copy_beside_a_contact_note_is_no_contact_so_the_name_still_matches_
     let found = family_notes(&root, Path::new("addons"), &["zammad-user-id".to_string()]);
     assert_eq!(found, vec![note.clone()], "only the note is a contact of the family");
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found).unwrap(), 1);
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found, &Default::default()).unwrap(), 1);
     let read = |p: &Path| std::fs::read_to_string(p).unwrap();
     assert!(read(&note).contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: name\n"), "matched by name, not unclear: {}", read(&note));
     assert_eq!((read(&copy), read(&my_edit)), (ZAMMAD.to_string(), ZAMMAD.to_string()), "the copies are byte for byte what they were");
@@ -252,13 +264,13 @@ fn data_026_a_contact_note_with_a_byte_order_mark_is_found_matched_and_written_w
     let found = family_notes(&root, Path::new("addons"), &["zammad-user-id".to_string()]);
     assert_eq!(found, vec![note.clone()], "the note is a contact of the family");
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found).unwrap(), 1);
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found, &Default::default()).unwrap(), 1);
     let bytes = std::fs::read(&note).unwrap();
     assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark");
     let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
     assert!(text.starts_with("---\ntype: person\n") && text.matches("\n---\n").count() == 1, "one block: {text}");
     assert!(text.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\nown-contact-match: email\n"), "matched by the address of the own note, which has a mark too: {text}");
-    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found).unwrap(), 0, "a run again writes nothing");
+    assert_eq!(run(crate::git::TreeGuard::shared_test(), &root, &own, &found, &Default::default()).unwrap(), 0, "a run again writes nothing");
 }
 
 // spec: SYNC-133
@@ -271,7 +283,30 @@ fn sync_133_a_conflict_copy_of_an_own_note_is_no_second_person_for_the_matching(
         std::fs::write(root.join("Adressbuch").join(name), "max@kunde.example\n").unwrap();
     }
     let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
-    run(crate::git::TreeGuard::shared_test(), &root, &own, std::slice::from_ref(&contact)).unwrap();
+    run(crate::git::TreeGuard::shared_test(), &root, &own, std::slice::from_ref(&contact), &Default::default()).unwrap();
     let text = std::fs::read_to_string(&contact).unwrap();
     assert!(text.contains("own-contact: \"[[Adressbuch/Max Mustermann|Max Mustermann]]\"\n"), "{text}");
+}
+
+// spec: DATA-034, ZAM-065
+#[test]
+fn data_034_a_contact_note_whose_reading_failed_keeps_its_bytes_and_the_other_note_is_still_matched() {
+    let (_d, root) = disk("matching-read-failed");
+    let book = root.join("addons/Zammad-Kontakte/2026/10");
+    let (anna, ben) = (book.join("Anna.md"), book.join("Ben.md"));
+    let contact = |name: &str, more: &str| format!("---\ntype: person\nname: {name}\n---\n\n# {name}\n{more}");
+    // (a byte order mark: the stamp is of the text without it)
+    let bad = format!("\u{feff}{}", contact("Anna", &format!("{}\n", crate::vault::PANIC_MARKER)));
+    std::fs::write(&anna, &bad).unwrap();
+    std::fs::write(&ben, contact("Ben", "")).unwrap();
+    std::fs::write(root.join("Adressbuch/Anna.md"), "# Anna\n").unwrap();
+    std::fs::write(root.join("Adressbuch/Ben.md"), "# Ben\n").unwrap();
+    let vault = crate::vault::Vault::open(&root).unwrap();
+    let own = read_own(&root, &[OwnBook { folder: "Adressbuch".into(), id_property: String::new() }]);
+    // the break: in `settle_note` leave out the `failed.refuse` check: Anna's note is written and the run is `Ok(2)`; or return its error with `?` in `run`'s place of `Settled::Refused`: Ben's note is not written
+    let (changed, why) = run(crate::git::TreeGuard::shared_test(), &root, &own, &[anna.clone(), ben.clone()], &vault.failed_texts()).unwrap_err();
+    assert_eq!(changed, 1);
+    assert!(why.contains("addons/Zammad-Kontakte/2026/10/Anna.md") && why.contains("error in Shale"), "{why}");
+    assert_eq!(std::fs::read(&anna).unwrap(), bad.as_bytes(), "byte for byte");
+    assert!(std::fs::read_to_string(&ben).unwrap().contains("own-contact: \"[[Adressbuch/Ben|Ben]]\""));
 }

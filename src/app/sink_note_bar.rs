@@ -160,7 +160,7 @@ impl ShaleApp {
         let mut chosen: Option<PathBuf> = None;
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(t.source.clone()).small().color(theme::palette().muted));
+            ui.label(RichText::new(t.source.clone()).color(theme::palette().muted));
             ui.label("Outside the home folder, not published");
             if let [(home, _)] = homes {
                 if ui.button("Move into the home folder").on_hover_text(format!("Moves the note into “{}”; it is published from there once its property says so", crate::vault::rel_to_string(home))).clicked() {
@@ -200,7 +200,7 @@ impl ShaleApp {
         ui.add_space(2.0);
         ui.horizontal_wrapped(|ui| {
             let p = theme::palette();
-            ui.label(RichText::new(t.source.clone()).small().color(p.muted));
+            ui.label(RichText::new(t.source.clone()).color(p.muted));
             let l = look(&p, note.mark);
             if !l.letter.is_empty() {
                 ui.label(RichText::new(l.letter).strong().color(l.ink)).on_hover_text(if note.text.is_empty() { note.mark.words(&t.source) } else { format!("{}: {}", note.mark.words(&t.source), note.text) });

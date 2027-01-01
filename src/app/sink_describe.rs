@@ -1,4 +1,4 @@
-//! The description lines of a sink under its fields on Settings → Add-ons → Publishing (EXT-150, XWIKI-057): a sink whose manifest says `describe = true` is
+//! The description lines of a sink at the end of its section on Settings → Add-ons → Publishing (EXT-150, XWIKI-057): a sink whose manifest says `describe = true` is
 //! asked `sink/describe` with the settings as typed now and a sample note, and the lines it answers are drawn as hints. A change of what is typed
 //! asks again (one request at a time, the newest settings win, `extension/sink/describing.rs`); the request is quiet (no entry in the busy list)
 //! and never waits on a timer.
@@ -37,7 +37,7 @@ impl ShaleApp {
         serde_json::json!([mine.values, stored, sample]).to_string()
     }
 
-    /// The description lines of sink `decl` under its fields: asks the helper when the typed settings changed and draws what it answered. A sink that
+    /// The description lines of sink `decl` at the end of its section, where their coming and going moves no field and no button: asks the helper when the typed settings changed and draws what it answered. A sink that
     /// does not describe, a helper that is off or failed, and an answer with no line show nothing.
     pub(crate) fn sink_describe_ui(&mut self, ui: &mut Ui, addon: &str, decl: &SinkDecl, mine: &SinkSettings) {
         if !decl.describe {

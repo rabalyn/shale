@@ -17,6 +17,8 @@ export SHALE_ENV_LOCK_FILE="$TMP/env-stacks.lock"
 # the Matrix suite and every other Matrix run have ONE machine-wide lock in the user cache dir (#897, #921); the tests use a file of their own, never the machine's
 export SHALE_MATRIX_ENV_LOCK_FILE="$TMP/matrix-env.lock"
 unset SHALE_ENV_LOCK_TOKEN
+# a `land.sh --all-tests` run must not leak its selection in here
+unset SHALE_ENV_TESTS_ALL
 # smb_fuse_env needs /dev/fuse and fusermount3 (NET-018): here a character device that exists everywhere and a fake fusermount3
 export SHALE_FUSE_DEVICE=/dev/null
 # the script polls for its parallel jobs every 0.2 s by default; the fakes end at once, so poll fast (#672)
@@ -201,8 +203,17 @@ suites_case() {
     FAILED=1
   fi
 }
-ALL="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests netbox_env immich_env xwiki_env forge_env ui_env"
+ALL="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env extension_env matrix_env zammad::env_tests dms::env_tests netbox_env immich_env kitchenowl_env xwiki_env forge_env ui_env"
 suites_case "CalDAV code" "addon_caldav::env_tests" src/calendar/ui.rs
+# forge_042: the full check (`land.sh --all-tests`) runs every suite and the heavy TeX ones, whatever changed
+full=$(cd "$REPO" && SHALE_ENV_TESTS_ALL=yes sh "$REPO_SCRIPT" suites HEAD HEAD)
+heavy=$(cd "$REPO" && SHALE_ENV_TESTS_ALL=yes sh "$REPO_SCRIPT" install-wanted HEAD HEAD)$(cd "$REPO" && SHALE_ENV_TESTS_ALL=yes sh "$REPO_SCRIPT" import-wanted HEAD HEAD)
+if [ "$full" = "$ALL" ] && [ "$heavy" = yesyes ]; then
+  echo "ok - forge_042: SHALE_ENV_TESTS_ALL=yes selects every suite, the TeX install and the set downloads"
+else
+  echo "not ok - forge_042: SHALE_ENV_TESTS_ALL=yes (suites '$full', install+import '$heavy')"
+  FAILED=1
+fi
 suites_case "CalDAV environment" "addon_caldav::env_tests" tests/caldav-env/caldav-env.sh
 suites_case "the CalDAV add-on, its host-side suite and its helper crate" "addon_caldav::env_tests" src/addon_caldav/env_tests/store.rs
 suites_case "mail code (src/mail.rs)" "mail_env" src/mail.rs
@@ -223,7 +234,7 @@ suites_case "Shale's LFS transfer" "forgejo_env" src/git/lfs/transfer.rs
 suites_case "the file transfers of curl" "forgejo_env" src/http_curl/file.rs
 suites_case "other git sync code needs none" "" src/git/detect.rs
 suites_case "CalDAV and TeX together, in a fixed order" "addon_caldav::env_tests tex_env" src/pdf/tex/a.rs src/calendar/b.rs
-suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, NetBox, Immich, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs crates/shale-addon-forge/src/k.rs crates/shale-addon-netbox/src/l.rs tests/immich-env/m
+suites_case "CalDAV, mail, TeX, Forgejo, Samba, the extension, Matrix, Zammad, Paperless, NetBox, Immich, KitchenOwl, XWiki and the UI tests together" "$ALL" src/calendar/b.rs src/mail/c.rs tests/tex-env/d src/gitsync/wizard/e.rs tests/smb-env/f extension/h.js tests/ui-env/i crates/shale-addon-matrix/src/g.rs src/addon_zammad/h.rs src/addon_xwiki/i.rs src/dms/j.rs crates/shale-addon-forge/src/k.rs crates/shale-addon-netbox/src/l.rs tests/immich-env/m crates/shale-addon-kitchenowl/src/n.rs
 suites_case "the Zammad add-on, its host-side suite and its helper crate" "zammad::env_tests" src/addon_zammad/env_tests.rs
 suites_case "the layout merge of the host" "zammad::env_tests" src/addons/layout_note/write.rs
 suites_case "the Zammad helper crate" "zammad::env_tests" crates/shale-addon-zammad/src/sync.rs
@@ -235,7 +246,10 @@ suites_case "the NetBox add-on crate (DEV-223)" "netbox_env" crates/shale-addon-
 suites_case "the NetBox environment" "netbox_env" tests/netbox-env/netbox-env.sh
 suites_case "the Immich add-on crate (DEV-224)" "immich_env" crates/shale-addon-immich/src/lib.rs
 suites_case "the Immich environment" "immich_env" tests/immich-env/immich-env.sh
-suites_case "the host side of the link sources' env suites names both" "netbox_env immich_env" src/link_env_tests/mod.rs
+suites_case "the KitchenOwl add-on crate (DEV-243)" "kitchenowl_env" crates/shale-addon-kitchenowl/src/lib.rs
+suites_case "the KitchenOwl environment" "kitchenowl_env" tests/kitchenowl-env/kitchenowl-env.sh
+suites_case "the host side of the add-ons' env suites names all three" "netbox_env immich_env kitchenowl_env" src/link_env_tests/mod.rs
+suites_case "the engine of shared lists names the KitchenOwl suite (DEV-243)" "kitchenowl_env" src/extension/lists/changes.rs
 suites_case "the XWiki add-on code" "xwiki_env" src/addon_xwiki/cli_tests.rs
 suites_case "the XWiki helper crate" "xwiki_env" crates/shale-addon-xwiki/src/writer.rs
 suites_case "the move of the XWiki export" "zammad::env_tests xwiki_env" src/addons/migrate_xwiki.rs
@@ -356,7 +370,7 @@ echo "${SHALE_MATRIX_TEST_SEED_BIN:-}" >> "$SCENARIO/seedbins"
 # is the Matrix lock held while this cargo runs (#921)? a build must see it free, the suite held
 if command -v flock >/dev/null 2>&1 && [ -n "${SHALE_MATRIX_ENV_LOCK_FILE:-}" ]; then
   if flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true 2>/dev/null; then _st=free; else _st=held; fi
-  case "$*" in *--no-run*) _what=warmup ;; build*) _what=seedbuild ;; *) _what=suite ;; esac
+  case "$*" in *--no-run*) _what=warmup ;; *--bins*) _what=programs ;; build*) _what=seedbuild ;; *) _what=suite ;; esac
   echo "$_what $_st" >> "$SCENARIO/lockstate"
 fi
 if [ -n "${FAKE_FAIL_SEED:-}" ] && [ "$1" = build ]; then echo "seed broke" >&2; exit 101; fi
@@ -367,7 +381,7 @@ case "$*" in *matrix_env*) echo "env_file=${SHALE_MATRIX_TEST_ENV_FILE:-} config
 case "$*" in *matrix_env*) echo "state=${SHALE_MATRIX_TEST_STATE_DIR:-} manifest=${SHALE_MATRIX_TEST_SEED_MANIFEST:-} recovery=${SHALE_MATRIX_TEST_ALICE_RECOVERY_KEY_FILE:-}" >> "$SCENARIO/matrix-tenant" ;; esac
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge netbox immich; do
+for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge netbox immich kitchenowl; do
   cat > "$TMP/runbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
@@ -390,6 +404,20 @@ SEED_BUILD="cargo build --locked --manifest-path tools/matrix-seed/Cargo.toml --
 MATRIX_HELPER="cargo build --locked -p shale-addon-matrix"
 
 # run_case <name> <expected calls, comma separated> [VAR=value…]: `run` with those variables
+# stands in for the real environment in every case: the XWiki suite asks for its setup too, and the CI's build job has no podman
+cat > "$TMP/runbin/ext-env.sh" <<'ENVSH'
+#!/bin/sh
+echo "ext $*" >> "$SCENARIO/calls"
+if [ "$1" = test ]; then
+  echo "TAP version 13"
+  echo "# tests 3"
+  echo "# pass ${FAKE_EXT_PASS:-3}"
+  echo "# fail ${FAKE_EXT_FAIL:-0}"
+  [ "${FAKE_EXT_FAIL:-0}" = 0 ]
+fi
+ENVSH
+chmod +x "$TMP/runbin/ext-env.sh"
+export SHALE_EXT_ENV_SH="$TMP/runbin/ext-env.sh"
 run_case() {
   local name=$1 want=$2 got code
   shift 2
@@ -399,7 +427,7 @@ run_case() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/runbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/runbin/immich-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/runbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/runbin/immich-env.sh" SHALE_KITCHENOWL_ENV_SH="$TMP/runbin/kitchenowl-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   # the helpers and the suites run at the same time (#448): the calls are compared as a set, the order is tested below
@@ -425,7 +453,8 @@ SMB_RUN="cargo test --locked --no-fail-fast -- --ignored smb_fuse_env --test-thr
 SMB_DOWN="smb reset"
 CAL_DOWN="caldav reset"
 MAIL_DOWN="mail reset"
-WARM="cargo test --locked --no-run --message-format=json-render-diagnostics"
+# the programs on their own before the warm-up (BUILD-084): two calls, always together
+WARM="cargo build --locked --bins --examples,cargo test --locked --no-run --message-format=json-render-diagnostics"
 MATRIX_RUN="cargo test --locked --no-fail-fast -- --ignored matrix_env --test-threads=1"
 ZAM_BUILD="cargo build --locked -p shale-addon-zammad"
 CAL_BUILD="cargo build --locked -p shale-addon-caldav"
@@ -449,11 +478,17 @@ IM_RUN="cargo test --locked --no-fail-fast -- --ignored immich_env --test-thread
 IM_DOWN="immich reset"
 run_case "an Immich list builds its helper and starts only the Immich stack (DEV-224)" \
   "$WARM,$IM_BUILD,$IM_DOWN,$IM_UP,$IM_RUN,$IM_DOWN" "SHALE_ENV_TESTS_SUITES=immich_env"
+KO_BUILD="cargo build --locked -p shale-addon-kitchenowl"
+KO_UP="kitchenowl up"
+KO_RUN="cargo test --locked --no-fail-fast -- --ignored kitchenowl_env --test-threads=1"
+KO_DOWN="kitchenowl reset"
+run_case "a KitchenOwl list builds its helper and starts only the KitchenOwl stack (DEV-243)" \
+  "$WARM,$KO_BUILD,$KO_DOWN,$KO_UP,$KO_RUN,$KO_DOWN" "SHALE_ENV_TESTS_SUITES=kitchenowl_env"
 XW_UP="xwiki up"
 XW_RUN="cargo test --locked --no-fail-fast -- --ignored xwiki_env --test-threads=1"
 XW_DOWN="xwiki reset"
 run_case "an XWiki list starts only the XWiki stack, no image (DEV-100)" \
-  "$WARM,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
+  "$WARM,ext setup,$XW_DOWN,$XW_UP,$XW_RUN,$XW_DOWN" "SHALE_ENV_TESTS_SUITES=xwiki_env"
 run_case "a Zammad list starts only the Zammad stack, no image (ZAM-088)" \
   "$WARM,$ZAM_BUILD,$ZAM_DOWN,$ZAM_UP,$ZAM_RUN,$ZAM_DOWN" "SHALE_ENV_TESTS_SUITES=zammad::env_tests"
 FG_UP="forge up forgejo lts gitea"
@@ -590,25 +625,12 @@ run_case "tex_install and tex_import ask for the image, and run on top of the li
 run_case "the refresh flag reaches the image build" \
   "$WARM,tex build --refresh,$TEX_RUN" "SHALE_ENV_TESTS_SUITES=tex_env" SHALE_ENV_TESTS_TEX_REFRESH=yes
 # the extension suite (CLIP-016 to CLIP-031): `ext-env.sh setup`, then `ext-env.sh test`; no cargo, no stack, so no warm-up either
-cat > "$TMP/runbin/ext-env.sh" <<'ENVSH'
-#!/bin/sh
-echo "ext $*" >> "$SCENARIO/calls"
-if [ "$1" = test ]; then
-  echo "TAP version 13"
-  echo "# tests 3"
-  echo "# pass ${FAKE_EXT_PASS:-3}"
-  echo "# fail ${FAKE_EXT_FAIL:-0}"
-  [ "${FAKE_EXT_FAIL:-0}" = 0 ]
-fi
-ENVSH
-chmod +x "$TMP/runbin/ext-env.sh"
-export SHALE_EXT_ENV_SH="$TMP/runbin/ext-env.sh"
 run_case "an extension list runs the environment's setup and its tests, and neither a stack nor cargo" \
   "ext setup,ext test" "SHALE_ENV_TESTS_SUITES=extension_env"
 run_case "the extension suite runs beside another one and the warm-up is for the other" \
   "$WARM,$MAIL_DOWN,$MAIL_UP,$MAIL_RUN,$MAIL_DOWN,ext setup,ext test" "SHALE_ENV_TESTS_SUITES=mail_env extension_env"
 run_case "unset runs every suite of the one list: the four stacks, Zammad, Paperless, XWiki, the forges, the image, the extension and Matrix, but not GitLab (#880, FRG-220)" \
-  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked --no-fail-fast -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP,$FG_UP,$FG_RUN,$FG_DOWN,$FG_DOWN,$NB_BUILD,$NB_UP,$NB_RUN,$NB_DOWN,$NB_DOWN,$IM_BUILD,$IM_UP,$IM_RUN,$IM_DOWN,$IM_DOWN"
+  "$WARM,$SEED_BUILD,$MATRIX_HELPER,$ZAM_BUILD,$CAL_BUILD,caldav reset,mail reset,$FJ_DOWN,$SMB_DOWN,$CAL_UP,$MAIL_UP,$FJ_UP,$SMB_UP,tex build,$CAL_RUN,$MAIL_RUN,$FJ_RUN,$SMB_RUN,$TEX_RUN,$MATRIX_RUN,$CAL_DOWN,$MAIL_DOWN,$FJ_DOWN,$SMB_DOWN,ext setup,ext test,ui down,ui down,ui image,cargo test --locked --no-fail-fast -- --ignored ui_env --test-threads=1,$ZAM_RUN,$ZAM_DOWN,$ZAM_DOWN,$ZAM_UP,$PAP_RUN,$PAP_DOWN,$PAP_DOWN,$PAP_UP,$XW_RUN,$XW_DOWN,$XW_DOWN,$XW_UP,$FG_UP,$FG_RUN,$FG_DOWN,$FG_DOWN,$NB_BUILD,$NB_UP,$NB_RUN,$NB_DOWN,$NB_DOWN,$IM_BUILD,$KO_BUILD,$IM_UP,$IM_RUN,$IM_DOWN,$IM_DOWN,$KO_UP,$KO_RUN,$KO_DOWN,$KO_DOWN"
 # spec: DEV-011 (#880): `suites` for a change of the CI files and the default of `run` come from ONE list, and every suite the
 # `case` of `run` knows is in it (a suite added to `run` and forgotten in the list would not run when the CI files change)
 known=$(awk '/^  run\)/ {r=1} r && /for suite in \$suites; do/ {f=1} f && /^ +[a-z_:]+\) need_[a-z]+=yes/ {n=$1; sub(/\)$/, "", n); print n} f && /^    done/ {exit}' "$SCRIPT")
@@ -664,7 +686,7 @@ run_fails() {
   : > "$SCENARIO/calls"
   OUT=$(env -u SHALE_ENV_TESTS_SUITES "$@" PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/runbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/runbin/immich-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/runbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/runbin/immich-env.sh" SHALE_KITCHENOWL_ENV_SH="$TMP/runbin/kitchenowl-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   code=$?
   if [ "$code" = 1 ] && [ ! -s "$SCENARIO/calls" ] && printf '%s' "$OUT" | grep -Fq -- "$needle"; then
@@ -689,7 +711,7 @@ mkdir -p "$SCENARIO"
 : > "$SCENARIO/calls"
 OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES=mail_env PATH="$TMP/runbin:$PATH" SCENARIO="$SCENARIO" \
   SHALE_CALDAV_ENV_SH="$TMP/runbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/runbin/mail-env.sh" \
-  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/runbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/runbin/immich-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+  SHALE_TEX_ENV_SH="$TMP/runbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/runbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/runbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/runbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/runbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/runbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/runbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/runbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/runbin/immich-env.sh" SHALE_KITCHENOWL_ENV_SH="$TMP/runbin/kitchenowl-env.sh" SHALE_XWIKI_ENV_SH="$TMP/runbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
   sh "$SCRIPT" run podman 2>&1)
 code=$?
 if [ "$code" = 1 ] && [ "$(paste -sd, "$SCENARIO/calls")" = "mail reset,mail up,mail status,mail reset" ]; then
@@ -706,6 +728,14 @@ cat > "$TMP/pbin/cargo" <<'CARGO'
 #!/bin/sh
 # cargo test --locked --no-fail-fast -- --ignored <suite> --test-threads=<n>: three lines of output, FAKE_SLEEP apart; FAKE_FAIL names a suite that fails
 # cargo build (the seeding tool of the Matrix suite): logged, FAKE_FAIL_SEED makes it fail
+if [ "$1" = build ] && [ "$3" = --bins ]; then
+  # the programs before the warm-up (BUILD-084): counted, and the order is checked
+  echo "programs begin $*" >> "$SCENARIO/events"
+  sleep "${FAKE_SLEEP:-0}"
+  echo "programs end" >> "$SCENARIO/events"
+  if [ -n "${FAKE_FAIL_PROGRAMS:-}" ]; then echo "programs broke" >&2; exit 101; fi
+  exit 0
+fi
 if [ "$1" = build ]; then
   # the Matrix helper (EXT-183) is its own event, so that the builds of the seeding tool and the add-on helpers are counted as before
   case "$*" in *shale-addon-matrix*) echo "matrix helper build" >> "$SCENARIO/events"; exit 0 ;; esac
@@ -727,18 +757,25 @@ echo "$*" >> "$SCENARIO/cargo.args"
 suite=$6
 echo "start $suite $7" >> "$SCENARIO/events"
 for i in 1 2 3; do echo "out $suite $i"; sleep "${FAKE_SLEEP:-0}"; done
+case "${FAKE_AFTER:-}" in "$suite "*)
+  i=0; while ! grep -Fxq -- "${FAKE_AFTER#* }" "$SCENARIO/events" || { [ "${FAKE_AFTER#* }" = "finish caldav reset" ] && [ "$(grep -c "^finish caldav reset$" "$SCENARIO/events")" -lt 2 ]; }; do
+    i=$((i + 1)); if [ "$i" -gt 100 ]; then echo "gave up: $FAKE_AFTER" >> "$SCENARIO/events"; break; fi; sleep 0.1
+  done ;;
+esac
+# time for a wrong take-down to show
+[ "${FAKE_LINGER:-}" != "$suite" ] || sleep 1
 echo "end $suite" >> "$SCENARIO/events"
 if [ "$suite" = "${FAKE_FAIL:-}" ]; then echo 'test result: FAILED. 0 passed; 1 failed; 0 ignored'; exit 101; fi
 if [ "$suite" = "${FAKE_NONE:-}" ]; then echo 'test result: ok. 0 passed; 0 failed; 0 ignored'; exit 0; fi
 echo 'test result: ok. 3 passed; 0 failed; 0 ignored'
 CARGO
-for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge netbox immich; do
+for name in caldav mail tex forgejo smb ui zammad paperless xwiki forge netbox immich kitchenowl; do
   cat > "$TMP/pbin/$name-env.sh" <<'ENVSH'
 #!/bin/sh
 n=$(basename "$0" -env.sh)
 [ "$n" != forgejo ] || [ "${SHALE_FORGEJO_ENV_HTTPS:-}" != yes ] || n=forgejo-https
 echo "begin $n $1" >> "$SCENARIO/events"
-case "$1" in reset|status) ;; *) sleep "${FAKE_SLEEP:-0}" || exit 1 ;; esac
+case "$1" in reset) sleep "${FAKE_RESET_SLEEP:-0}" || exit 1 ;; status) ;; *) sleep "${FAKE_SLEEP:-0}" || exit 1 ;; esac
 echo "finish $n $1" >> "$SCENARIO/events"
 case " ${FAKE_FAIL_HELPER:-} " in *" $n $1 "*) echo "$n $1 broke" >&2; exit 1 ;; esac
 ENVSH
@@ -758,7 +795,7 @@ par_run() {
   t0=$(date +%s%N)
   OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/pbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/pbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/pbin/immich-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/pbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/pbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/pbin/immich-env.sh" SHALE_KITCHENOWL_ENV_SH="$TMP/pbin/kitchenowl-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   CODE=$?
   t1=$(date +%s%N)
@@ -843,6 +880,40 @@ wait "$STOPPED"; CODE=$?; MS=0; OUT=$(cat "$SCENARIO/out")
 check "run: a run stopped while the Forgejo copies start takes both down and starts nothing more (DEV-196)" '
   [ "$CODE" != 0 ] && grep -qx "begin forgejo up" "$EVENTS" && ! grep -q "^begin forgejo-https up$" "$EVENTS" && both_reset && ! grep -q "^start " "$EVENTS"'
 
+# spec: DEV-034 (#1936): a stack goes down when the last suite that uses it ended, not with the last suite of the run. FAKE_AFTER
+# (`<suite> <event>`) holds the end of a suite back until that event is there, so the order does not depend on the time
+par_run "early take-down" FAKE_AFTER="mail_env finish caldav reset" SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
+# the break: drop the call of down_unused in collect
+check "run: a stack goes down once its suite ended, while another suite still runs (#1936)" '
+  [ "$CODE" = 0 ] && ! grep -q "^gave up" "$EVENTS" && [ "$(grep -c "^begin caldav reset$" "$EVENTS")" = 2 ] && [ "$(grep -c "^begin mail reset$" "$EVENTS")" = 2 ] &&
+  [ "$(tail -n 1 "$EVENTS")" = "finish mail reset" ]'
+par_run "shared stack" FAKE_AFTER="forge_gitlab_env finish caldav reset" SHALE_ENV_TESTS_SUITES="forge_env forge_gitlab_env addon_caldav::env_tests"
+# the break: drop forge_gitlab_env from users_of forge
+check "run: the stack of two suites stays until both ended (#1936)" '
+  [ "$CODE" = 0 ] && ! grep -q "^gave up" "$EVENTS" && [ "$(grep -c "^begin forge reset$" "$EVENTS")" = 2 ] &&
+  [ "$(grep -nx "begin forge reset" "$EVENTS" | tail -n 1 | cut -d: -f1)" -gt "$(nopos "end forge_gitlab_env")" ]'
+par_run "ui tests" FAKE_AFTER="ui_env end mail_env" SHALE_ENV_TESTS_SUITES="mail_env ui_env" FAKE_LINGER="ui_env"
+# the break: drop ui_env from users_of mail
+check "run: every stack stays while the UI tests run, which may attach any (#1936)" '
+  [ "$CODE" = 0 ] && [ "$(grep -nx "begin mail reset" "$EVENTS" | tail -n 1 | cut -d: -f1)" -gt "$(nopos "end ui_env")" ]'
+par_run "take-down failing" FAKE_FAIL_HELPER="caldav reset" FAKE_AFTER="mail_env finish caldav reset" SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
+# the break: count a stack as gone whatever its reset said
+check "run: a stack whose take-down failed is taken down again at the end (#1936)" '[ "$CODE" = 0 ] && [ "$(grep -c "^begin caldav reset$" "$EVENTS")" = 3 ]'
+
+# spec: DEV-034 (#1936): two signals: the stacks go down once and to the end
+N=$((N + 1)); export SCENARIO="$TMP/p$N"; mkdir -p "$SCENARIO"; EVENTS="$SCENARIO/events"; : > "$EVENTS"
+env SHALE_ENV_TESTS_SUITES=mail_env FAKE_SLEEP=20 FAKE_RESET_SLEEP=1 PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
+  SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" sh "$SCRIPT" run podman > "$SCENARIO/out" 2>&1 &
+STOPPED=$!
+i=0; while [ "$i" -lt 600 ] && ! grep -qx "begin mail up" "$EVENTS"; do i=$((i + 1)); sleep 0.1; done
+kill -TERM "$STOPPED" 2>/dev/null
+i=0; while [ "$i" -lt 600 ] && [ "$(grep -c "^begin mail reset$" "$EVENTS")" -lt 2 ]; do i=$((i + 1)); sleep 0.1; done
+kill -TERM "$STOPPED" $(pgrep -P "$STOPPED") 2>/dev/null
+wait "$STOPPED"; CODE=$?; MS=0; OUT=$(cat "$SCENARIO/out")
+# the break: drop the two `trap` lines at the top of cleanup
+check "run: a second signal neither ends the take-down nor starts it again (#1936)" '
+  [ "$CODE" = 1 ] && [ "$(grep -c "^begin mail reset$" "$EVENTS")" = 2 ] && [ "$(grep -c "^finish mail reset$" "$EVENTS")" = 2 ]'
+
 # the warm-up (#462): one cargo before any suite, so a fresh toolchain is installed once
 par_run "warm-up" FAKE_SLEEP=0.05
 check "run: the warm-up cargo test --locked --no-run runs before any suite and after the stacks and the image" '
@@ -852,6 +923,14 @@ check "run: the warm-up cargo test --locked --no-run runs before any suite and a
   [ "$(nopos "warmup end")" -lt "$(nopos "start mail_env --test-threads=1")" ] &&
   [ "$(nopos "warmup end")" -lt "$(nopos "start tex_env --test-threads=4")" ]'
 check "run: a successful warm-up does not print its log" '! printf "%s\n" "$OUT" | grep -q "warmup log line"'
+# spec: BUILD-084: the programs are built on their own, and finished, before `cargo test` builds anything: else two compilers of `shale`
+check "run: the programs are built once, with the examples, and that build ends before the warm-up begins (BUILD-084)" '
+  [ "$(grep -c "^programs begin build --locked --bins --examples$" "$EVENTS")" = 1 ] && [ "$(grep -c "^programs begin" "$EVENTS")" = 1 ] &&
+  [ "$(nopos "programs end")" -gt 0 ] && [ "$(nopos "programs end")" -lt "$(nopos "warmup begin")" ]'
+par_run "programs failing" FAKE_FAIL_PROGRAMS=yes
+check "run: a failing build of the programs fails the run, shows its log and starts no warm-up and no suite" '
+  [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo build of the programs .* failed" && printf "%s\n" "$OUT" | grep -q "programs broke" &&
+  ! grep -q "^warmup begin" "$EVENTS" && ! grep -q "^start " "$EVENTS"'
 par_run "warm-up failing" FAKE_FAIL_WARMUP=yes
 check "run: a failing warm-up fails the run, names the warm-up, shows its log and starts no suite" '
   [ "$CODE" = 1 ] && printf "%s\n" "$OUT" | grep -q "the cargo warm-up (cargo test --locked --no-run) failed" &&
@@ -1097,7 +1176,7 @@ if command -v flock >/dev/null 2>&1; then
     matrix_run "$MX" SHALE_ENV_TESTS_BUILD_FIRST=$bf
     wait
     lt_check "dev_011: SHALE_ENV_TESTS_BUILD_FIRST=$bf: the builds run without the Matrix lock, the suite with it, and it is free again" \
-      '[ "$(cat "$MX/rc")" = 0 ] && grep -qx "warmup free" "$MX/lockstate" && grep -qx "seedbuild free" "$MX/lockstate" && grep -qx "suite held" "$MX/lockstate" && ! grep -q "^\(warmup\|seedbuild\) held" "$MX/lockstate" && flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
+      '[ "$(cat "$MX/rc")" = 0 ] && grep -qx "programs free" "$MX/lockstate" && grep -qx "warmup free" "$MX/lockstate" && grep -qx "seedbuild free" "$MX/lockstate" && grep -qx "suite held" "$MX/lockstate" && ! grep -q "^\(programs\|warmup\|seedbuild\) held" "$MX/lockstate" && flock -n "$SHALE_MATRIX_ENV_LOCK_FILE" true && [ ! -f "$SHALE_MATRIX_ENV_LOCK_FILE.who" ]'
   done
 
   # a failing suite frees the lock and takes its note away

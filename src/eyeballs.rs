@@ -214,7 +214,7 @@ mod tests {
     fn sec_099_the_real_connect_reaches_a_listener() {
         let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
-        let stream = connect(&[std::net::Ipv4Addr::LOCALHOST.into()], port, Duration::from_secs(10)).unwrap();
+        let stream = connect(&[std::net::Ipv4Addr::LOCALHOST.into()], port, test_dir::HANG_GUARD).unwrap();
         assert_eq!(stream.peer_addr().unwrap().port(), port);
     }
 }

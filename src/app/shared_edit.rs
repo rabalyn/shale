@@ -99,7 +99,7 @@ impl ShaleApp {
             Reply::Copy(note) => self.save_copy_for_note(file, &note),
             Reply::Cancel => {
                 // the file stays as it was (VAULT-063): the buffer takes what is on disk
-                self.reload_drawing_dropping_edits(file);
+                self.reload_drawing_from_outside(file);
                 self.toast_note(format!("“{}” is shared by several notes and was not changed", rel_to_string(file)), file.to_path_buf());
             }
         }
@@ -108,7 +108,7 @@ impl ShaleApp {
     /// "Make a copy for this note" (VAULT-064): the edited drawing goes into a new file, only the link
     /// of `note` follows it, and the shared file keeps its bytes; the copy opens.
     pub(in crate::app) fn save_copy_for_note(&mut self, file: &Path, note: &Path) {
-        let text = match self.drawings.get(file).map(|d| d.file_text()) {
+        let text = match self.drawings.get_mut(file).map(|d| d.text_to_save()) {
             Some(Ok(t)) => t,
             Some(Err(e)) => return self.toast_note(format!("Could not make a copy of “{}”: {e}", rel_to_string(file)), file.to_path_buf()),
             None => return,
@@ -133,7 +133,7 @@ impl ShaleApp {
             }),
             None => false,
         };
-        self.reload_drawing_dropping_edits(file);
+        self.reload_drawing_from_outside(file);
         self.open(&dest, false);
         if linked {
             let text = format!("Saved a copy for “{}” as “{}”; the other notes keep “{}”", rel_to_string(note), rel_to_string(&dest), rel_to_string(file));
@@ -152,7 +152,7 @@ impl ShaleApp {
         let dest = shared_edit::copy_path(&v.root, note, file, &sources);
         let abs = v.abs_checked(&dest).map_err(|e| e.to_string())?;
         if let Some(dir) = abs.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            crate::fsutil::make_dirs_in(&v.root, dir).map_err(|e| e.to_string())?;
         }
         crate::fsutil::create_new(&abs, text.as_bytes()).map_err(|e| e.to_string())?;
         v.rescan();

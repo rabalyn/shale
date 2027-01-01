@@ -614,7 +614,7 @@ pub mod tests {
     impl SmtpConnector for Gated {
         fn connect(&self) -> Result<Smtp, SmtpError> {
             let _ = self.reached.send(());
-            let _ = self.gate.lock().unwrap().recv_timeout(std::time::Duration::from_secs(20));
+            let _ = self.gate.lock().unwrap().recv_timeout(test_dir::HANG_GUARD);
             self.inner.connect()
         }
     }
@@ -637,7 +637,7 @@ pub mod tests {
                 drop(task);
                 r
             });
-            reached.recv_timeout(std::time::Duration::from_secs(20)).expect("the mail is on its way");
+            reached.recv_timeout(test_dir::HANG_GUARD).expect("the mail is on its way");
             during();
             job.join().unwrap()
         })

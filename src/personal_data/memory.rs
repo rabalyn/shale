@@ -45,7 +45,7 @@ impl Memory {
         let path = Self::path(root);
         let bytes = serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?;
         if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+            crate::fsutil::make_dirs_for(root, dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         }
         crate::fsutil::write_atomic(&path, &bytes).map_err(|e| format!("could not write {}: {e}", path.display()))
     }

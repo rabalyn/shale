@@ -1,0 +1,79 @@
+format = 1
+name = "Desktop computer"
+description = "A workstation or office PC."
+role = "other"
+picture = "desktop"
+way = "source"
+keywords = ["computer", "pc"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dp-out"
+kind = "displayport"
+dir = "out"
+side = "right"
+label = "DisplayPort out"
+
+[[ports]]
+id = "hdmi-out"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI out"
+
+[[ports]]
+id = "usb-1"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 1"
+
+[[ports]]
+id = "usb-2"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 2"
+
+[[ports]]
+id = "usb-3"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 3"
+
+[[ports]]
+id = "usb-4"
+kind = "usb"
+dir = "out"
+side = "right"
+label = "USB 4"
+
+[[ports]]
+id = "audio-out"
+kind = "audio-analog"
+dir = "out"
+side = "right"
+label = "Audio out"
+
+[[ports]]
+id = "mic-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Mic in"
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

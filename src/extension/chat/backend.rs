@@ -164,15 +164,25 @@ impl ProtocolChatBackend {
     }
 }
 
-/// The host a sign-in target names: the server of a user ID (`@ada:example.org`), the host of an address, or the name itself. The first host of an account is the
-/// one the person typed, so it is on the account's list before the helper starts (EXT-172).
-fn target_host(target: &str) -> Option<String> {
+/// The server a sign-in target names, as host and port: of a user ID (`@anna:example.org:8448`), of an address, or of the name itself; 443 when an `https` address
+/// or a name has no port. It is what the add-on contacts first. The first server of an account is the one the person typed, so it is on the account's list before the
+/// helper starts, with this port and no other (EXT-172). A broken port or anything else that names no server is None.
+pub(super) fn target_server(target: &str) -> Option<(String, u16)> {
     let t = target.trim();
-    let name = match t.split_once("://") {
-        Some((_, rest)) => rest.split('/').next().unwrap_or(rest),
-        None => t.rsplit_once(':').filter(|_| t.starts_with('@')).map_or(t, |(_, server)| server),
+    let url = if t.contains("://") {
+        t.to_string()
+    } else {
+        // the server of a user ID follows the first colon (the name of the person has none); a server name has no path
+        let name = match t.strip_prefix('@') {
+            Some(user) => user.split_once(':')?.1,
+            None => t,
+        };
+        if name.ends_with(':') || name.contains(['/', '?', '#']) {
+            return None;
+        }
+        format!("https://{name}")
     };
-    crate::http_curl::normalize_host(name.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(name, |(h, _)| h)).ok()
+    crate::http_curl::Origin::parse(&url).ok().filter(|o| o.port != 0).map(|o| (o.host, o.port))
 }
 
 /// The accounts a sign-in made. What is still here when it is dropped belongs to no signed-in account: its entry in the keyring goes, also after a panic (#1604).
@@ -198,8 +208,8 @@ fn sign_in(inner: &Inner, target: &str, legacy: bool, cancel: &AtomicBool) -> Re
         let account = format!("{}-{}", inner.env.addon, crate::random::random_hex(6));
         made.accounts.push(account.clone());
         inner.env.link.allow_account(&account);
-        if let Some(host) = target_host(target) {
-            inner.hosts.set_own(&account, vec![(host, 443)]);
+        if let Some(server) = target_server(target) {
+            inner.hosts.set_own(&account, vec![server]);
         }
         account
     };

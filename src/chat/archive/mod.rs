@@ -31,6 +31,7 @@ pub mod open;
 pub mod owned;
 pub mod purge;
 pub mod questions;
+mod raw_diagram;
 pub mod reach;
 pub mod render;
 pub mod rules;
@@ -38,6 +39,8 @@ pub mod save;
 pub mod search;
 pub mod state;
 pub mod transcript;
+#[cfg(test)]
+mod transcript_own_tests;
 pub mod ui;
 
 use crate::vault::Vault;
@@ -66,6 +69,11 @@ pub trait NoteIo {
     fn tree(&self) -> io::Result<&crate::git::TreeGuard>;
     /// The text of a note that is open in a tab, when it is (its buffer may hold more than the file).
     fn open_text(&self, rel: &Path) -> Option<&str>;
+    /// Every file that is open (notes, drawings, text files, diagrams), as it stands in the window, saved or not; without a text when it has unsaved changes and what it holds cannot
+    /// be told (#1889). None where nothing is open.
+    fn open_files(&self) -> Vec<(PathBuf, Option<String>)> {
+        vec![]
+    }
     /// Make a note; never replaces one.
     fn create(&mut self, rel: &Path, text: &str) -> io::Result<PathBuf>;
     /// Change a note: `f` gets its text as it is now and returns the new text, or None for no change.

@@ -181,7 +181,7 @@ fn stand_in_redirecting(files: Vec<(&'static str, Vec<u8>)>, redirect_to: Option
 impl Server {
     /// Wait for the connection that sent an endless body to end.
     fn wait_ended(&self) {
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + test_dir::HANG_GUARD;
         while !self.ended.load(Ordering::SeqCst) && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(20));
         }

@@ -39,9 +39,9 @@ fn app_with_remote(tag: &str) -> (ShaleApp, test_dir::TestDir, std::path::PathBu
 
 fn wait(app: &mut ShaleApp) {
     let ctx = egui::Context::default();
-    let t = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while app.sync.running() || app.sync.ignore.running() {
-        assert!(t.elapsed() < Duration::from_secs(30), "the job did not finish");
+        assert!(Instant::now() < end, "the job did not finish");
         std::thread::sleep(Duration::from_millis(10));
         app.sync_tick(&ctx);
     }

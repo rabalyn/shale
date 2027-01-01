@@ -13,7 +13,6 @@ use crate::ui_test_support::Headless;
 use serde_json::json;
 use shale_source_protocol::{methods, AccountSchema, PruneAction};
 use std::sync::Arc;
-use std::time::Duration;
 use test_dir::TestDir;
 
 /// The add-on of the test (its own id: what a wired add-on registers is kept by id for the whole run, and the tests of a process run side by side).
@@ -102,7 +101,7 @@ fn ext_412_the_window_hands_the_retention_of_its_frame_to_the_line_before_it_sta
     // the person changes it again, and the sync ends: no frame has seen either yet
     w.set_retention(7, RetentionAction::Anonymize);
     w.script.hold(&[]);
-    let answer = w.app.addons_app.request(ID, RELEASE, json!({})).expect("the add-on is started").wait(Duration::from_secs(60)).expect("an answer in time");
+    let answer = w.app.addons_app.request(ID, RELEASE, json!({})).expect("the add-on is started").wait(test_dir::HANG_GUARD).expect("an answer in time");
     assert!(answer.is_ok(), "{answer:?}");
     wait_for("the sync of the first account to end", || !w.app.addons_app.poll_syncs().is_empty());
     // the one frame in which the add-on is free: it hands over the setting of this frame, before the line starts the cleanup, so the cleanup leaves with 7, not with 5

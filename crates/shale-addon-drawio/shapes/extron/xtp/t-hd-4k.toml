@@ -1,0 +1,68 @@
+format = 1
+name = "XTP T HD 4K"
+title = "XTP transmitter for HDMI"
+description = "Sends HDMI, audio and control over one twisted-pair cable."
+role = "transmitter"
+keywords = ["xtp", "transmitter"]
+source = "Specifications XTP T HD 4K, 5741-D8; XTP II systems brochure rev. G6 (article number)"
+body = "box"
+
+[[variants]]
+article = "60-1524-12"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "hdmi-loop"
+kind = "hdmi"
+dir = "out"
+side = "right"
+label = "HDMI loop out"
+
+[[ports]]
+id = "xtp-out"
+kind = "xtp"
+dir = "out"
+side = "right"
+label = "XTP out"
+
+[[ports]]
+id = "rs232-ir"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232 / IR over XTP"
+modes = ["ir"]
+
+[[ports]]
+id = "lan"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "LAN (pass-through)"
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

@@ -49,7 +49,13 @@ impl T {
         self.hl.text.iter().any(|(t, _)| t.contains(text))
     }
 
+    /// Clicks the button `label` of the page, once the description lines are there: they come from a job of their own (EXT-150), and what is
+    /// drawn below them moves then.
     fn click(&mut self, label: &str) {
+        poll_until("the description lines have come", || {
+            self.hl.frames(&mut self.app, 1);
+            self.app.addons_app.sinks.describing.values().all(|d| d.is_answered())
+        });
         // the note bar of the note behind the page has a "Check the connection" too: the page's own button is the lowest
         let r = self.hl.labels(&mut self.app, label).pop().unwrap_or_else(|| panic!("no {label:?} on screen"));
         self.hl.click(&mut self.app, r.center(), PointerButton::Primary);
@@ -261,4 +267,20 @@ fn edit_485_the_note_property_of_a_sink_that_is_on_is_offered_with_true_and_fals
     assert!(offers.names(rel, head).iter().any(|e| e.value == ADDON), "the sink names its property");
     let values: Vec<String> = offers.values(rel, head, ADDON).iter().map(|e| e.value.clone()).collect();
     assert_eq!(values, ["true", "false"]);
+}
+
+// spec: EXT-150
+#[test]
+fn ext_150_the_buttons_stay_where_they_are_when_the_description_comes() {
+    let mut t = T::new(Kit::new("ui-place", "http://127.0.0.1:1", true));
+    poll_until("the description lines have come", || {
+        t.hl.frames(&mut t.app, 1);
+        t.app.addons_app.sinks.describing.values().all(|d| d.is_answered())
+    });
+    let places = |t: &mut T| ["Check the connection", "Dry run", "Push to the XWiki"].map(|label| t.hl.labels(&mut t.app, label).pop().unwrap_or_else(|| panic!("no {label:?} on screen")));
+    assert!(t.shows("Example: Docs / Guide"), "{:?}", t.hl.text);
+    let after = places(&mut t);
+    t.app.addons_app.sinks.describing.get_mut(&key()).unwrap().lines.clear();
+    assert!(!t.shows("Example: Docs / Guide"), "the page as it is before the answer");
+    assert_eq!(places(&mut t), after, "to fail: draw the lines above the buttons");
 }

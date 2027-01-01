@@ -76,7 +76,7 @@ pub(super) fn index(vault: &Path, folders: &[String]) -> Option<Arc<Index>> {
     }
     // (taken before the vault is read: what is written from here on is younger than this)
     let since = SystemTime::now().checked_sub(SETTLED)?;
-    let opened = Vault::open(vault).ok()?;
+    let opened = Vault::open_existing(vault).ok()?;
     #[cfg(test)]
     count(1, opened.notes.len(), 0);
     let index = Arc::new(Index { known: Known::of_vault(&opened, &settings), links: Links::of(&opened, folders) });

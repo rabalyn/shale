@@ -135,7 +135,7 @@ fn tex_step(ui: &mut Ui, st: &mut TexState, cfg: &TexConfig, acts: &mut Vec<Act>
                     }
                 }
             }
-            crate::theme::prose(ui, muted(format!("(Details: {why})")).size(11.0));
+            crate::theme::prose(ui, muted(format!("(Details: {why})")));
         }
     }
     if let Some(n) = &st.notice {
@@ -216,13 +216,13 @@ fn logo_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
             crate::theme::paragraph(ui, "The templates put the university's logo on the title page. The logo may not be shipped with Shale or with the templates, so you need to get it yourself.");
             crate::theme::paragraph(ui, "Members of the TU Darmstadt can get it from the university library's page about LaTeX at the corporate design of the university (in the university network, or through its VPN):");
             ui.horizontal(|ui| {
-                crate::theme::prose(ui, muted(LOGO_PAGE).size(11.0));
+                crate::theme::prose(ui, muted(LOGO_PAGE));
             });
             ui.horizontal(|ui| {
                 if ui.button("Open that page").clicked() {
                     acts.push(Act::OpenLogoPage);
                 }
-                crate::theme::prose(ui, muted(format!("Direct download in the university network: {LOGO_DOWNLOAD}")).size(11.0));
+                crate::theme::prose(ui, muted(format!("Direct download in the university network: {LOGO_DOWNLOAD}")));
             });
             crate::theme::paragraph(ui, "Then give the file to Shale: drag it onto this window, or type or paste where it is.");
             ui.horizontal(|ui| {
@@ -332,7 +332,7 @@ fn accent_swatches(ui: &mut Ui, st: &mut TexState) {
                 }
                 let on = st.setup.details.accent == s.code;
                 let colour = Color32::from_rgb(s.rgb[0], s.rgb[1], s.rgb[2]);
-                let text = egui::RichText::new(&s.code).size(11.0).color(contrast(s.rgb));
+                let text = egui::RichText::new(&s.code).color(contrast(s.rgb));
                 let stroke = if on { egui::Stroke::new(2.5, theme::palette().accent) } else { egui::Stroke::new(1.0, theme::palette().border) };
                 if ui.add(egui::Button::new(text).fill(colour).stroke(stroke).min_size(egui::vec2(34.0, 24.0))).on_hover_text(format!("{} (#{:02X}{:02X}{:02X})", s.code, s.rgb[0], s.rgb[1], s.rgb[2])).clicked() {
                     st.setup.details.accent = s.code.clone();
@@ -371,11 +371,11 @@ fn test_step(ui: &mut Ui, st: &mut TexState, acts: &mut Vec<Act>) {
             crate::theme::problem(ui, "The test page did not work.");
             crate::theme::problem(ui, &f.headline);
             for p in f.problems.iter().take(6) {
-                ui.label(egui::RichText::new(p).monospace().size(12.0));
+                ui.label(egui::RichText::new(p).monospace());
             }
             if !f.log_tail.is_empty() {
                 egui::CollapsingHeader::new("The end of the log").id_salt("setup-log").show_pointer(ui, |ui| {
-                    ui.add(egui::Label::new(egui::RichText::new(&f.log_tail).monospace().size(11.0)).wrap());
+                    ui.add(egui::Label::new(egui::RichText::new(&f.log_tail).monospace()).wrap());
                 });
             }
             if !f.document.tex.is_empty() && ui.button("Save the .tex").on_hover_text("Write main.tex and its files into a folder of the vault's exports folder, to debug it with your own TeX").clicked() {
@@ -461,7 +461,7 @@ fn save_failed_tex(st: &mut TexState) {
         st.setup.message = Some(Notice::new(crate::i18n::tr("export-tree-busy"), false));
         return;
     };
-    let saved = crate::vault::ExportPlace::of(&vault.root, &target, Some(&tree)).map_err(|e| e.to_string()).and_then(|place| save_tex(f, place));
+    let saved = crate::vault::ExportPlace::of(&vault.root, &target, Some(&tree)).map_err(|e| e.to_string()).and_then(|place| save_tex(f, &vault.root, place));
     drop(tree);
     match saved {
         Ok(dir) => st.setup.saved_tex = Some(dir),

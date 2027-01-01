@@ -2,23 +2,6 @@
   "gotosocial_version": "0.22.6",
   "gaps": [
     {
-      "id": "notification-ids",
-      "title": "Notifications have numbers as ids, so the read marker works",
-      "kind": "answer",
-      "feature": "Unread dots in the Notifications feed and marking notifications as read (SOC-079)",
-      "catches": [
-        "GET /api/v1/notifications: the field id of each entry is a number; the parameters max_id, min_id and since_id are turned back",
-        "GET /api/v1/markers: notifications.last_read_id is a number",
-        "POST /api/v1/markers: notifications.last_read_id is turned back before it goes on"
-      ],
-      "evidence": [
-        "https://codeberg.org/superseriousbusiness/gotosocial/raw/tag/v0.22.6/docs/api/swagger.yaml (get /api/v1/notifications: ids such as 01FC0SKA48HNSVR6YKZCQGS2V8)",
-        "src/social/notifications.rs:278, :289, :327"
-      ],
-      "checked_by": "source",
-      "clip": "feeds-tour"
-    },
-    {
       "id": "quote-posts-read",
       "title": "Posts that quote another post",
       "kind": "answer",

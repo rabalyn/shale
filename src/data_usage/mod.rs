@@ -86,6 +86,8 @@ pub struct Places {
     pub matrix_root: PathBuf,
     /// `<data folder>/shale/chat-undelivered.json`: the plain owner-only file of chat messages that could not leave (CHAT-565, SEC-102)
     pub chat_held: PathBuf,
+    /// `<data folder>/shale/addon-host`: the core's place for each add-on, where the kept shared lists are (EXT-567)
+    pub addon_host: PathBuf,
 }
 
 impl Places {
@@ -111,6 +113,7 @@ impl Places {
             linked: Default::default(),
             matrix_root: root.join("matrix"),
             chat_held: root.join(crate::chat::undelivered::FILE_NAME),
+            addon_host: root.join("addon-host"),
         }
     }
 

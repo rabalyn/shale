@@ -84,6 +84,84 @@ fn a_vault_without_git_gets_a_separate_git_dir_and_only_the_id_file_in_the_vault
     assert!(!is_repo_here(&h.vault));
 }
 
+// spec: SYNC-265
+// the break: leave out the look at the start of `snapshot_held` (git then fails in the folder, or a history is made for it)
+#[test]
+fn sync_265_a_history_step_of_a_vault_that_is_not_there_waits_and_makes_nothing() {
+    let h = setup("hist-gone");
+    write(&h.vault, "Note.md", "one\n");
+    let repo = h.repo();
+    let before = committed(h.snap(&repo, Reason::Save, &["Note.md"]));
+    let elsewhere = h.vault.with_file_name("elsewhere");
+    fs::rename(&h.vault, &elsewhere).unwrap();
+    for (reason, paths) in [(Reason::Delete, ["Note.md"].as_slice()), (Reason::Initial, &[])] {
+        assert!(matches!(h.snap(&repo, reason, paths), Outcome::Busy(why) if why.contains("vault")));
+    }
+    assert!(!h.vault.exists(), "the folder is not made again");
+    fs::rename(&elsewhere, &h.vault).unwrap();
+    assert_eq!(repo.ok(&osv!["rev-parse", "HEAD"]).unwrap().text(), before);
+    assert_eq!(h.files_in_head(&repo), ["Note.md"]);
+}
+
+// spec: SYNC-265, SYNC-264
+// the break: leave out the `reset` in `went_away`: the next step commits the files as deleted
+#[test]
+fn sync_265_a_drive_that_goes_while_git_adds_is_taken_back_out_of_the_index() {
+    let h = setup("hist-went");
+    h.env.git(&h.vault, &["init", "--quiet"]);
+    write(&h.vault, "Note.md", "one\n");
+    write(&h.vault, "Disk/Far.md", "far\n");
+    let repo = h.repo();
+    committed(h.snap(&repo, Reason::Save, &["Note.md", "Disk/Far.md"]));
+    let disk = h.vault.join("Disk");
+    crate::git::drives::testing::mount(&disk);
+    crate::git::drives::note(&h.env.git, &h.vault).unwrap();
+    let specs = [names::literal(Path::new("Disk/Far.md"))];
+    assert_eq!(went_away(&repo, &specs, &[]).unwrap(), None, "it is there");
+    // the drive goes, and git has staged its file as deleted
+    crate::git::drives::testing::unmount(&disk);
+    fs::remove_file(disk.join("Far.md")).unwrap();
+    repo.ok(&osv!["add", "-A", "--", "Disk/Far.md"]).unwrap();
+    assert!(!repo.ok(&osv!["diff", "--cached", "--name-only"]).unwrap().text().is_empty());
+    let why = went_away(&repo, &specs, &[]).unwrap().expect("a reason");
+    assert!(why.contains("\"Disk\""), "{why}");
+    assert!(repo.ok(&osv!["diff", "--cached", "--name-only"]).unwrap().text().is_empty(), "nothing of it is staged");
+    // a drive that was away at the plan already is no news: the plan left its files out
+    assert_eq!(went_away(&repo, &specs, &[PathBuf::from("Disk")]).unwrap(), None);
+    crate::git::drives::drop_folder(&h.vault, Path::new("Disk")).unwrap();
+}
+
+// spec: SYNC-264
+// the break: list the files after every step in `snapshot_held` (the counts), or leave the note out (the drive that goes is not known)
+#[test]
+fn sync_264_a_history_step_that_committed_notes_the_drives_of_a_vault_that_never_syncs_and_one_that_changed_nothing_lists_no_files() {
+    use crate::git::drives::{away, testing};
+    let h = setup("hist-notes-drives");
+    write(&h.vault, "Note.md", "one\n");
+    write(&h.vault, "Disk/Far.md", "far\n");
+    let disk = h.vault.join("Disk");
+    testing::mount(&disk);
+    let repo = h.repo();
+    assert!(repo.git_dir.is_some(), "a history of its own, outside the vault");
+    let start = testing::LISTED.with(|n| n.get());
+    let listed = || testing::LISTED.with(|n| n.get()) - start;
+    committed(h.snap(&repo, Reason::Save, &["Note.md", "Disk/Far.md"]));
+    assert_eq!(listed(), 1);
+    testing::unmount(&disk);
+    assert_eq!(away(&h.vault).unwrap(), [PathBuf::from("Disk")]);
+    testing::mount(&disk);
+    // nothing changed: nothing is listed
+    assert_eq!((h.snap(&repo, Reason::Save, &["Note.md"]), listed()), (Outcome::Unchanged, 1));
+    // a history of before the note existed: once
+    testing::forget(&h.vault);
+    assert_eq!((h.snap(&repo, Reason::Save, &["Note.md"]), listed()), (Outcome::Unchanged, 2));
+    assert_eq!((h.snap(&repo, Reason::Save, &["Note.md"]), listed()), (Outcome::Unchanged, 2));
+    write(&h.vault, "Note.md", "two\n");
+    committed(h.snap(&repo, Reason::Save, &["Note.md"]));
+    assert_eq!(listed(), 3);
+    testing::unmount(&disk);
+}
+
 fn is_repo_here(v: &Path) -> bool {
     v.join(".git").exists()
 }

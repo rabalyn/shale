@@ -37,7 +37,18 @@ impl ShaleApp {
         // Esc goes to the innermost layer: a picture shown fullscreen in the preview closes first (KEY-062)
         let esc = crate::overlay::may_take_esc(ui.ctx(), open.id);
         let outcome = ui.input_mut(|i| open.keys(i, esc));
+        let resized = std::mem::take(&mut open.resized_by_key).then_some(open.size);
+        if let Some(size) = resized {
+            self.keep_preview_size(size);
+        }
         self.link_preview_outcome(outcome);
+    }
+
+    /// The size is a setting that every preview uses; it is kept when a drag ends and after each key (EDIT-037).
+    fn keep_preview_size(&mut self, size: Vec2) {
+        self.cfg.link_preview_width = size.x.round() as u32;
+        self.cfg.link_preview_height = size.y.round() as u32;
+        self.save_config();
     }
 
     /// The keys of the preview lead to one of three outcomes; this is the one place that does what they
@@ -74,6 +85,15 @@ impl ShaleApp {
             return Some((editor.vim.cursor, false));
         }
         editor.selection_chars(ctx).map(|(at, _)| (at, true))
+    }
+
+    /// The action "Follow the link under the cursor" (EDIT-023): the editor does at its next frame what a click there does.
+    pub(super) fn follow_link_key(&mut self, ctx: &egui::Context) {
+        let Some((cursor, _)) = self.preview_cursor(ctx) else { return };
+        if let Some(t) = self.tabbar.tabs.get_mut(self.tabbar.active) {
+            t.editor.key_follow(cursor, ctx.cumulative_frame_nr());
+            ctx.request_repaint();
+        }
     }
 
     /// The action `normal.link_preview` (EDIT-033) and the command "Preview the link at the cursor" (EXT-438): open the
@@ -256,8 +276,9 @@ impl ShaleApp {
         let (size, pad, anchor, id) = (open.size, open.pad, open.anchor, open.id);
         let x = (anchor.min.x + open.shift_x).min(screen.right() - size.x - 8.0).max(screen.left() + 8.0);
         // below the cursor row, above it when the room below is too small and the room above is not
+        let shift_y = open.shift_y;
         let below = anchor.max.y + 4.0 + size.y <= screen.bottom() - 8.0 || anchor.min.y - 4.0 - size.y < screen.top();
-        let (pos, pivot) = if below { (Pos2::new(x, anchor.max.y + 4.0), Align2::LEFT_TOP) } else { (Pos2::new(x, anchor.min.y - 4.0), Align2::LEFT_BOTTOM) };
+        let (pos, pivot) = if below { (Pos2::new(x, anchor.max.y + 4.0 + shift_y), Align2::LEFT_TOP) } else { (Pos2::new(x, anchor.min.y - 4.0 + shift_y), Align2::LEFT_BOTTOM) };
         let stroke = stroke_of(open.focused);
         let (scenes, media) = (&mut self.scenes, &self.media);
         let pictures = self.addons_app.link_pictures();
@@ -294,10 +315,7 @@ impl ShaleApp {
             if ended {
                 open.resizing = false;
                 let size = open.size;
-                // the size is a setting that every preview uses; it is kept when the drag ends
-                self.cfg.link_preview_width = size.x.round() as u32;
-                self.cfg.link_preview_height = size.y.round() as u32;
-                self.save_config();
+                self.keep_preview_size(size);
             }
         }
         if let Some((a, from)) = clicked {

@@ -359,7 +359,7 @@ fn vault_038_a_vault_whose_folder_is_missing_is_greyed_out_and_is_never_created(
     w.settle();
     assert!(!w.app.vault_load.is_loading() && !w.dir("two").exists(), "the load fails and does not make the folder");
     assert_eq!(w.root(), Some(w.dir("one")), "the open vault stays");
-    assert!(w.toasted("its folder is missing"), "{:?}", w.app.toasts);
+    assert!(w.toasted("is not there"), "{:?}", w.app.toasts);
     // Rename works as for any entry
     w.click("two", PointerButton::Secondary);
     assert!(w.painted("Rename"));

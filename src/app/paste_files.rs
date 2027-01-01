@@ -68,6 +68,14 @@ impl ShaleApp {
             self.toast(message);
         }
         self.ask_wakes(ctx);
+        // the keys that the polls of the views left for later (KEY-091)
+        crate::typed_ahead::keep(ctx, self.keymap.take_rest());
+        // nothing has a menu where the menu key was pressed: what was typed behind it is dropped (KEY-092)
+        if crate::clickable::menu_key::pressed(ctx) {
+            crate::typed_ahead::forget(ctx);
+        }
+        // last: what has the focus now is what the keys wait for (KEY-092)
+        crate::typed_ahead::end_frame(ctx);
     }
 
     /// The copies of the pastes handed over in this frame.

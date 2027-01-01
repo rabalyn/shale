@@ -253,6 +253,25 @@ fn ppl_041_the_command_insert_group_asks_the_group_then_the_link_or_the_people_a
     assert!(w.buffer("Host.md").contains("> [!group] [[Team A]]\n> - [[Anna]]\n> - [[Ben]]"), "{}", w.buffer("Host.md"));
 }
 
+// spec: PPL-080, PPL-045
+#[test]
+fn ppl_080_the_third_choice_of_insert_group_writes_tick_boxes_and_a_member_added_later_gets_one_too() {
+    // the break: in `How::of_choice` answer `How::People` for 2
+    let mut w = W::new("boxes");
+    w.app.open(Path::new("Host.md"), false);
+    w.hl.frames(&mut w.app, 3);
+    let mut flow = Flow::new("shale", "group.insert", Context::default());
+    flow.answers.push(Answer::Choice(0));
+    flow.answers.push(Answer::Choice(2));
+    w.app.palette_insert_group(&flow);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.buffer("Host.md").contains("> - [ ] [[Anna]]\n> - [ ] [[Ben]]"), "{}", w.buffer("Host.md"));
+    w.app.save_note(crate::git::TreeGuard::shared_test(), Path::new("Host.md"));
+    w.edit("Adressbuch/Team A.md", swapped);
+    let added = format!("> - [ ] <mark style=\"background: #c6efce;\">[[Cara]] (added {})</mark>", w.day);
+    assert!(w.buffer("Host.md").contains(&added), "{}", w.buffer("Host.md"));
+}
+
 // spec: PPL-039, PPL-041
 #[test]
 fn ppl_041_the_template_question_lists_the_groups_marked_as_groups_and_no_group_is_a_person() {
@@ -379,4 +398,29 @@ fn ppl_074_a_person_removed_and_back_before_the_answer_has_the_line_as_it_was() 
     assert!(w.read("Meeting.md").contains(&w.removed("Ben")));
     w.edit("Adressbuch/Team A.md", with_ben);
     assert_eq!((w.read("Meeting.md"), w.read("Plan.md")), (MEETING.to_string(), PLAN.to_string()));
+}
+
+/// A window with a second address book that has its own Team A, of Dana only.
+fn two_teams(tag: &str) -> W {
+    let mut w = W::with(tag, &[("Work/Dana.md", "---\ntype: person\n---\n"), ("Work/Team A.md", "---\ntype: group\nmembers:\n  - \"[[Dana]]\"\n---\n")]);
+    let book = |name: &str, folder: &str| crate::vault_state::AddressBook { name: name.into(), folder: folder.into(), ..Default::default() };
+    w.app.vdata.settings.address_books = vec![book("Home", "Adressbuch"), book("Work", "Work")];
+    w
+}
+
+// spec: PPL-041
+#[test]
+fn ppl_041_the_command_lists_two_groups_of_one_name_with_their_books_and_the_second_inserts_its_own_people() {
+    // the break: in `labelled` let `shared` answer false
+    let mut w = two_teams("same-command");
+    w.app.open(Path::new("Host.md"), false);
+    w.hl.frames(&mut w.app, 3);
+    assert_eq!(w.app.groups_to_pick().into_iter().map(|(_, label)| label).collect::<Vec<_>>(), ["Team A (Home)", "Team A (Work)"]);
+    let mut flow = Flow::new("shale", "group.insert", Context::default());
+    flow.answers.push(Answer::Choice(1));
+    flow.answers.push(Answer::Choice(1));
+    w.app.palette_insert_group(&flow);
+    w.hl.frames(&mut w.app, 3);
+    let text = w.buffer("Host.md");
+    assert!(text.contains("> - [[Dana]]") && !text.contains("[[Anna]]"), "{text}");
 }

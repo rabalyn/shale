@@ -14,9 +14,10 @@
 //! read through `app.bsky.notification.updateSeen`.
 
 use super::bluesky::{parse_author, states, Api};
-use super::mastodon::{newer_pages, newest_id, parse_account, parse_status};
+use super::mastodon::{id_order, newer_pages, newest_id, parse_account, parse_status};
 use super::*;
 use serde_json::json;
+use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
 /// The id of the Notifications feed of both networks.
@@ -97,6 +98,38 @@ impl Kind {
     }
 }
 
+/// Where a notification stands in the server's order (SOC-069), as text: Mastodon's id as the server gave it
+/// (a number there, a ULID with GoToSocial), Bluesky's time. See `id_order`; the empty one is the oldest.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Rank(String);
+
+impl Rank {
+    pub fn of_id(id: &str) -> Rank {
+        Rank(id.to_string())
+    }
+
+    /// Seconds since 1970; no time (0 or less) is the oldest.
+    pub fn of_time(seconds: i64) -> Rank {
+        if seconds > 0 {
+            Rank(seconds.to_string())
+        } else {
+            Rank::default()
+        }
+    }
+}
+
+impl Ord for Rank {
+    fn cmp(&self, other: &Rank) -> Ordering {
+        id_order(&self.0, &other.0)
+    }
+}
+
+impl PartialOrd for Rank {
+    fn partial_cmp(&self, other: &Rank) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// Why an entry of the Notifications feed is there.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Notice {
@@ -111,8 +144,8 @@ pub struct Notice {
     pub unread: bool,
     /// what the server is told to mark it read: Mastodon's id, Bluesky's `indexedAt`
     pub mark: String,
-    /// `mark` as a number, to find the newest
-    pub rank: i64,
+    /// to find the newest
+    pub rank: Rank,
     /// the ids of every notification in the entry (a check meets none of them twice)
     pub ids: Vec<String>,
 }
@@ -142,7 +175,7 @@ impl Notice {
 pub(super) struct Raw {
     pub id: String,
     pub mark: String,
-    pub rank: i64,
+    pub rank: Rank,
     pub kind: Kind,
     pub who: Author,
     pub at: i64,
@@ -200,7 +233,7 @@ pub(super) fn entries(network: Network, raws: Vec<Raw>) -> Vec<Post> {
         if merged {
             continue;
         }
-        let notice = Notice { id: r.id.clone(), kind: r.kind, who: vec![r.who.clone()], at: r.at, unread: r.unread, mark: r.mark.clone(), rank: r.rank, ids: vec![r.id.clone()] };
+        let notice = Notice { id: r.id.clone(), kind: r.kind, who: vec![r.who.clone()], at: r.at, unread: r.unread, mark: r.mark.clone(), rank: r.rank.clone(), ids: vec![r.id.clone()] };
         let mut post = r.post.clone().unwrap_or_else(|| person_post(network, &r));
         post.notice = Some(Box::new(notice));
         out.push(post);
@@ -241,7 +274,7 @@ pub fn merge_into(keep: &mut Post, other: Post) {
 
 /// The newest notification of the entries (what the server is told is read).
 pub fn newest(posts: &[Post]) -> Option<&Notice> {
-    posts.iter().filter_map(|p| p.notice.as_deref()).max_by_key(|n| n.rank)
+    posts.iter().filter_map(|p| p.notice.as_deref()).max_by(|a, b| a.rank.cmp(&b.rank))
 }
 
 /// The most pages one check asks for.
@@ -267,27 +300,46 @@ fn mastodon_kind(item: &Value) -> Option<Kind> {
     })
 }
 
-/// The entries of the notifications of one answer. `marker`: the id the account has read up to.
-pub(super) fn mastodon_entries(items: &[Value], server: &str, marker: i64) -> Vec<Post> {
+/// What the server says the account has read its notifications up to.
+pub(super) enum Marker {
+    /// it never read any: everything is unread
+    Never,
+    UpTo(Rank),
+    /// the server does not say: everything counts as read (no dots rather than wrong ones)
+    Unknown,
+}
+
+impl Marker {
+    fn leaves_unread(&self, rank: &Rank) -> bool {
+        match self {
+            Marker::Never => true,
+            Marker::UpTo(read) => rank > read,
+            Marker::Unknown => false,
+        }
+    }
+}
+
+/// The entries of the notifications of one answer.
+pub(super) fn mastodon_entries(items: &[Value], server: &str, marker: &Marker) -> Vec<Post> {
     let raws = items
         .iter()
         .filter_map(|item| {
             let kind = mastodon_kind(item)?;
             let id = text(&item["id"]);
             let post = if kind.is_person() { None } else { Some(parse_status(&item["status"], server)?) };
-            let rank = id.parse::<i64>().unwrap_or(0);
-            Some(Raw { mark: id.clone(), id, rank, kind, who: parse_account(&item["account"], server), at: parse_rfc3339(&text(&item["created_at"])).unwrap_or(0), unread: rank > marker, post })
+            let rank = Rank::of_id(&id);
+            let unread = marker.leaves_unread(&rank);
+            Some(Raw { mark: id.clone(), id, rank, kind, who: parse_account(&item["account"], server), at: parse_rfc3339(&text(&item["created_at"])).unwrap_or(0), unread, post })
         })
         .collect();
     entries(Network::Mastodon, raws)
 }
 
-/// The id the account has read its notifications up to. 0 when it never did; when the server does
-/// not say, everything counts as read (no dots rather than wrong ones).
-fn mastodon_marker(server: &str, token: &str) -> i64 {
+/// The read marker of the account. No `last_read_id`, or an empty one: it never read any.
+fn mastodon_marker(server: &str, token: &str) -> Marker {
     match api(server, "GET", &format!("{server}/api/v1/markers?timeline%5B%5D=notifications"), Some(token), None) {
-        Ok(v) => v["notifications"]["last_read_id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0),
-        Err(_) => i64::MAX,
+        Ok(v) => v["notifications"]["last_read_id"].as_str().filter(|id| !id.is_empty()).map_or(Marker::Never, |id| Marker::UpTo(Rank::of_id(id))),
+        Err(_) => Marker::Unknown,
     }
 }
 
@@ -301,7 +353,7 @@ pub fn mastodon_page(server: &str, token: &str, cursor: Option<&str>) -> Result<
     let items = v.as_array().ok_or("the server's answer is not a list of notifications")?;
     let marker = mastodon_marker(server, token);
     let next = items.last().map(|s| text(&s["id"])).filter(|c| !c.is_empty());
-    Ok(Page { posts: mastodon_entries(items, server, marker), cursor: next, top: newest_id(items) })
+    Ok(Page { posts: mastodon_entries(items, server, &marker), cursor: next, top: newest_id(items) })
 }
 
 /// The notifications newer than `top` (see `mastodon::newer`).
@@ -317,13 +369,14 @@ pub fn mastodon_newer(server: &str, token: &str, top: Option<&str>, cap: usize) 
             }
             Ok(api(server, "GET", &format!("{server}/api/v1/notifications{}", query(&params)), Some(token), None)?)
         },
-        |items| mastodon_entries(items, server, marker),
+        |items| mastodon_entries(items, server, &marker),
     )
 }
 
-/// Tell the server that the notifications up to the id `mark` were read.
+/// Tell the server that the notifications up to the id `mark` were read. The id is letters and digits (numbers,
+/// ULIDs) and goes back as the server gave it.
 pub fn mastodon_mark(server: &str, token: &str, mark: &str) -> Result<(), String> {
-    if mark.is_empty() || !mark.chars().all(|c| c.is_ascii_digit()) {
+    if mark.is_empty() || !mark.chars().all(|c| c.is_ascii_alphanumeric()) {
         return Err("bad notification id".into());
     }
     let server = clean_server(server)?;
@@ -369,7 +422,7 @@ fn bluesky_entries(api: &mut Api, items: &[Value]) -> Result<Vec<Post>, String> 
             };
             let mark = text(&item["indexedAt"]);
             let at = parse_rfc3339(&mark).unwrap_or(0);
-            Some(Raw { id: text(&item["uri"]), mark, rank: at, kind, who: parse_author(&item["author"]), at, unread: !item["isRead"].as_bool().unwrap_or(false), post })
+            Some(Raw { id: text(&item["uri"]), mark, rank: Rank::of_time(at), kind, who: parse_author(&item["author"]), at, unread: !item["isRead"].as_bool().unwrap_or(false), post })
         })
         .collect();
     Ok(entries(Network::Bluesky, raws))

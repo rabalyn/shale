@@ -107,6 +107,8 @@ fn a_note_that_cannot_be_written_stops_the_sync_before_it_fetches() {
     let b = env.vault("b", &remote);
     write(&a, "New.md", "from a\n");
     env.sync(&a);
+    // (the first sync of a vault also notes its drives: that write is made before, so the counted one is the note of the tip)
+    crate::git::drives::note(&env.git, &b).unwrap();
     let armed = fault::arm(Step::OpenTemp, 0, Fault::Error);
     let e = env.try_sync(&b).unwrap_err();
     assert!(fault::seen().contains(&Step::OpenTemp));

@@ -168,7 +168,7 @@ mod tests {
         let d = test_dir::TestDir::new("cli-usage");
         let (code, out, err) = cli(&["export", "site"], env(&d));
         assert_eq!((code, out.as_str()), (2, ""));
-        assert!(err.contains("shale: export site needs <out>") && err.contains("usage: shale export site <out> [--web-images] [--dry-run]"), "{err}");
+        assert!(err.contains("shale: export site needs <out>") && err.contains("usage: shale export site <out> [--web-images] [--no-notices] [--dry-run]"), "{err}");
         let (code, _, err) = cli(&["export", "nonsense", "out"], env(&d));
         assert_eq!(code, 2);
         assert!(err.contains("\"nonsense\" is neither a command nor the alias of a sink of an add-on"), "{err}");
@@ -189,7 +189,7 @@ mod tests {
         let d = test_dir::TestDir::new("cli-help");
         let (code, out, err) = cli(&["help", "export", "site"], env(&d));
         assert_eq!((code, err.as_str()), (0, ""));
-        assert!(out.starts_with("shale export site <out> [--web-images] [--dry-run]\n"), "{out}");
+        assert!(out.starts_with("shale export site <out> [--web-images] [--no-notices] [--dry-run]\n"), "{out}");
         let (code, out, _) = cli(&["help"], env(&d));
         assert!(code == 0 && out.contains("vault check") && out.contains("exit codes"), "{out}");
     }

@@ -1,0 +1,60 @@
+format = 1
+name = "DTP2 T 211"
+title = "DTP2 transmitter for HDMI"
+description = "Sends HDMI and audio over one twisted-pair cable."
+role = "transmitter"
+keywords = ["dtp2", "transmitter"]
+source = "Specifications DTP2 T 211, 5983-D6; DTP2 T 211 brochure rev. A5; DTP CrossPoint 4K brochure rev. F (article numbers)"
+body = "box"
+
+[[variants]]
+article = "60-1631-52"
+label = "As in the DTP CrossPoint 4K brochure"
+
+[[variants]]
+article = "60-1631-62"
+label = "As in the DTP2 T 211 brochure"
+
+[[ports]]
+id = "hdmi-in"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in"
+
+[[ports]]
+id = "audio-in"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in"
+
+[[ports]]
+id = "tp-out"
+kind = "dtp"
+dir = "out"
+side = "right"
+label = "DTP2 out"
+protocol = "DTP2"
+
+[[ports]]
+id = "rs232-ir-over-tp"
+kind = "rs232"
+dir = "both"
+side = "bottom"
+label = "RS-232/IR over TP"
+modes = ["ir"]
+
+[[ports]]
+id = "usb-config"
+kind = "usb"
+dir = "in"
+side = "bottom"
+label = "USB config"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Power 12 V"

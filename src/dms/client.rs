@@ -26,7 +26,7 @@ const MAX_RETRY_AFTER: u64 = 60;
 const MAX_BACKOFF: u64 = 8;
 /// The biggest id taken from an answer (anything above is a made-up number, not a document).
 const MAX_ID: u64 = u32::MAX as u64;
-/// How many hits one page of a title search has (DMS-065).
+/// How many hits one page of a search has (DMS-065).
 pub(crate) const PAGE: usize = 20;
 /// How many pages of 1000 names are read at most: a guard against a list that never ends, far beyond any real library (DMS-066).
 const MAX_NAME_PAGES: u32 = 1000;
@@ -38,7 +38,7 @@ pub(crate) struct Page<T> {
     pub(crate) more: bool,
 }
 
-/// One hit of a title search: what the completion list shows (ids of the correspondent, type and tags
+/// One hit of a search: what the completion list shows (ids of the correspondent, type and tags
 /// are looked up with [`Client::names`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Hit {
@@ -302,8 +302,19 @@ impl Client {
     /// nothing.
     pub(crate) fn search(&self, filter: &str, words: &str, page: u32) -> Result<Page<Hit>, Error> {
         let title = if words.trim().is_empty() { String::new() } else { format!("title_search={}&", encode(words)) };
+        self.documents(&title, filter, page)
+    }
+
+    /// One page (from 1) of the full search of the server (DMS-070): titles, texts and Paperless' query syntax, the whole query
+    /// percent-encoded as one value. Fields and paging are those of [`Client::search`].
+    pub(crate) fn search_full(&self, query: &str, page: u32) -> Result<Page<Hit>, Error> {
+        self.documents(&format!("query={}&", encode(query)), "", page)
+    }
+
+    /// One page of the document list: `what` is the search parameter with its `&`, or empty.
+    fn documents(&self, what: &str, filter: &str, page: u32) -> Result<Page<Hit>, Error> {
         let number = if page > 1 { format!("&page={page}") } else { String::new() };
-        let path = format!("/api/documents/?{title}fields=id,title,created,correspondent,document_type,tags&page_size={PAGE}{number}{filter}");
+        let path = format!("/api/documents/?{what}fields=id,title,created,correspondent,document_type,tags&page_size={PAGE}{number}{filter}");
         let v = match self.get_json(&path) {
             Err(Error::NotFound) if page > 1 => return Ok(Page { items: Vec::new(), more: false }),
             other => other?,

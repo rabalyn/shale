@@ -49,7 +49,7 @@ fn zam_065_a_contact_note_that_another_program_saved_after_the_run_read_it_keeps
         // the break: in `settle_note` replace the `replace_file_bytes(...)` call by `crate::fsutil::write_atomic_in(root, path, new.as_bytes())` (the unchecked write, answer `Changed`):
         // their text is overwritten and `custom: 1` is gone
         let armed = their_moments(&notes[0], &[saves(&contact("Anna X", "custom: 1\n"))], plain, 0);
-        let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes).unwrap();
+        let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &Default::default()).unwrap();
         drop(armed);
         let text = read(&notes[0]);
         assert_eq!(n, 1, "plain {plain}");
@@ -68,7 +68,7 @@ fn zam_065_a_note_whose_name_changed_meanwhile_is_matched_from_the_new_text_and_
     // the other program renames Anna into Bea Y: two contacts of that name now, so the own note of Bea Y is a possible match for both, not a link
     // the break: in `settle_note` leave out the `*same.entry(key).or_default() += 1` (Anna's note is then linked to Bea Y by name although the name is not unique), or compute the match from the old text
     let armed = their_moments(&notes[0], &[saves(&contact("Bea Y", ""))], false, 0);
-    let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes).unwrap();
+    let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &Default::default()).unwrap();
     drop(armed);
     assert_eq!(n, 2);
     let anna = read(&notes[0]);
@@ -87,7 +87,7 @@ fn zam_065_a_note_that_is_overtaken_at_every_try_is_named_in_the_error_after_the
     // the break: in `settle_note` read `for _ in 0..1` instead of `for _ in 0..NOTE_TRIES` (the error then comes after one try; `saved: 2` is never the text in the file), or return `Ok(Settled::Same)`
     // at the end of the loop (no error), or `?` the `Overtaken` result in `run` at once (Bea's note is not written)
     let armed = their_moments(&notes[0], &theirs, false, 0);
-    let e = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes).unwrap_err();
+    let (_, e) = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &Default::default()).unwrap_err();
     drop(armed);
     assert!(e.contains("Anna.md") && e.contains("kept saving"), "{e}");
     assert_eq!(read(&notes[0]), contact("Anna X", &format!("saved: {}\n", NOTE_TRIES - 1)), "their last text, whole");
@@ -105,7 +105,7 @@ fn zam_065_a_note_that_another_program_deletes_between_the_read_and_the_replace_
         }
         // the break: in `settle_note` answer the `NotFound` of the replace with the unchecked write (`Err(e) if … => { write_atomic_in(…) }`): the deleted note is back
         let armed = their_moments(&notes[0], &[None], plain, 0);
-        let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes).unwrap();
+        let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &Default::default()).unwrap();
         drop(armed);
         assert_eq!(n, 1, "only Bea's note changed, plain {plain}");
         assert!(!notes[0].exists(), "stays deleted, plain {plain}");
@@ -120,7 +120,7 @@ fn zam_065_a_note_that_is_gone_at_the_first_read_is_skipped_and_the_others_are_m
     // deleted after the list was made, before the run read it
     std::fs::remove_file(&notes[0]).unwrap();
     // the break: in `run` answer the `None` of `read_note` with `return Err(format!("could not read {}: it is gone", …))` again: the whole run ends with an error and Bea's note is not matched
-    let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes).unwrap();
+    let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &Default::default()).unwrap();
     assert_eq!(n, 1, "only Bea's note changed");
     assert!(!notes[0].exists(), "stays deleted");
     assert!(read(&notes[1]).contains("own-contact:"));
@@ -138,13 +138,37 @@ fn data_026_a_contact_note_with_a_byte_order_mark_that_another_program_saved_aft
         std::fs::write(&notes[0], marked("")).unwrap();
         // the break: in `settle_note` write `new.as_bytes()` instead of `&out` (`encode_note(&new, form)`): their marked text is merged, but the mark is gone from the result
         let armed = their_moments(&notes[0], &[Some(marked("custom: 1\n"))], plain, 0);
-        let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes).unwrap();
+        let n = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &Default::default()).unwrap();
         drop(armed);
         let bytes = std::fs::read(&notes[0]).unwrap();
         assert_eq!(n, 1, "plain {plain}");
         assert!(bytes.starts_with("\u{feff}".as_bytes()) && !bytes[3..].starts_with("\u{feff}".as_bytes()), "one mark, plain {plain}");
         let text = String::from_utf8(bytes[3..].to_vec()).unwrap();
         assert!(text.starts_with("---\n") && text.contains("custom: 1\n") && text.contains("own-contact: \"[[Adressbuch/Anna X|Anna X]]\""), "their text and the match, plain {plain}: {text}");
+        assert!(hidden_in(&d.join("addons/Kontakte")).is_empty());
+    }
+}
+
+// spec: DATA-034, ZAM-065
+#[test]
+fn data_034_a_note_that_gets_a_text_that_failed_to_read_between_the_read_and_the_replace_is_not_written() {
+    for plain in [false, true] {
+        let (d, own, notes) = rig(&format!("match-race-failed-{plain}"), &["Anna X", "Bea Y"], &[("Anna X", "Anna"), ("Bea Y", "Bea")]);
+        if !exchanges(&d, plain) {
+            continue;
+        }
+        let bad = contact("Anna X", &format!("remark: \"{}\"\n", crate::vault::PANIC_MARKER));
+        // the text that fails is known by its stamp whatever its path, so a vault elsewhere that failed on it stands for this one
+        let elsewhere = test_dir::TestDir::new(&format!("match-race-failed-texts-{plain}"));
+        std::fs::write(elsewhere.join("Bad.md"), &bad).unwrap();
+        let vault = crate::vault::Vault::open(&elsewhere).unwrap();
+        // the break: in `settle_note` ask `failed.refuse` only before the loop (for the first text): their text is changed by the next round
+        let armed = their_moments(&notes[0], &[saves(&bad)], plain, 0);
+        let (changed, why) = run(crate::git::TreeGuard::shared_test(), &d, &own, &notes, &vault.failed_texts()).unwrap_err();
+        drop(armed);
+        assert_eq!(changed, 1, "only Bea's note, plain {plain}");
+        assert!(why.contains("Anna.md") && why.contains("error in Shale"), "{why}");
+        assert_eq!(read(&notes[0]), bad, "their text, whole, plain {plain}");
         assert!(hidden_in(&d.join("addons/Kontakte")).is_empty());
     }
 }

@@ -74,10 +74,10 @@ impl ShaleApp {
             notice_stack::notice(&ctx, &format!("job-{}", note.job.code()), Look::Error, |ui| {
                 ui.label(egui::RichText::new(note.job.sentence()).color(theme::palette().text));
                 if note.times > 1 {
-                    ui.label(egui::RichText::new(Job::times_line(note.times)).size(11.5).color(theme::palette().muted));
+                    ui.label(egui::RichText::new(Job::times_line(note.times)).color(theme::palette().muted));
                 }
                 if let Some(report) = &note.report {
-                    ui.label(egui::RichText::new(tr_args("crash-report-at", &[("path", &report.display().to_string())])).size(11.5).color(theme::palette().muted));
+                    ui.label(egui::RichText::new(tr_args("crash-report-at", &[("path", &report.display().to_string())])).color(theme::palette().muted));
                 }
                 ui.horizontal(|ui| {
                     open |= ui.link(tr("crash-notice-open")).clicked();

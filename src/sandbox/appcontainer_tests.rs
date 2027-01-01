@@ -798,3 +798,25 @@ fn sec_060_a_shim_runs_at_the_low_integrity_level_because_the_real_program_lies_
     assert!(!is_shim(&alone), "a file without a .shim beside it is not a shim");
     assert!(!is_shim(&real), "the real program is not a shim");
 }
+
+// spec: SEC-121, SEC-122
+#[test]
+fn sec_121_the_git_of_a_transfer_gets_the_object_folder_and_the_socket_for_a_login_and_no_other_folder_of_the_vault() {
+    let pc = Pc::new("ac-transfer");
+    std::fs::create_dir_all(pc.dir.join("profile/Notes/.git/objects/pack")).unwrap();
+    pc.file("profile/Notes/.git/HEAD");
+    let (git, broker, askpass) = (pc.file("tools/ffmpeg/bin/git.exe"), pc.file("temp/work/broker.sock"), pc.file("temp/work/ctl.sock"));
+    let mode = |lent: &str| {
+        let lent = pc.p(lent);
+        let wanted = Policy { read: vec![lent.clone()], lent: vec![lent], write: vec![pc.p("temp/work")], unix_sockets: vec![askpass.clone()], askpass_endpoint: Some(askpass.clone()), network: true, ports: vec![443], ..Policy::default() };
+        pc.mode(&crate::sandbox::policies::broker::through(&wanted, &broker), Some(&git), &[], None)
+    };
+    let given = grants(mode("profile/Notes/.git/objects"));
+    assert!(given.contains(&grant(pc.p("profile/Notes/.git/objects"), false, true)), "{given:?}");
+    assert!(given.contains(&grant(askpass.clone(), true, false)), "{given:?}");
+    assert!(!given.iter().any(|g| g.write && g.path.starts_with(pc.p("profile"))), "{given:?}");
+    // what is no object folder gets nothing, whoever names it
+    for other in ["profile/Notes/.git", "profile/Notes", "profile/Documents", "profile/Notes/.git/objects/pack"] {
+        assert!(low_reason(mode(other)).contains("not the object folder"), "{other}");
+    }
+}

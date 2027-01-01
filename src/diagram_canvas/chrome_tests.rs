@@ -1,5 +1,5 @@
 use super::{panel_frame, UiRects};
-use eframe::egui::{Pos2, Rect};
+use eframe::egui::{Pos2, Rect, Visuals};
 
 // spec: DRAW-022
 #[test]
@@ -19,5 +19,5 @@ fn draw_022_ui_rects_record_controls_in_order_and_clear() {
 // spec: DRAW-022
 #[test]
 fn draw_022_panels_have_a_light_and_a_dark_frame() {
-    assert_ne!(panel_frame(true).fill, panel_frame(false).fill);
+    assert_ne!(panel_frame(&Visuals::dark()).fill, panel_frame(&Visuals::light()).fill);
 }

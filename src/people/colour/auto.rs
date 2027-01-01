@@ -107,7 +107,7 @@ fn save(held: &TreeGuard, vault_root: &Path, a: &Assigned, seen: Option<&[u8]>) 
     held.covers(vault_root)?;
     let p = crate::device_local::write_path(vault_root, &file_in(vault_root))?;
     let folder = p.parent().unwrap_or(vault_root);
-    std::fs::create_dir_all(folder)?;
+    crate::fsutil::make_dirs_for(vault_root, folder)?;
     // (a vault that another app syncs has its device files outside, in a folder of Shale's own, NET-016)
     let root = if p.starts_with(vault_root) { vault_root } else { folder };
     let bytes = serde_json::to_vec_pretty(a).map_err(std::io::Error::other)?;

@@ -13,7 +13,7 @@ impl ShaleApp {
     /// note that is not UTF-8 the banner with the question. Does what the answer says.
     pub(crate) fn note_encoding_bar(&mut self, ui: &mut Ui, rel: &Path) {
         if let Some(why) = self.notes.get(rel).and_then(|d| d.save_error.as_deref()) {
-            ui.label(RichText::new(why).small().color(crate::theme::palette().link_missing));
+            ui.label(RichText::new(why).color(crate::theme::palette().link_missing));
         }
         self.unplaced_bar(ui, rel);
         let Some(set) = self.vault.as_ref().and_then(|v| v.note_charset(rel)) else { return };

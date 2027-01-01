@@ -3,6 +3,7 @@
 
 use super::expand::{self, Context, Expanded, Mode, Prompt};
 use super::model::Template;
+use crate::people::groups::insert::How;
 use std::ops::Range;
 use std::path::PathBuf;
 
@@ -66,8 +67,8 @@ pub struct Flow {
     picked: Vec<String>,
     /// the group picked among them whose answer, the link or all its people, is asked now (PPL-041)
     group_asked: Option<String>,
-    /// the groups picked so far: the entry of the list and whether all its people are inserted, not the link (PPL-041)
-    groups: Vec<(String, bool)>,
+    /// the groups picked so far: the entry of the list and what is inserted for it (PPL-041, PPL-080)
+    groups: Vec<(String, How)>,
     /// a question was answered with text (a name, a choice, people) or a text was handed in from outside, so what the flow makes holds more than the template (#1509)
     given: bool,
     /// the text handed in from outside, which is in the flow only (in its selection when the template reads one) until the questions are answered (#1509)
@@ -165,15 +166,15 @@ impl Flow {
         self.group_asked.is_some()
     }
 
-    /// The group `entry` is picked with its answer: `people` is all its people, else the link (PPL-041).
-    pub fn answer_group(&mut self, entry: String, people: bool) {
-        self.groups.push((entry.clone(), people));
+    /// The group `entry` is picked with its answer: the link, or all its people (PPL-041, PPL-080).
+    pub fn answer_group(&mut self, entry: String, how: How) {
+        self.groups.push((entry.clone(), how));
         self.picked.push(entry);
     }
 
-    /// What was answered for the picked group `entry`: Some(all its people) or Some(false) for the link; None for a name that is no group.
-    pub fn group_answer(&self, entry: &str) -> Option<bool> {
-        self.groups.iter().find(|(e, _)| e == entry).map(|(_, people)| *people)
+    /// What was answered for the picked group `entry`; None for a name that is no group.
+    pub fn group_answer(&self, entry: &str) -> Option<How> {
+        self.groups.iter().find(|(e, _)| e == entry).map(|(_, how)| *how)
     }
 
     /// Answer the question for people with `lines` (one per person, written for the note) and go on to the next question.

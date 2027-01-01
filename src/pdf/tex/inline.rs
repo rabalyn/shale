@@ -52,6 +52,22 @@ fn href_url(url: &str) -> String {
     out
 }
 
+/// The line of the makers below a drawing as text of the document (SHAPE-113), its addresses as links; none when it names nobody.
+pub(super) fn credit_line(pieces: &[crate::shapes::makers::Piece]) -> Option<String> {
+    use crate::shapes::makers::Piece;
+    let part = |p: &Piece| match p {
+        Piece::Text(text) => tex_escape(text),
+        Piece::Address { shown, url, after } => {
+            let shown = tex_escape(shown);
+            let address = url.as_ref().map_or_else(|| shown.clone(), |url| format!("\\href{{{}}}{{{shown}}}", href_url(url)));
+            format!("({address}{}", tex_escape(after))
+        }
+    };
+    let text: String = pieces.iter().map(part).collect();
+    // a paragraph of its own that ends inside the group, so that the small text has its line spacing
+    (!text.is_empty()).then(|| format!("\\nopagebreak\n{{\\footnotesize\\noindent {text}\\par}}"))
+}
+
 /// The files the document needs in its work folder and what could not be used (TEX-015): one
 /// list for the embeds on a line of their own and the pictures inside a line (TEX-031), so a file
 /// used twice is one file.

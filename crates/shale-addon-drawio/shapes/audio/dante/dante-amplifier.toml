@@ -1,0 +1,58 @@
+format = 1
+name = "Dante amplifier"
+description = "Amplifier fed from a Dante network."
+role = "amplifier"
+keywords = ["dante", "power amp"]
+source = "General shape, not a product"
+body = "rack-1u"
+
+[[ports]]
+id = "dante-1"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante primary"
+protocol = "Dante"
+
+[[ports]]
+id = "dante-2"
+kind = "ethernet"
+dir = "both"
+side = "bottom"
+label = "Dante secondary"
+protocol = "Dante"
+
+[[ports]]
+id = "speaker-1"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Speaker out 1"
+
+[[ports]]
+id = "speaker-2"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Speaker out 2"
+
+[[ports]]
+id = "speaker-3"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Speaker out 3"
+
+[[ports]]
+id = "speaker-4"
+kind = "speaker"
+dir = "out"
+side = "right"
+label = "Speaker out 4"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

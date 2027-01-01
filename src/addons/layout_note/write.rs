@@ -139,7 +139,7 @@ pub fn keep_copy(tree: &TreeGuard, root: &Path, note: &Path, old: &str) -> Resul
         return Ok(());
     }
     let copy = crate::git::conflict_name(note, &crate::git::stamp_now(), |p| p.exists());
-    crate::fsutil::ensure_no_links(root, &copy).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))?;
+    crate::vault::write_path(root, &copy).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))?;
     crate::fsutil::create_new(&copy, old.as_bytes()).map_err(|e| format!("could not keep your version as {}: {e}", copy.display()))
 }
 
@@ -313,7 +313,7 @@ fn commit(tree: &TreeGuard, job: &Job, index: &mut Index, got: &Fetched, reuse: 
             text = Existing::parse(layout, &stamped).map_or(stamped.clone(), |e| merge(layout, proposal, Some(&e), &resolved, &opts).text);
         }
         if let Some(dir) = abs.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
+            crate::fsutil::make_dirs_in(root, dir).map_err(|e| format!("could not make {}: {e}", dir.display()))?;
         }
         // a note that holds a NUL is never written (#1487)
         crate::vault::check_note_text(&text).map_err(|e| format!("could not write {}: {e}", place_rel.display()))?;

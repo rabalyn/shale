@@ -8,8 +8,8 @@
 #
 # What it does:
 #   1. checks that the key is the one built into Shale (src/update/release-signing.pub),
-#   2. downloads every file of the release that has a `.sha256` file (the three downloads and the
-#      two files of the user guide) with `gh release download`,
+#   2. downloads every file of the release that has a `.sha256` file (the Linux download,
+#      the files of the user guide and the others; the macOS and Windows files where a release has them) with `gh release download`,
 #   3. checks each against its `.sha256` and against the build attestation of the release
 #      (`gh attestation verify`: built from this tag by this repository's workflow, and the commit
 #      the attestation names must be the commit of the tag in this checkout, FORGE-027), so that

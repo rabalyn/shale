@@ -1524,7 +1524,7 @@ mod tests {
         let queue = |w: &mut SearchWorker| Start::Queued(w.submit(Slot::PICKER, Request::new(&ctx, &Query::picker("b"))));
         let wait = |r: &mut Results, w: &mut SearchWorker, text: &str| {
             r.refresh(w, &ask(text, (1, 1), false, true, Selection::all()), queue);
-            let end = Instant::now() + Duration::from_secs(30);
+            let end = Instant::now() + test_dir::HANG_GUARD;
             while r.is_pending() {
                 assert!(Instant::now() < end, "the worker never answered");
                 std::thread::sleep(Duration::from_millis(1));

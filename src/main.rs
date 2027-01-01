@@ -106,6 +106,11 @@ mod data_usage;
 mod dataflow;
 #[cfg(test)]
 mod dataflow_tests;
+// The ids of device details (#1736) are what drawings use; the rest of the module is gated inside it.
+mod device_details;
+// The adapter to the vault's safe writes is built for the tests only until the panel, its first caller, is added.
+#[cfg(test)]
+mod device_details_vault;
 mod device_local;
 mod diag;
 mod diagram;
@@ -118,6 +123,7 @@ mod dms;
 mod doc_text;
 mod docx_export;
 mod download;
+mod draw_editor;
 mod drawing;
 mod editor;
 mod editor_cache;
@@ -132,6 +138,8 @@ mod env_lock_tests;
 mod event_link;
 mod events;
 mod exe_paths;
+#[cfg(test)]
+mod external_links_tests;
 mod eyeballs;
 mod field_select;
 mod file_drag;
@@ -186,6 +194,7 @@ mod http_redirect;
 #[cfg(test)]
 mod http_test_client;
 mod i18n;
+mod icon_pack;
 mod image_cache;
 mod import;
 // the importer contribution point of the add-on API: the entries, the checked input, the helper's run and the write (EXT-143 to EXT-148)
@@ -194,6 +203,7 @@ mod importers;
 mod inline_picture_ui_tests;
 mod insert_assist;
 mod instance;
+mod interface_size;
 mod job_failure;
 mod jobs;
 #[cfg(test)]
@@ -221,7 +231,7 @@ mod link_card;
 mod link_chip;
 #[cfg(test)]
 mod link_chip_tests;
-// the link-source add-ons run as real helpers against the NetBox and the Immich of `tests/netbox-env/` and `tests/immich-env/`
+// the link-source add-ons run as real helpers against the servers of `tests/netbox-env/`, `tests/immich-env/` and `tests/kitchenowl-env/`
 #[cfg(all(test, target_os = "linux"))]
 mod link_env_tests;
 mod link_file;
@@ -237,6 +247,9 @@ mod link_preview_ui_tests;
 mod link_row;
 mod link_search;
 mod linkage;
+#[cfg(test)]
+mod list_box_ui_tests;
+mod list_model;
 mod lists;
 mod logins;
 mod mail;
@@ -248,6 +261,8 @@ mod math;
 mod math_ui_tests;
 mod media;
 mod media_download;
+#[cfg(test)]
+mod menu_key_ui_tests;
 mod mermaid;
 #[cfg(test)]
 mod mermaid_editor_ui_tests;
@@ -300,6 +315,8 @@ mod panel_sources_tests;
 mod panels;
 #[cfg(test)]
 mod panes_ui_tests;
+mod paper;
+mod path_data;
 mod pdf;
 mod people;
 mod personal_data;
@@ -334,6 +351,7 @@ mod recovery;
 mod registry;
 mod release_notes;
 mod remote_text;
+mod ring;
 // the mark of a run: how the next start finds out that the last one did not end properly (CRASH-009, CRASH-010)
 #[cfg(test)]
 mod panel_rows_tests;
@@ -361,6 +379,8 @@ mod settings;
 mod settings_file;
 #[cfg(test)]
 mod settings_file_ui_tests;
+mod shapes;
+mod shared_lists;
 mod sidebar;
 mod sidebar_sources;
 #[cfg(test)]
@@ -423,6 +443,7 @@ mod today;
 mod trash;
 mod tree_kit;
 mod tree_rows;
+mod typed_ahead;
 #[cfg(test)]
 mod typing_cost_ui_tests;
 mod typst_engine;
@@ -461,6 +482,8 @@ mod view_sources;
 mod view_sources_tests;
 mod vim;
 mod virtual_list;
+// what a person changed at a server, until the server has it (EXT-584 to EXT-592)
+mod waiting_changes;
 mod web_images;
 // what Shale says when its window cannot open or has to close (BUILD-079, BUILD-080)
 mod window_error;

@@ -49,11 +49,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 # the export draws the guide's diagrams, and the diagram helper keeps its fonts in the cache (MERM-021): that cache is this
-# run's own, not the caller's, so a check leaves no `shale` folder in the person's (or the landing's sandbox) cache (DEV-047)
+# run's own, not the caller's, and so are the data folder (the lock on the vault lies there), the settings and the state: a check
+# leaves no `shale` folder in the person's (or the landing's sandbox) folders (DEV-047)
+own() {
+  env XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data" XDG_CONFIG_HOME="$tmp/config" XDG_STATE_HOME="$tmp/state" "$@"
+}
 if [ -n "${SHALE:-}" ]; then
-  XDG_CACHE_HOME="$tmp/cache" "$SHALE" export site "$tmp/site" --vault "$guide" > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
+  own "$SHALE" export site "$tmp/site" --vault "$guide" > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
 else
-  (cd "$root" && XDG_CACHE_HOME="$tmp/cache" cargo run --locked -q -- export site "$tmp/site" --vault "$guide") > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
+  (cd "$root" && own cargo run --locked -q -- export site "$tmp/site" --vault "$guide") > "$tmp/export.txt" 2> "$tmp/export.err" || { cat "$tmp/export.err" >&2; exit 1; }
 fi
 cat "$tmp/export.txt"
 echo "($(grep -c '^shale: warning' "$tmp/export.err" || true) warnings of the export, as for any export of this guide)"

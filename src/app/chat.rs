@@ -127,6 +127,7 @@ impl ShaleApp {
         };
         // how the keymap names the keys of the bar's buttons, for their tooltips (CHAT-522)
         self.chat.composer.shortcuts = crate::chat::composer::bar::Button::ALL.into_iter().filter_map(|b| Some((b, self.keymap.hint(b.action()?)?))).collect();
+        self.chat.composer.badges = crate::key_badges::Badges::of_ctx(&self.keymap, ctx);
         self.chat.clock = ctx.input(|i| i.time);
         self.chat_files_env();
         // a box or a room that was not drawn in the last frame ends its typing notice and its receipt timer (CHAT-517, CHAT-518)

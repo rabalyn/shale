@@ -277,6 +277,22 @@ fn ext_379_plus_minus_zero_and_the_page_keys_zoom_and_change_the_page() {
     rig.assert_untouched();
 }
 
+// spec: EXT-379, UX-002
+#[test]
+fn ext_379_shift_arrows_pan_the_diagram() {
+    let rig = rig("diagram-tab-pan-keys", Script::default());
+    rig.file("a.boxes", b"boxes");
+    let mut tab = rig.tab("a.boxes");
+    rig.settled(&mut tab);
+    let (before, zoom) = (tab.camera.offset, tab.camera.zoom);
+    let shift = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::SHIFT };
+    rig.frame(&mut tab, vec![shift(Key::ArrowRight)]);
+    rig.frame(&mut tab, vec![shift(Key::ArrowDown)]);
+    let moved = (tab.camera.offset - before) * zoom;
+    assert!((moved - Vec2::new(-40.0, -40.0)).length() < 0.01, "{moved:?}");
+    rig.assert_untouched();
+}
+
 // spec: EXT-381
 #[test]
 fn ext_381_pages_are_kept_a_few_at_a_time_and_the_layer_choice_is_the_persons_and_changes_no_file() {

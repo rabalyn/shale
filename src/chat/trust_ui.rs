@@ -188,7 +188,7 @@ fn verification(ctx: &egui::Context, st: &mut ChatState, id: &str, who: &str, v:
                 }
                 ui.end_row();
                 for e in emoji {
-                    ui.label(RichText::new(&e.name).size(12.0).color(theme::palette().muted));
+                    ui.label(RichText::new(&e.name).color(theme::palette().muted));
                 }
                 ui.end_row();
             });

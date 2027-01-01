@@ -1,0 +1,68 @@
+format = 1
+name = "XTP II CP 4i HD DMA 4K PLUS"
+title = "XTP II matrix input board"
+description = "Four HDMI inputs with analog stereo audio and audio downmixing."
+role = "board"
+way = "between"
+keywords = ["xtp", "board"]
+source = "Panel drawing on the maker's product page (article number, connectors)"
+fits = "xtp-ii-input-board"
+
+[[variants]]
+article = "70-1112-02"
+
+[[ports]]
+id = "hdmi-in-1"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 1"
+
+[[ports]]
+id = "hdmi-in-2"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 2"
+
+[[ports]]
+id = "hdmi-in-3"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 3"
+
+[[ports]]
+id = "hdmi-in-4"
+kind = "hdmi"
+dir = "in"
+side = "left"
+label = "HDMI in 4"
+
+[[ports]]
+id = "audio-in-1"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 1"
+
+[[ports]]
+id = "audio-in-2"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 2"
+
+[[ports]]
+id = "audio-in-3"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 3"
+
+[[ports]]
+id = "audio-in-4"
+kind = "audio-analog"
+dir = "in"
+side = "left"
+label = "Audio in 4"

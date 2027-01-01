@@ -12,7 +12,7 @@
 //! the bottom. Only the bottom edge moves. Position and size are kept while the app runs, so a
 //! dialog opened again comes back where it was left; one the user sized by hand keeps that size.
 
-use eframe::egui::{self, Align2, Color32, Context, Id, Order, Pos2, Rect, ScrollArea, Sense, Ui, Vec2};
+use eframe::egui::{self, Align2, Color32, Context, Id, Key, Modifiers, Order, Pos2, Rect, ScrollArea, Sense, Ui, Vec2};
 
 /// Space kept free around a dialog that is as large as the window allows.
 const MARGIN: f32 = 24.0;
@@ -52,7 +52,14 @@ enum Sizing {
     /// Placed. `auto` until the user resizes it: then it keeps its size, it neither grows nor
     /// gets shorter with its content.
     Placed { auto: bool, size: Vec2, floor: f32 },
+    /// The frame in which the window is set to the size the keys asked for; then it is sized by the user.
+    Keys { size: Vec2, floor: f32 },
 }
+
+/// How far one Shift+arrow on the focused corner resizes a dialog.
+const KEY_STEP: f32 = 20.0;
+/// The side of the square of that corner.
+const CORNER: f32 = 12.0;
 
 pub struct Dialog {
     id: Id,
@@ -60,6 +67,7 @@ pub struct Dialog {
     width: f32,
     modal: bool,
     anchor: Option<Pos2>,
+    keys_resize: bool,
 }
 
 pub struct DialogResponse {
@@ -76,7 +84,7 @@ impl DialogResponse {
 impl Dialog {
     /// A modal dialog: the rest of the app is dimmed and does not take input.
     pub fn new(id: impl std::hash::Hash + std::fmt::Debug, title: impl Into<String>) -> Self {
-        Self { id: Id::unique(("dialog", id)), title: title.into(), width: 440.0, modal: true, anchor: None }
+        Self { id: Id::unique(("dialog", id)), title: title.into(), width: 440.0, modal: true, anchor: None, keys_resize: false }
     }
 
     /// The width it opens with (it can be resized from there).
@@ -89,6 +97,12 @@ impl Dialog {
     /// centred; it is kept on the screen.
     pub fn anchored_above(mut self, pos: Pos2) -> Self {
         self.anchor = Some(pos);
+        self
+    }
+
+    /// Its bottom right corner takes the keyboard (Tab), and Shift+arrows resize it there (NAV-013).
+    pub fn keys_resize(mut self) -> Self {
+        self.keys_resize = true;
         self
     }
 
@@ -125,7 +139,7 @@ impl Dialog {
     }
 
     fn show_inner<S>(self, ctx: &Context, state: &mut S, header: Option<impl FnOnce(&mut Ui, &mut S)>, content: impl FnOnce(&mut Ui, &mut S), footer: Option<impl FnOnce(&mut Ui, &mut S)>) -> DialogResponse {
-        let Self { id, title, width, modal, anchor } = self;
+        let Self { id, title, width, modal, anchor, keys_resize } = self;
         let has_footer = footer.is_some();
         let screen = ctx.content_rect();
         let max = (screen.size() - Vec2::splat(2.0 * MARGIN)).max(MIN_SIZE);
@@ -149,6 +163,9 @@ impl Dialog {
             ctx.set_sublayer(layer, egui::LayerId::new(Order::Foreground, id));
         }
 
+        let corner = id.with("corner");
+        let sizing = if keys_resize { by_keys(ctx, corner, sizing, max, screen.size()) } else { sizing };
+
         // ---- the window
         let mut open = true;
         let mut window = egui::Window::new(title.clone())
@@ -167,7 +184,7 @@ impl Dialog {
         if measuring {
             window = window.max_height(max.y);
         }
-        if let Sizing::Settling { size, .. } = sizing {
+        if let Sizing::Settling { size, .. } | Sizing::Keys { size, .. } = sizing {
             window = window.fixed_size(size);
         }
         if matches!(sizing, Sizing::Fitting { .. }) {
@@ -220,6 +237,9 @@ impl Dialog {
                     ctx.request_repaint();
                 }
             }
+            if keys_resize {
+                corner_handle(ui, corner);
+            }
         });
 
         let Some(shown) = shown else {
@@ -228,37 +248,7 @@ impl Dialog {
         let rect = shown.response.rect;
 
         // ---- what to do next frame
-        let next = match sizing {
-            Sizing::Fitting { frames } if frames + 1 < FIT_FRAMES => Sizing::Fitting { frames: frames + 1 },
-            Sizing::Fitting { .. } => {
-                // done measuring: pin the top-left corner so a resize does not move the dialog
-                pin_left_top(ctx, id, rect.min);
-                // the window gets the slack of the footer's room too, or the content (as tall as
-                // it is) would be a hair too tall for the scroll area and get a scroll bar
-                Sizing::Settling { size: rect.size() + Vec2::new(0.0, if has_footer { FOOTER_SLACK } else { 0.0 }), floor: 0.0 }
-            }
-            Sizing::Settling { size, floor } => {
-                // asked for less than egui lets a window be: that is the lowest it gets
-                let floor = if rect.height() > size.y + 1.0 { rect.height() } else { floor };
-                Sizing::Placed { auto: true, size: rect.size(), floor }
-            }
-            // measured again: set to that size with the footer's slack, as a new dialog is
-            Sizing::Growing => Sizing::Settling { size: rect.size() + Vec2::new(0.0, if has_footer { FOOTER_SLACK } else { 0.0 }), floor: 0.0 },
-            Sizing::Placed { auto, size, floor } => {
-                let resized = (rect.size() - size).length() > 0.5 && ctx.input(|i| i.pointer.any_down());
-                let auto = auto && !resized;
-                if auto && overflow && rect.height() < max.y - 1.0 {
-                    // the content grew and the user has not sized the dialog: grow with it
-                    Sizing::Growing
-                } else if auto && spare > SHRINK_MIN && !ctx.input(|i| i.pointer.any_down()) && rect.height() - spare > floor + 0.5 {
-                    // the content got shorter and the user has not sized the dialog: follow it
-                    // (the footer's slack too, as when the dialog was new)
-                    Sizing::Settling { size: rect.size() - Vec2::new(0.0, spare - if has_footer { FOOTER_SLACK } else { 0.0 }), floor }
-                } else {
-                    Sizing::Placed { auto, size: rect.size(), floor }
-                }
-            }
-        };
+        let next = next_sizing(ctx, sizing, Shown { id, rect, max, has_footer, overflow, spare });
         ctx.data_mut(|d| d.insert_temp(sizing_key, next));
         if !matches!(next, Sizing::Placed { .. }) {
             ctx.request_repaint();
@@ -269,6 +259,81 @@ impl Dialog {
         }
         let esc = modal && is_top && !any_popup_open && crate::overlay::take_esc(ctx, id);
         DialogResponse { close: !open || backdrop_clicked || esc }
+    }
+}
+
+/// What the window of a frame turned out as.
+struct Shown {
+    id: Id,
+    rect: Rect,
+    max: Vec2,
+    has_footer: bool,
+    overflow: bool,
+    spare: f32,
+}
+
+/// What the next frame does with the size of the dialog.
+fn next_sizing(ctx: &Context, sizing: Sizing, shown: Shown) -> Sizing {
+    let Shown { id, rect, max, has_footer, overflow, spare } = shown;
+    match sizing {
+        Sizing::Fitting { frames } if frames + 1 < FIT_FRAMES => Sizing::Fitting { frames: frames + 1 },
+        Sizing::Fitting { .. } => {
+            // done measuring: pin the top-left corner so a resize does not move the dialog
+            pin_left_top(ctx, id, rect.min);
+            // the window gets the slack of the footer's room too, or the content (as tall as
+            // it is) would be a hair too tall for the scroll area and get a scroll bar
+            Sizing::Settling { size: rect.size() + Vec2::new(0.0, if has_footer { FOOTER_SLACK } else { 0.0 }), floor: 0.0 }
+        }
+        Sizing::Settling { size, floor } => {
+            // asked for less than egui lets a window be: that is the lowest it gets
+            let floor = if rect.height() > size.y + 1.0 { rect.height() } else { floor };
+            Sizing::Placed { auto: true, size: rect.size(), floor }
+        }
+        Sizing::Keys { floor, .. } => Sizing::Placed { auto: false, size: rect.size(), floor },
+        // measured again: set to that size with the footer's slack, as a new dialog is
+        Sizing::Growing => Sizing::Settling { size: rect.size() + Vec2::new(0.0, if has_footer { FOOTER_SLACK } else { 0.0 }), floor: 0.0 },
+        Sizing::Placed { auto, size, floor } => {
+            let resized = (rect.size() - size).length() > 0.5 && ctx.input(|i| i.pointer.any_down());
+            let auto = auto && !resized;
+            if auto && overflow && rect.height() < max.y - 1.0 {
+                // the content grew and the user has not sized the dialog: grow with it
+                Sizing::Growing
+            } else if auto && spare > SHRINK_MIN && !ctx.input(|i| i.pointer.any_down()) && rect.height() - spare > floor + 0.5 {
+                // the content got shorter and the user has not sized the dialog: follow it
+                // (the footer's slack too, as when the dialog was new)
+                Sizing::Settling { size: rect.size() - Vec2::new(0.0, spare - if has_footer { FOOTER_SLACK } else { 0.0 }), floor }
+            } else {
+                Sizing::Placed { auto, size: rect.size(), floor }
+            }
+        }
+    }
+}
+
+/// The size the Shift+arrows of this frame ask for while the corner has the keyboard.
+fn by_keys(ctx: &Context, corner: Id, sizing: Sizing, max: Vec2, screen: Vec2) -> Sizing {
+    let Sizing::Placed { size, floor, .. } = sizing else { return sizing };
+    if !ctx.memory(|m| m.has_focus(corner)) {
+        return sizing;
+    }
+    let mut by = Vec2::ZERO;
+    for (key, x, y) in [(Key::ArrowRight, 1.0, 0.0), (Key::ArrowLeft, -1.0, 0.0), (Key::ArrowDown, 0.0, 1.0), (Key::ArrowUp, 0.0, -1.0)] {
+        if ctx.input_mut(|i| i.consume_key(Modifiers::SHIFT, key)) {
+            by += Vec2::new(x, y) * KEY_STEP;
+        }
+    }
+    if by == Vec2::ZERO {
+        return sizing;
+    }
+    Sizing::Keys { size: (size + by).max(MIN_SIZE.min(max)).min(screen), floor }
+}
+
+/// The corner the keyboard resizes at. It takes no pointer: the window's own corner does that.
+fn corner_handle(ui: &mut Ui, id: Id) {
+    let max = ui.min_rect().max;
+    let resp = ui.interact(Rect::from_min_max(max - Vec2::splat(CORNER), max), id, Sense::focusable_noninteractive());
+    crate::clickable::focus_ring(ui, &resp);
+    if resp.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() }));
     }
 }
 
@@ -554,6 +619,36 @@ mod tests {
         w.frames(5);
         let r3 = w.rect();
         assert!(r3.height() < r.height() - 15.0 && r3.width() < 270.0, "smaller than the content: {r:?}, {r2:?} -> {r3:?}");
+    }
+
+    // spec: NAV-013
+    #[test]
+    fn nav_013_shift_arrows_on_the_focused_corner_resize_it() {
+        let ctx = Context::default();
+        let mut t = 0.0;
+        let id = Id::unique(("dialog", "keys"));
+        let mut frame = |events: Vec<Event>| {
+            t += 0.05;
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)), time: Some(t), events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                Dialog::new("keys", "Keys").width(400.0).keys_resize().show(ui.ctx(), |ui| {
+                    ui.label("short");
+                });
+            });
+            out.textures_delta.clear();
+            ctx.memory(|m| m.area_rect(id)).expect("shown")
+        };
+        for _ in 0..6 {
+            frame(vec![]);
+        }
+        ctx.memory_mut(|m| m.request_focus(id.with("corner")));
+        let before = frame(vec![]);
+        let key = |key| Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::SHIFT };
+        frame(vec![key(Key::ArrowRight)]);
+        frame(vec![key(Key::ArrowDown)]);
+        let after = (0..4).map(|_| frame(vec![])).last().unwrap();
+        assert!((after.size() - before.size() - Vec2::splat(20.0)).length() < 2.0, "{before:?} -> {after:?}: kept, not fitted back to the content");
+        assert_eq!(after.min, before.min);
     }
 
     // spec: NAV-013

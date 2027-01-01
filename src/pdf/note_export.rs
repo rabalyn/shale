@@ -46,7 +46,12 @@ impl NoteExport {
     pub fn start(busy: &Busy, work: Work, mark: Mark, notify: impl FnOnce() + Send + 'static) -> Option<NoteExport> {
         let mut task = busy.begin(PDF_EXPORT, format!("Exporting “{}” to PDF…", work.name))?;
         let cancel = task.cancellable();
+        // the words on the pages of a drawing are those the dialog counted with
+        let language = crate::i18n::language_tag();
         let job = move || {
+            if matches!(work.what, What::Drawing(_)) {
+                crate::i18n::select(&language);
+            }
             #[cfg(test)]
             mark.reading(crate::git::Reading::Begins);
             let made = make(&work, &cancel);
@@ -79,7 +84,7 @@ impl NoteExport {
 pub(crate) fn make(work: &Work, cancel: &Cancel) -> Result<Made, String> {
     let stop = || if cancel.is_cancelled() { Err(export::CANCELLED.to_string()) } else { Ok(()) };
     stop()?;
-    let vault = Vault::open(&work.root).map_err(|e| format!("Could not read the vault: {e}"))?;
+    let vault = Vault::open_existing(&work.root).map_err(|e| format!("Could not read the vault: {e}"))?;
     stop()?;
     match &work.what {
         What::Note(text) => export::export_note_until(&vault, &work.rel, text, &work.opts, Some(cancel)),
@@ -105,7 +110,7 @@ mod tests {
     }
 
     fn wait(job: &NoteExport) -> Result<Vec<u8>, String> {
-        let end = Instant::now() + Duration::from_secs(60);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         loop {
             if let Some(done) = job.poll() {
                 return done;
@@ -120,7 +125,7 @@ mod tests {
     }
 
     fn wait_idle(busy: &Busy) {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while busy.is_running(&PDF_EXPORT) {
             assert!(Instant::now() < end, "the task ends with its job");
             std::thread::sleep(Duration::from_millis(5));
@@ -143,6 +148,25 @@ mod tests {
         let free = Cancel::default();
         let made = export::export_note_until(&v, Path::new("Pics.md"), &text, &ExportOptions::for_note(), Some(&free)).unwrap().bytes;
         assert!(made.starts_with(b"%PDF"));
+    }
+
+    // spec: DRAW-075
+    #[test]
+    fn draw_075_the_job_writes_the_words_in_the_language_of_the_window() {
+        let dir = temp_vault("language");
+        let busy = Busy::default();
+        let element = |id: &str, x: u32| format!(r#"{{"id":"{id}","type":"rectangle","x":{x},"y":0,"width":50,"height":50}}"#);
+        let scene = Scene::parse(&format!(r#"{{"type":"excalidraw","version":2,"elements":[{},{}]}}"#, element("a", 0), element("b", 2000))).unwrap();
+        let mut work = work(&dir, What::Drawing(Box::new(scene)), "Map");
+        work.opts.paper = export::Paper::A4;
+        work.opts.tiles = Some(export::Tiles { percent: 100.0, anchor: None, overlap: false });
+        crate::i18n::select("de");
+        let job = NoteExport::start(&busy, work, Mark::now(&dir).unwrap(), || {}).unwrap();
+        crate::i18n::select("en");
+        let text = export::tests::contents(&wait(&job).unwrap());
+        assert!(text.contains(&export::tests::hex("Blatt A1")) && !text.contains(&export::tests::hex("Page A1")));
+        drop(job);
+        wait_idle(&busy);
     }
 
     // spec: PDF-001, JOB-017, JOB-005

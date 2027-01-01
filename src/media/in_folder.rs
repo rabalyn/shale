@@ -45,7 +45,7 @@ pub fn save_private(tree: &crate::git::TreeGuard, vault_root: &Path, dir: &Path,
             Ok(_) => continue,
             Err(_) => {}
         }
-        fs::create_dir_all(vault_root.join(dir))?;
+        crate::fsutil::make_dirs_in(vault_root, &vault_root.join(dir))?;
         match crate::fsutil::create_new_private(&abs, data) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             r => {

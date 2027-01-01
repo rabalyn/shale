@@ -206,11 +206,12 @@ impl AddonsApp {
         }
     }
 
-    /// Waits until no add-on is preparing, at most a minute.
+    /// Waits until no add-on is preparing, at most the guard against a hang.
     #[cfg(test)]
     pub(crate) fn settle(&mut self, enabled: &[String]) -> Vec<String> {
         let mut notices = Vec::new();
-        for _ in 0..12_000 {
+        let end = std::time::Instant::now() + test_dir::HANG_GUARD;
+        while std::time::Instant::now() < end {
             if self.preparing.is_empty() {
                 return notices;
             }

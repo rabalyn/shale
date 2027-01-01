@@ -36,6 +36,8 @@ pub(super) const LISTS: &[Listed] = &[
     // sets of ids: the text is the identity
     Listed { path: "enabled_addons", key: &[], name: &[] },
     Listed { path: "addons_move_yes", key: &[], name: &[] },
+    // one remembered list for each add-on
+    Listed { path: "shared_lists_side", key: &["addon"], name: &["addon"] },
 ];
 
 /// The lists of objects that are one value, and why: they have no identity (the order and the position are what they mean).

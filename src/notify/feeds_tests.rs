@@ -4,7 +4,7 @@
 use super::feeds::{baseline, items};
 use super::*;
 use crate::app::View;
-use crate::social::notifications::{Kind, Notice, NOTIFICATIONS};
+use crate::social::notifications::{Kind, Notice, Rank, NOTIFICATIONS};
 use crate::social::tests::post;
 use crate::social::ui_tests::{home, W};
 use crate::social::{demo, FeedRef, Fresh, Page, Post};
@@ -22,7 +22,7 @@ fn notifications_key() -> (String, String) {
 /// An entry of the Notifications feed about the post `post_id`, done by `who`.
 fn notice(id: &str, kind: Kind, who: &str, post_id: &str, unread: bool) -> Post {
     let mut p = post(post_id, who, 1, None);
-    p.notice = Some(Box::new(Notice { id: id.into(), kind, who: vec![p.author.clone()], at: 1, unread, mark: id.into(), rank: id.parse().unwrap_or(0), ids: vec![id.into()] }));
+    p.notice = Some(Box::new(Notice { id: id.into(), kind, who: vec![p.author.clone()], at: 1, unread, mark: id.into(), rank: Rank::of_id(id), ids: vec![id.into()] }));
     p
 }
 

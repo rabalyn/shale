@@ -10,6 +10,7 @@ use super::save::tests::{consenting, demo_events, vault};
 use super::NoteIo;
 use crate::chat::fake::DEV;
 use crate::chat::{Content, EventItem, Message, MsgKind};
+use crate::git::drives;
 use crate::git::purge::open as list;
 use crate::git::purge::{pending, read_report, Reason, Remain};
 use crate::vault::Vault;
@@ -233,6 +234,117 @@ fn chat_578_a_single_byte_note_decides_whether_it_names_the_file_and_one_that_ca
     assert!(!stays && report.is_none());
 }
 
+/// The vault of [`vault`] with the drive `Far` in it, which holds the note `Mine.md`, noted as one of its own. Dropping it forgets the drive.
+struct WithDrive {
+    v: Vault,
+    _d: test_dir::TestDir,
+    beside: test_dir::TestDir,
+}
+
+impl WithDrive {
+    fn new(tag: &str, mine: &str) -> WithDrive {
+        let (v, _d) = vault(tag);
+        write(&v, "Far/Mine.md", mine.as_bytes());
+        drives::testing::mount(&v.root.join("Far"));
+        drives::note_listed(&v.root, || Ok(b"Far/Mine.md\0".to_vec())).unwrap();
+        WithDrive { v: reopened(&v), _d, beside: test_dir::TestDir::new(&format!("{tag}-beside")) }
+    }
+
+    /// The drive is away: nothing is at its place, or an empty folder.
+    fn unplug(&mut self, mount_point: bool) {
+        let far = self.v.root.join("Far");
+        drives::testing::unmount(&far);
+        std::fs::rename(&far, self.beside.join("Far")).unwrap();
+        if mount_point {
+            std::fs::create_dir(&far).unwrap();
+        }
+        self.v = reopened(&self.v);
+    }
+
+    fn plug_in(&mut self) {
+        let far = self.v.root.join("Far");
+        if far.exists() {
+            std::fs::remove_dir(&far).unwrap();
+        }
+        std::fs::rename(self.beside.join("Far"), &far).unwrap();
+        drives::testing::mount(&far);
+        self.v = reopened(&self.v);
+    }
+}
+
+impl Drop for WithDrive {
+    fn drop(&mut self) {
+        drives::testing::unmount(&self.v.root.join("Far"));
+    }
+}
+
+// spec: CHAT-586, SEC-033
+#[test]
+fn chat_586_the_saved_file_stays_while_a_drive_is_away_and_the_retry_decides_when_it_is_back() {
+    // the break: let `holding::notes_of_vault` leave out `drives::not_seen` (the file is removed at once), or leave `add_with` out of `after_deletion` (the entry goes, and the file is never looked at again)
+    for (tag, mount_point, named) in [("away-gone", false, false), ("away-empty", true, false), ("away-gone-named", false, true), ("away-empty-named", true, true)] {
+        let mut w = WithDrive::new(tag, if named { "my words ![[261120_pic.png]]\n" } else { "my words\n" });
+        let root = w.v.root.clone();
+        let file = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "pic.png", b"the message's own file", (2026, 11, 20)).unwrap();
+        let key = crate::vault::rel_to_string(&file);
+        assert!(key.ends_with("261120_pic.png"), "{key}");
+        write(&w.v, "Chat/Day.md", b"x\n");
+        w.unplug(mount_point);
+        let dir = store(&w.v);
+        assert!(after_deletion(&mut w.v, Path::new("Chat/Day.md"), "$e:x", &format!("![[{key}]]")).unwrap(), "{tag}: it waits");
+        let waits = |v: &Vault, when: &str| {
+            assert!(root.join(&file).exists(), "{tag}, {when}: the file stays");
+            let open = list::read(&dir).unwrap();
+            assert_eq!(open.iter().map(|e| (e.note.as_str(), e.files.clone())).collect::<Vec<_>>(), [("Chat/Day.md", vec![key.clone()])], "{tag}, {when}");
+            assert!(pending(&store(v)).iter().all(|r| r.files.is_empty()), "{tag}, {when}: the history is not to lose the file");
+        };
+        waits(&w.v, "at first");
+        let remains = read_report(&dir).unwrap().remains;
+        assert!(remains.contains(&remain(&key, Reason::FileKept)) && remains.contains(&remain("Far", Reason::FolderUnlisted)), "{tag}: {remains:?}");
+        open::retry(&mut w.v).unwrap();
+        waits(&w.v, "after a retry while it is away");
+        w.plug_in();
+        open::retry(&mut w.v).unwrap();
+        assert!(list::read(&dir).unwrap().is_empty(), "{tag}: the deletion is done");
+        assert_eq!(root.join(&file).exists(), named, "{tag}: the note of the drive decides");
+        assert_eq!(pending(&dir).iter().any(|r| r.files.contains(&key)), !named, "{tag}");
+    }
+}
+
+// spec: CHAT-586
+#[test]
+fn chat_586_a_deletion_while_every_drive_is_there_ends_at_once_as_before() {
+    let mut w = WithDrive::new("away-not", "my words\n");
+    let root = w.v.root.clone();
+    let file = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "pic.png", b"the message's own file", (2026, 11, 20)).unwrap();
+    write(&w.v, "Chat/Day.md", b"x\n");
+    let body = format!("![[{}]]", crate::vault::rel_to_string(&file));
+    assert!(!after_deletion(&mut w.v, Path::new("Chat/Day.md"), "$e:x", &body).unwrap());
+    assert!(!root.join(&file).exists() && list::read(&store(&w.v)).unwrap().is_empty() && read_report(&store(&w.v)).is_none());
+}
+
+// spec: CHAT-586, CHAT-578
+#[test]
+fn chat_586_a_cleaned_note_keeps_its_entry_until_the_drive_was_looked_at_and_a_copy_on_it_is_cleaned_then() {
+    // the break: in `follow::redact_block` go on to `remove_for` although `after_deletion` says that it waits, or in `find_holders` walk without the drives that are away (the retry ends)
+    let (v, _d, note, text, event) = archived("away-copy");
+    write(&v, "Far/Mine.md", text.as_bytes());
+    drives::testing::mount(&v.root.join("Far"));
+    drives::note_listed(&v.root, || Ok(b"Far/Mine.md\0".to_vec())).unwrap();
+    let mut w = WithDrive { v, _d, beside: test_dir::TestDir::new("away-copy-beside") };
+    w.unplug(true);
+    let dir = store(&w.v);
+    assert_eq!(redact_block(&mut w.v, &note, &event.event_id).unwrap(), Redacted::Changed);
+    assert_eq!(list::read(&dir).unwrap().len(), 1);
+    open::retry(&mut w.v).unwrap();
+    assert_eq!(list::read(&dir).unwrap().len(), 1, "it is not known that nothing holds the message");
+    w.plug_in();
+    open::retry(&mut w.v).unwrap();
+    assert!(list::read(&dir).unwrap().is_empty());
+    let mine = String::from_utf8(read(&w.v, "Far/Mine.md")).unwrap();
+    assert!(mine.contains("*Message deleted*") && !mine.contains("Back from lunch"), "{mine}");
+}
+
 /// A vault whose first change of a note fails, as when another program holds the note: everything else is the vault's own.
 struct FailFirst {
     v: Vault,
@@ -387,7 +499,7 @@ fn chat_578_the_list_of_open_deletions_is_read_like_the_questions_an_unreadable_
     assert_eq!(list::count(&d), Some(0));
     list::add(&d, Path::new("A.md"), "$e:x", 5).unwrap();
     list::add(&d, Path::new("A.md"), "$e:x", 9).unwrap();
-    assert_eq!(list::read(&d).unwrap(), vec![list::Entry { note: "A.md".into(), event_id: "$e:x".into(), time: 5 }], "once, the first time stays");
+    assert_eq!(list::read(&d).unwrap(), vec![list::Entry { note: "A.md".into(), event_id: "$e:x".into(), time: 5, files: vec![] }], "once, the first time stays");
     std::fs::write(d.join("open-deletions.json"), b"{ not json").unwrap();
     assert_eq!(list::read(&d).unwrap(), vec![]);
     assert_eq!(list::damaged(&d).len(), 1, "what was damaged is kept");
@@ -673,4 +785,57 @@ fn chat_578_a_note_that_only_quotes_the_message_is_followed_by_its_steps_and_the
     assert!(!now.contains("secret preview") && now.contains("|message]]"), "{now}");
     assert!(pending(&dir).iter().any(|r| r.note == "Quote.md"), "its history is queued: {:?}", pending(&dir));
     assert!(list::read(&dir).unwrap().is_empty());
+}
+
+/// The vault, whose drive `far` goes as soon as the search has listed its notes and reads the first of them.
+struct GoesAway<'a> {
+    v: &'a mut Vault,
+    far: PathBuf,
+}
+
+impl NoteIo for GoesAway<'_> {
+    fn vault(&self) -> &Vault {
+        self.v
+    }
+    fn tree(&self) -> std::io::Result<&crate::git::TreeGuard> {
+        Ok(crate::git::TreeGuard::shared_test())
+    }
+    fn open_text(&self, rel: &Path) -> Option<&str> {
+        drives::testing::unmount(&self.far);
+        NoteIo::open_text(&*self.v, rel)
+    }
+    fn create(&mut self, rel: &Path, text: &str) -> std::io::Result<PathBuf> {
+        NoteIo::create(self.v, rel, text)
+    }
+    fn edit(&mut self, rel: &Path, f: &dyn Fn(&crate::git::TreeGuard, &str) -> Option<String>) -> std::io::Result<bool> {
+        NoteIo::edit(self.v, rel, f)
+    }
+    fn save_media(&mut self, dir: &Path, name: &str, data: &[u8]) -> std::io::Result<PathBuf> {
+        NoteIo::save_media(self.v, dir, name, data)
+    }
+    fn forget_undo(&mut self, rel: &Path) {
+        NoteIo::forget_undo(self.v, rel);
+    }
+    fn forget_text(&mut self, texts: &[String]) {
+        NoteIo::forget_text(self.v, texts);
+    }
+    fn purge_store(&self) -> std::io::Result<PathBuf> {
+        NoteIo::purge_store(&*self.v)
+    }
+}
+
+// spec: CHAT-586
+#[test]
+fn chat_586_the_saved_file_stays_when_a_drive_goes_while_the_notes_are_searched() {
+    // the break: in `after_deletion` take the answer of `linked_elsewhere` as it is: the file is removed although a drive went while it was looked for
+    let mut w = WithDrive::new("away-during", "my words\n");
+    let root = w.v.root.clone();
+    let file = crate::media::save_bytes(crate::git::TreeGuard::shared_test(), &root, "pic.png", b"the message's own file", (2026, 11, 20)).unwrap();
+    let key = crate::vault::rel_to_string(&file);
+    write(&w.v, "Chat/Day.md", b"x\n");
+    let dir = store(&w.v);
+    let mut io = GoesAway { v: &mut w.v, far: root.join("Far") };
+    assert!(after_deletion(&mut io, Path::new("Chat/Day.md"), "$e:x", &format!("![[{key}]]")).unwrap(), "it waits");
+    assert!(root.join(&file).exists(), "the file stays");
+    assert_eq!(list::read(&dir).unwrap().iter().map(|e| e.files.clone()).collect::<Vec<_>>(), [vec![key.clone()]]);
 }

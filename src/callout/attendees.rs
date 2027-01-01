@@ -210,12 +210,18 @@ fn tick_line(text: &str, lines: &[(usize, &str)], at: usize) -> Option<Tick> {
     })
 }
 
-fn line_break(text: &str) -> &'static str {
+/// The line ending the note uses, for a break that is written into it: CRLF when it has one, else LF.
+pub(crate) fn line_break(text: &str) -> &'static str {
     if text.contains("\r\n") {
         "\r\n"
     } else {
         "\n"
     }
+}
+
+/// Whether byte `at` of `text` is on a presence line of an attendee list.
+pub(super) fn on_tick_line(text: &str, at: usize) -> bool {
+    tick_line(text, &markdown::lines_with_offsets(text), at).is_some()
 }
 
 /// The first presence line of a box that has none (EDIT-474): with the cursor `cursor` (a byte) at the end of the title line of an
@@ -366,7 +372,7 @@ pub fn lone_link(text: &str, line: usize) -> Option<(usize, String)> {
 /// The lines of the group block `block` behind the quote marks `marks` of a box, each person with an open tick.
 pub fn group_lines(block: &str, marks: &str, eol: &str) -> String {
     let line = |l: &str| match l.strip_prefix("> - ") {
-        Some(person) => format!("{marks}> - [ ] {person}"),
+        Some(person) => format!("{marks}> - [ ] {}", person.strip_prefix("[ ] ").unwrap_or(person)),
         None => format!("{marks}{l}"),
     };
     block.lines().map(line).collect::<Vec<_>>().join(eol)

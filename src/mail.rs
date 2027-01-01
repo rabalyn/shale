@@ -6,6 +6,7 @@ use crate::encoding::base64_decode;
 use crate::time as t;
 
 pub(crate) mod agent_cache;
+pub(crate) mod answering;
 #[cfg(test)]
 mod autosave_limit_tests;
 pub(crate) mod compose;

@@ -47,7 +47,7 @@ decide for itself with a property, which wins over every rule: `publish: true` o
 
 A private note (mail, event, post, chat, contact, ticket, or a note in the people folder) is published only by its own
 `publish: true` or because its kind is ticked in **Also publish**. "All notes", a folder rule and a tag rule never choose
-it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning. The push to an XWiki asks the same rule (see below).
+it; the Publishing page counts the private notes the rules would have chosen and says they are held back. A file that a private note that is not published links (a ticket's PDF that a public note shares) counts as private too: it is not copied, wherever it lies, and the public note shows the link as text with a warning. A note that Shale cannot read counts as a private note here, whatever its folder: a file that its text names or links is held back too. If such a note cannot even be opened (no permission, a disk error), nothing is published or sent, and the message names the note, because its files are not known. The push to an XWiki asks the same rule (see below).
 
 A note that Shale cannot read (damaged text) is not published. The result says so in one line, naming the notes that the
 rules would have chosen; what such a note says about itself (`publish: false`) cannot be known.
@@ -189,7 +189,8 @@ Open **Settings → Add-ons → Publishing**. With the switch off the page shows
   ![The check before publishing](z_media/screenshots/publish-personal-data.webp)
 - **Where to publish**: the address of a repository of its own, and its branch. Use a repository that is only for
   the site, never the one this vault syncs with: Shale refuses that address, because a publish replaces everything on
-  the branch. A password in the address is refused too; sign in as for git sync ([[Turn on sync]]): a **token** for an
+  the branch. It also refuses an address that your git settings turn into that one, and a repository whose branches or
+  tags hold the history of your notes, such as a copy of the one you sync with. A password in the address is refused too; sign in as for git sync ([[Turn on sync]]): a **token** for an
   `https://` address (Shale keeps one token for each server and user name, so two vaults on the same server use the
   same sign-in) or an **SSH key**. When the sign-in does not work, the page says why in the words of
   [[Git sync sign-in problems]] with a link **How to fix this**.
@@ -198,6 +199,9 @@ Open **Settings → Add-ons → Publishing**. With the switch off the page shows
   without a user name or password; the page tells why when one is refused and does not keep it. With an address the
   site gets a `sitemap.xml` and a `robots.txt` for search engines (below); without one it has neither and its links
   are paths, which work wherever you put the folder.
+- **Notices of manufacturers**, beside **Publish**, is on. Turned off, this one publish has no line below the
+  drawings that names the makers of their shapes ([[Drawings]]), and a line published before goes away. Pressing
+  **Publish** turns it on again; on the command line it is `--no-notices`.
 - **Publish** writes the site and pushes it, in the background, with the step it is at and **Cancel**. When it is
   done the page says how many notes and media files were published and how many links became plain text, and lists
   every warning, for example each file outside the vault that was not found on this computer. A publish that is
@@ -224,6 +228,10 @@ there, or the branch was not made by Shale, a question says so and asks whether 
 nothing is pushed until you answer. A branch that does not exist yet is taken without asking. On the command line the
 answer is `--take-over`.
 
+**A site without notes.** When no note is chosen and a site is published already, a question says so before it is
+replaced. This also happens when the notes are not there at the moment, for example because a drive is not
+connected. On the command line `shale publish site` stops (exit code 7); the answer is `--without-notes`.
+
 **An address that this computer has not confirmed.** The address and branch are part of the vault's settings, which
 travel with the vault, so the first time this computer publishes to an address, Shale asks "Publish to this address?"
 and sends nothing until you say so; it does not look at the address by itself before that. Typing the address in
@@ -243,7 +251,7 @@ id>/publish`), never in the vault; the vault gets one small file, `.shale/histor
 ```
 shale export site <output folder> --vault <vault folder>
 shale export site --dry-run <output folder> --vault <vault folder>
-shale publish site --vault <vault folder> [--take-over] [--personal-data-checked] [--confirm-target] [--dry-run]
+shale publish site --vault <vault folder> [--take-over] [--without-notes] [--personal-data-checked] [--confirm-target] [--no-notices] [--dry-run]
 ```
 
 Without `--vault` the vault is the folder you are in ([[Command line]]). The first writes the site; the second only lists every note and media file it would write. The last line says how
@@ -293,7 +301,7 @@ With the switch off the page shows only the switch. With it on:
 - **Wiki** (empty: the main wiki, `xwiki`). Capitals do not matter: Shale asks the XWiki how it spells the name and uses that, and
   **Check the connection** shows it. A name the XWiki does not have is refused before anything is sent, with the names it has.
 - **Home folders and their targets**: a list of rows, each a **Home folder** of the vault and the **Target in the XWiki** it is
-  pushed into (described below); **Add a row** makes one, **Remove** takes one away, up to 20. Under the rows a line such as
+  pushed into (described below); **Add a row** makes one, **Remove** takes one away, up to 20. Below the buttons a line such as
   *Example: Main / Departments / Infrastructure / Team X / Infra / My note* shows where the first chosen note of a home
   folder (or a made-up one) would land, one line for each row when there are several; it follows what you type, before
   anything is sent. **Dry run** lists the pages before anything is sent.
@@ -426,12 +434,17 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   that went is deleted like any picture; a changed one keeps its name and is replaced. **Dry run** lists what would be deleted and the
   push lists what was. If the XWiki refuses the delete (you may not delete there) that is one line of the report and the push goes on.
   Only files listed in `.shale/sinks/xwiki/push.json` can be cleaned up, so attachments left by an older Shale stay.
+- **Nothing is published or pushed while a folder of the vault cannot be read** (the drive fails, the share does not answer): its notes would look
+  deleted. The message names the folder; try again when it can be read. A folder you have no right to read is only named in the result.
+- **A file that is away is kept in the XWiki**: when a note still shows a picture or file that is not in the vault now (its folder is on a drive that is
+  not connected, or the file cannot be read), the page is written without it, but the version sent earlier stays in the XWiki. The result says
+  `Note.md: z_media/plan.pdf is not sent: it is not in the vault now`. Connect the drive and push again. To remove the file from the XWiki, take its link out of the note.
 - **A file that a private note links is not sent, and one sent earlier is kept** (the same rule as for the website, see above): if a note that goes to the XWiki shows a picture or file that a private note (a mail, a ticket, a
   contact…) that does not go to the XWiki links too, the file is not attached and the page is written without it; the
-  result says `Note.md: z_media/plan.pdf is not sent: a private note links it`, once for each note and file, and never names the
+  result says `Note.md: z_media/plan.pdf is not sent: a private note links it, or a note that cannot be read may link it`, once for each note and file, and never names the
   private note. The private note goes with its files when it goes to the XWiki itself (its kind is ticked and it lies in a home
   folder). A file that was sent earlier **stays in the XWiki** and is not deleted: the result lists it as "not deleted" and says that
-  the note still shows it but a private note links it too, that the XWiki still has the version sent earlier, and that you can delete
+  the note still shows it, that the XWiki still has the version sent earlier, and that you can delete
   it there if nobody should see it there, or publish the private note too. Shale does not delete it for you. A sink that is set to send
   the whole vault sends every file as before.
   A note may also **write the name** of such a file itself, where no link is read: in a front-matter property (`cover: z_media/plan.pdf`), in

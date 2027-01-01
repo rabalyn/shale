@@ -19,6 +19,28 @@ fn tree(dir: &Path) -> Engine {
     Engine::new(Kind::Managed, bin)
 }
 
+// spec: SEC-106
+#[cfg(unix)]
+#[test]
+fn sec_106_a_tex_tool_works_in_its_private_folder_or_else_in_one_it_writes_in() {
+    let dir = TestDir::new("tool-policy-folder");
+    let (root, tmp, missing) = (dir.join("texlive"), dir.join("tmp"), dir.join("missing"));
+    let engine = tree(&root);
+    std::fs::create_dir_all(&tmp).unwrap();
+    crate::test_exec::write_script(&engine.bin_dir.join("tlmgr"), "#!/bin/sh\npwd -P\n");
+    let works_in = |tool: &Tool| {
+        let mut said = vec![];
+        let run = crate::proc_run::run(engine.tool("tlmgr", tool), Duration::from_secs(120), None, |line| said.push(line.to_string())).unwrap();
+        assert!(run.success(), "{said:?}");
+        std::path::PathBuf::from(said.join("\n"))
+    };
+    let real = |p: &std::path::Path| std::fs::canonicalize(p).unwrap();
+    let write = [missing.clone(), root.clone()];
+    assert_eq!(works_in(&Tool { write: &write, tmp: Some(&tmp), ..Tool::default() }), real(&tmp), "the private folder");
+    assert_eq!(works_in(&Tool { write: &write, ..Tool::default() }), real(&root), "else the first folder it writes in that is there");
+    assert_eq!(works_in(&Tool { write: &write, tmp: Some(&missing), ..Tool::default() }), real(&root), "a folder that is not there is no place to work in");
+}
+
 // spec: SEC-060
 #[test]
 fn sec_060_a_tex_program_reads_the_system_and_the_tree_and_writes_only_what_it_is_given() {

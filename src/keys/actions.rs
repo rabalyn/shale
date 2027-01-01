@@ -104,8 +104,10 @@ macro_rules! source_actions {
         const ROWS: &[Row] = &[$(Row { id: $id, label: $label, scope: source_actions!(@scope $scope), defaults: &[$($default),*] }),*];
     };
     (@scope MailView) => { Scope::MAIL_VIEW };
+    (@scope Global) => { Scope::Global };
     (@scope ChatBox) => { Scope::CHAT_BOX };
     (@scope ForgeTree) => { Scope::FORGE_TREE };
+    (@scope SharedLists) => { Scope::SHARED_LISTS };
     (@consts $n:expr;) => {};
     (@consts $n:expr; $name:ident $($rest:ident)*) => {
         impl Action {
@@ -122,6 +124,31 @@ source_actions! {
     CHAT_CODE => "chat.code", "Chat box: Code button", ChatBox, ["Ctrl+E"];
     CHAT_LINK => "chat.link", "Chat box: Link button", ChatBox, ["Ctrl+K"];
     FORGE_STAR => "forge.star", "Forge tree: favourite the chosen repository, or take it off", ForgeTree, ["S"];
+    // the views of shared lists (EXT-571), read while their tab or panel has the keyboard; the same order as `shared_lists::keys::Act::ALL`
+    SHARED_LISTS_UP => "shared_lists.up", "Shared lists: up", SharedLists, ["Up"];
+    SHARED_LISTS_DOWN => "shared_lists.down", "Shared lists: down", SharedLists, ["Down"];
+    SHARED_LISTS_FIRST => "shared_lists.first", "Shared lists: to the first", SharedLists, ["Home"];
+    SHARED_LISTS_LAST => "shared_lists.last", "Shared lists: to the last", SharedLists, ["End"];
+    SHARED_LISTS_PAGE_UP => "shared_lists.page_up", "Shared lists: page up", SharedLists, ["PageUp"];
+    SHARED_LISTS_PAGE_DOWN => "shared_lists.page_down", "Shared lists: page down", SharedLists, ["PageDown"];
+    SHARED_LISTS_FOLD => "shared_lists.fold", "Shared lists: fold", SharedLists, ["Left"];
+    SHARED_LISTS_UNFOLD => "shared_lists.unfold", "Shared lists: unfold", SharedLists, ["Right"];
+    SHARED_LISTS_PREV_SECTION => "shared_lists.previous_section", "Shared lists: previous section", SharedLists, ["Ctrl+Up"];
+    SHARED_LISTS_NEXT_SECTION => "shared_lists.next_section", "Shared lists: next section", SharedLists, ["Ctrl+Down"];
+    SHARED_LISTS_OPEN => "shared_lists.open", "Shared lists: open", SharedLists, ["Enter"];
+    SHARED_LISTS_FILTER => "shared_lists.filter", "Shared lists: filter by name", SharedLists, ["Slash"];
+    SHARED_LISTS_NEXT_PANE => "shared_lists.next_pane", "Shared lists: next pane", SharedLists, ["Tab"];
+    SHARED_LISTS_PREV_PANE => "shared_lists.previous_pane", "Shared lists: previous pane", SharedLists, ["Shift+Tab"];
+    SHARED_LISTS_BACK => "shared_lists.back", "Shared lists: back", SharedLists, ["Escape"];
+    SHARED_LISTS_REFRESH => "shared_lists.refresh", "Shared lists: refresh", SharedLists, ["F5"];
+    SHARED_LISTS_OPEN_PAGE => "shared_lists.open_page", "Shared lists: open the web page", SharedLists, ["O"];
+    SHARED_LISTS_ACCOUNT => "shared_lists.account", "Shared lists: open the account", SharedLists, ["Shift+A"];
+    SHARED_LISTS_LISTS => "shared_lists.lists", "Shared lists: to the lists", SharedLists, ["L"];
+    SHARED_LISTS_TICK => "shared_lists.tick", "Shared lists: tick off or put back", SharedLists, ["Space"];
+    SHARED_LISTS_AMOUNT => "shared_lists.amount", "Shared lists: change the amount", SharedLists, ["E"];
+    SHARED_LISTS_ADD => "shared_lists.add", "Shared lists: add an entry", SharedLists, ["A"];
+    SHARED_LISTS_UNDO => "shared_lists.undo", "Shared lists: take back the last change", SharedLists, ["Ctrl+Z"];
+    SHARED_LISTS_WAITING => "shared_lists.waiting", "Shared lists: waiting changes", SharedLists, ["W"];
     // Mail view: the Shift keys come before the bare key of the same letter (egui lets a bare key match with Shift held)
     MAIL_REPLY_ALL => "mail.reply_all", "Reply all", MailView, ["Shift+R"];
     MAIL_FORWARD => "mail.forward", "Forward", MailView, ["Shift+F"];
@@ -153,7 +180,7 @@ source_actions! {
     MAIL_ATT_NEXT => "mail.attachment_next", "Select the next attachment", MailView, ["CloseBracket"];
     MAIL_ATT_OPEN => "mail.attachment_open", "Open the selected attachment", MailView, ["O"];
     MAIL_EDIT => "mail.edit", "Edit the draft, or take a mail of the outbox back into the editor", MailView, ["E"];
-    // The Alt shortcuts of the buttons of the open mail (MAIL-229): the letter is underlined on the button while Alt is held
+    // The Alt shortcuts of the buttons of the open mail (MAIL-229): a key badge shows at the button while Alt is held (KEY-016)
     MAIL_BTN_IMPORT => "mail.button_import", "Open mail: Import to vault button", MailView, ["Alt+I"];
     MAIL_BTN_CLOSE => "mail.button_close", "Open mail: Close button", MailView, ["Alt+C"];
     MAIL_BTN_REPLY => "mail.button_reply", "Open mail: Reply button", MailView, ["Alt+R"];
@@ -163,7 +190,7 @@ source_actions! {
     MAIL_BTN_FLAG => "mail.button_flag", "Open mail: Flag / Unflag button", MailView, ["Alt+G"];
     MAIL_BTN_MOVE => "mail.button_move", "Open mail: Move button", MailView, ["Alt+M"];
     MAIL_BTN_DELETE => "mail.button_delete", "Open mail: Delete button", MailView, ["Alt+D"];
-    MAIL_MENU => "mail.menu", "Open the menu of the message or draft under the cursor", MailView, ["Menu", "Shift+F10"];
+    MAIL_MENU => "mail.menu", "Open the menu of the focused or selected row", Global, ["Menu", "Shift+F10"];
 }
 
 /// The registry with the actions built into Shale (the order is the one of the constants of [`Action`]).

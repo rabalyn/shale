@@ -40,7 +40,7 @@ impl Window {
     }
 
     pub(super) fn next(&mut self) -> Event {
-        let event = self.handle.recv_timeout(WAIT).expect("the Matrix thread said nothing");
+        let event = self.handle.recv_timeout(test_dir::HANG_GUARD).expect("the Matrix thread said nothing");
         self.seen.push(format!("{event:?}"));
         event
     }

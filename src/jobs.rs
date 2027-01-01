@@ -78,11 +78,11 @@ mod tests {
     #[test]
     fn a_panicking_job_arrives_as_an_error() {
         let rx = spawn(|| -> u32 { panic!("bad pdf {}", 7) }, || {});
-        let r = rx.recv_timeout(Duration::from_secs(5)).expect("the job must report back");
+        let r = rx.recv_timeout(test_dir::HANG_GUARD).expect("the job must report back");
         let e = r.unwrap_err();
         assert!(e.contains("bad pdf 7"), "{e}");
         let rx = spawn(|| -> u32 { std::panic::panic_any(42u8) }, || {});
-        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().unwrap_err().contains("unknown error"));
+        assert!(rx.recv_timeout(test_dir::HANG_GUARD).unwrap().unwrap_err().contains("unknown error"));
     }
 
     // spec: JOB-002
@@ -90,8 +90,8 @@ mod tests {
     fn a_normal_job_returns_its_value_and_notifies() {
         let (ntx, nrx) = channel();
         let rx = spawn(|| 40 + 2, move || ntx.send(()).unwrap());
-        assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), Ok(42));
-        nrx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(rx.recv_timeout(test_dir::HANG_GUARD).unwrap(), Ok(42));
+        nrx.recv_timeout(test_dir::HANG_GUARD).unwrap();
     }
 
     // spec: JOB-002
@@ -99,7 +99,7 @@ mod tests {
     fn deliver_is_called_once_after_a_panic() {
         let (tx, rx) = channel();
         run(|| -> () { panic!("boom") }, move |r| tx.send(r).unwrap());
-        assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap().is_err());
+        assert!(rx.recv_timeout(test_dir::HANG_GUARD).unwrap().is_err());
         assert!(rx.recv_timeout(Duration::from_millis(100)).is_err(), "only one result");
     }
 

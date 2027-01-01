@@ -9,12 +9,15 @@
 # elsewhere that breaks the harness' build is still caught.
 set -eu
 cd "$(dirname "$0")/.."
-if git diff --name-only "$1" "$2" | grep -E '^(src/bench/|benches/|scripts/bench[^/]*\.sh$|rust-toolchain\.toml$)' >/dev/null; then
+# a failing git must not read as "no" (#1837)
+changed=$(git diff --name-only "$1" "$2") || { echo "bench-tests-wanted.sh: git could not list the changed files" >&2; exit 1; }
+if printf '%s\n' "$changed" | grep -E '^(src/bench/|benches/|scripts/bench[^/]*\.sh$|rust-toolchain\.toml$)' >/dev/null; then
   echo yes
   exit 0
 fi
 for f in Cargo.toml src/main.rs scripts/land.sh; do
-  if git diff -U0 "$1" "$2" -- "$f" | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---)' | grep -i bench >/dev/null; then
+  lines=$(git diff -U0 "$1" "$2" -- "$f") || { echo "bench-tests-wanted.sh: git could not show the diff of $f" >&2; exit 1; }
+  if printf '%s\n' "$lines" | grep -E '^[+-]' | grep -Ev '^(\+\+\+|---)' | grep -i bench >/dev/null; then
     echo yes
     exit 0
   fi

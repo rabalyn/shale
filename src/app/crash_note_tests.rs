@@ -152,3 +152,127 @@ fn crash_009_the_notice_that_the_last_run_did_not_end_stays_until_it_is_closed_a
     assert_eq!(crate::run_mark::notice(&folder), None, "it does not come back at the next start");
     std::fs::remove_file(folder.join("run-mark.json")).ok();
 }
+
+/// The rectangle of the notice `name` in the last frame.
+fn notice_area(w: &W, name: &str) -> eframe::egui::Rect {
+    w.hl.ctx().memory(|m| m.area_rect(crate::notice_stack::area_id(name))).unwrap_or_else(|| panic!("the notice {name} is drawn"))
+}
+
+// spec: CFG-105
+#[test]
+fn cfg_105_the_notice_covers_neither_the_vault_switcher_nor_a_dialog() {
+    let mut w = W::new("notice-cover");
+    let tmp = test_dir::TestDir::new("notice-cover-recovery");
+    w.app.recovery.notice = vec![tmp.join("recovered")];
+    w.hl.frames(&mut w.app, 4);
+    let notice = notice_area(&w, "recovery");
+    let switcher = w.app.side.vault_button.expect("the switcher is drawn");
+    // the break: leave out the call of `set_room` in layout.rs (the notice then reaches into the switcher)
+    assert!(!notice.intersects(switcher), "{notice:?} covers {switcher:?}");
+    w.hl.click(&mut w.app, switcher.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 4);
+    assert!(matches!(w.app.modal, Some(Modal::Vaults(_))), "the switcher opens the menu");
+    // the break: draw the notices at `Order::Tooltip` again
+    let over = w.hl.ctx().layer_id_at(notice_area(&w, "recovery").center()).expect("something is there");
+    assert_eq!(over.order, eframe::egui::Order::Foreground, "the menu and its backdrop are over the notice");
+    let close = w.hl.find_label(&mut w.app, "Close current vault");
+    w.hl.click(&mut w.app, close.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 4);
+    let cancel = w.hl.find_label(&mut w.app, "Cancel");
+    w.hl.click(&mut w.app, cancel.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.modal.is_none(), "the dialog's button works");
+    assert_eq!(w.app.recovery.notice.len(), 1, "the notice stays");
+    let dismiss = w.hl.find_label(&mut w.app, "Dismiss");
+    w.hl.click(&mut w.app, dismiss.center(), PointerButton::Primary);
+    assert!(w.app.recovery.notice.is_empty(), "and its own button works");
+}
+
+// spec: CFG-105
+#[test]
+fn cfg_105_the_notices_of_a_small_window_stay_inside_it_and_apart() {
+    let mut w = W::new("notice-small");
+    let tmp = test_dir::TestDir::new("notice-small-reports");
+    w.app.recovery.notice = vec![tmp.join("recovered")];
+    w.app.crash_notice = Some(tmp.join("crashes").join("crash-000000000001-1.txt"));
+    w.app.unclean_notice = true;
+    w.hl.set_size(eframe::egui::Vec2::new(500.0, 320.0));
+    w.hl.frames(&mut w.app, 5);
+    let rects = ["recovery", "crash", "unclean"].map(|name| notice_area(&w, name));
+    // the break: draw the content of a notice without its `ScrollArea` (the stack then leaves the window)
+    let screen = eframe::egui::Rect::from_min_size(eframe::egui::Pos2::ZERO, eframe::egui::Vec2::new(500.0, 320.0));
+    for (i, a) in rects.iter().enumerate() {
+        assert!(screen.contains_rect(*a), "{a:?} leaves the window");
+        for b in &rects[i + 1..] {
+            assert!(!a.intersects(*b), "the notices cover each other: {rects:?}");
+        }
+    }
+}
+
+/// A key pressed and let go.
+fn press(w: &mut W, key: eframe::egui::Key) {
+    for pressed in [true, false] {
+        w.hl.frame(&mut w.app, vec![eframe::egui::Event::Key { key, physical_key: Some(key), pressed, repeat: false, modifiers: eframe::egui::Modifiers::NONE }]);
+    }
+    w.hl.frame(&mut w.app, vec![]);
+}
+
+/// Tab until the keyboard is on the control of the recovery notice that is drawn at `at`, then press Enter. A view with no text
+/// editor is shown first: a note editor keeps the Tab key (it indents).
+fn tab_to_and_press(w: &mut W, label: &str) {
+    let at = w.hl.find_label(&mut w.app, label).center();
+    let layer = crate::notice_stack::area_id("recovery");
+    let reached = (0..500).any(|_| {
+        press(w, eframe::egui::Key::Tab);
+        let ctx = w.hl.ctx();
+        ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)).is_some_and(|r| r.layer_id.id == layer && r.rect.contains(at))
+    });
+    assert!(reached, "the Tab key reaches {label:?}");
+    press(w, eframe::egui::Key::Enter);
+}
+
+/// A window on the task list with the recovery notice to come from `folder`.
+fn on_tasks(tag: &str) -> W {
+    let mut w = W::new(tag);
+    w.app.show_view(View::Tasks, false);
+    w.hl.settle(&mut w.app);
+    w
+}
+
+// spec: CFG-105, UX-002
+#[test]
+fn cfg_105_a_notice_is_read_out_and_its_buttons_work_by_keyboard() {
+    let mut w = on_tasks("notice-keys");
+    let tmp = test_dir::TestDir::new("notice-keys");
+    w.app.recovery.notice = vec![tmp.join("recovered")];
+    w.hl.ctx().enable_accesskit();
+    w.hl.frames(&mut w.app, 3);
+    let mut out = w.hl.frame(&mut w.app, vec![]);
+    let tree = out.platform_output.accesskit_update.take().expect("accessibility is on");
+    let named = |text: &str| tree.nodes.iter().filter(|(_, n)| n.label().or_else(|| n.value()).is_some_and(|l| l.contains(text))).map(|(_, n)| n.supports_action(eframe::egui::accesskit::Action::Click)).collect::<Vec<_>>();
+    assert!(!named("Some changes could not be saved").is_empty(), "the text is in the tree");
+    assert!(named("Open the folder").contains(&true) && named("Dismiss").contains(&true), "the buttons are in the tree");
+    // the break: draw the content of a notice with `ui.add_enabled_ui(false, add)` in `notice`
+    tab_to_and_press(&mut w, "Dismiss");
+    assert!(w.app.recovery.notice.is_empty(), "Enter pressed it");
+}
+
+// spec: CFG-105, UX-002
+#[test]
+fn cfg_105_a_notice_that_came_while_a_dialog_was_open_works_after_it_closes() {
+    let mut w = on_tasks("notice-after-dialog");
+    let tmp = test_dir::TestDir::new("notice-after-dialog");
+    let switcher = w.app.side.vault_button.expect("the switcher is drawn");
+    w.hl.click(&mut w.app, switcher.center(), PointerButton::Primary);
+    w.hl.frames(&mut w.app, 3);
+    assert!(matches!(w.app.modal, Some(Modal::Vaults(_))), "a dialog is open");
+    w.app.recovery.notice = vec![tmp.join("recovered")];
+    w.hl.frames(&mut w.app, 3);
+    press(&mut w, eframe::egui::Key::Escape);
+    w.hl.frames(&mut w.app, 3);
+    assert!(w.app.modal.is_none(), "the dialog is closed");
+    assert_eq!(w.app.recovery.notice.len(), 1, "the notice is still there");
+    // the break: draw the content of a notice with `ui.add_enabled_ui(false, add)` in `notice`
+    tab_to_and_press(&mut w, "Dismiss");
+    assert!(w.app.recovery.notice.is_empty(), "and its button works by keyboard");
+}

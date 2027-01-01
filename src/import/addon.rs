@@ -172,7 +172,7 @@ pub(super) fn free_name_with(name: &str, taken: impl Fn(&str) -> bool) -> String
 pub(super) fn files_folder(root: &Path, dir: &Path) -> io::Result<PathBuf> {
     let abs = root.join(dir);
     crate::vault::write_path(root, &abs)?;
-    std::fs::create_dir_all(&abs)?;
+    crate::fsutil::make_dirs_in(root, &abs)?;
     Ok(abs)
 }
 

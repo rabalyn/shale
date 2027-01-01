@@ -161,7 +161,8 @@ fn rich_text_with(ui: &mut Ui, md: &str, size: f32, color: Color32, hover: Optio
     let sense = crate::text_select::sense(ui, Sense::click());
     let (pos, galley, resp) = egui::Label::new(job).sense(sense).layout_in_ui(ui);
     let shown = if cell { crate::text_select::cell_tail(&galley, ui.ctx()) } else { galley.clone() };
-    crate::text_select::paint(ui, &resp, pos, shown, color);
+    crate::text_select::paint(ui, &resp, pos, shown.clone(), color);
+    crate::text_select::spots(ui.ctx(), &shown, pos, || ranges.iter().map(|r| r.0));
     let hit = |p: egui::Pos2| {
         let i = galley.cursor_from_pos(p - pos).index.0;
         ranges.iter().find(|(a, b, _)| i >= *a && i < *b).map(|r| r.2.clone())

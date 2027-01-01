@@ -19,7 +19,7 @@ const FILE: &str = "z_media/plan.pdf";
 const MAIL: &str = "---\ntype: email\n---\nThe contract: [[z_media/plan.pdf]]\n";
 
 fn words(note: &str) -> String {
-    format!("{note}: {FILE} is not sent: a private note links it")
+    format!("{note}: {FILE} is not sent: a private note links it, or a note that cannot be read may link it")
 }
 
 fn plan_of(vault: &Vault, sink: &SinkSettings, extra: serde_json::Value, blocks: bool) -> Built {
@@ -155,7 +155,7 @@ fn addon_044_the_set_is_the_sinks_not_the_websites_a_note_that_is_published_on_t
     let site_mail = "---\ntype: email\npublish: true\n---\n[[z_media/plan.pdf]]\n";
     let vault = vault_of(&dir, &[("A.md", "# A\n\n![[z_media/plan.pdf]]\n"), ("Mail.md", site_mail), (FILE, "pdf-bytes")]);
     let site: std::collections::HashSet<&std::path::Path> = ["A.md", "Mail.md"].iter().map(std::path::Path::new).collect();
-    assert!(crate::publish_rules::rules::private_linked_files(&vault, &VaultSettings::default(), &site).is_empty(), "the site publishes the e-mail with its file");
+    assert!(crate::publish_rules::rules::private_linked_files(&vault, &VaultSettings::default(), &site).unwrap().is_empty(), "the site publishes the e-mail with its file");
     let built = plan_of(&vault, &rules(|r| r.all_notes = true), json!({}), true);
     // the break: build `published` in `build_pass` from the notes the website publishes (`publish: true`) and not from the notes this sink sends
     assert_eq!(keys(&built), [("A.md".to_string(), EntryKind::Note)]);
@@ -237,7 +237,7 @@ fn ext_200_a_list_over_the_byte_budget_is_refused_by_the_host_in_words_a_person_
     // 4000 files of 200 bytes are under the count caps and over the budget of bytes
     // the break: leave `|| bytes > MAX_HELD_BYTES` out of `settle_refused`: the list is told and the line of the push is too long
     let err = said((0..4000).map(|i| format!("{i:0>200}")).collect()).unwrap_err();
-    assert!(err.contains("4000 files of 1 note(s) are held back") && err.contains("send those private notes too, or narrow the rules"), "{err}");
+    assert!(err.contains("4000 files of 1 note(s) are held back") && err.contains("send those private notes too, bring the missing files back, or narrow the rules"), "{err}");
     let held = said((0..1000).map(|i| format!("z_media/{i:0>40}.pdf")).collect()).unwrap();
     assert_eq!(held.len(), 1);
 }
@@ -304,4 +304,29 @@ fn ppl_061_the_wiki_plan_holds_no_waiting_file_even_when_a_note_links_it() {
         assert!(keys(&built).contains(&("control.dat".to_string(), EntryKind::File)), "blocks {blocks}: {:?}", keys(&built));
         assert!(!keys(&built).iter().any(|(k, _)| k.contains(".waiting")), "blocks {blocks}: {:?}", keys(&built));
     }
+}
+
+// spec: ADDON-044, ADDON-036
+#[test]
+fn addon_044_a_file_that_a_note_which_cannot_be_read_may_link_is_held_back_and_a_note_that_cannot_be_opened_stops_the_plan() {
+    let dir = TestDir::new("sinks-private-files-unread");
+    let note = "# A\n\n![[z_media/plan.pdf]]\n![[z_media/open.pdf]]\n";
+    let vault = vault_of(&dir, &[("A.md", note), (FILE, "pdf-bytes"), ("z_media/open.pdf", "open")]);
+    // damaged: one byte that is not UTF-8, among letters that are; no `type:` and in no private folder
+    std::fs::write(dir.join("Bad.md"), b"# B\xc3\xa4d \xc3\xbc\xc3\xb6 \xff\n\n[[Z_MEDIA/PLAN.PDF]]\n").unwrap();
+    let vault = Vault::open(&vault.root).unwrap();
+    assert!(vault.notes[std::path::Path::new("Bad.md")].unreadable.is_some());
+    let sink = rules(|r| r.all_notes = true);
+    let built = plan_of(&vault, &sink, json!({}), true);
+    // the break: take the `add_may_link` call out of `private_linked_files`: the plan has the PDF
+    assert_eq!(keys(&built), [("A.md".to_string(), EntryKind::Note), ("z_media/open.pdf".to_string(), EntryKind::File)]);
+    assert_eq!(built.plan.held, held_of("A.md"));
+    assert_eq!(plan_warnings(&built), [&words("A.md")]);
+    // a file that cannot be read at all (a folder of its name stands there now): no plan, so nothing is sent and nothing deleted
+    std::fs::remove_file(dir.join("Bad.md")).unwrap();
+    std::fs::create_dir(dir.join("Bad.md")).unwrap();
+    let docs = Docs { make: Some(&crate::sink_doc::make_json), render_version: "", overlay: None };
+    // the break: answer the error of `fsutil::read` in `add_may_link` with `continue`: there is a plan, and it has the PDF
+    let err = build_with(&vault, &VaultSettings::default(), &sink, &decl(json!({})), &no_render, docs, &mut HashCache::default()).err().unwrap();
+    assert!(err.contains("Bad.md") && err.contains("nothing is published"), "{err}");
 }

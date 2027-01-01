@@ -910,3 +910,25 @@ fn edit_340_the_check_runs_again_after_an_outside_change_and_the_remembered_set_
     assert!(!doc.dirty);
     assert_eq!(w.on_disk("latin.txt"), changed);
 }
+
+// spec: DATA-044, EDIT-315
+#[test]
+fn data_044_a_new_read_of_the_file_does_not_replace_the_only_copy_of_a_text_file() {
+    let mut w = W::new("only-copy-text", "# Host\n");
+    let rel = Path::new("plain.txt");
+    w.open_text("plain.txt");
+    let mine = w.doc("plain.txt").text.to_string();
+    std::fs::remove_file(w.dir.join(rel)).unwrap();
+    w.app.vault.as_mut().unwrap().unplaced.insert(rel.to_path_buf());
+    std::fs::write(w.dir.join(rel), "another text\n").unwrap();
+    // the frame's own part alone: no scan is taken in
+    let abs = w.app.vault.as_ref().unwrap().abs(rel);
+    let new = std::sync::Arc::new(file::read(&abs));
+    // break: `hold_on_to_only_copy` in `take_in_read`
+    w.app.take_in_read(rel, &abs, &new);
+    assert_eq!((w.doc("plain.txt").text.to_string(), w.doc("plain.txt").dirty), (mine.clone(), true));
+    w.app.save_text(crate::git::TreeGuard::shared_test(), rel);
+    assert_eq!(w.on_disk("plain.txt"), b"another text\n");
+    let copies: Vec<std::path::PathBuf> = std::fs::read_dir(&*w.dir).unwrap().map(|e| e.unwrap().path()).filter(|p| p.to_string_lossy().contains("(conflict ")).collect();
+    assert_eq!(copies.iter().map(|p| std::fs::read_to_string(p).unwrap()).collect::<Vec<_>>(), [mine]);
+}

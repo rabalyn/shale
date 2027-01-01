@@ -228,7 +228,7 @@ impl W {
 
     /// Frames until no background job of the window is left, the search worker's answer included (DEV-041).
     pub fn settle(&mut self) {
-        crate::ui_test_support::settle_within(std::time::Duration::from_secs(60), || {
+        crate::ui_test_support::settle_within(test_dir::HANG_GUARD, || {
             self.frame(vec![]);
             self.app.busy_jobs()
         });
@@ -410,9 +410,10 @@ fn choosing_another_feed_is_a_step_in_the_tab_history() {
     assert_eq!(w.app.tabbar.tabs.len(), 3);
 }
 
-/// Wait (up to 2 s) until a background job of the feeds has delivered, as `until` sees it.
+/// Wait until a background job of the feeds has delivered, as `until` sees it.
 pub(crate) fn wait_for(w: &mut W, until: impl Fn(&W) -> bool) {
-    for _ in 0..200 {
+    let end = Instant::now() + test_dir::HANG_GUARD;
+    while Instant::now() < end {
         w.frame(vec![]);
         if until(w) {
             return;
@@ -694,10 +695,10 @@ fn key_of(id: &str) -> String {
 impl W {
     /// Wait until a feed has `n` new posts waiting.
     pub(crate) fn until_waiting(&mut self, feed: &FeedRef, n: usize) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while self.app.social.waiting_count(&feed.account, &feed.feed) != n {
             self.frames(1);
-            assert!(start.elapsed() < Duration::from_secs(10), "no new posts came");
+            assert!(Instant::now() < end, "no new posts came");
             std::thread::sleep(Duration::from_millis(5));
         }
         self.frames(2);
@@ -842,10 +843,10 @@ fn check_now_never_jumps_and_reload_from_the_top_does_replace_the_list() {
     *w.script.first_page.lock().unwrap() = Some(Page { posts: feed_posts("r", 12), cursor: None, top: None });
     w.click("feed-menu");
     w.click("reload");
-    let start = Instant::now();
+    let end = Instant::now() + test_dir::HANG_GUARD;
     while w.posts(&home()).first().map(|p| p.as_str()) != Some("r0") {
         w.frames(1);
-        assert!(start.elapsed() < Duration::from_secs(10), "the first page did not come");
+        assert!(Instant::now() < end, "the first page did not come");
         std::thread::sleep(Duration::from_millis(5));
     }
     w.frames(5);
@@ -978,10 +979,10 @@ fn without_a_second_pass_the_view_is_put_back_in_the_next_frame() {
 impl W {
     /// Run frames until `until` holds (jobs finish in the background).
     pub(crate) fn wait_for(&mut self, what: &str, until: impl Fn(&W) -> bool) {
-        let start = Instant::now();
+        let end = Instant::now() + test_dir::HANG_GUARD;
         while !until(self) {
             self.frames(1);
-            assert!(start.elapsed() < Duration::from_secs(10), "{what}");
+            assert!(Instant::now() < end, "{what}");
             std::thread::sleep(Duration::from_millis(5));
         }
     }

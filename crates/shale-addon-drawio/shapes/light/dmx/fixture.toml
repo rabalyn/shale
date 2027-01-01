@@ -1,0 +1,30 @@
+format = 1
+name = "Lighting fixture"
+description = "A DMX-controlled lamp."
+role = "other"
+picture = "lamp"
+way = "sink"
+keywords = ["lamp", "light"]
+source = "General shape, not a product"
+body = "box"
+
+[[ports]]
+id = "dmx-in"
+kind = "dmx"
+dir = "in"
+side = "left"
+label = "DMX in"
+
+[[ports]]
+id = "dmx-thru"
+kind = "dmx"
+dir = "out"
+side = "right"
+label = "Thru"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

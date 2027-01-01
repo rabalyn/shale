@@ -55,6 +55,16 @@ impl W {
         self.texts.iter().any(|t| t == needle || t.contains(needle))
     }
 
+    /// Frames until `needle` is shown, at most 60: a jump to a row far down takes some while the page scrolls.
+    fn until_shown(&mut self, needle: &str) {
+        for _ in 0..60 {
+            if self.shows(needle) {
+                break;
+            }
+            self.frame(vec![]);
+        }
+    }
+
     fn press(&mut self, key: Key, modifiers: Modifiers) {
         self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }]);
         self.frame(vec![Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers }]);
@@ -208,9 +218,9 @@ fn key_056_the_system_and_the_keyboard_are_chosen_and_the_default_is_the_running
     let mut w = W::new("system");
     w.open_keyboard_in_settings();
     w.click("layer:ctrl-shift");
-    w.click("key:H");
-    assert!(w.shows("Ctrl+Shift+H"), "the heading of the key panel");
-    assert!(w.shows("Free: nothing in Shale uses this key on this layer."), "Linux has Ctrl+H for it, not Ctrl+Shift+H");
+    w.click("key:I");
+    assert!(w.shows("Ctrl+Shift+I"), "the heading of the key panel");
+    assert!(w.shows("Free: nothing in Shale uses this key on this layer."), "Linux has Ctrl+I for it, not Ctrl+Shift+I");
     w.click("system:macos");
     assert_eq!(w.board().system, System::MacOs);
     w.click("key:E");
@@ -285,6 +295,7 @@ fn key_056_clicking_a_key_lists_its_actions_with_their_scope_binding_and_kind() 
 // spec: KEY-057, KEY-058
 #[test]
 fn key_057_change_goes_to_the_row_of_the_action_in_the_list_and_starts_the_new_key() {
+    // the break: in `anchor::end` take the `scroll_to_rect` out
     let mut w = W::new("change");
     w.open_keyboard_in_settings();
     w.click("layer:ctrl");
@@ -295,11 +306,16 @@ fn key_057_change_goes_to_the_row_of_the_action_in_the_list_and_starts_the_new_k
     assert_eq!(d.mode, crate::keys_ui::Mode::List, "the Keybindings tab is the list again");
     assert!(matches!(&d.recording, Some((Action::Save, chords)) if chords.is_empty()), "the change of Save has started");
     assert!(w.app.keymap.recording, "the keys belong to the recording now");
+    w.until_shown("press the keys…");
     assert!(w.shows("press the keys…"));
     // a key pressed now is the new key of the action, and the keyboard shows it
     w.press(Key::Q, Modifiers { alt: true, ctrl: true, command: true, ..Modifiers::NONE });
     w.press(Key::Enter, Modifiers::NONE);
     assert_eq!(w.app.keymap.display(Action::Save), "Ctrl+Alt+Q");
+    // the jump scrolled to the row, so the switch at the top of the page is out of sight
+    let up = Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1000.0), phase: egui::TouchPhase::Move, modifiers: Modifiers::NONE, source: egui::MouseWheelSource::Wheel };
+    w.frame(vec![Event::PointerMoved(Pos2::new(w.width / 2.0, 700.0)), up]);
+    (0..30).for_each(|_| w.frame(vec![]));
     w.switch("keyboard");
     w.frame(vec![]);
     w.click("layer:ctrl-alt");
@@ -370,6 +386,7 @@ fn key_058_change_in_the_tab_opens_settings_keybindings_at_the_row_and_records()
     let d = w.dialog();
     assert_eq!(d.mode, crate::keys_ui::Mode::List);
     assert!(matches!(&d.recording, Some((Action::QuickSwitcher, _))), "the change has started");
+    w.until_shown("press the keys…");
     assert!(w.shows("press the keys…"));
 }
 

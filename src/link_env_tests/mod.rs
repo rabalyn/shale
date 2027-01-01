@@ -1,11 +1,13 @@
-//! The env suites `netbox_env` and `immich_env` (#1585, #1586): the real helpers `shale-source-netbox` and `shale-source-immich`, started by
-//! the real host (sandbox, broker, spool), against the NetBox of `tests/netbox-env/` and the Immich of `tests/immich-env/`. No fake on either
-//! side. The tests are `#[ignore]`d and run by name (`netbox_env`, `immich_env`) after the helper was built and the stack was seeded. The
-//! tests of a stack only read it, but they share the machine-wide lock and take turns (`turn`).
+//! The env suites `netbox_env`, `immich_env` and `kitchenowl_env` (#1585, #1586, #1794): the real helpers `shale-source-netbox`,
+//! `shale-source-immich` and `shale-source-kitchenowl`, started by the real host (sandbox, broker, spool), against the servers of
+//! `tests/netbox-env/`, `tests/immich-env/` and `tests/kitchenowl-env/`. No fake on either side. The tests are `#[ignore]`d and run by name
+//! after the helper was built and the stack was seeded. They leave a stack as the seed made it, share the machine-wide lock and take turns (`turn`).
 
 mod immich_env;
+mod kitchenowl_env;
 mod netbox_env;
 mod proxy;
+mod switch;
 
 use crate::extension::accounts::form::RowState;
 use crate::extension::accounts::{model, Account};

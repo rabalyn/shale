@@ -216,7 +216,7 @@ mod tests {
         let rest = url.strip_prefix("http://").expect("an http address");
         let (authority, path) = rest.split_once('/').map(|(a, p)| (a, format!("/{p}"))).unwrap_or((rest, "/".into()));
         let mut s = TcpStream::connect(authority).expect("connect");
-        s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        s.set_read_timeout(Some(test_dir::HANG_GUARD)).unwrap();
         write!(s, "GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n").unwrap();
         let mut raw = Vec::new();
         let _ = s.read_to_end(&mut raw);
@@ -274,7 +274,7 @@ mod tests {
             let (s3, body) = http_get(&format!("http://127.0.0.1:{port}/?code=good&state={s}"));
             (s1, s2, s3, body)
         });
-        assert_eq!(lb.wait(&cancel, Duration::from_secs(10), &judge), Ok("good".into()));
+        assert_eq!(lb.wait(&cancel, test_dir::HANG_GUARD, &judge), Ok("good".into()));
         let (s1, s2, s3, body) = t.join().unwrap();
         assert_eq!((s1, s2, s3), (400, 404, 200));
         assert!(body.contains("close this tab"));
@@ -296,7 +296,7 @@ mod tests {
         let r = Loopback::bind().unwrap();
         let rport = r.port;
         std::thread::spawn(move || http_get(&format!("http://127.0.0.1:{rport}/?error=access_denied&state=STATE1")));
-        let denied = r.wait(&cancel, Duration::from_secs(10), &|head| parse_callback(head, rport, "STATE1"));
+        let denied = r.wait(&cancel, test_dir::HANG_GUARD, &|head| parse_callback(head, rport, "STATE1"));
         assert!(matches!(denied, Err(LoopbackError::Denied(t)) if t.contains("cancelled")));
     }
 }

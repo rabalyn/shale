@@ -367,7 +367,7 @@ fn query_029_the_picker_form_lists_the_tags_and_esc_closes_the_list_before_the_p
     // (the picker lists the hits of "#to" after a debounce and moves the list of the form when they
     // arrive, so the click waits for them: the debounce is no job of the worker, DEV-041)
     w.hl.frame(&mut w.app, vec![Event::Text("to".into())]);
-    crate::ui_test_support::settle_within(std::time::Duration::from_secs(60), || {
+    crate::ui_test_support::settle_within(test_dir::HANG_GUARD, || {
         w.hl.frame(&mut w.app, vec![]);
         let mut busy = w.app.busy_jobs();
         if !w.picker().listed_for().is_some_and(|t| t.contains("#to")) {
@@ -454,6 +454,26 @@ fn assert_rows_fit(zoom: f32) {
     let added = w.all("property is")[0];
     let value = w.edits().into_iter().filter(|e| e.max.x <= panel.max.x + 0.5 && e.min.y > added.min.y - 6.0).nth(1).expect("the value field");
     assert!(value.width() >= 100.0, "the value field holds a sensible number of characters: {}", value.width());
+}
+
+// spec: QUERY-021
+#[test]
+fn query_021_many_rows_scroll_and_the_hits_stay_in_the_window() {
+    let mut w = W::new("many-rows");
+    w.hl.set_size(eframe::egui::Vec2::new(1280.0, 720.0));
+    w.app.search.query = (0..30).map(|i| format!("#x{i}")).chain(["#todo".to_string()]).collect::<Vec<_>>().join(" OR ");
+    w.open_sidebar();
+    w.click("⚙");
+    w.hl.settle(&mut w.app);
+    assert_eq!(w.app.search.form.rows().1.len(), 31);
+    let add = w.all("+ Add filter")[0];
+    assert!(add.max.y < 720.0 * 0.8, "the rows scroll, what is below them stays in the window: {add:?}");
+    // (the sidebar asks for its hits after the debounce, which `settle` does not wait for)
+    crate::ui_test_support::poll_until("the hit below the form, in the window", || w.nodes().iter().any(|n| n.1 == "A" && n.2.min.y > add.max.y && n.2.max.y <= 720.0));
+    w.pick("+ Add filter", "in folder");
+    w.hl.settle(&mut w.app);
+    let (top, add, row) = (w.all("All of")[0], w.all("+ Add filter")[0], w.all("in folder")[0]);
+    assert!(row.min.y >= top.max.y && row.max.y <= add.min.y, "the added row is scrolled into view: {row:?} between {top:?} and {add:?}");
 }
 
 // spec: QUERY-021

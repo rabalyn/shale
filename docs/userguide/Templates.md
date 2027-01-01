@@ -69,7 +69,7 @@ the reading view.
 
 A template's front matter (its properties, such as `tags` or `status`) is not pasted as text: it is **merged into the
 note's own**. A note with no front matter gets the template's; a property the note lacks is added; a property with the
-same value is left alone. For each property that has a **different value** a question appears in the command palette's box,
+same value is left alone, and so is a list such as `tags` that already holds every entry of the template's (capitals do not matter). For each property that has a **different value** a question appears in the command palette's box,
 under the header "Insert "<template>" · key 2 of 3 that differ":
 
 - **Keep** the note's value (Enter, the first choice),
@@ -315,7 +315,7 @@ nothing, not even the note it was meant for. The text box completes as a note do
 files of the vault (also by alias), `[[Note#` its headings and `#` the tags, with the same keys. With a list open the
 first Esc closes only the list; the next Esc cancels the capture. Lists are edited as in a note: Enter on a to-do, a
 bullet or a numbered item starts the next one (with its indent, a new to-do open), Enter on an empty item ends the list or
-outdents it, Shift+Enter is a plain new line, and Tab and Shift+Tab indent or outdent the line, or every line of the
+outdents it, a quote goes on with its `>` marks as in a note ([[Callouts]]), Shift+Enter is a plain new line, and Tab and Shift+Tab indent or outdent the line, or every line of the
 selection. With a list of links open, Enter and Tab pick from it. Ctrl+Z takes back one such step.
 
 There are three places a capture can go. In the first the text is a new note, as **New note from template** makes it

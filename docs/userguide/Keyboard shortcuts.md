@@ -16,6 +16,24 @@ search at the top of Settings finds an action too and pulses its row, see [[Sett
 
 ![[keybindings-filter.webp]]
 
+# Typing fast
+
+Keys act in the order you press them. What you type right after a key that opens a field or a list
+(such as `Space f f`, the quick switcher or `/`) goes into that field, also before it is on the screen.
+
+# Where the keyboard is
+
+**Tab** and **Shift+Tab** walk over the buttons, rows and fields; the one with the keyboard has a frame around it, and **Enter**
+or **Space** does what a click would do. A click with the mouse leaves no frame.
+
+A drop-down list opens the same way. **Tab** goes to its entries, **Enter** or **Space** takes one and closes the list, **Esc**
+closes it without a change; in both cases the keyboard is back on the list's box.
+
+The **Menu** key or **Shift+F10** opens the menu a right click would open, for the row or button that has the keyboard (in the
+file list: the row the cursor is on). **↑** / **↓** move, **Enter** chooses, **Esc** closes the menu and leaves you where you
+were. It works on folders and files, board cards, chat rooms, sidebar icons, calendar events, the vaults of the vault menu,
+add-on trees, the versions of a note and mail.
+
 # The keyboard
 
 The **Keymap** tab shows the same keys on a drawn keyboard: open it with the keyboard icon of the ribbon (after Feeds) or with
@@ -103,6 +121,7 @@ Text editing keys and vim keys are fixed.
 | Ctrl+Shift+D | Data usage: what Shale keeps on disk, and its caches |
 | Ctrl+Shift+Y | Keymap: the keyboard with every shortcut, by system and layer, in a tab (macOS: Cmd+Shift+Y); Change on a key goes to its row in Settings → Keybindings. Definable (Everywhere) |
 | Ctrl+Shift+PageUp / Ctrl+Shift+PageDown | Previous / next mail of the thread of the note, by date (see [[Thread view]]) |
+| (no key) | Show the shared lists (`global.shared_lists`, definable; again: those of the next add-on; the keys inside the lists are in [[Shared lists]]) |
 | (no key) | Thread overview (`global.thread_overview`, definable in Settings → Keybindings; the command palette lists it): opens the Thread view in the right sidebar and gives it the keyboard (↑ ↓ move, Enter jumps, Esc returns to the note) |
 | (no key) | Differing private notes (`global.differing_private_notes`, definable in Settings → Keybindings; the command palette lists it): the private notes another computer has newer or different (see [[Git sync]]) |
 | (no key) | Preview the link at the cursor (`global.preview_link`, definable in Settings → Keybindings; the command palette lists it): the preview of Shift+K, with or without the vim-style keys, for a note, a web page or the card of an add-on |
@@ -127,11 +146,15 @@ Text editing keys and vim keys are fixed.
 | Alt+← / Alt+→ over a graph | With the pointer over the graph (the graph tab or the small graph of the side panel), the same keys and the mouse's back and forward buttons undo and redo the last change of the graph's filter instead of going back through your notes ([[Graph and backlinks]]) |
 | Alt+B, Alt+I, Alt+S, Alt+H, Alt+C, Alt+Y, Alt+F, Alt+Shift+Y, Alt+Shift+F, Alt+E, Alt+U, Alt+O, Alt+T, Alt+Q, Alt+K, Alt+R, Alt+J, Alt+A, Alt+L, Alt+W, Alt+M, Alt+Shift+M, Alt+X | The buttons of the formatting toolbar of a note, each doing what a click on it does (the keyboard stays in the text and nothing is typed): Bold, Italic, Strikethrough, Highlight, Inline code, Highlight colour and Font colour (apply the current colour: the main part of the split button; Alt+Shift+Y and Alt+Shift+F open the palette, the ▾ part, where the digits 1 to 8 pick a swatch and 0 picks none, shown as ⇧Y and ⇧F while Alt is held), Heading level (opens its menu), Bullet list, Numbered list, Task, Quote, Code block, Horizontal rule, Table, Link to a note, Web link, Embed, Image carousel, Clear formatting. A key whose button is not there (reading view) or is greyed out (in a table cell) does nothing |
 | Alt+Shift+I | Insert menu (note view): the list of the toolbar's **Insert** button with the keyboard in it, also while the toolbar is hidden. Arrows or Ctrl+J / Ctrl+K move, Enter inserts, → opens the callouts and templates, ← goes back, typing narrows, Esc closes and leaves the note as it was |
+| Alt+Shift+K (no default key on macOS) | Link menu (note view, `note.link_menu`): the list of the toolbar's **Link** button with the keyboard in it, used like the Insert list |
+| Alt+Shift+T, Alt+Shift+P, Alt+Shift+C (no default keys on macOS) | The **Insert**, **Part** and **Captions** menus of the thesis bar (`note.thesis_insert`, `note.thesis_part`, `note.thesis_captions`) as a list with the keyboard in it, used like the Insert list; while the bar is not shown the list opens at the cursor. Part opens only where a part can be set, none of them in a table cell |
+| Alt+Shift+B, Alt+Shift+R, Alt+Shift+N, Alt+Shift+E (no default keys on macOS) | The other buttons of the thesis bar while it is shown: Insert citation (`note.cite`), Insert reference (`note.reference`), Label (`note.label`) and Formula… (`note.formula`, opens the formula builder) |
+| (no key) | Show or hide the thesis bar for this tab: `note.thesis_bar`, a definable action of the scope Note view with no default key |
 | Alt+Shift+M (no default key on macOS) | The image carousel button of the formatting toolbar (`note.carousel`), scope Note view |
 | (no key) | The Callout button of the formatting toolbar, as a definable action of the scope Note view with no default key (Settings → Keybindings): `note.callout` (opens the menu of the 13 callout types, [[Callouts]]); it and the carousel button are off in a table cell |
 | (no key) | Attendee list ([[Callouts#Attendee lists]]), a definable action of the scope Note view with no default key: `note.attendees` |
+| (no key) | Tick a to-do of any note ([[Tasks]]), a definable action with no default key: `global.tick_task` |
 | (no key) | Contact group ([[Tags and people#Contact groups]]), a definable action of the scope Note view with no default key: `note.group` |
-| (no key) | The buttons of the thesis bar, each doing what a click on it does, as definable actions of the scope Note view with no default key (Settings → Keybindings): `note.cite` (Insert citation), `note.reference` (Insert reference), `note.label` (Label), `note.thesis_insert` (the Insert menu), `note.thesis_part` (the Part menu), `note.thesis_captions` (the Captions menu), `note.formula` (Formula…, opens the formula builder), and `note.thesis_bar` (show or hide the thesis bar for this tab) |
 | Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the block at the cursor (a heading section, quote, list item or list; again on a folded line folds the block around it); the cursor then goes to the block's first line. A keyboard sends the curly brackets for them, so Ctrl+Shift+{ and Ctrl+Shift+} are the same keys; where the brackets need AltGr (German, French, Spanish, Italian, Nordic layouts) the defaults are Ctrl+F8 and Ctrl+F11. In vim normal mode: `z c` folds, `z o` unfolds |
 | Ctrl+K Ctrl+0 / Ctrl+K Ctrl+J | Fold all / unfold all blocks of the note (also in the reading view); a sequence of two chords, as in VS Code. In vim normal mode: `z Shift+M` folds all, `z Shift+R` unfolds all |
 | Ctrl+Shift+C | Copy the code of the code block at the cursor (no fences, no newline at the end) |
@@ -143,11 +166,12 @@ Text editing keys and vim keys are fixed.
 | Alt+V, Alt+P, Alt+D, Alt+N | The buttons of the view header and tab bar of a note: edit / reading view, Markdown preview, the ⋯ menu (opens it), New tab |
 | Alt+1, Alt+2, Alt+3, Alt+4, Alt+5, Alt+6, Alt+7, Alt+8, Alt+9, Alt+0 | The ribbon items by position: the first ten icons of the ribbon, as shown (also after you reordered or removed some) |
 | Ctrl+B or Alt+, / Alt+. | Show or hide the left sidebar (macOS: Cmd+B only) / the right sidebar |
-| Hold Alt | A small badge with its key appears at the corner of each of these buttons that has an Alt key (it follows a key you changed). On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
+| Hold Alt | A small badge with its key appears at the corner of each button that has an Alt key, in every view: these, the buttons of the open mail, and Back and Forward above a note (`←`, `→`). It follows a key you changed. On macOS, where Option+letter types characters, these actions, and the Alt keys of the open mail, have no key until you give them one in Settings → Keybindings (scope Note view, Mail view and Everywhere) |
 | Ctrl+Shift+N | The capture menu: one key inserts a drop-in or captures ([[Templates]], `capture.open`) |
 | (no key) | Notifications: open the newest unread one (`global.notify_open_newest`, Settings → Keybindings) |
 | Ctrl+Shift+X | Notifications: open the next unread one, and round again (`global.notify_next`) |
 | Ctrl+Shift+R | Notifications: dismiss all, the banners go and every notification is read (`global.notify_dismiss_all`) |
+| Ctrl+Shift+H | Notifications: open the list of the bell with the keyboard in it, or close it (`global.notify_list`) |
 | Ctrl+Shift+A | Notifications: switch do not disturb on or off (`global.notify_dnd`) |
 | Ctrl+Tab (macOS: Cmd+Opt+6) | Alternate view, in every view (also mail and drawings, where Space is taken): swap with the view this tab showed just before; again: back. In vim normal mode Ctrl+6 does the same (vim's Ctrl+^); it is the key of pane 6 everywhere else |
 | Space Tab | Vim-style editing, normal mode (not in the mail view, where Ctrl+Tab does it): back to the view this tab showed just before (note, calendar, Feeds, …); again: forward to this one |
@@ -162,7 +186,8 @@ Text editing keys and vim keys are fixed.
 | ↓ or Ctrl+J, ↑ or Ctrl+K, Enter, Esc | In a picker window (Space f f, Space f g), the quick switcher (Ctrl+P) and the font list: next line, previous line, open, close. The hint between the search field and the list shows the keys as they are bound now; all four can be changed in Settings → Keybindings ("List windows"; a bare key must be an arrow, Enter, Esc or similar, as the field has the keyboard) |
 | Page Down / Page Up | The editor: the cursor goes one page (the visible height less a line) down / up, in the same column, and the view scrolls with it so the cursor stays at the same place on the screen; at the end or start of the note it goes to the last or first line. Shift+Page Down / Page Up extend the selection. Works with wrapped lines, folded sections and the preview. A folded section is passed over and stays folded. In vim normal mode Ctrl+F / Ctrl+B do the same, Ctrl+D / Ctrl+U go half a page; they are definable (Settings → Keybindings, vim normal mode), and Ctrl+B and Ctrl+F there take the place of the sidebar and the find bar, which keep those keys everywhere else (the Keybindings tab says so under both rows): in vim normal mode find the text with F3, the command palette or `/`. Ctrl+Page Up / Page Down are the tab keys |
 | Ctrl+O / Ctrl+I | Vim-style editing, normal mode: go back / forward in the jump list. `gg`, `G`, `:12`, `/`, `n` and `N` leave the place they came from on the list (100 places per note, one per line); a new jump after going back drops the places forward of it. In normal mode Ctrl+O is vim's and not the quick switcher's second key; in insert mode and everywhere else it opens the quick switcher. Definable (Settings → Keybindings, Vim-style editing, normal mode) |
-| Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Esc closes). Definable, e.g. as Space P |
+| Alt+Enter | Follow the link under the cursor, as a click on it does, while the text of an editable note has the keyboard (the scope Editor). Definable (**Follow the link under the cursor**) |
+| Shift+K | Vim-style editing, normal mode: preview the link under the cursor (a note as in the reading view, a web page's title and text; press it again to move the keyboard into the preview: j / k or ↓ / ↑ scroll, Enter opens the link like `gt`, Ctrl+Enter opens it in a new pane on the right, Shift+arrows resize the preview, Alt+arrows move it, Esc closes). Definable, e.g. as Space P |
 | Alt+↑ / Alt+↓ | Move the current line |
 | Tab / Shift+Tab | Indent lists or change heading levels |
 | Shift+arrows | In a table cell edited in the grid: select a block of cells (formatting buttons and Delete / Backspace work on all of them; typing ends it) |
@@ -204,7 +229,7 @@ only while no text field has the keyboard. Every key can be changed in Settings 
 | z | Take back a mail waiting in the outbox |
 | e | Edit: open the draft, or take a mail of the outbox that was not sent back into the editor |
 | Shift+S | Retry a mail of the outbox that was not sent (or send it again when it may have been sent) |
-| Menu, Shift+F10 | Open the menu of the message or draft under the cursor (↓ / ↑ or j / k, Enter, Esc) |
+| Menu, Shift+F10 | Open the menu of the focused or selected row (↓ / ↑, in mail also j / k; Enter, Esc) |
 | Shift+U | Show or hide the sent mails that are only on this computer (j / k, Enter = Upload again, d = Dismiss, Esc) |
 | Esc | Step back: close the message, clear the search, clear the marks, dismiss a message |
 

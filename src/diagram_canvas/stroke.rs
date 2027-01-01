@@ -48,6 +48,24 @@ pub fn head_size(len: f32, stroke_width: f32) -> f32 {
     (len * 0.45).min(14.0 + stroke_width * 3.0)
 }
 
+/// How far from its tip anything of a head lies on a line that is `len` long: the back corners of a triangle or the two across
+/// of a round head, and half its own stroke. `paint_head` draws within this (DRAW-075).
+pub fn head_reach(len: f32, stroke_width: f32) -> f32 {
+    let size = head_size(len, stroke_width);
+    (size * 1.12).max(2.0 * circle_radius(size, stroke_width)) + stroke_width * 0.5
+}
+
+/// How far `stroke_shapes` paints to each side of a line `width` wide: the dots of the dotted patterns are wider than the line.
+/// What their radius has on top in screen units is not counted (DRAW-075).
+pub fn stroke_reach(width: f32, style: &str) -> f32 {
+    width
+        * match style {
+            "dotted" => 0.6,
+            "sparsedots" => 0.7,
+            _ => 0.5,
+        }
+}
+
 /// The radius of a round head of `size`.
 fn circle_radius(size: f32, stroke_width: f32) -> f32 {
     (size * 0.3).max(stroke_width * 1.5)

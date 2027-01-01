@@ -211,6 +211,8 @@ impl ShaleApp {
             a.limit_tree_wait(budget);
             a.save_vault_data_final();
         });
+        // the changed graph views (LINK-072, #1550): the step before waited for the lock of the vault's files, so this one tries it once and waits for nothing
+        self.step("the graph views", ShaleApp::save_changed_graph_views);
         self.step("the configuration", |a| a.save_config_at_exit(settings.as_ref()));
         // the updates of the group lists in closed notes that are left (PPL-057): after everything the person typed, because it may wait for the lock once more, and
         // before the history snapshot. It leaves no buffer unsaved and runs no git; what it cannot do in time is written as text into the recovery folder

@@ -19,7 +19,7 @@ const CASE: &str = "SHALE_CRASH_CASE";
 const DIR: &str = "SHALE_CRASH_DIR";
 const EDIT: &str = "typed before the crash";
 /// The guard against a hang: far more than any run takes.
-const GUARD: Duration = Duration::from_secs(120);
+const GUARD: Duration = test_dir::HANG_GUARD;
 
 /// One line on stdout, at once. It starts with a newline: with one test thread libtest writes "test name ... " first and no newline.
 fn say(line: &str) {

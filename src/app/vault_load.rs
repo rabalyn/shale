@@ -1,4 +1,4 @@
-//! Loading a vault off the UI thread (NET-019, rabalyn/shale#513, #525): `Vault::open` reads every
+//! Loading a vault off the UI thread (NET-019, rabalyn/shale#513, #525): `Vault::open_existing` reads every
 //! note, which on a network share or an on-demand cloud folder takes long enough to freeze the
 //! window. [`VaultLoad`] runs it on a worker thread as a task of the busy registry; the start
 //! screen shows a spinner and Cancel meanwhile, and the main window appears when the vault has
@@ -6,6 +6,7 @@
 
 use super::ShaleApp;
 use crate::busy::{Busy, Cancel, Key, Task};
+use crate::vault::place::{self, Place};
 use crate::vault::Vault;
 use crate::vault_lock::VaultLock;
 use eframe::egui;
@@ -33,7 +34,7 @@ pub enum After {
 }
 
 /// What the worker brings: the vault (or why not) and the lock the window holds on it (CLI-013).
-type Opened = Result<(Vault, Option<VaultLock>), String>;
+type Opened = Result<(Vault, Option<VaultLock>, Place), String>;
 
 /// The load that runs: for this folder.
 struct Flight {
@@ -53,6 +54,8 @@ pub struct Loaded {
     pub result: Result<Vault, String>,
     /// the shared lock on the vault that the window holds while it is open (CLI-013)
     pub lock: Option<VaultLock>,
+    /// what the worker saw of the folder, noted when the vault is taken in (DATA-050)
+    pub place: Place,
     pub after: After,
 }
 
@@ -81,7 +84,7 @@ impl Default for VaultLoad {
 impl VaultLoad {
     /// `locks`: the data folder in which the vault is locked while it is open (CLI-013).
     pub fn new(locks: Option<PathBuf>) -> Self {
-        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open(p).map_err(|e| e.to_string())), locks, held_told: false, unsaved_told: false, save_told: false }
+        Self { flight: None, error: None, opener: Arc::new(|p| Vault::open_chosen(p).map_err(|e| e.to_string())), locks, held_told: false, unsaved_told: false, save_told: false }
     }
 
     pub fn is_loading(&self) -> bool {
@@ -99,9 +102,8 @@ impl VaultLoad {
     }
 
     /// Read the vault in `path` on a worker thread. False: a load already runs.
-    /// `must_exist`: the folder of a known vault is never made (VAULT-038): when it is not there the
-    /// load fails.
-    pub fn start(&mut self, busy: &Busy, path: &Path, after: After, must_exist: bool, ctx: Option<egui::Context>) -> bool {
+    /// The folder of a vault is never made here (VAULT-038, DATA-050): when it is not there the load fails.
+    pub fn start(&mut self, busy: &Busy, path: &Path, after: After, ctx: Option<egui::Context>) -> bool {
         if self.flight.is_some() {
             return false;
         }
@@ -113,12 +115,20 @@ impl VaultLoad {
         self.save_told = false;
         let (open, root, locks) = (self.opener.clone(), path.to_path_buf(), self.locks.clone());
         let (labeller, wait) = (task.labeller(), cancel.clone());
+        // a test folder is not removed while this load may still make it again (DEV-055)
+        #[cfg(test)]
+        let in_use = test_dir::in_use(path);
         let rx = crate::jobs::spawn(
             move || {
+                #[cfg(test)]
+                let _in_use = in_use;
                 // the stored form of the path, once, here and not on the window's thread: the lock of the vault is looked up by it (SYNC-145)
                 let root = crate::known_vaults::canonical(&root);
                 let lock = locks.and_then(|dir| hold_shared(&dir, &root, &labeller, &wait));
-                tracing::info_span!("flow.vault_open.scan", peer = "disk").in_scope(|| if must_exist && !root.is_dir() { Err("its folder is missing".to_string()) } else { open(&root) }).map(|v| (v, lock))
+                tracing::info_span!("flow.vault_open.scan", peer = "disk").in_scope(|| open(&root)).map(|v| {
+                    let place = place::look(&v.root);
+                    (v, lock, place)
+                })
             },
             move || {
                 if let Some(c) = ctx {
@@ -144,11 +154,11 @@ impl VaultLoad {
             Err(TryRecvError::Disconnected) => Err("the load stopped unexpectedly".to_string()),
         };
         let f = self.flight.take()?;
-        let (result, lock) = match result {
-            Ok((vault, lock)) => (Ok(vault), lock),
-            Err(e) => (Err(e), None),
+        let (result, lock, place) = match result {
+            Ok((vault, lock, place)) => (Ok(vault), lock, place),
+            Err(e) => (Err(e), None, Place::default()),
         };
-        Some(Loaded { path: f.path, result, lock, after: f.after })
+        Some(Loaded { path: f.path, result, lock, place, after: f.after })
     }
 
     /// Has the worker brought a vault, so that [`Self::poll`] would take it in now? A load that failed is not one: it goes on to `poll` as it always did, and nothing is dropped by an
@@ -235,10 +245,8 @@ impl ShaleApp {
         if !self.leave_ready(&super::vault_close::Leave::Open(path.to_path_buf(), after.clone())) {
             return;
         }
-        // a known vault's folder is never made silently (VAULT-038); that is looked at on the worker
-        let must_exist = self.cfg.vaults.contains(path);
         let ctx = self.ctx.clone();
-        self.vault_load.start(&self.busy, path, after, must_exist, ctx);
+        self.vault_load.start(&self.busy, path, after, ctx);
     }
 
     /// A vault that has been read must wait: the question of a close is open, a chat save of the open vault waits (`arrival_waits_for_saves`), or a buffer of the vault that is open has unsaved text (typed while the vault was read,
@@ -324,7 +332,9 @@ impl ShaleApp {
         match loaded.result {
             Ok(v) => {
                 let known = !matches!(loaded.after, After::Guide(..));
+                let root = v.root.clone();
                 self.finish_open_vault(&loaded.path, v, known);
+                place::set(&root, loaded.place);
                 self.vault_lock = loaded.lock;
                 match loaded.after {
                     After::Nothing => {}
@@ -342,7 +352,8 @@ impl ShaleApp {
             Err(e) => {
                 // (with a vault open the start screen is not there to show it)
                 if self.vault.is_some() {
-                    self.toast(format!("Could not open “{}”: {e}. Use Locate… or Forget in the vault list.", self.cfg.vaults.label_of(&loaded.path)));
+                    let hint = if self.cfg.vaults.contains(&loaded.path) { " Use Locate… or Forget in the vault list." } else { "" };
+                    self.toast(format!("Could not open “{}”: {e}{hint}", self.cfg.vaults.label_of(&loaded.path)));
                 }
                 self.vault_load.error = Some(format!("Could not open vault: {e}"));
             }

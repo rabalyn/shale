@@ -73,6 +73,12 @@ The reading view does not show a comment, and **no export has it**: not the PDF,
 
 An HTML comment, `<!-- like this -->` (also over several lines), is a comment in the same way. The markers Shale writes and reads itself are not comments: `<!-- shale: mine -->` and its closing line and `<!-- shale: check … -->` (only when the `<!--` starts the line; the same words in the middle of a line are a comment), `<!-- shale: bibliography -->` and the other list markers (`list-of-figures`, `list-of-tables`, `list-of-abbreviations`, `list-of-glossary`), `<!-- shale-table edit=… cols=… rows=… -->` and `<!-- shale-list … -->`. Any other HTML comment is one, also `<!-- shale is too slow here -->`. A line is read from left to right: inside a comment a backtick means nothing, and inside a code span a `%%` means nothing.
 
+**Without the mouse.** Run **Text cursor in the reading view, mail or message** from the [[Command palette]] (or give it a
+key in the settings): a caret appears at the first visible line. Arrows move it (with Ctrl by word), **Shift** selects and
+**Ctrl+C** copies. **Tab** jumps to the next link or formula, **Enter** follows it, the menu key opens its menu, and
+**Esc** leaves. A dialog or menu that opens ends it too. It works the same in an open mail and a chat message; a
+plain-text mail has no links to jump to.
+
 #userguide #reading
 
 A note that Shale keeps up to date for an add-on, an import or the chat archive may hold your own versions between `<!-- shale: mine -->` and `<!-- /shale: mine -->`. The reading view shows what is between them as text under the caption *Your version* and hides the two marker lines and the check line at the end of the note; the source view shows all of them as they are, so no text of yours is hidden there. In the editor's Markdown preview the check line is one short dimmed row, *Shale's check line*; put the cursor in it to see it in full. The file is not changed.

@@ -76,7 +76,7 @@ impl Vault {
     }
 
     /// Whether the name of `rel` ends with a suffix a file format claims (and is longer than it).
-    fn is_candidate(&self, rel: &Path) -> bool {
+    pub(crate) fn is_candidate(&self, rel: &Path) -> bool {
         if self.diagram_suffixes.is_empty() {
             return false;
         }
@@ -217,6 +217,11 @@ impl Vault {
     /// The files each diagram that is on links to (resolved links only), for the linkage of a search snapshot: a diagram counts like a drawing.
     pub fn diagram_links(&self) -> impl Iterator<Item = (PathBuf, Vec<PathBuf>)> + '_ {
         self.diagrams.iter().filter(|(_, e)| e.on).map(|(rel, e)| (rel.clone(), e.index.resolved.iter().flatten().cloned().collect()))
+    }
+
+    /// Whether the last index of the diagram `rel` has a link to `file`, its add-on on or off (SEC-033).
+    pub(crate) fn diagram_links_to(&self, rel: &Path, file: &Path) -> bool {
+        self.diagrams.get(rel).is_some_and(|e| e.index.resolved.iter().flatten().any(|r| r == file))
     }
 
     /// The id of the page the line `line` (as the backlinks and the search count them) of the diagram `rel` belongs to, when the diagram is on: where a result opens the diagram.

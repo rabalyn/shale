@@ -174,6 +174,21 @@ fn ppl_061_no_link_in_the_waiting_folder_is_followed() {
     assert!(store::read_all(&d, &books()).stored.is_empty());
 }
 
+// spec: PPL-067, DATA-022
+// the break: in `store::read_all` delete the look at `is_save_leftover`: the value is listed twice, and a move of the note rewrites the hidden file too
+#[test]
+fn ppl_067_the_hidden_file_of_an_interrupted_save_is_no_second_value_and_does_not_follow() {
+    let d = vault("hidden", &[("Contacts/Anna.md", ANNA)]);
+    let file = add(&d, &field("Contacts/Anna.md", "title", "Doctor", "Professor"));
+    let hidden = file.with_file_name(format!(".shale-swap-1-1-0-0000000000000000-{}", file.file_name().unwrap().to_string_lossy()));
+    std::fs::copy(d.join(&file), d.join(&hidden)).unwrap();
+    let read = store::read_all(&d, &books());
+    assert_eq!(read.stored.iter().map(|s| s.file.clone()).collect::<Vec<_>>(), std::slice::from_ref(&file));
+    assert!(read.problems.is_empty(), "{read:?}");
+    let follows = store::follows(&d, &books(), &at("Contacts/Anna.md"), &at("Contacts/Anne.md"));
+    assert_eq!(follows.iter().map(|f| f.file.clone()).collect::<Vec<_>>(), [file]);
+}
+
 fn declined(d: &TestDir, value: &str) {
     let record = Record { kind: Kind::Declined { sha256: declined_hash("phone", value) }, source: "zammad".into(), ..field("Contacts/Anna.md", "phone", "", "") };
     add(d, &record);

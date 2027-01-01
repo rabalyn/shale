@@ -1,0 +1,182 @@
+format = 1
+name = "Switch, 24 ports"
+description = "Network switch with 24 ports."
+role = "switch"
+keywords = ["network"]
+source = "General shape, not a product"
+body = "rack-1u"
+
+[[ports]]
+id = "port-1"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 1"
+
+[[ports]]
+id = "port-2"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 2"
+
+[[ports]]
+id = "port-3"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 3"
+
+[[ports]]
+id = "port-4"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 4"
+
+[[ports]]
+id = "port-5"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 5"
+
+[[ports]]
+id = "port-6"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 6"
+
+[[ports]]
+id = "port-7"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 7"
+
+[[ports]]
+id = "port-8"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 8"
+
+[[ports]]
+id = "port-9"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 9"
+
+[[ports]]
+id = "port-10"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 10"
+
+[[ports]]
+id = "port-11"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 11"
+
+[[ports]]
+id = "port-12"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 12"
+
+[[ports]]
+id = "port-13"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 13"
+
+[[ports]]
+id = "port-14"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 14"
+
+[[ports]]
+id = "port-15"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 15"
+
+[[ports]]
+id = "port-16"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 16"
+
+[[ports]]
+id = "port-17"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 17"
+
+[[ports]]
+id = "port-18"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 18"
+
+[[ports]]
+id = "port-19"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 19"
+
+[[ports]]
+id = "port-20"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 20"
+
+[[ports]]
+id = "port-21"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 21"
+
+[[ports]]
+id = "port-22"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 22"
+
+[[ports]]
+id = "port-23"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 23"
+
+[[ports]]
+id = "port-24"
+kind = "ethernet"
+dir = "both"
+side = "top"
+label = "LAN 24"
+
+[[ports]]
+id = "power"
+kind = "power"
+dir = "in"
+side = "bottom"
+label = "Mains in"

@@ -30,7 +30,12 @@ pub trait Shape {
 }
 
 /// The height of a row.
-pub const ROW_H: f32 = 24.0;
+const ROW_H: f32 = 24.0;
+
+/// The height of a row, which grows with the text (CFG-100).
+pub fn row_h() -> f32 {
+    crate::fonts::px(ROW_H)
+}
 /// The indent of one level.
 pub(crate) const INDENT: f32 = 16.0;
 /// The most characters of a title, a state or a label that are laid out (a hostile value can be very long).

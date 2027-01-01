@@ -23,6 +23,7 @@ use super::source::ChatLink;
 use crate::chat::backend::RealBackend;
 use crate::chat::Waker;
 use crate::extension::host::{Pending, Requester, Status};
+use crate::extension::net::NetService;
 use crate::extension::services::spool::Spool;
 use serde_json::Value;
 use shale_source_protocol::framing::{RpcError, INTERNAL_ERROR};
@@ -54,6 +55,8 @@ pub struct Seen {
     /// How many times this host started the helper.
     pub starts: u64,
     pub support: ChatSupport,
+    /// The broker of the helper when it can change shared lists (EXT-593); none otherwise.
+    pub writer: Option<Arc<NetService>>,
 }
 
 /// What the callers asked for since the last frame.
@@ -73,6 +76,7 @@ struct State {
     /// None: there is no host (the helper was never started, or the window stopped it).
     status: Option<Status>,
     support: ChatSupport,
+    writer: Option<Arc<NetService>>,
     /// The starts of the host that is there.
     starts: u64,
     /// The starts of the hosts that ended.
@@ -122,6 +126,12 @@ impl AddonLink {
         }
     }
 
+    /// The broker of a running helper that can change shared lists; none while there is no such helper.
+    pub fn writer(&self) -> Option<Arc<NetService>> {
+        let s = lock(&self.state);
+        s.writer.clone().filter(|_| s.requester.is_some() && !s.stop)
+    }
+
     // ---------------------------------------------------------------- the window's side
 
     /// What was asked for since the last call (the start is taken; a stop stays asked for until the helper's host is gone, [`AddonLink::publish`] with none, so that a request made
@@ -147,6 +157,7 @@ impl AddonLink {
                 s.status = Some(seen.status);
                 s.starts = seen.starts;
                 s.support = seen.support;
+                s.writer = seen.writer;
                 // (a stop that is asked for and not done yet keeps the requests back for the helper that starts after it)
                 if !s.stop {
                     for q in std::mem::take(&mut s.queue) {
@@ -160,6 +171,7 @@ impl AddonLink {
                 s.requester = None;
                 s.status = None;
                 s.support = ChatSupport::default();
+                s.writer = None;
                 s.ended += std::mem::take(&mut s.starts);
             }
         }
@@ -246,7 +258,7 @@ fn registry() -> &'static Mutex<HashMap<String, Arc<AddonLink>>> {
 /// The link of add-on `addon`.
 pub fn link_for(addon: &str) -> Arc<AddonLink> {
     #[cfg(test)]
-    MINE.with_borrow_mut(|mine| mine.insert(addon.to_string()));
+    MINE.with_borrow_mut(|mine| mine.claim(addon));
     Arc::clone(lock(registry()).entry(addon.to_string()).or_insert_with(|| Arc::new(AddonLink::new(addon))))
 }
 
@@ -259,14 +271,45 @@ pub fn links() -> Vec<Arc<AddonLink>> {
 #[cfg(test)]
 thread_local! {
     /// The add-ons whose link this test asked for.
-    static MINE: std::cell::RefCell<std::collections::BTreeSet<String>> = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
+    static MINE: std::cell::RefCell<Claims> = const { std::cell::RefCell::new(Claims(std::collections::BTreeSet::new())) };
 }
 
-/// The program has one window, `cargo test` has one per test in the same process: each serves only the links its own test asked for,
-/// otherwise it takes the requests of another test's window and refuses them.
+/// The links the thread of a test asked for, claimed until the thread ends.
+#[cfg(test)]
+struct Claims(std::collections::BTreeSet<String>);
+
+/// How many threads that still run claimed each add-on's link.
+#[cfg(test)]
+static CLAIMED: Mutex<std::collections::BTreeMap<String, usize>> = Mutex::new(std::collections::BTreeMap::new());
+
+#[cfg(test)]
+impl Claims {
+    fn claim(&mut self, addon: &str) {
+        if self.0.insert(addon.to_string()) {
+            *lock(&CLAIMED).entry(addon.to_string()).or_default() += 1;
+        }
+    }
+}
+
+#[cfg(test)]
+impl Drop for Claims {
+    fn drop(&mut self) {
+        let mut claimed = lock(&CLAIMED);
+        for addon in &self.0 {
+            if let Some(n) = claimed.get_mut(addon) {
+                *n -= 1;
+            }
+        }
+    }
+}
+
+/// The program has one window, `cargo test` has one per test in the same process: each serves the links its own test asked for and those
+/// that no running test asked for (a test that ended left it, and the window has to serve it before the first request, as the program
+/// does), but not another test's, whose requests it would take and refuse.
 #[cfg(test)]
 pub fn links() -> Vec<Arc<AddonLink>> {
-    MINE.with_borrow(|mine| lock(registry()).iter().filter(|(addon, _)| mine.contains(*addon)).map(|(_, link)| Arc::clone(link)).collect())
+    let taken: Vec<String> = lock(&CLAIMED).iter().filter(|(_, n)| **n > 0).map(|(addon, _)| addon.clone()).collect();
+    MINE.with_borrow(|mine| lock(registry()).iter().filter(|(addon, _)| mine.0.contains(*addon) || !taken.contains(addon)).map(|(_, link)| Arc::clone(link)).collect())
 }
 
 fn spools() -> &'static Mutex<HashMap<String, Arc<Spool>>> {
@@ -451,8 +494,18 @@ mod tests {
         assert!(Arc::ptr_eq(&link_for("link-reg-a"), &link_for("link-reg-a")) && !Arc::ptr_eq(&link_for("link-reg-a"), &link_for("link-reg-b")));
         assert!(links().iter().any(|l| l.addon() == "link-reg-a"));
         // (`cargo test` runs the tests in one process: the window of a test does not serve what another test asked for)
-        std::thread::spawn(|| link_for("link-reg-other")).join().unwrap();
-        assert!(!links().iter().any(|l| l.addon() == "link-reg-other"));
+        let served = || links().iter().any(|l| l.addon() == "link-reg-other");
+        let ((asked, was_asked), (end, may_end)) = (std::sync::mpsc::channel(), std::sync::mpsc::channel::<()>());
+        let other = std::thread::spawn(move || {
+            link_for("link-reg-other");
+            asked.send(()).unwrap();
+            let _ = may_end.recv();
+        });
+        was_asked.recv().unwrap();
+        assert!(!served(), "the test that asked for it runs");
+        drop(end);
+        other.join().unwrap();
+        assert!(served(), "the test that asked for it ended, the next window serves its link from the first frame on");
         let dir = test_dir::TestDir::new("link-spool");
         let first = spool_for("link-spool-a", &dir.join("a")).unwrap();
         assert!(Arc::ptr_eq(&first, &spool_for("link-spool-a", &dir.join("elsewhere")).unwrap()), "the first folder is the add-on's");

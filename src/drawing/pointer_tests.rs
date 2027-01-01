@@ -5,12 +5,12 @@
 use super::*;
 
 impl H {
-    fn button(p: Pos2, b: PointerButton, pressed: bool, modifiers: Modifiers) -> Event {
+    pub(super) fn button(p: Pos2, b: PointerButton, pressed: bool, modifiers: Modifiers) -> Event {
         Event::PointerButton { pos: p, button: b, pressed, modifiers }
     }
 
     /// Press the primary button at `from`, move in steps to `to` and let go there.
-    fn drag(&mut self, d: &mut DrawingDoc, from: Pos2, to: Pos2) {
+    pub(super) fn drag(&mut self, d: &mut DrawingDoc, from: Pos2, to: Pos2) {
         let m = self.mods;
         self.frame(d, vec![Event::PointerMoved(from)]);
         self.frame(d, vec![Self::button(from, PointerButton::Primary, true, m)]);
@@ -22,7 +22,7 @@ impl H {
     }
 
     /// A double click at `p`: two quick clicks.
-    fn double_click_at(&mut self, d: &mut DrawingDoc, p: Pos2) {
+    pub(super) fn double_click_at(&mut self, d: &mut DrawingDoc, p: Pos2) {
         for _ in 0..8 {
             self.frame(d, vec![]);
         }
@@ -67,7 +67,7 @@ fn count(d: &DrawingDoc) -> usize {
 /// The sample drawing (rectangle s1 "Idea", arrow s3, ellipse s4 "Note") with nothing selected.
 fn plain() -> (H, DrawingDoc) {
     let (mut h, mut d) = setup();
-    d.selection.clear();
+    d.ed.selection.clear();
     h.settle(&mut d);
     (h, d)
 }
@@ -85,7 +85,7 @@ fn scribble_and_text() -> (H, DrawingDoc) {
 }
 
 fn tool(h: &mut H, d: &mut DrawingDoc, t: Tool) {
-    d.tool = t;
+    d.ed.tool = t;
     h.settle(d);
 }
 
@@ -97,22 +97,22 @@ fn pointer_click_selects_toggles_and_clears() {
     let s4 = H::at(&d, 425.0, 95.0);
     let nothing = H::at(&d, 300.0, 300.0);
     h.click_at(&mut d, s1);
-    assert_eq!(d.selection, ["s1"]);
+    assert_eq!(d.ed.selection, ["s1"]);
     h.mods = Modifiers::SHIFT;
     h.click_at(&mut d, s4);
-    assert_eq!(d.selection, ["s1", "s4"], "Shift adds");
+    assert_eq!(d.ed.selection, ["s1", "s4"], "Shift adds");
     h.settle(&mut d);
     h.click_at(&mut d, nothing);
-    assert_eq!(d.selection, ["s1", "s4"], "Shift on empty canvas keeps the selection");
+    assert_eq!(d.ed.selection, ["s1", "s4"], "Shift on empty canvas keeps the selection");
     h.click_at(&mut d, s4);
-    assert_eq!(d.selection, ["s1"], "Shift on a selected shape removes it");
+    assert_eq!(d.ed.selection, ["s1"], "Shift on a selected shape removes it");
     h.mods = Modifiers::NONE;
     h.click_at(&mut d, s4);
-    assert_eq!(d.selection, ["s4"], "a plain click replaces the selection");
+    assert_eq!(d.ed.selection, ["s4"], "a plain click replaces the selection");
     h.click_at_w(&mut d, (340.0, 95.0));
-    assert_eq!(d.selection, ["s3"], "the arrow is picked on its line");
+    assert_eq!(d.ed.selection, ["s3"], "the arrow is picked on its line");
     h.click_at(&mut d, nothing);
-    assert!(d.selection.is_empty(), "empty canvas clears");
+    assert!(d.ed.selection.is_empty(), "empty canvas clears");
     assert!(!d.dirty, "selecting changes nothing");
 }
 
@@ -136,30 +136,31 @@ fn pointer_drag_moves_the_selection_with_labels_and_connections() {
 #[test]
 fn pointer_drag_after_zoom_moves_by_world_distance() {
     let (mut h, mut d) = setup();
-    d.camera.zoom = 2.0;
+    d.ed.camera.zoom = 2.0;
     h.settle(&mut d);
     let from = H::at(&d, 45.0, 90.0);
     h.drag(&mut d, from, from + Vec2::new(100.0, 0.0));
     assert!(near(el(&d, "s1").x, 90.0), "100 screen pixels at zoom 2 are 50 world units: {}", el(&d, "s1").x);
     // and a shape is still picked where it is on screen
-    d.selection.clear();
+    d.ed.selection.clear();
     h.click_at_w(&mut d, (100.0, 95.0));
-    assert_eq!(d.selection, ["s1"]);
+    assert_eq!(d.ed.selection, ["s1"]);
 }
 
 // spec: DRAW-019
 #[test]
-fn pointer_drag_on_a_shape_selects_it_first_and_shift_extends() {
+fn pointer_drag_on_a_shape_selects_it_first_and_ctrl_extends() {
     let (mut h, mut d) = plain();
     let from = H::at(&d, 425.0, 95.0);
     h.drag(&mut d, from, from + Vec2::new(0.0, 60.0));
-    assert_eq!(d.selection, ["s4"], "dragging an unselected shape selects it");
+    assert_eq!(d.ed.selection, ["s4"], "dragging an unselected shape selects it");
     assert!(near(el(&d, "s4").y, 100.0));
     assert!(near(el(&d, "s1").y, 40.0));
-    h.mods = Modifiers::SHIFT;
+    // Shift-drag is DRAW-059's and takes one shape; Ctrl (Cmd) adds
+    h.mods = Modifiers::COMMAND;
     let a = H::at(&d, 45.0, 90.0);
     h.drag(&mut d, a, a + Vec2::new(0.0, 20.0));
-    assert_eq!(d.selection, ["s4", "s1"], "Shift-drag adds to the selection");
+    assert_eq!(d.ed.selection, ["s4", "s1"], "Ctrl-drag adds to the selection");
     assert!(near(el(&d, "s4").y, 120.0) && near(el(&d, "s1").y, 60.0), "both move together");
 }
 
@@ -170,14 +171,14 @@ fn pointer_drag_on_empty_canvas_selects_with_a_frame() {
     let from = H::at(&d, -10.0, -10.0);
     let to = H::at(&d, 275.0, 165.0);
     h.drag(&mut d, from, to);
-    assert_eq!(d.selection, ["s1", "s2"], "the frame takes what it fully contains, not the older selection");
-    assert!(d.marquee.is_none());
+    assert_eq!(d.ed.selection, ["s1", "s2"], "the frame takes what it fully contains, not the older selection");
+    assert!(d.ed.marquee.is_none());
     h.mods = Modifiers::SHIFT;
     h.drag_w(&mut d, (400.0, 20.0), (600.0, 170.0));
-    assert!(["s1", "s2", "s4", "s5"].iter().all(|id| d.selection.iter().any(|s| s == id)), "Shift keeps the old selection: {:?}", d.selection);
+    assert!(["s1", "s2", "s4", "s5"].iter().all(|id| d.ed.selection.iter().any(|s| s == id)), "Shift keeps the old selection: {:?}", d.ed.selection);
     h.mods = Modifiers::NONE;
     h.drag_w(&mut d, (300.0, 300.0), (350.0, 350.0));
-    assert!(d.selection.is_empty(), "a frame around nothing clears the selection");
+    assert!(d.ed.selection.is_empty(), "a frame around nothing clears the selection");
 }
 
 // spec: DRAW-019
@@ -208,14 +209,14 @@ fn pointer_corner_handles_resize_a_shape() {
 fn pointer_corner_handles_resize_text_and_scribbles() {
     let (mut h, mut d) = scribble_and_text();
     // free text: the font grows with the height
-    d.selection = vec!["t".into()];
+    d.ed.selection = vec!["t".into()];
     h.settle(&mut d);
     let b = el(&d, "t").bounds();
     let before = el(&d, "t").font_size.unwrap();
     h.drag_w(&mut d, (b.max.x + 4.0, b.max.y + 4.0), (b.max.x + 4.0, b.min.y + (b.height() * 2.0)));
     assert!(el(&d, "t").font_size.unwrap() > before * 1.5, "font {} -> {:?}", before, el(&d, "t").font_size);
     // a scribble: its points are scaled
-    d.selection = vec!["f".into()];
+    d.ed.selection = vec!["f".into()];
     h.settle(&mut d);
     let b = el(&d, "f").bounds();
     h.drag_w(&mut d, (b.max.x + 4.0, b.max.y + 4.0), (b.max.x + 100.0, b.max.y + 4.0));
@@ -238,7 +239,7 @@ fn lone_scribble(points: &str) -> (H, DrawingDoc) {
     );
     let mut h = H::new();
     let mut d = DrawingDoc::new(PathBuf::from("ui.excalidraw"), &scene);
-    d.selection = vec!["f".into()];
+    d.ed.selection = vec!["f".into()];
     h.settle(&mut d);
     (h, d)
 }
@@ -328,7 +329,7 @@ fn pointer_lines_and_arrows_get_end_handles_and_no_resize_box() {
     a.points = vec![[0.0, 0.0], [160.0, 100.0]];
     a.extra.remove("startBinding");
     a.extra.remove("endBinding");
-    d.selection = vec!["s3".into()];
+    d.ed.selection = vec!["s3".into()];
     h.settle(&mut d);
     let before = el(&d, "s3").points.clone();
     let b = el(&d, "s3").bounds();
@@ -341,7 +342,7 @@ fn pointer_lines_and_arrows_get_end_handles_and_no_resize_box() {
 fn pointer_ends_of_an_arrow_move_and_attach() {
     let (mut h, mut d) = plain();
     h.click_at_w(&mut d, (340.0, 95.0));
-    assert_eq!(d.selection, ["s3"]);
+    assert_eq!(d.ed.selection, ["s3"]);
     h.settle(&mut d);
     // the head leaves the ellipse: free end, no binding
     // the arrow of the sample stands as its file has it, from 270 to 410 (DRAW-003)
@@ -374,8 +375,8 @@ fn pointer_shape_tools_draw_by_dragging() {
     let r = d.scene.elements.last().unwrap();
     assert_eq!(r.kind, "rectangle");
     assert!(near(r.x, 300.0) && near(r.y, 200.0) && near(r.width, 100.0) && near(r.height, 60.0), "{} {} {} {}", r.x, r.y, r.width, r.height);
-    assert_eq!(d.selection, std::slice::from_ref(&r.id));
-    assert_eq!(d.tool, Tool::Select, "the tool goes back to Select");
+    assert_eq!(d.ed.selection, std::slice::from_ref(&r.id));
+    assert_eq!(d.ed.tool, Tool::Select, "the tool goes back to Select");
     // dragging up and to the left still gives a positive size, Shift makes it square
     tool(&mut h, &mut d, Tool::Ellipse);
     h.mods = Modifiers::SHIFT;
@@ -389,7 +390,7 @@ fn pointer_shape_tools_draw_by_dragging() {
     tool(&mut h, &mut d, Tool::Diamond);
     h.drag_w(&mut d, (300.0, 400.0), (340.0, 440.0));
     assert_eq!(d.scene.elements.last().unwrap().kind, "diamond");
-    assert_eq!(d.tool, Tool::Diamond, "locked");
+    assert_eq!(d.ed.tool, Tool::Diamond, "locked");
     h.drag_w(&mut d, (300.0, 500.0), (340.0, 540.0));
     assert_eq!(count(&d), n + 4);
 }
@@ -403,7 +404,7 @@ fn pointer_a_click_or_tiny_drag_with_a_tool_drops_a_default_shape() {
     h.click_at_w(&mut d, (300.0, 300.0));
     let r = d.scene.elements.last().unwrap();
     assert!(near(r.width, 100.0) && near(r.height, 70.0) && near(r.x, 250.0) && near(r.y, 265.0), "{} {} {} {}", r.x, r.y, r.width, r.height);
-    assert_eq!(d.tool, Tool::Select);
+    assert_eq!(d.ed.tool, Tool::Select);
     tool(&mut h, &mut d, Tool::Arrow);
     h.click_at_w(&mut d, (300.0, 500.0));
     let a = d.scene.elements.last().unwrap();
@@ -411,7 +412,7 @@ fn pointer_a_click_or_tiny_drag_with_a_tool_drops_a_default_shape() {
     tool(&mut h, &mut d, Tool::Draw);
     h.click_at_w(&mut d, (600.0, 500.0));
     assert_eq!(d.scene.elements.last().unwrap().kind, "freedraw");
-    assert_eq!(d.tool, Tool::Draw, "the pencil stays");
+    assert_eq!(d.ed.tool, Tool::Draw, "the pencil stays");
     assert_eq!(count(&d), n + 3);
     // a drag of a pixel or two is a click too
     tool(&mut h, &mut d, Tool::Ellipse);
@@ -468,7 +469,7 @@ fn pointer_the_eraser_removes_what_it_passes_and_what_it_clicks() {
     h.drag_w(&mut d, (480.0, 95.0), (560.0, 95.0));
     assert!(!d.scene.live().any(|e| e.id == "s4"), "the ellipse is gone");
     assert!(d.scene.live().any(|e| e.id == "s1"));
-    assert_eq!(d.tool, Tool::Eraser, "the eraser stays");
+    assert_eq!(d.ed.tool, Tool::Eraser, "the eraser stays");
     h.click_at_w(&mut d, (45.0, 90.0));
     assert!(!d.scene.live().any(|e| e.id == "s1"), "a click erases too");
     d.undo();
@@ -481,16 +482,16 @@ fn pointer_the_hand_and_the_space_bar_pan_the_view() {
     let (mut h, mut d) = plain();
     let before = d.scene.elements.iter().map(|e| (e.x, e.y)).collect::<Vec<_>>();
     tool(&mut h, &mut d, Tool::Hand);
-    let o = d.camera.offset;
+    let o = d.ed.camera.offset;
     h.drag_w(&mut d, (300.0, 300.0), (400.0, 340.0));
-    assert!(near(d.camera.offset.x as f64, (o.x + 100.0) as f64) && near(d.camera.offset.y as f64, (o.y + 40.0) as f64), "{:?} -> {:?}", o, d.camera.offset);
+    assert!(near(d.ed.camera.offset.x as f64, (o.x + 100.0) as f64) && near(d.ed.camera.offset.y as f64, (o.y + 40.0) as f64), "{:?} -> {:?}", o, d.ed.camera.offset);
     tool(&mut h, &mut d, Tool::Select);
-    let o = d.camera.offset;
+    let o = d.ed.camera.offset;
     let key = |pressed| Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: Modifiers::NONE };
     h.frame(&mut d, vec![key(true)]);
     h.drag_w(&mut d, (45.0, 90.0), (25.0, 90.0));
     h.frame(&mut d, vec![key(false)]);
-    assert!(d.camera.offset.x < o.x - 10.0, "Space and drag pan: {:?} -> {:?}", o, d.camera.offset);
+    assert!(d.ed.camera.offset.x < o.x - 10.0, "Space and drag pan: {:?} -> {:?}", o, d.ed.camera.offset);
     assert_eq!(before, d.scene.elements.iter().map(|e| (e.x, e.y)).collect::<Vec<_>>(), "panning moves nothing");
     assert!(!d.dirty);
 }
@@ -500,32 +501,32 @@ fn pointer_the_hand_and_the_space_bar_pan_the_view() {
 fn pointer_double_clicks_edit_labels_and_texts() {
     let (mut h, mut d) = plain();
     h.double_click_at_w(&mut d, (45.0, 90.0));
-    assert_eq!(d.editing_text.as_deref(), Some("s2"), "a double click on a shape edits its label");
+    assert_eq!(d.ed.editing_text.as_deref(), Some("s2"), "a double click on a shape edits its label");
     // a click elsewhere ends the editing
     h.click_at_w(&mut d, (300.0, 400.0));
-    assert!(d.editing_text.is_none());
+    assert!(d.ed.editing_text.is_none());
     // empty canvas: new text
     let n = count(&d);
     h.double_click_at_w(&mut d, (300.0, 250.0));
     assert_eq!(count(&d), n + 1);
-    let id = d.editing_text.clone().expect("editing the new text");
-    assert_eq!(d.selection, std::slice::from_ref(&id));
+    let id = d.ed.editing_text.clone().expect("editing the new text");
+    assert_eq!(d.ed.selection, std::slice::from_ref(&id));
     // dragging elsewhere ends it as well
     h.drag_w(&mut d, (300.0, 500.0), (350.0, 520.0));
-    assert!(d.editing_text.is_none());
+    assert!(d.ed.editing_text.is_none());
     // the text tool: a click makes text
     tool(&mut h, &mut d, Tool::Text);
     h.click_at_w(&mut d, (700.0, 500.0));
-    assert!(d.editing_text.is_some());
-    assert_eq!(d.tool, Tool::Select);
+    assert!(d.ed.editing_text.is_some());
+    assert_eq!(d.ed.tool, Tool::Select);
     // a double click on free text edits it, and so does the text tool
     let (mut h2, mut d2) = scribble_and_text();
     h2.double_click_at_w(&mut d2, (410.0, 112.0));
-    assert_eq!(d2.editing_text.as_deref(), Some("t"), "a double click on free text edits it");
+    assert_eq!(d2.ed.editing_text.as_deref(), Some("t"), "a double click on free text edits it");
     h2.click_at_w(&mut d2, (300.0, 400.0));
     tool(&mut h2, &mut d2, Tool::Text);
     h2.click_at_w(&mut d2, (410.0, 112.0));
-    assert_eq!(d2.editing_text.as_deref(), Some("t"), "the text tool on text edits it");
+    assert_eq!(d2.ed.editing_text.as_deref(), Some("t"), "the text tool on text edits it");
 }
 
 /// The middle of a line's or arrow's path, where its label sits.
@@ -542,13 +543,13 @@ fn label_centre(d: &DrawingDoc, id: &str) -> Pos2 {
 /// Label the arrow s3 of `plain()` with "flows" by a double click on it; the label's id.
 fn label_the_arrow(h: &mut H, d: &mut DrawingDoc) -> String {
     h.double_click_at_w(d, (340.0, 95.0));
-    let l = d.editing_text.clone().expect("editing a label of the arrow");
+    let l = d.ed.editing_text.clone().expect("editing a label of the arrow");
     assert_eq!(container_of(el(d, &l)).as_deref(), Some("s3"), "a double click on an arrow edits a label bound to it");
     assert!(el(d, "s3").extra["boundElements"].as_array().unwrap().iter().any(|b| b["id"] == l.as_str() && b["type"] == "text"));
-    d.text_buf = "flows".into();
+    d.ed.text_buf = "flows".into();
     // a click elsewhere ends the editing
     h.click_at_w(d, (300.0, 400.0));
-    assert!(d.editing_text.is_none());
+    assert!(d.ed.editing_text.is_none());
     assert_eq!(el(d, &l).text.as_deref(), Some("flows"));
     h.settle(d);
     l
@@ -571,7 +572,7 @@ fn pointer_an_arrow_label_stays_in_the_middle_of_its_arrow() {
     assert!(after.y > before.y + 20.0, "the middle moved: {before:?} to {after:?}");
     // an end of the arrow is dragged away
     h.click_at_w(&mut d, (after.x, after.y));
-    assert_eq!(d.selection, ["s3"]);
+    assert_eq!(d.ed.selection, ["s3"]);
     let end = el(&d, "s3");
     let tip = Pos2::new((end.x + end.points[1][0]) as f32, (end.y + end.points[1][1]) as f32);
     // to open canvas, so that the middle of the arrow is on no shape
@@ -587,12 +588,12 @@ fn pointer_an_arrow_label_stays_in_the_middle_of_its_arrow() {
     h.settle(&mut d);
     let m = on_middle(&d);
     h.click_at_w(&mut d, (m.x, m.y));
-    assert_eq!(d.selection, ["s3"]);
+    assert_eq!(d.ed.selection, ["s3"]);
     h.drag_w(&mut d, (m.x, m.y), (m.x, m.y - 60.0));
     let up = on_middle(&d);
     assert!(near(up.y as f64, (m.y - 60.0) as f64) && near(up.x as f64, m.x as f64), "moved with the arrow: {m:?} to {up:?}");
     // deleting the arrow deletes its label, and undo brings both back
-    d.selection = vec!["s3".into()];
+    d.ed.selection = vec!["s3".into()];
     d.delete_selection();
     h.settle(&mut d);
     assert!(el(&d, "s3").is_deleted && el(&d, &l).is_deleted);
@@ -607,26 +608,26 @@ fn pointer_an_arrow_label_stays_in_the_middle_of_its_arrow() {
 fn pointer_enter_labels_the_selected_arrow_and_a_double_click_on_the_label_edits_it() {
     let (mut h, mut d) = plain();
     h.click_at_w(&mut d, (340.0, 95.0));
-    assert_eq!(d.selection, ["s3"]);
+    assert_eq!(d.ed.selection, ["s3"]);
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
-    let l = d.editing_text.clone().expect("Enter edits the label of the arrow");
+    let l = d.ed.editing_text.clone().expect("Enter edits the label of the arrow");
     assert_eq!(container_of(el(&d, &l)).as_deref(), Some("s3"));
-    d.text_buf = "a rather long label".into();
+    d.ed.text_buf = "a rather long label".into();
     h.click_at_w(&mut d, (300.0, 400.0));
-    assert!(d.editing_text.is_none());
+    assert!(d.ed.editing_text.is_none());
     h.settle(&mut d);
     // a double click on the label, away from the line (near the top of the text), edits it
     let t = el(&d, &l).bounds();
     let n = count(&d);
     h.double_click_at_w(&mut d, (t.center().x, t.min.y + 2.0));
-    assert_eq!(d.editing_text.as_deref(), Some(l.as_str()), "the label of the arrow is edited, no new text");
+    assert_eq!(d.ed.editing_text.as_deref(), Some(l.as_str()), "the label of the arrow is edited, no new text");
     assert_eq!(count(&d), n);
-    assert_eq!(d.selection, ["s3"]);
+    assert_eq!(d.ed.selection, ["s3"]);
     // the same inside a shape: a double click on its label edits it
     h.click_at_w(&mut d, (300.0, 400.0));
     let s2 = el(&d, "s2").bounds().center();
     h.double_click_at_w(&mut d, (s2.x, s2.y));
-    assert_eq!(d.editing_text.as_deref(), Some("s2"));
+    assert_eq!(d.ed.editing_text.as_deref(), Some("s2"));
 }
 
 // spec: DRAW-021
@@ -644,11 +645,11 @@ fn pointer_a_line_label_follows_its_line_and_the_shapes_it_is_attached_to() {
     // a double click on its middle, which is between the two shapes
     let m = path_middle(&d, &id);
     h.double_click_at_w(&mut d, (m.x, m.y));
-    let l = d.editing_text.clone().expect("editing a label of the line");
+    let l = d.ed.editing_text.clone().expect("editing a label of the line");
     assert_eq!(container_of(el(&d, &l)).as_deref(), Some(id.as_str()), "a double click on a line edits a label bound to it");
-    d.text_buf = "flows".into();
+    d.ed.text_buf = "flows".into();
     h.click_at_w(&mut d, (300.0, 400.0));
-    assert!(d.editing_text.is_none());
+    assert!(d.ed.editing_text.is_none());
     h.settle(&mut d);
     let on_middle = |d: &DrawingDoc| {
         let (c, m) = (label_centre(d, &l), path_middle(d, &id));
@@ -663,15 +664,21 @@ fn pointer_a_line_label_follows_its_line_and_the_shapes_it_is_attached_to() {
     assert!((after - before).length() > 10.0, "the middle moved: {before:?} to {after:?}");
     // Enter on the selected line edits the same label
     h.click_at_w(&mut d, (after.x, after.y));
-    assert_eq!(d.selection, std::slice::from_ref(&id));
+    assert_eq!(d.ed.selection, std::slice::from_ref(&id));
     h.key(&mut d, egui::Key::Enter, Modifiers::NONE);
-    assert_eq!(d.editing_text.as_deref(), Some(l.as_str()));
+    assert_eq!(d.ed.editing_text.as_deref(), Some(l.as_str()));
     h.click_at_w(&mut d, (300.0, 600.0));
     h.settle(&mut d);
     // the line itself moves (which lets go of the shapes that stay)
     h.click_at_w(&mut d, (after.x, after.y));
-    assert_eq!(d.selection, std::slice::from_ref(&id));
-    h.drag_w(&mut d, (after.x, after.y), (after.x, after.y + 120.0));
+    assert_eq!(d.ed.selection, std::slice::from_ref(&id));
+    // grabbed a quarter along: a drag of the mark in the middle would add a point there (DRAW-066)
+    let grab = {
+        let l = el(&d, &id);
+        let at = |i: usize| Pos2::new((l.x + l.points[i][0]) as f32, (l.y + l.points[i][1]) as f32);
+        at(0) + (at(1) - at(0)) * 0.25
+    };
+    h.drag_w(&mut d, (grab.x, grab.y), (grab.x, grab.y + 120.0));
     let moved = on_middle(&d);
     assert!(near(moved.x as f64, after.x as f64) && near(moved.y as f64, (after.y + 120.0) as f64), "moved with the line: {after:?} to {moved:?}");
     // the eraser takes the label with the line, and undo brings both back
@@ -692,7 +699,7 @@ fn union_of(d: &DrawingDoc, ids: &[&str]) -> Rect {
 /// Select the elements by id, wait a frame, and drag the corner of their box (`corner` 0..4:
 /// top left, top right, bottom left, bottom right) to the world point `to`.
 fn drag_box_corner(h: &mut H, d: &mut DrawingDoc, ids: &[&str], corner: usize, to: (f32, f32)) {
-    d.selection = ids.iter().map(|s| s.to_string()).collect();
+    d.ed.selection = ids.iter().map(|s| s.to_string()).collect();
     h.settle(d);
     let u = d.selection_bounds().unwrap().expand(4.0);
     let c = [u.left_top(), u.right_top(), u.left_bottom(), u.right_bottom()][corner];
@@ -774,4 +781,50 @@ fn pointer_multi_resize_mirrors_past_the_opposite_corner_and_keeps_a_minimum_siz
     let u = union_of(&d, &["f", "t"]);
     assert!(u.width() >= 3.9 && u.height() >= 3.9, "{u:?}");
     assert!(el(&d, "f").points.iter().all(|p| p[0].is_finite() && p[1].is_finite()));
+}
+
+// spec: DRAW-037, DRAW-003
+#[test]
+fn draw_037_a_dragged_arrow_takes_the_ports_and_follows_the_moved_device() {
+    use crate::drawing::board::write_label as write;
+    use crate::shapes::label::{DeviceLabel, Label, PortLabel};
+    use crate::shapes::{Cables, Dir};
+    let mut h = H::new();
+    let mut d = DrawingDoc::new(PathBuf::from("ui.excalidraw"), "");
+    let mut ports = Vec::new();
+    let mut bodies = Vec::new();
+    // two devices 120 by 80 with one port each, facing each other
+    for (group, x, port_x) in [("g1", 40.0, 154.0), ("g2", 340.0, 334.0)] {
+        let body = Label::Device(DeviceLabel { device: "demo/box".into(), article: None, set: "1".into(), origin: None, maker: None, maker_url: None, details: None, object: None });
+        let port = Label::Port(PortLabel { port: "p".into(), label: None, kinds: vec!["hdmi".into()], dir: Dir::Both, cables: Cables::One, protocol: None, slot: None, object: None });
+        for (kind, at, size, label) in [("rectangle", (x, 40.0), (120.0, 80.0), body), ("ellipse", (port_x, 74.0), (12.0, 12.0), port)] {
+            let mut e = d.new_element(kind, Pos2::new(at.0, at.1));
+            (e.width, e.height) = size;
+            e.background_color = "#ffffff".into();
+            e.fill_style = "solid".into();
+            e.extra.insert("groupIds".into(), serde_json::json!([group]));
+            assert!(write(&mut e, &label));
+            let list = if kind == "ellipse" { &mut ports } else { &mut bodies };
+            list.push(e.id.clone());
+            d.scene.elements.push(e);
+        }
+    }
+    h.settle(&mut d);
+    d.ed.tool = Tool::Arrow;
+    h.drag_w(&mut d, (150.0, 85.0), (350.0, 85.0));
+    let cable = d.scene.live().find(|e| e.kind == "arrow").expect("an arrow was drawn").id.clone();
+    let bound = |d: &DrawingDoc, key: &str| el(d, &cable).extra[key]["elementId"].clone();
+    assert_eq!((bound(&d, "startBinding"), bound(&d, "endBinding")), (serde_json::json!(ports[0]), serde_json::json!(ports[1])));
+    let end = |d: &DrawingDoc| {
+        let e = el(d, &cable);
+        let p = e.points[e.points.len() - 1];
+        (e.x + p[0], e.y + p[1])
+    };
+    assert!(near(end(&d).0, 334.0) && near(end(&d).1, 80.0), "{:?}", end(&d));
+    // drag the second device down: its body takes the whole group, and the cable goes along
+    d.ed.tool = Tool::Select;
+    d.ed.selection.clear();
+    h.drag_w(&mut d, (430.0, 60.0), (430.0, 160.0));
+    assert!(near(el(&d, &bodies[1]).y, 140.0), "{}", el(&d, &bodies[1]).y);
+    assert!(near(end(&d).0, 334.0) && near(end(&d).1, 180.0), "{:?}", end(&d));
 }

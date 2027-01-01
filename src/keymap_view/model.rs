@@ -256,6 +256,7 @@ impl Category {
             || id.starts_with("normal.half_page_")
             || id.starts_with("normal.jump_")
             || id.starts_with("normal.pane_")
+            || id.starts_with("shared_lists.")
             || is_moving_global(id)
         {
             Category::Moving
@@ -289,10 +290,11 @@ pub enum Where {
     Dialogs,
     ChatBox,
     ForgeTree,
+    SharedLists,
 }
 
 impl Where {
-    pub const ALL: [Where; 15] = [
+    pub const ALL: [Where; 16] = [
         Where::Global,
         Where::NoteView,
         Where::Editor,
@@ -308,6 +310,7 @@ impl Where {
         Where::Dialogs,
         Where::ChatBox,
         Where::ForgeTree,
+        Where::SharedLists,
     ];
 
     pub fn label(self) -> &'static str {
@@ -327,6 +330,7 @@ impl Where {
             Where::Dialogs => "Dialogs",
             Where::ChatBox => "Chat box",
             Where::ForgeTree => "Forge tree",
+            Where::SharedLists => "Shared lists",
         }
     }
 }
@@ -498,7 +502,7 @@ impl Model {
                 });
             }
         }
-        for b in tables::BUILTIN.iter().filter(|b| b.systems.contains(system.flag())) {
+        for b in tables::builtins().filter(|b| b.systems.contains(system.flag())) {
             let Some((layer, Some(key))) = Layer::parse(b.keys) else { continue };
             entries.push(Entry {
                 layer,
@@ -613,7 +617,7 @@ pub fn short_of(def: &Def) -> String {
     if let Some(n) = def.id.strip_prefix("global.ribbon_") {
         return format!("Ribbon {n}");
     }
-    let label = def.label.strip_prefix("Note: ").or_else(|| def.label.strip_prefix("Open mail: ")).unwrap_or(def.label);
+    let label = def.label.strip_prefix("Note: ").or_else(|| def.label.strip_prefix("Open mail: ")).or_else(|| def.label.strip_prefix("Shared lists: ")).unwrap_or(def.label);
     let label = label.split(" button").next().unwrap_or(label);
     // (a chip is small: the place an action works at is left out of it)
     let label = label.split(" at the cursor").next().unwrap_or(label);
