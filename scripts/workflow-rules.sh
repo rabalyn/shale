@@ -23,11 +23,18 @@ done
 while IFS= read -r dir; do externs+=(-L "dependency=$dir"); done < <(jq -r 'select(.reason == "compiler-artifact") | .filenames[] | select(endswith(".rlib") or endswith(".so") or endswith(".rmeta")) | sub("/[^/]*$"; "")' "$messages" | sort -u)
 rustc --edition 2021 --crate-type rlib --crate-name test_dir crates/test-dir/src/lib.rs "${externs[@]}" --out-dir "$OUT"
 externs+=(--extern "test_dir=$OUT/libtest_dir.rlib")
+# these two drive podman, X11 programs and 50 GB of free disk: the full check on the owner's computer runs them (FORGE-042), a small
+# container without podman cannot
+skip=()
+if ! command -v podman >/dev/null 2>&1; then
+  skip=(--skip dev_011_test_env_tests_script_passes --skip dev_201_test_perf_memory_script_passes)
+  echo "no podman here: test-env-tests.sh and test-perf-memory.sh are left out, the full check runs them"
+fi
 failed=0
 for name in workflow_rules release_downloads release_scripts matrix_feature; do
   echo "== $name"
   rustc --edition 2021 --test "tests/$name.rs" "${externs[@]}" -o "$OUT/$name"
   # release_scripts runs the shell tests of the scripts too
-  "$OUT/$name" || failed=1
+  "$OUT/$name" "${skip[@]}" || failed=1
 done
 exit "$failed"
