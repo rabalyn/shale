@@ -23,3 +23,15 @@ version	program	unpacked	compressed	loaded
 0.10.0-rc.2	shale-source-typst	37419136	16398998	42411389
 0.10.0-rc.2	shale-source-xwiki	1802344	844424	2111791
 0.10.0-rc.2	shale-source-zammad	1575816	746333	1779901
+0.10.0-rc.3	shale-source-caldav	982224	492839	1218703
+0.10.0-rc.3	shale-source-dokuwiki	2744200	1170518	3140519
+0.10.0-rc.3	shale-source-drawio	1507304	738273	1792296
+0.10.0-rc.3	shale-source-forge	2209552	1034181	2414832
+0.10.0-rc.3	shale-source-immich	1252400	587764	1382638
+0.10.0-rc.3	shale-source-kitchenowl	1024408	504912	1259706
+0.10.0-rc.3	shale-source-latex	1278328	616553	1522016
+0.10.0-rc.3	shale-source-matrix	56590824	23511957	78188657
+0.10.0-rc.3	shale-source-netbox	1418704	664526	1550542
+0.10.0-rc.3	shale-source-typst	37419136	16399131	42411389
+0.10.0-rc.3	shale-source-xwiki	1802504	844330	2111791
+0.10.0-rc.3	shale-source-zammad	1575816	745905	1779901
