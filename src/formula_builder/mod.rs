@@ -99,6 +99,24 @@ impl Place {
         self
     }
 
+    /// The same place in `now`, the note as it is now (EDIT-506): none when it is not sure that it is there
+    /// ([`crate::media::paste_in::place_sure`]), so the bytes an insert replaces are those the dialog was opened on. A file alone has no text.
+    pub fn follow(&self, now: &str) -> Option<Place> {
+        let Some(from) = self.whole() else { return Some(self.clone()) };
+        let to = crate::media::paste_in::place_sure(&self.text, now, from.clone())?;
+        let shift = |i: usize| (i + to.start).saturating_sub(from.start);
+        let moved = |r: &Range<usize>| shift(r.start)..shift(r.end);
+        let mut at = self.at.clone();
+        match &mut at {
+            At::Formula { tex, range, .. } => (*tex, *range) = (moved(tex), moved(range)),
+            At::Embed { range, .. } => *range = moved(range),
+            At::Selection(r) => *r = moved(r),
+            At::Cursor(c) => *c = shift(*c),
+            At::File { .. } => {}
+        }
+        Some(Place { target: self.target.clone(), text: now.to_string(), sel: moved(&self.sel), at })
+    }
+
     /// The TeX the field starts with: the formula's, the embed's, the selection's, or nothing.
     pub fn tex(&self) -> String {
         match &self.at {

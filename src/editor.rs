@@ -1198,8 +1198,6 @@ pub struct NoteEditor {
     thesis_bar: crate::thesis_bar::ThesisBar,
     /// A thesis-bar change to do to the text at the start of the next frame, with the selection it was asked on (EDIT-131)
     thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
-    /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
-    formula_request: Option<crate::formula_builder::Edit>,
     /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
     /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
     link_request: Option<(Option<usize>, String)>,
@@ -1338,7 +1336,6 @@ impl NoteEditor {
             replace_request: None,
             thesis_bar: Default::default(),
             thesis_request: None,
-            formula_request: None,
             link_request: None,
             template_request: None,
             last_selection: None,
@@ -1616,18 +1613,14 @@ impl NoteEditor {
         self.thesis_request = Some((op, at));
     }
 
-    /// The Insert of the formula builder (EDIT-150): in the note it is done at the next frame as one undo step; in a cell
-    /// the cell's text is replaced (the cell stays edited when it still is).
-    pub fn insert_formula(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
-        use crate::formula_builder::Target;
-        match e.target.clone() {
-            Target::Note => self.formula_request = Some(e),
-            Target::Cell { table, row, col } => {
-                self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
-                self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
-            }
+    /// The Insert of the formula builder in a table cell (EDIT-150): the cell's text is replaced (the cell stays edited when it still
+    /// is). An insert into the note itself is done by the app.
+    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
+        if let crate::formula_builder::Target::Cell { table, row, col } = e.target {
+            self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
+            self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
+            ctx.request_repaint();
         }
-        ctx.request_repaint();
     }
 
     /// Does the note's text (or the cell being edited) have the keyboard, or does no text field
@@ -1683,19 +1676,6 @@ impl NoteEditor {
             return false;
         }
         self.commit(ui, text, new, r, hist);
-        true
-    }
-
-    /// The Insert of the formula builder in the note (EDIT-150): one undo step, the cursor behind the formula.
-    fn apply_formula(&mut self, ui: &Ui, text: &mut String, e: &crate::formula_builder::Edit, hist: &mut crate::undo::History) -> bool {
-        self.request_focus = true;
-        if e.range.end > text.len() || !text.is_char_boundary(e.range.start) || !text.is_char_boundary(e.range.end) {
-            return false;
-        }
-        let mut new = text.clone();
-        new.replace_range(e.range.clone(), &e.with);
-        let at = e.range.start + e.with.len();
-        self.commit(ui, text, new, at..at, hist);
         true
     }
 

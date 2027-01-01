@@ -1,5 +1,5 @@
 //! What the editor does at the start of a frame, before its text box: the requests made since the last frame (a table
-//! change, a toolbar command, a formula, a jump...) and the keys that edit the text on their own (EDIT-206).
+//! change, a toolbar command, a jump...) and the keys that edit the text on their own (EDIT-206).
 
 use super::NoteEditor;
 use crate::markdown;
@@ -65,11 +65,6 @@ impl NoteEditor {
         // a template's text put into the note (TPL-012)
         if let Some(req) = self.template_request.take().filter(|r| r.rel == rel) {
             if self.apply_template(ui, text, req, undo.of(rel)) {
-                changed = true;
-            }
-        }
-        if let Some(e) = self.formula_request.take() {
-            if self.apply_formula(ui, text, &e, undo.of(rel)) {
                 changed = true;
             }
         }
