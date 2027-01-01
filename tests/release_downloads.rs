@@ -289,6 +289,29 @@ fn build_085_the_compiling_jobs_report_the_memory_of_the_compiler() {
     assert_eq!(tests.matches("name: tests-${{ runner.os }}-${{ runner.arch }}\n").count(), 2);
 }
 
+// spec: BUILD-087: the program and its test build are never compiled side by side, and the Linux runners have swap space before they compile
+// Break: take the step "Build the programs" or one of the swap steps out.
+#[test]
+fn build_087_the_programs_are_built_before_the_tests_and_linux_has_swap_space_first() {
+    let archive = job(&read(".github/workflows/tests.yml"), "archive");
+    let at = |j: &str, what: &str| j.find(what).unwrap_or_else(|| panic!("no `{what}`"));
+    let programs = at(&archive, "run: cargo build --release --locked --bins --examples\n");
+    assert!(programs < at(&archive, "run: cargo nextest archive --release --locked"), "the programs first");
+    assert!(at(&archive, "if: runner.os == 'Linux'\n        run: sudo sh scripts/runner-swap.sh") < programs);
+    let linux = job(&workflow(), "linux");
+    assert!(at(&linux, "sudo sh scripts/runner-swap.sh") < at(&linux, "cargo build --profile dist"));
+}
+
+// spec: BUILD-087: the swap script does nothing on a computer that is no runner
+// Break: take the look at GITHUB_ACTIONS out of scripts/runner-swap.sh (run this test only without rights of root then).
+#[cfg(unix)]
+#[test]
+fn build_087_the_swap_script_refuses_to_work_outside_github() {
+    let out = std::process::Command::new("sh").arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("scripts/runner-swap.sh")).env_remove("GITHUB_ACTIONS").output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    assert!(out.stdout.is_empty() && String::from_utf8_lossy(&out.stderr).contains("only for a runner"), "{out:?}");
+}
+
 fn read(path: &str) -> String {
     fs::read_to_string(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(path)).unwrap()
 }

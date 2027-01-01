@@ -104,6 +104,11 @@ jobs:
           toolchain: 1.100.0
 
       # no fmt, clippy or tests here (BUILD-012): the tests run beside it, in `linux-tests`, see the header
+
+      # BUILD-087: room beside the 16 GB of memory for the largest compiler (the runner is cut off without a word when it runs out)
+      - name: Swap space (Linux)
+        run: sudo sh scripts/runner-swap.sh
+
       # BUILD-085: the peak memory of the compilers, printed at the end of the job
       - name: Watch the memory
         shell: bash
