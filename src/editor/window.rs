@@ -112,6 +112,13 @@ pub(super) struct Space {
 }
 
 impl Windowed {
+    /// Whether the body of `text` is another one than the table follows, or `text` that of another note than `rel` was: asked before a frame, it
+    /// says that something else than this editor changed the text (EDIT-508). The properties alone do not count: a save stamps them.
+    pub(super) fn is_another(&self, rel: &std::path::Path, text: &str) -> bool {
+        let body = |t: &str| t.split_inclusive('\n').take(markdown::front_matter_lines(t)).map(str::len).sum::<usize>();
+        self.rel != rel || self.table.as_ref().is_some_and(|t| t.shadow != text && t.shadow[body(&t.shadow)..] != text[body(text)..])
+    }
+
     /// The table follows `text`, which the editor or something else changed (a table that is made now has the metrics of the last frame).
     pub(super) fn follow_text(&mut self, rel: &std::path::Path, text: &str) {
         if self.rel != rel {

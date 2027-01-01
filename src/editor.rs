@@ -51,6 +51,8 @@ mod quote_ui_tests;
 mod requests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod stale_places_tests;
 mod table_menu;
 pub(crate) mod view;
 #[cfg(test)]
@@ -1216,6 +1218,8 @@ pub struct NoteEditor {
     keep_selection: Option<((usize, usize), u8)>,
     /// the painted task boxes of the last frame (rect, byte of the check), for the press that ticks one (EDIT-007)
     task_boxes: Vec<(Rect, usize)>,
+    /// how many bytes of the note stood behind the text box in the last frame: what is typed in the box leaves them as they are (EDIT-508)
+    box_tail: usize,
     /// the query blocks drawn as their result, and the keys of normal mode in them (QUERY-033, QUERY-036)
     query: query_ui::QueryUi,
     /// a press on a painted task box is on: the selection the text box had before it, put back each frame (EDIT-007)
@@ -1345,6 +1349,7 @@ impl NoteEditor {
             fm_seen: None,
             keep_selection: None,
             task_boxes: Vec::new(),
+            box_tail: 0,
             query: Default::default(),
             box_hold: None,
             find: Default::default(),
@@ -2678,6 +2683,10 @@ impl NoteEditor {
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
+        if self.win.is_another(rel, text) && self.sel().has_state(ui.ctx()) {
+            // the text box's own undo points are texts of the other note, or of this one before another program changed it (EDIT-508)
+            self.sel().drop_undo_points(ui.ctx());
+        }
         self.win.follow_text(rel, text);
         // the revision of the text this call got: its region is handed out from this one only
         let from = self.win.rev();
@@ -2849,7 +2858,7 @@ impl NoteEditor {
             Some(block) => self.probe_window(text, block),
             None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
         };
-        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars));
+        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars, text.len().saturating_sub(base.end)));
         // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
         let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
