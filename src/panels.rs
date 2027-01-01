@@ -1178,11 +1178,10 @@ impl ShaleApp {
                     keep = false;
                     self.focus_editor();
                 }
-                crate::thesis_bar::dialogs::Outcome::Apply(op) => {
-                    let d = d.clone();
-                    self.thesis_answer(&d, op);
-                    keep = false;
-                }
+                crate::thesis_bar::dialogs::Outcome::Apply(op) => match self.thesis_answer(d, op) {
+                    Ok(()) => keep = false,
+                    Err(why) => d.error = Some(why),
+                },
             },
             Modal::Formula(f) => keep = self.formula_modal(&ctx, f),
             Modal::Vaults(_)

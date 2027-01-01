@@ -236,3 +236,34 @@ fn media_033_a_file_of_the_vault_is_linked_where_it_is() {
     assert_eq!((done.copied, done.put[0].link.as_str()), (0, "![[in.mp4]]"), "{done:?}");
     assert!(media_files(&v).is_empty());
 }
+
+// spec: EDIT-506
+// Break: let `place` compare the whole texts: a place behind the front matter is lost, or byte 0 stays in front of it.
+#[test]
+fn edit_506_a_place_behind_the_properties_is_kept_when_they_change() {
+    let (plain, added, grown) = ("text here\n", "---\nmodified: 1\n---\ntext here\n", "---\ncreated: 0\nmodified: 2\n---\ntext here\n");
+    for find in [place, place_sure] {
+        assert_eq!(find(plain, added, 0..0), Some(20..20), "added");
+        assert_eq!(find(added, grown, 25..29), Some(36..40), "changed");
+        assert_eq!(find(added, plain, 25..29), Some(5..9), "removed");
+    }
+    // properties and one place of the body changed
+    assert_eq!(place("---\na: 1\n---\none\ntwo\n", "---\na: 22\n---\nONE\ntwo\n", 17..20), Some(18..21));
+}
+
+// spec: EDIT-506
+// Break: let the common start or end count where they overlap, or take one of two places that differ.
+#[test]
+fn edit_506_the_strict_place_is_sure_or_none() {
+    assert_eq!(place_sure("aaa", "aaa", 1..1), Some(1..1), "equal bodies");
+    assert_eq!(place_sure("ab\n", "ab\nab\n", 1..1), None, "the same text twice");
+    assert_eq!(place_sure("P\nP\n", "P\n", 2..3), None, "one of two equal texts deleted");
+    assert_eq!(place_sure("P\nP\n", "P\n", 0..1), None, "or the other");
+    assert_eq!(place_sure("a\nP\nP\n", "a\nP\n", 0..1), Some(0..1), "in front of them");
+    assert_eq!(place_sure("one two", "ONE two", 4..7), Some(4..7), "changed before");
+    assert_eq!(place_sure("one two", "one TWO", 0..3), Some(0..3), "changed behind");
+    assert_eq!(place_sure("one two", "one", 4..7), None, "deleted");
+    assert_eq!(place_sure("ä x", "ö x", 3..4), Some(3..4), "a character boundary");
+    assert_eq!(place_sure("---\na: 1\n---\nx", "---\na: 1\n---\nx", 4..4), None, "in the properties before");
+    assert_eq!(place_sure("abc", "---\na: 1\n---\nabc", 1..2), Some(14..15), "bytes of the body");
+}

@@ -45,6 +45,8 @@ pub struct Place {
     /// the cursor or selection the dialog was opened at (bytes of `text`)
     pub sel: Range<usize>,
     pub at: At,
+    /// for a cell: the whole note when the dialog opened, by which the table is found again (EDIT-506); else empty
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,12 +80,18 @@ impl Place {
             None if a < b && text.is_char_boundary(a) && text.is_char_boundary(b) => At::Selection(a..b),
             None => At::Cursor(b),
         };
-        Place { target, text: text.to_string(), sel: a..b, at }
+        Place { target, text: text.to_string(), sel: a..b, at, note: String::new() }
+    }
+
+    /// This place of a cell, with the note it is in (see [`Place::note`]).
+    pub fn in_note(mut self, note: &str) -> Place {
+        self.note = note.to_string();
+        self
     }
 
     /// The place for a formula SVG that is opened without a note (EDIT-149): only its file can be rewritten.
     pub fn on_file(file: PathBuf, svg: Arc<FormulaSvg>, bytes: Arc<Vec<u8>>) -> Place {
-        Place { target: Target::Note, text: String::new(), sel: 0..0, at: At::File { file, svg, bytes } }
+        Place { target: Target::Note, text: String::new(), sel: 0..0, at: At::File { file, svg, bytes }, note: String::new() }
     }
 
     /// When the cursor is on the embed of a formula SVG (and not in a formula) this place is on that embed. `resolve`
@@ -97,6 +105,24 @@ impl Place {
             self.at = At::Embed { range: l.range, file, svg, bytes };
         }
         self
+    }
+
+    /// The same place in `now`, the note as it is now (EDIT-506): none when it is not sure that it is there
+    /// ([`crate::media::paste_in::place_sure`]), so the bytes an insert replaces are those the dialog was opened on. A file alone has no text.
+    pub fn follow(&self, now: &str) -> Option<Place> {
+        let Some(from) = self.whole() else { return Some(self.clone()) };
+        let to = crate::media::paste_in::place_sure(&self.text, now, from.clone())?;
+        let shift = |i: usize| (i + to.start).saturating_sub(from.start);
+        let moved = |r: &Range<usize>| shift(r.start)..shift(r.end);
+        let mut at = self.at.clone();
+        match &mut at {
+            At::Formula { tex, range, .. } => (*tex, *range) = (moved(tex), moved(range)),
+            At::Embed { range, .. } => *range = moved(range),
+            At::Selection(r) => *r = moved(r),
+            At::Cursor(c) => *c = shift(*c),
+            At::File { .. } => {}
+        }
+        Some(Place { target: self.target.clone(), text: now.to_string(), sel: moved(&self.sel), at, note: self.note.clone() })
     }
 
     /// The TeX the field starts with: the formula's, the embed's, the selection's, or nothing.

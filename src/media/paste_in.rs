@@ -213,25 +213,79 @@ pub fn bring_in(root: &Path, libraries: &[Library], item: &Item, how: Choice, da
     done
 }
 
+/// How many bytes the front matter at the top of `text` takes.
+pub fn front_len(text: &str) -> usize {
+    text.split_inclusive('\n').take(crate::markdown::front_matter_lines(text)).map(str::len).sum()
+}
+
 /// Where the links go in `now`, when the paste was made at `at` in `before`: the same place in a text that was only changed before or behind it;
-/// None when the text around it changed.
+/// None when the text around it changed. A save stamps the properties at any time, so a place behind them is looked for in the bodies alone
+/// (EDIT-506).
 pub fn place(before: &str, now: &str, at: Range<usize>) -> Option<Range<usize>> {
+    let (old, new) = (front_len(before), front_len(now));
+    if at.start < old {
+        return in_text(before, now, at);
+    }
+    let found = in_text(&before[old..], &now[new..], at.start - old..at.end - old)?;
+    Some(found.start + new..found.end + new)
+}
+
+/// The place of what a dialog inserts or replaces (EDIT-506): sure or none. `at` of `before` is found in the body of `now` when the bodies are
+/// equal, or when what lies around it allows one place only under every reading of the change: it stays where it was (wholly in the common start,
+/// in front of what the common end can take of it) or moved with the end (the other way round). Two different places are none, and so is a place
+/// in one of two equal texts of which one was added or deleted. The bytes at the place found are those of `at`. A place in the properties is
+/// none.
+pub fn place_sure(before: &str, now: &str, at: Range<usize>) -> Option<Range<usize>> {
+    let (old, new) = (front_len(before), front_len(now));
+    if at.start < old {
+        return None;
+    }
+    let (a, b) = (&before[old..], &now[new..]);
+    let r = at.start - old..at.end - old;
+    let found = if a == b {
+        r
+    } else {
+        // where the common start and end overlap, it cannot be told which of the equal texts changed: neither bound reaches into the other
+        let (cs, ce, m) = (common_start(a, b), common_end(a, b, 0), a.len().min(b.len()));
+        let kept = (r.end <= cs.min(m - ce)).then(|| r.clone());
+        let moved = (r.start >= a.len() - ce.min(m - cs)).then(|| r.start + b.len() - a.len()..r.end + b.len() - a.len());
+        match (kept, moved) {
+            (Some(k), Some(m)) if k != m => return None,
+            (k, m) => k.or(m)?,
+        }
+    };
+    Some(found.start + new..found.end + new)
+}
+
+/// The bytes that both texts start with, up to a character boundary.
+fn common_start(before: &str, now: &str) -> usize {
+    let mut n = before.bytes().zip(now.bytes()).take_while(|(x, y)| x == y).count();
+    while !before.is_char_boundary(n) || !now.is_char_boundary(n) {
+        n -= 1;
+    }
+    n
+}
+
+/// The bytes that both texts end with behind their first `skip` bytes, from a character boundary on.
+fn common_end(before: &str, now: &str, skip: usize) -> usize {
+    let (a, b) = (&before.as_bytes()[skip..], &now.as_bytes()[skip..]);
+    let mut n = a.iter().rev().zip(b.iter().rev()).take_while(|(x, y)| x == y).count();
+    while !before.is_char_boundary(before.len() - n) || !now.is_char_boundary(now.len() - n) {
+        n -= 1;
+    }
+    n
+}
+
+fn in_text(before: &str, now: &str, at: Range<usize>) -> Option<Range<usize>> {
     if before == now {
         return Some(at);
     }
-    let (a, b) = (before.as_bytes(), now.as_bytes());
-    let mut start = a.iter().zip(b).take_while(|(x, y)| x == y).count();
-    while !before.is_char_boundary(start) || !now.is_char_boundary(start) {
-        start -= 1;
-    }
+    let start = common_start(before, now);
     if at.end <= start {
         return Some(at);
     }
-    let mut end = a[start..].iter().rev().zip(b[start..].iter().rev()).take_while(|(x, y)| x == y).count();
-    while !before.is_char_boundary(a.len() - end) || !now.is_char_boundary(b.len() - end) {
-        end -= 1;
-    }
-    (at.start >= a.len() - end).then(|| at.start + b.len() - a.len()..at.end + b.len() - a.len())
+    let end = common_end(before, now, start);
+    (at.start >= before.len() - end).then(|| at.start + now.len() - before.len()..at.end + now.len() - before.len())
 }
 
 /// A note's part of a paste: what it was at the paste and the links to put there.
