@@ -67,7 +67,12 @@ impl NoteEditor {
         }
         if dropped.cell || dropped.typed.is_some() {
             // the keyboard goes to nothing: what is typed next must not land in the note
-            ctx.memory_mut(|m| m.surrender_focus(crate::table_grid::TableGrid::cell_id(self.id)));
+            let cell = crate::table_grid::TableGrid::cell_id(self.id);
+            if ctx.memory(|m| m.has_focus(cell)) {
+                // the guard of NAV-037 leaves this loss as it is
+                self.grid.let_go = Some(ctx.cumulative_frame_nr());
+            }
+            ctx.memory_mut(|m| m.surrender_focus(cell));
             self.request_focus = false;
             self.focus_retry = 0;
         }

@@ -107,6 +107,8 @@ pub struct TableGrid {
     pub said: Option<String>,
     /// the new path of the note the editor drew, when it was renamed or moved since (EDIT-512)
     pub moved: Option<std::path::PathBuf>,
+    /// the frame (`Context::cumulative_frame_nr`) in which the keyboard was taken from the box of a cell on purpose (EDIT-512)
+    pub let_go: Option<u64>,
 }
 
 /// What [`TableGrid::follow`] dropped.
