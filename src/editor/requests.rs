@@ -12,11 +12,9 @@ use std::path::Path;
 impl NoteEditor {
     /// The requests of the last frame, done on the text in the order of the frame. True when the text changed.
     pub(super) fn apply_requests(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, undo: &mut crate::undo::Histories, focused: bool) -> bool {
-        let mut changed = false;
-        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
-        if !self.vim_enabled {
-            changed |= self.typing_history(ui, text, rel, undo.of(rel), focused);
-        }
+        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, never the text box's snapshots of the text, which can be another note's
+        // (EDIT-196, EDIT-508)
+        let mut changed = self.typing_history(ui, text, rel, undo.of(rel), focused);
         if let Some((n, change)) = self.table_edit.take() {
             changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, true);
         }

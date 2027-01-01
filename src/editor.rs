@@ -2678,6 +2678,7 @@ impl NoteEditor {
         if !focused {
             return false;
         }
+        // (also with vim: `u` and these keys walk one history, and the box never gets to its own undo points, EDIT-508)
         let (redo, undo) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y), i.consume_key(Modifiers::COMMAND, Key::Z)));
         if !redo && !undo {
             return false;

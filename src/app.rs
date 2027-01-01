@@ -5584,6 +5584,8 @@ mod tree_vault_tests;
 #[cfg(test)]
 mod tree_wake_tests;
 #[cfg(test)]
+mod vim_undo_tests;
+#[cfg(test)]
 mod write_failure_tests;
 #[cfg(test)]
 mod write_lock_tests;

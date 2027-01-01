@@ -24,50 +24,43 @@ impl Rig {
     fn frame(&mut self, rel: &str, text: &mut String, events: Vec<Event>) -> Option<EditorAction> {
         self.h.frame(&mut self.ed, text, &self.v, Path::new(rel), events).1
     }
+}
 
-    fn ctrl_z(&mut self, rel: &str, text: &mut String) {
-        self.frame(rel, text, vec![Event::Key { key: Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::COMMAND }]);
-        self.frame(rel, text, vec![]);
+/// Whether the text box of the editor could go back from `now` to another text with the undo points of its own.
+fn has_points(ctx: &egui::Context, ed: &NoteEditor, now: &str) -> bool {
+    let Some(state) = egui::text_edit::TextEditState::load(ctx, ed.id) else { return false };
+    let (mut undoer, mut at) = (state.undoer(), (CCursorRange::one(CCursor::new(0)), now.to_string()));
+    while let Some(before) = undoer.undo(&at).cloned() {
+        if before.1 != now {
+            return true;
+        }
+        at = before;
     }
+    false
 }
 
 // spec: EDIT-508
 #[test]
-fn edit_508_ctrl_z_with_vim_puts_no_text_of_another_note_into_this_one() {
-    let mut r = Rig::new("undo-other-note", true);
-    let (mut a, mut b) = ("the text of A\n".to_string(), "the text of B\n".to_string());
-    for _ in 0..3 {
-        r.frame("A.md", &mut a, vec![]);
+fn edit_508_the_undo_points_of_a_text_box_go_with_the_note_and_with_a_change_from_outside() {
+    for vim in [true, false] {
+        let mut r = Rig::new(&format!("undo-points-{vim}"), vim);
+        let (mut a, mut b) = ("the text of A\n".to_string(), "the text of B\n".to_string());
+        for _ in 0..3 {
+            r.frame("A.md", &mut a, vec![]);
+        }
+        // the box has seen nothing but A: its points are for A's text
+        assert!(has_points(&r.h.ctx, &r.ed, "another text"), "vim: {vim}: the box keeps points while the note stays");
+        // the break: in `follow_note` leave out `drop_undo_points`
+        for _ in 0..3 {
+            r.frame("B.md", &mut b, vec![]);
+            assert!(!has_points(&r.h.ctx, &r.ed, &b), "vim: {vim}: no point of A is left");
+        }
+        b.push_str("from a sync\n");
+        for _ in 0..3 {
+            r.frame("B.md", &mut b, vec![]);
+            assert!(!has_points(&r.h.ctx, &r.ed, &b), "vim: {vim}: no point of the text before the sync is left");
+        }
     }
-    assert!(r.h.ctx.memory(|m| m.has_focus(r.ed.id)), "the text has the keyboard");
-    for _ in 0..3 {
-        r.frame("B.md", &mut b, vec![]);
-    }
-    // the break: in `follow_note` leave out the `drop_undo_points` behind `is_another`
-    r.ctrl_z("B.md", &mut b);
-    assert_eq!((a.as_str(), b.as_str()), ("the text of A\n", "the text of B\n"));
-}
-
-// spec: EDIT-508
-#[test]
-fn edit_508_ctrl_z_with_vim_does_not_take_back_what_another_program_wrote_and_still_takes_back_typing() {
-    let mut r = Rig::new("undo-reload", true);
-    let mut text = "one\ntwo\n".to_string();
-    for _ in 0..3 {
-        r.frame("A.md", &mut text, vec![]);
-    }
-    text = "one\ntwo\nthree, from a sync\n".to_string();
-    for _ in 0..3 {
-        r.frame("A.md", &mut text, vec![]);
-    }
-    r.ctrl_z("A.md", &mut text);
-    assert_eq!(text, "one\ntwo\nthree, from a sync\n");
-    // typing in insert mode is still undone
-    r.frame("A.md", &mut text, vec![Event::Text("i".into())]);
-    r.frame("A.md", &mut text, vec![Event::Text("typed ".into())]);
-    assert!(text.contains("typed "), "{text:?}");
-    r.ctrl_z("A.md", &mut text);
-    assert_eq!(text, "one\ntwo\nthree, from a sync\n");
 }
 
 // spec: EDIT-508
@@ -76,14 +69,13 @@ fn edit_508_the_undo_points_of_a_text_box_go_when_either_end_of_its_part_of_the_
     let ctx = egui::Context::default();
     let mut ed = NoteEditor::new(egui::Id::unique("undo-part"));
     let part = |end: usize| Base { byte: 0, char: 0, line: 0, end };
-    let has_points = |ed: &NoteEditor| egui::text_edit::TextEditState::load(&ctx, ed.id).unwrap().undoer().has_undo(&(CCursorRange::one(CCursor::new(0)), "other".to_string()));
     ed.place_box(&ctx, Base::WHOLE, usize::MAX, 0);
     ed.sel().record_before(&ctx, "the whole note");
     ed.place_box(&ctx, Base::WHOLE, usize::MAX, 0);
-    assert!(has_points(&ed), "the same part: they stay");
+    assert!(has_points(&ctx, &ed, "other"), "the same part: they stay");
     // the break: in `place_box` leave out the comparison of `tail`
     ed.place_box(&ctx, part(5), 5, 9);
-    assert!(!has_points(&ed), "the part ends elsewhere, and starts where it did");
+    assert!(!has_points(&ctx, &ed, "other"), "the part ends elsewhere, and starts where it did");
 }
 
 const STAMP: &str = "---\ncreated: 2026-01-01\n---\n";
