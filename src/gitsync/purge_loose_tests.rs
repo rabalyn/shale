@@ -75,13 +75,16 @@ fn chat_590_a_version_without_a_name_goes_and_what_the_person_wrote_beside_the_m
 fn chat_590_a_part_of_the_repository_that_is_missing_stops_every_removal_and_is_said() {
     let (env, repo) = clean_vault("missing");
     let id = write_blob(&env, &repo.vault, &version(1));
-    // (a file of the branch whose text is not in the repository any more)
-    let lost = git(&env, &repo.vault, &["rev-parse", "HEAD:Work.md"]);
+    // (a file of the branch, no note, whose text is not in the repository any more)
+    write(&repo.vault, "work.txt", "a list\n");
+    git(&env, &repo.vault, &["add", "-A"]);
+    git(&env, &repo.vault, &["commit", "-q", "-m", "a list"]);
+    let lost = git(&env, &repo.vault, &["rev-parse", "HEAD:work.txt"]);
     std::fs::remove_file(repo.vault.join(".git/objects").join(&lost[..2]).join(&lost[2..])).unwrap();
     // the break: in `loose::unnamed` take the output of a git that ended with an error too
     assert_eq!(reasons(&go(&env, &repo)), [(Reason::KeptByGit, 1)]);
     assert!(objects(&env, &repo.vault).contains_key(&id));
-    assert_eq!(write_blob(&env, &repo.vault, "work\n"), lost, "it is whole again");
+    assert_eq!(write_blob(&env, &repo.vault, "a list\n"), lost, "it is whole again");
     assert_eq!(go(&env, &repo), Outcome::Clean);
     assert!(!objects(&env, &repo.vault).contains_key(&id));
 }
@@ -121,12 +124,19 @@ fn chat_590_while_another_git_is_at_work_nothing_is_removed_and_the_deletion_is_
 // spec: CHAT-590
 #[test]
 fn chat_590_a_version_that_the_person_adds_while_git_looks_stays_and_is_said() {
-    let (env, repo) = clean_vault("added");
+    // before git looks the index that was written says it, after it the time of the file does
+    for point in [Point::Timed, Point::Unnamed] {
+        added_at(point);
+    }
+}
+
+fn added_at(point: Point) {
+    let (env, repo) = clean_vault(&format!("added-{point:?}"));
     let id = write_blob(&env, &repo.vault, &version(1));
     write(&repo.vault, "Mine.md", &version(1));
     let (vault, vars) = (repo.vault.clone(), env.git.env.clone());
     let hook = on_point(move |p| {
-        if p == Point::Unnamed {
+        if p == point {
             let add = crate::program::unconfined("git", crate::program::Why::TestOnly).arg("-C").arg(&vault).args(["-c", "core.autocrlf=false", "add", "Mine.md"]).envs(vars.iter().cloned()).status();
             assert!(add.unwrap().success());
         }
@@ -179,8 +189,9 @@ fn named(env: &Env, vault: &Path, linked: &Path) -> BTreeSet<String> {
 fn chat_590_random_commits_stashes_and_worktrees_lose_nothing_but_the_nameless_versions_of_the_message() {
     // the break: in `loose::remove_unnamed` remove every blob of `found` (what a lost commit, a stash or the index of the other worktree names goes too), or let `loose::unnamed` ask with
     // `rev-list --objects --all --reflog --indexed-objects` instead of `fsck` (what only a lost commit names goes)
+    const TEXTS: usize = 14;
     let (mut gone_in_all, mut named_in_all) = (0, 0);
-    for seed in [3u64, 17, 91] {
+    for seed in [3u64, 17, 91, 204] {
         let (env, repo) = clean_vault(&format!("random-{seed}"));
         let vault = &repo.vault;
         git(&env, vault, &["worktree", "add", "-q", "-b", "other", "../linked"]);
@@ -189,7 +200,7 @@ fn chat_590_random_commits_stashes_and_worktrees_lose_nothing_but_the_nameless_v
         let mut log = vec![];
         for step in 0..24 {
             // a few texts only, so the same one often is both without a name and named
-            let k = rng.below(5);
+            let k = rng.below(TEXTS);
             let text = if rng.below(4) == 0 { format!("plain words {k}\n") } else { version(k) };
             let file = format!("S{step}.md");
             let op = rng.below(7);
@@ -233,7 +244,7 @@ fn chat_590_random_commits_stashes_and_worktrees_lose_nothing_but_the_nameless_v
                 }
             }
         }
-        let secret: BTreeSet<String> = (0..5).map(|k| write_blob(&env, vault, &version(k))).collect();
+        let secret: BTreeSet<String> = (0..TEXTS).map(|k| write_blob(&env, vault, &version(k))).collect();
         let (before, names) = (objects(&env, vault), named(&env, vault, &linked));
         let stashes = git(&env, vault, &["stash", "list"]);
         let at = format!("seed {seed}, steps {log:?}");
@@ -257,5 +268,5 @@ fn chat_590_random_commits_stashes_and_worktrees_lose_nothing_but_the_nameless_v
         gone_in_all += nameless.len();
         named_in_all += kept;
     }
-    assert!(gone_in_all > 0 && named_in_all > 0, "the runs had both kinds: {gone_in_all} nameless, {named_in_all} named");
+    assert!(gone_in_all >= 8 && named_in_all >= 8, "the runs had both kinds: {gone_in_all} nameless, {named_in_all} named");
 }

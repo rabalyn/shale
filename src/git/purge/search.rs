@@ -227,6 +227,8 @@ struct Run<'a> {
     fixed: Fixed,
     /// where the cleaned text of a changed version is written at once (`hash-object -w`) so that none is kept in memory; None: only the key is kept
     store: Option<&'a super::Repo>,
+    /// what is stored is on the disk for sure before the run goes on: the blob it was made from is removed without a commit that holds the new one (CHAT-590)
+    durable: bool,
     /// the first error of the store
     err: Option<String>,
     /// the versions that were looked at and are of the deletions or change (indexes into the walk's versions)
@@ -263,6 +265,7 @@ impl<'a> Run<'a> {
             scope,
             fixed: HashMap::new(),
             store,
+            durable: false,
             err: None,
             matched: HashSet::new(),
             unclear: BTreeMap::new(),
@@ -498,7 +501,9 @@ impl<'a> Run<'a> {
         #[cfg(test)]
         HELD.with(|h| h.set(h.get().max(bytes.len())));
         let Some(repo) = self.store else { return String::new() };
-        match super::check_cancel().and_then(|()| super::exec_ok(repo, &["hash-object", "-w", "--stdin"], &[], Some(bytes))) {
+        // (git does not force a loose object to the disk unless it is told to)
+        let args: &[&str] = if self.durable { &["-c", "core.fsync=loose-object", "hash-object", "-w", "--stdin"] } else { &["hash-object", "-w", "--stdin"] };
+        match super::check_cancel().and_then(|()| super::exec_ok(repo, args, &[], Some(bytes))) {
             Ok(o) => super::text_of(&o),
             Err(e) => {
                 self.err.get_or_insert(e);
@@ -562,6 +567,7 @@ pub(super) fn judge_loose(repo: &super::Repo, t: &Targets, scope: &Scope, ids: &
     let mut run = Run::new(t, scope, Some(repo), &mut unseen);
     // (a blob without a name makes no name of a note known, so there is no later look)
     run.pass = Pass::Second;
+    run.durable = true;
     objects::stream_blobs(repo, ids, limit(), &mut |blob: &Obj| {
         let hits = run.mentions(&blob.content);
         let Some(hit) = hits.iter().find(|h| !h.ids.is_empty()) else { return Ok(()) };

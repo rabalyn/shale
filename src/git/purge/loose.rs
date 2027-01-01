@@ -97,11 +97,15 @@ fn remove_unnamed(repo: &Repo, tree: &TreeGuard, found: &[(String, String)]) -> 
     // (the repository's own objects: what another repository lends is in a folder of that one)
     let dir = git_path(repo, "objects")?;
     let worktrees = git_path(repo, "worktrees")?;
-    not_at_work(&worktrees)?;
     let files: Vec<(&String, PathBuf, SystemTime)> = found
         .iter()
         .filter_map(|(id, _)| {
-            let file = dir.join(&id[..2]).join(&id[2..]);
+            let folder = dir.join(&id[..2]);
+            // (a link would lead to the objects of another repository)
+            if dir.is_symlink() || folder.is_symlink() {
+                return None;
+            }
+            let file = folder.join(&id[2..]);
             let at = written(&file)?;
             Some((id, file, at))
         })
@@ -109,6 +113,9 @@ fn remove_unnamed(repo: &Repo, tree: &TreeGuard, found: &[(String, String)]) -> 
     if files.is_empty() {
         return Ok(());
     }
+    // after the times were read: a program that wrote a file again before that has ended, and git sees its index, or its lock is still there
+    not_at_work(&worktrees)?;
+    control::at(Point::Timed)?;
     let Some(free) = unnamed(repo)? else { return Ok(()) };
     control::at(Point::Unnamed)?;
     not_at_work(&worktrees)?;

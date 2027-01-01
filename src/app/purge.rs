@@ -125,14 +125,14 @@ pub(super) fn left_words(paths: &[String], remains: &[Remain]) -> Option<String>
     (!parts.is_empty()).then(|| parts.join(". "))
 }
 
-/// What is said when the vault's own history is done (`rest`) and the versions of held-back files are not.
+/// What is said when the vault's own history is done (`rest`) and the versions of held-back files, or what no branch holds (CHAT-590), are not.
 pub(super) fn held_left_words(rest: &Outcome, why: &str) -> String {
     let done = match rest {
         Outcome::Purged { pushed: true, .. } => "Removed deleted chat messages from the synced history and pushed it, but ",
         Outcome::Purged { .. } => "Removed deleted chat messages from the file history, but ",
         _ => "",
     };
-    format!("{done}the versions of held-back files on this computer could not be cleaned ({why}); the deletions stay queued and are tried again")
+    format!("{done}the versions outside of the branches on this computer could not be cleaned ({why}); the deletions stay queued and are tried again")
 }
 
 /// Is the run over (what it found is settled), or must the deletions be tried again? Only an error and a run that was cut off (it asked, or its last look still finds the text)
