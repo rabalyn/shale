@@ -43,7 +43,7 @@ fn edit_508_ctrl_z_with_vim_puts_no_text_of_another_note_into_this_one() {
     for _ in 0..3 {
         r.frame("B.md", &mut b, vec![]);
     }
-    // the break: in `frame_start` leave out the `drop_undo_points` behind `is_another`
+    // the break: in `follow_note` leave out the `drop_undo_points` behind `is_another`
     r.ctrl_z("B.md", &mut b);
     assert_eq!((a.as_str(), b.as_str()), ("the text of A\n", "the text of B\n"));
 }

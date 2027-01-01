@@ -2711,6 +2711,15 @@ impl NoteEditor {
         self.width_step = self.width_step.filter(|w| frame <= w.1 + 1);
     }
 
+    /// The editor follows the note of this frame. When it is another one, or something else than this editor changed its body, the text box's own undo
+    /// points go: they are texts of the note before (EDIT-508).
+    fn follow_note(&mut self, ctx: &egui::Context, rel: &Path, text: &str) {
+        if self.win.is_another(rel, text) && self.sel().has_state(ctx) {
+            self.sel().drop_undo_points(ctx);
+        }
+        self.win.follow_text(rel, text);
+    }
+
     fn frame_start(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
         self.drop_old_requests(ui.ctx().cumulative_frame_nr());
@@ -2721,11 +2730,7 @@ impl NoteEditor {
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        if self.win.is_another(rel, text) && self.sel().has_state(ui.ctx()) {
-            // the text box's own undo points are texts of the other note, or of this one before another program changed it (EDIT-508)
-            self.sel().drop_undo_points(ui.ctx());
-        }
-        self.win.follow_text(rel, text);
+        self.follow_note(ui.ctx(), rel, text);
         // the revision of the text this call got: its region is handed out from this one only
         let from = self.win.rev();
         let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
