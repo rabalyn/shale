@@ -293,6 +293,11 @@ impl Vim {
         self.anchor
     }
 
+    /// A command typed so far (`d`, a count) is forgotten: the text changed under it, so its next key would act at another place (EDIT-508).
+    pub fn drop_pending(&mut self) {
+        self.pend = Pending::default();
+    }
+
     /// Put the normal-mode cursor where the text box has it (e.g. after a click), on a character.
     /// The person put the cursor somewhere (a click, a jump): `j` and `k` keep the column of that place.
     pub fn move_to(&mut self, text: &str, cursor: usize) {

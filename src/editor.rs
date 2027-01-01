@@ -2686,7 +2686,12 @@ impl NoteEditor {
             return false;
         }
         self.flush_typing(ui.ctx(), text, hist);
-        let cursor = self.text_cursor(ui).map(|c| c.0);
+        // (outside insert mode the cursor goes where `u` puts it, and a half-typed one does not go on at the new place, EDIT-508)
+        let command = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert;
+        if command {
+            self.vim.drop_pending();
+        }
+        let cursor = self.text_cursor(ui).map(|c| c.0).filter(|_| !command);
         let Some(m) = (if redo { hist.redo_step(text) } else { hist.undo_step(text) }) else { return false };
         // the cursor stays where it was in the text, moved by the step; in the place the step changed it goes behind it
         self.pending_cursor = Some(match cursor {
@@ -4827,11 +4832,11 @@ mod tests {
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let at = text.find("x |").unwrap() + 1;
-        ed.insert_links(Some(at), "[[Plan|words]]".into());
+        ed.insert_links(rel, Some(at), "[[Plan|words]]".into());
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(text.contains("[[Plan\\|words]]"), "{text:?}");
         let end = text.chars().count();
-        ed.insert_links(Some(end), "[[Plan|words]]".into());
+        ed.insert_links(rel, Some(end), "[[Plan|words]]".into());
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(text.ends_with("[[Plan|words]]"), "outside a table the bar stays as it is: {text:?}");
     }

@@ -433,6 +433,8 @@ fn edit_478_changing_the_type_of_a_property_that_holds_one_link_keeps_its_bracke
 fn synced(w: &mut W) -> String {
     let now = w.text().replacen("title: Plan\n", "title: Synced\n", 1);
     w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = now.clone().into();
+    // (the tab and the title line show the title as the index knows it)
+    w.app.vault.as_mut().unwrap().set_note_text(Path::new(NOTE), &now);
     w.hl.frames(&mut w.app, 2);
     now
 }
@@ -484,6 +486,7 @@ fn edit_510_an_entry_added_to_a_list_goes_to_the_entries_a_sync_wrote() {
     let at = w.at_card("add");
     w.hl.click(&mut w.app, at, PointerButton::Primary);
     w.type_text("mine");
+    // the break: in `list` keep the entries from when the field got the keyboard
     let now = w.text().replacen("tags: [a]\n", "tags: [a, synced]\n", 1);
     w.app.notes.get_mut(Path::new(NOTE)).unwrap().text = now.into();
     w.hl.frames(&mut w.app, 2);

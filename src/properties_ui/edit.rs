@@ -197,7 +197,7 @@ fn checkbox(ui: &mut Ui, key: &str, mut on: bool) -> Option<ReaderAction> {
 }
 
 /// What a one-line field holds while it is typed in: the text, and what the property held when the typing began.
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Typed {
     from: String,
     text: String,
