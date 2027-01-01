@@ -40,7 +40,9 @@ pub(crate) fn keeping_hovered_task<R>(ctx: &egui::Context, draw: impl FnOnce() -
     let before = take_hovered_task(ctx);
     let drawn = draw();
     ctx.data_mut(|d| match before {
-        Some(task) => d.insert_temp::<HoveredTask>(hovered_task_id(), task),
+        Some(task) => {
+            d.insert_temp::<HoveredTask>(hovered_task_id(), task);
+        }
         None => d.remove::<HoveredTask>(hovered_task_id()),
     });
     drawn
