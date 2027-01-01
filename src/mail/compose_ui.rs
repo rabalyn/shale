@@ -163,6 +163,8 @@ pub struct Compose {
     /// What the notes among the attachments hold of comments and own versions, counted once for each attachment (by its bytes, `Arc::ptr_eq`), not for each
     /// frame (MAIL-127, #1482): the count of [`crate::markdown::private_count`], or `None` when the text cannot be read
     private: Vec<(std::sync::Arc<Vec<u8>>, Option<PrivateCount>)>,
+    /// Drawn once already: what the fields undo to is of this mail (EDIT-511).
+    drawn: bool,
     /// The notes from disk (a chosen file or a typed path) that hold comments or versions of the person's own and wait for the answer to what is attached of
     /// them (MAIL-253, #1491). They are no attachments of the draft, so a saved draft never holds an undecided file. While there is one, the mail cannot be sent or closed.
     pub disk_asks: Vec<crate::mail::disk_note::Question>,
@@ -205,6 +207,7 @@ impl Compose {
             keys_running: false,
             drop_areas: None,
             private: vec![],
+            drawn: false,
             disk_asks: vec![],
             stopped_by_files: false,
         }
@@ -250,6 +253,13 @@ impl Compose {
     /// The words that stop sending and closing while a note from disk waits for its answer (MAIL-253), `None` when none does.
     pub fn undecided_words(&self) -> Option<String> {
         self.disk_asks.first().map(|q| format!("Decide first what is attached of “{}”.", q.name()))
+    }
+
+    /// The fields have the same names for every mail: what they would undo to is dropped when a mail is drawn for the first time (EDIT-511).
+    fn forget_undo_of_the_last(&mut self, ctx: &egui::Context) {
+        if !std::mem::replace(&mut self.drawn, true) {
+            [Field::To, Field::Cc, Field::Bcc, Field::Subject, Field::Body].into_iter().for_each(|f| crate::field_select::forget_undo(ctx, field_id(f)));
+        }
     }
 
     /// What the key lookup is about: the standard and the addresses.
@@ -675,6 +685,7 @@ impl MailView {
         let away_title = self.compose.as_ref().filter(|c| !accounts.iter().any(|a| a.0 == c.draft.account)).map(|c| format!("Not in the settings: {}", self.account_title(&c.draft.account)));
         let have_vault = self.vault.is_some();
         let Some(c) = self.compose.as_mut() else { return out };
+        c.forget_undo_of_the_last(ui.ctx());
         ui.painter().line_segment([body.left_top(), body.right_top()], egui::Stroke::new(1.0, theme::palette().border));
         ui.scope_builder(UiBuilder::new().max_rect(body.shrink2(Vec2::new(18.0, 10.0))), |ui| {
             ui.set_clip_rect(body.intersect(ui.clip_rect()));

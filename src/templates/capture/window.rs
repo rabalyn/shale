@@ -260,6 +260,8 @@ impl Window {
             let mut out = egui::TextEdit::multiline(&mut self.text).id(id).desired_rows(8).desired_width(f32::INFINITY).lock_focus(true).show(ui);
             if let Some(at) = self.cursor.take() {
                 out.state.cursor.set_char_range(Some(CCursorRange::one(CCursor::new(at))));
+                // (the window was opened just now: what the box would undo to is the text of the one before, EDIT-511)
+                out.state.set_undoer(Default::default());
                 out.state.clone().store(ui.ctx(), id);
                 out.response.request_focus();
             }

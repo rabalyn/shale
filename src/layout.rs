@@ -1514,12 +1514,13 @@ impl ShaleApp {
                     ui.set_width(col.min(full - pad - 10.0).max(200.0));
                     // inline title (rename by editing)
                     let tab = &mut self.tabbar.tabs[active];
+                    let title_id = egui::Id::unique(("title", tab.id));
                     if tab.title_for.as_deref() != Some(rel.as_path()) {
                         tab.title_for = Some(rel.clone());
                         tab.title_buf = display_name.clone();
                         tab.title_shown = display_name.clone();
+                        crate::field_select::forget_undo(ui.ctx(), title_id);
                     }
-                    let title_id = egui::Id::unique(("title", tab.id));
                     // the title changed by other means (an undo, a redo, a reload): the field follows unless it has the keyboard (VAULT-052, #895)
                     if tab.title_shown != display_name {
                         if !ui.memory(|m| m.has_focus(title_id)) {

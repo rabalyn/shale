@@ -152,3 +152,28 @@ fn edit_508_ctrl_z_in_a_long_note_that_was_scrolled_leaves_every_line_where_it_i
         }
     }
 }
+
+// spec: EDIT-511
+#[test]
+fn edit_511_ctrl_z_in_the_title_field_does_not_rename_the_note_to_the_one_shown_before() {
+    let mut w = W::new("title", false, "the text of A\n", "the text of B\n");
+    let title = |w: &W| eframe::egui::Id::unique(("title", w.app.tabbar.tabs[w.app.tabbar.active].id));
+    let focus = |w: &mut W| {
+        let id = title(w);
+        w.hl.ctx().memory_mut(|m| m.request_focus(id));
+        w.hl.frames(&mut w.app, 3);
+        assert!(w.hl.ctx().memory(|m| m.has_focus(id)), "the title has the keyboard");
+    };
+    focus(&mut w);
+    w.open("B.md");
+    focus(&mut w);
+    // the break: in `layout.rs` leave out `forget_undo` of the title field
+    w.undo();
+    assert_eq!(w.app.tabbar.tabs[w.app.tabbar.active].title_buf, "B");
+    w.hl.tap(&mut w.app, Key::Enter, Modifiers::NONE);
+    w.hl.settle(&mut w.app);
+    assert!(w.dir.join("A.md").exists() && w.dir.join("B.md").exists(), "both files keep their names");
+    let mut names: Vec<_> = std::fs::read_dir(&w.dir).unwrap().map(|e| e.unwrap().file_name()).filter(|n| n.to_string_lossy().ends_with(".md")).collect();
+    names.sort();
+    assert_eq!(names, ["A.md", "B.md"]);
+}
