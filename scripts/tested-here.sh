@@ -41,24 +41,6 @@ only_ids_added() {
   command grep -q '^# released with: ' <<< "$new" || die "$3 changed since the tested commit ${1:0:12}: the \"# released with:\" line is gone"
 }
 
-# owner_accepted <tested> <tagged> <path>: the one exception (owner, 1 Jan 2027, #1962): zbus 5.19.2 -> 5.19.3 (RUSTSEC-2026-0752) came after
-# the full check of 0.10.0 without another one. It holds only for that tested tree, for exactly these two packages and for the files of this rule
-ACCEPTED_TREE=94c83a07edc69cc8a9c9786c0fd84b05ece1603f
-owner_accepted() {
-  local want have
-  [ "$(git rev-parse "$1^{tree}")" = "$ACCEPTED_TREE" ] || return 1
-  case $3 in
-    scripts/tested-here.sh | scripts/test-tested-here.sh | docs/spec/engineering.md) return 0 ;;
-    Cargo.lock)
-      want=$(normalised "$1" "$3" | sed -e '/^name = "zbus\(_macros\)\?"$/{n;s/"5\.19\.2"/"5.19.3"/}' \
-        -e 's/ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b/02fe17943936ef422f1e867126531aff27e0380c0d7e4485deb083601536085b/' \
-        -e 's/c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd/3d49a8f2c32a21402df58d0ac294716baf057c957baddef07664074211a2c7cf/') || return 1
-      have=$(normalised "$2" "$3") || return 1
-      [ -n "$want" ] && [ "$want" = "$have" ] ;;
-    *) return 1 ;;
-  esac
-}
-
 # only_tag_script_changes <tested> <tagged>: names the first file that the tag script (or the landing) does not write
 only_tag_script_changes() {
   local meta path _old mode status before after
@@ -67,10 +49,6 @@ only_tag_script_changes() {
   git diff --raw -z --no-renames "$1" "$2" > "$RAW" || die "git diff --raw failed, nothing was checked"
   while IFS= read -r -d '' meta && IFS= read -r -d '' path; do
     read -r _old mode _ _ status <<< "$meta"
-    if [ "$mode" != 120000 ] && [ "$status" = M ] && owner_accepted "$1" "$2" "$path"; then
-      echo "$path: accepted by the owner for this tested state (#1962)" >&2
-      continue
-    fi
     case $mode in 100644 | 000000) ;; *) die "$path is not a plain file in $2" ;; esac
     if [[ $path == Cargo.toml || $path == Cargo.lock || $path =~ ^crates/[^/]+/manifest\.toml$ ]]; then
       before="" after=""
