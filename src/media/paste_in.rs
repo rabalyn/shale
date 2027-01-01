@@ -231,9 +231,10 @@ pub fn place(before: &str, now: &str, at: Range<usize>) -> Option<Range<usize>> 
 }
 
 /// The place of what a dialog inserts or replaces (EDIT-506): sure or none. `at` of `before` is found in the body of `now` when the bodies are
-/// equal, or when what lies around it allows one place only: it stays where it was (wholly in the common start) or moved with the end (wholly in
-/// the common end); the two may overlap, and two different places are none. The bytes at the place found are those of `at`. A place in the
-/// properties is none.
+/// equal, or when what lies around it allows one place only under every reading of the change: it stays where it was (wholly in the common start,
+/// in front of what the common end can take of it) or moved with the end (the other way round). Two different places are none, and so is a place
+/// in one of two equal texts of which one was added or deleted. The bytes at the place found are those of `at`. A place in the properties is
+/// none.
 pub fn place_sure(before: &str, now: &str, at: Range<usize>) -> Option<Range<usize>> {
     let (old, new) = (front_len(before), front_len(now));
     if at.start < old {
@@ -244,8 +245,10 @@ pub fn place_sure(before: &str, now: &str, at: Range<usize>) -> Option<Range<usi
     let found = if a == b {
         r
     } else {
-        let kept = (r.end <= common_start(a, b)).then(|| r.clone());
-        let moved = (r.start >= a.len() - common_end(a, b, 0)).then(|| r.start + b.len() - a.len()..r.end + b.len() - a.len());
+        // where the common start and end overlap, it cannot be told which of the equal texts changed: neither bound reaches into the other
+        let (cs, ce, m) = (common_start(a, b), common_end(a, b, 0), a.len().min(b.len()));
+        let kept = (r.end <= cs.min(m - ce)).then(|| r.clone());
+        let moved = (r.start >= a.len() - ce.min(m - cs)).then(|| r.start + b.len() - a.len()..r.end + b.len() - a.len());
         match (kept, moved) {
             (Some(k), Some(m)) if k != m => return None,
             (k, m) => k.or(m)?,

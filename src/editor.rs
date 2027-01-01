@@ -1598,7 +1598,7 @@ impl NoteEditor {
     pub fn formula_place(&self, ctx: &egui::Context, text: &str) -> crate::formula_builder::Place {
         use crate::formula_builder::{Place, Target};
         match &self.grid.cell {
-            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()),
+            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()).in_note(text),
             None => Place::at(Target::Note, text, self.selection_bytes(ctx, text)),
         }
     }
@@ -1613,14 +1613,16 @@ impl NoteEditor {
         self.thesis_request = Some((op, at));
     }
 
-    /// The Insert of the formula builder in a table cell (EDIT-150): the cell's text is replaced (the cell stays edited when it still
-    /// is). An insert into the note itself is done by the app.
-    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
-        if let crate::formula_builder::Target::Cell { table, row, col } = e.target {
-            self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
-            self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
-            ctx.request_repaint();
-        }
+    /// The Insert of the formula builder in a table cell (EDIT-150), whose note the app writes: a cell that is still edited shows
+    /// its new text `new`, and the undo step of its editing starts at the note `before` it, as for a change typed in it. The result
+    /// says whether the note before and after the write are undo steps of their own.
+    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, (table, row, col): (usize, usize, usize), new: &str, cursor: usize, before: &str) -> (bool, bool) {
+        self.grid.set_cell_text(ctx, self.id, (table, row, col), new, cursor);
+        ctx.request_repaint();
+        let Some(c) = self.grid.cell.as_mut().filter(|c| (c.table, c.row, c.col) == (table, row, col)) else { return (true, true) };
+        let first = c.before.is_none();
+        c.before.get_or_insert_with(|| before.to_string());
+        (first, false)
     }
 
     /// Does the note's text (or the cell being edited) have the keyboard, or does no text field

@@ -2934,7 +2934,7 @@ fn edit_506_a_change_above_the_place_moves_the_insert_with_it() {
 }
 
 // spec: EDIT-506
-// Break: let `place_sure` take the place that stayed when the moved one differs: the dialog closes and writes.
+// Break: let `place_sure` count the common start and end where they overlap: the dialog closes and writes.
 #[test]
 fn edit_506_the_same_text_twice_is_not_sure_and_writes_nothing() {
     let mut fx = Fx::new("place-twice", "see here\n");
@@ -3037,4 +3037,83 @@ fn edit_506_a_label_keeps_its_place_and_is_refused_when_the_place_is_gone() {
     fx.press(egui::Key::Enter, NONE);
     assert_eq!(fx.thesis_error(), Some(crate::i18n::tr(THESIS_GONE)));
     assert_eq!(fx.text(), gone);
+}
+
+// spec: EDIT-506
+// Break: let `place_sure` count the common end where it overlaps the common start: the formula that is left is changed.
+#[test]
+fn edit_506_one_of_two_equal_formulas_deleted_writes_nothing() {
+    let mut fx = Fx::new("place-one-of-two", "see $y$ b\nsee $y$ b\n");
+    fx.app.cfg.thesis_toolbar = true;
+    fx.hl.frames(&mut fx.app, 3);
+    let second = fx.text().rfind("y$").unwrap();
+    fx.select(second, second);
+    fx.click(FORMULA);
+    fx.type_tex("z");
+    fx.set_text("see $y$ b\n");
+    fx.assert_refused("z", FORMULA_GONE, "see $y$ b\n");
+}
+
+// spec: EDIT-506
+// Break: let `place_after_dialog` leave out `vim.reset`: vim's cursor stays where it was.
+#[test]
+fn edit_506_the_vim_cursor_stands_at_an_insert_from_a_dialog() {
+    let mut fx = Fx::new("place-vim", "Energy here\n");
+    fx.app.cfg.vim_mode = true;
+    fx.formula_before("here", "x");
+    fx.click("Insert as LaTeX");
+    assert_eq!(fx.text(), "Energy $x$here\n");
+    let (active, ctx, text) = (fx.app.tabbar.active, fx.hl.ctx().clone(), fx.text());
+    let editor = &mut fx.app.tabbar.tabs[active].editor;
+    assert_eq!((editor.vim.mode, editor.vim.cursor), (crate::vim::Mode::Normal, 10), "behind the formula");
+    // the editor alone, before a frame could move vim's cursor after the text box
+    editor.place_after_dialog(&ctx, &text, 7..10);
+    assert_eq!(editor.vim.cursor, 7, "at the start of what was put in");
+}
+
+impl Fx {
+    /// The formula builder on the end of the cell "one two" of [`CELLS`], with `x^2` typed into it.
+    fn formula_in_cell(tag: &str) -> Fx {
+        let mut fx = Fx::table(tag);
+        fx.app.cfg.thesis_toolbar = true;
+        fx.hl.frames(&mut fx.app, 3);
+        fx.edit_cell("one two");
+        fx.select_in_cell(7, 7);
+        fx.click(FORMULA);
+        fx.type_tex("x^2");
+        fx
+    }
+}
+
+// spec: EDIT-506, EDIT-150
+// Break: look for the table at its old bytes in the note as it is now, without `place_sure`: the stamped properties move it and the insert is refused.
+#[test]
+fn edit_506_a_formula_goes_into_the_same_cell_after_a_save_stamped_the_properties() {
+    let _day = crate::time::pin_now(1_798_761_600);
+    let mut fx = Fx::formula_in_cell("place-cell-stamp");
+    fx.autosave_stamps();
+    let expected = fx.text().replace("| one two |", "| one two$x^2$ |");
+    fx.click("Insert as LaTeX");
+    assert!(fx.app.modal.is_none(), "inserted");
+    assert_eq!(fx.text(), expected);
+}
+
+// spec: EDIT-506
+// Break: write the cell by the table's number without comparing anything: the formula lands in the new table.
+#[test]
+fn edit_506_a_table_put_in_above_refuses_the_formula_of_a_cell() {
+    let mut fx = Fx::formula_in_cell("place-cell-table-above");
+    let now = "before\n\n| C |\n|---|\n| y |\n\n| A | B |\n|---|---|\n| one two | x |\n";
+    fx.set_text(now);
+    fx.assert_refused("x^2", FORMULA_GONE, now);
+}
+
+// spec: EDIT-506
+// Break: write the cell by its row and column without comparing anything: the row put in gets the formula.
+#[test]
+fn edit_506_a_row_put_in_above_refuses_the_formula_of_a_cell() {
+    let mut fx = Fx::formula_in_cell("place-cell-row-above");
+    let now = "before\n\n| A | B |\n|---|---|\n| new | y |\n| one two | x |\n";
+    fx.set_text(now);
+    fx.assert_refused("x^2", FORMULA_GONE, now);
 }

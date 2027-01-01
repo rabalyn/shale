@@ -252,11 +252,14 @@ fn edit_506_a_place_behind_the_properties_is_kept_when_they_change() {
 }
 
 // spec: EDIT-506
-// Break: cut the common end at the common start, or take one of two places that differ.
+// Break: let the common start or end count where they overlap, or take one of two places that differ.
 #[test]
 fn edit_506_the_strict_place_is_sure_or_none() {
     assert_eq!(place_sure("aaa", "aaa", 1..1), Some(1..1), "equal bodies");
     assert_eq!(place_sure("ab\n", "ab\nab\n", 1..1), None, "the same text twice");
+    assert_eq!(place_sure("P\nP\n", "P\n", 2..3), None, "one of two equal texts deleted");
+    assert_eq!(place_sure("P\nP\n", "P\n", 0..1), None, "or the other");
+    assert_eq!(place_sure("a\nP\nP\n", "a\nP\n", 0..1), Some(0..1), "in front of them");
     assert_eq!(place_sure("one two", "ONE two", 4..7), Some(4..7), "changed before");
     assert_eq!(place_sure("one two", "one TWO", 0..3), Some(0..3), "changed behind");
     assert_eq!(place_sure("one two", "one", 4..7), None, "deleted");

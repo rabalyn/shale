@@ -59,6 +59,18 @@ impl NoteEditor {
         self.keep_selection = Some((chars, 3));
     }
 
+    /// The selection of what a dialog of the app put into the note (EDIT-506): as [`menu_place`](Self::menu_place). Vim outside insert
+    /// mode has a cursor, not a selection, and it goes to the start.
+    pub fn place_after_dialog(&mut self, ctx: &egui::Context, text: &str, sel: Range<usize>) {
+        if !self.vim_enabled || self.vim.mode == crate::vim::Mode::Insert {
+            return self.menu_place(ctx, text, sel);
+        }
+        self.menu_place(ctx, text, sel.start..sel.start);
+        let at = markdown::byte_to_char(text, sel.start);
+        self.vim.reset(text, at);
+        self.vim_expected = Some((at, at));
+    }
+
     /// The pick of the last frame. An entry is done to the text the menu was opened on, or not at all. True when the text changed.
     pub(super) fn apply_menu(&mut self, ui: &mut Ui, text: &mut String, hist: &mut crate::undo::History) -> bool {
         // before the text box sees a right press

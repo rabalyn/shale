@@ -191,6 +191,11 @@ fn cell_text(raw: &str) -> String {
     out.trim().to_string()
 }
 
+/// The text of a cell as it is read back once `text` was written into it ([`set_cell`]).
+pub fn stored_cell(text: &str) -> String {
+    cell_text(&escape_cell(text))
+}
+
 /// Split one table line into its cells: the outer pipes are optional, `\|` is a pipe inside a
 /// cell, and a pipe inside a code span does not split. Cells are trimmed.
 pub fn split_cells(line: &str) -> Vec<String> {

@@ -45,6 +45,8 @@ pub struct Place {
     /// the cursor or selection the dialog was opened at (bytes of `text`)
     pub sel: Range<usize>,
     pub at: At,
+    /// for a cell: the whole note when the dialog opened, by which the table is found again (EDIT-506); else empty
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -78,12 +80,18 @@ impl Place {
             None if a < b && text.is_char_boundary(a) && text.is_char_boundary(b) => At::Selection(a..b),
             None => At::Cursor(b),
         };
-        Place { target, text: text.to_string(), sel: a..b, at }
+        Place { target, text: text.to_string(), sel: a..b, at, note: String::new() }
+    }
+
+    /// This place of a cell, with the note it is in (see [`Place::note`]).
+    pub fn in_note(mut self, note: &str) -> Place {
+        self.note = note.to_string();
+        self
     }
 
     /// The place for a formula SVG that is opened without a note (EDIT-149): only its file can be rewritten.
     pub fn on_file(file: PathBuf, svg: Arc<FormulaSvg>, bytes: Arc<Vec<u8>>) -> Place {
-        Place { target: Target::Note, text: String::new(), sel: 0..0, at: At::File { file, svg, bytes } }
+        Place { target: Target::Note, text: String::new(), sel: 0..0, at: At::File { file, svg, bytes }, note: String::new() }
     }
 
     /// When the cursor is on the embed of a formula SVG (and not in a formula) this place is on that embed. `resolve`
@@ -114,7 +122,7 @@ impl Place {
             At::Cursor(c) => *c = shift(*c),
             At::File { .. } => {}
         }
-        Some(Place { target: self.target.clone(), text: now.to_string(), sel: moved(&self.sel), at })
+        Some(Place { target: self.target.clone(), text: now.to_string(), sel: moved(&self.sel), at, note: self.note.clone() })
     }
 
     /// The TeX the field starts with: the formula's, the embed's, the selection's, or nothing.
