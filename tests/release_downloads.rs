@@ -360,7 +360,7 @@ fn build_081_the_tests_run_from_one_archive_in_parts_and_report_every_failure() 
     // Break: take the step out: on Ubuntu 24.04 no program starts in the sandbox
     let (allow, tests) = (run.find("run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"), run.find("cargo nextest run"));
     assert!(allow.expect("user namespaces are allowed") < tests.expect("the tests run"), "before the tests");
-    assert!(run.contains("libxkbcommon-x11-0 xvfb"), "the tests of a window under X11");
+    assert!(run.contains("libxkbcommon-x11-0 xvfb libxdamage-dev libxtst-dev libxfixes-dev"), "the tests of a window under X11 and of the script that compiles a program for it");
     assert!(run.contains("needs: archive") && run.contains("!cancelled() && needs.archive.outputs.archived == 'true'"));
     assert!(run.contains("fail-fast: false") && run.contains("--no-fail-fast") && run.contains("--profile github"));
     assert!(run.contains("--archive-file tests.tar.zst --extract-to \"$GITHUB_WORKSPACE\""), "the paths compiled into the tests exist on the runner");
