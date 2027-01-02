@@ -925,8 +925,8 @@ pub struct TasksFilter {
     pub rows: crate::virtual_list::RowHeights,
 }
 
-/// What the Export button asked the person about before replacing a file: the note or folder, the file, and its size and time when asked (DATA-016).
-pub(crate) type ExportReplace = (PathBuf, PathBuf, Option<(std::time::SystemTime, u64)>);
+/// What the Export button asked the person about before replacing a file: the note or folder, the file, and what it held when asked (DATA-016).
+pub(crate) type ExportReplace = (PathBuf, PathBuf, Option<String>);
 
 /// What a rename or move did to the links, and the notes that could not be updated.
 pub(crate) type MovedLinks = (crate::vault::LinkUpdate, Vec<(PathBuf, String)>);
@@ -4144,7 +4144,7 @@ impl ShaleApp {
         if out.as_os_str().is_empty() || std::fs::symlink_metadata(&out).is_err() {
             return Ok(());
         }
-        let key = (rel.to_path_buf(), out.clone(), export_stamp(&out));
+        let key = (rel.to_path_buf(), out.clone(), export_holds(&out));
         if self.export_replace.as_ref() == Some(&key) {
             return Ok(());
         }
@@ -4160,8 +4160,7 @@ impl ShaleApp {
         if out.as_os_str().is_empty() {
             return Err(format!("Choose where to save the {what}"));
         }
-        // asked about, and the file is still the one the question was about
-        let asked = self.export_replace.take().is_some_and(|(_, file, stamp)| file == out && stamp == export_stamp(&out));
+        let asked = self.export_replace.take().filter(|(_, file, _)| *file == out);
         let root = self.vault.as_ref().map(|v| v.root.clone()).unwrap_or_default();
         // a file in the vault is written under the lock on its files, which the window only tries (SYNC-149); a place outside the vault asks for none.
         // Busy: nothing is written, and the person is told to export again (the file dialog's choice is the path in the box, which stays)
@@ -4173,6 +4172,8 @@ impl ShaleApp {
         } else {
             None
         };
+        // asked about, and the file still holds what it held then (looked at under the lock, after a sync that was still writing). One that cannot be read is never replaced
+        let asked = asked.and_then(|(_, _, held)| held).is_some_and(|held| export_holds(&out).as_ref() == Some(&held));
         if !asked {
             // not asked about: the write itself refuses to replace, and the next number is tried when the name is taken (a file that appeared meanwhile too)
             let wanted = out.clone();
@@ -6290,9 +6291,11 @@ pub(crate) mod tests {
     }
 }
 
-/// What an export asked about a file: its time and size, so a "press again" is void when the file changed since (DATA-016).
-fn export_stamp(file: &Path) -> Option<(std::time::SystemTime, u64)> {
-    std::fs::symlink_metadata(file).ok().and_then(|m| Some((m.modified().ok()?, m.len())))
+/// What the file an export asked about holds (its SHA-256), so a "press again" is void when the file changed since (DATA-016). Its time and size do not tell: a change in the
+/// same step of the file clock, or by a program that keeps the time, leaves both as they were (#2038). None for what is no plain file or cannot be read.
+fn export_holds(file: &Path) -> Option<String> {
+    std::fs::metadata(file).ok().filter(std::fs::Metadata::is_file)?;
+    crate::media::dedup::hash_file(file).ok().map(|(hash, _)| hash)
 }
 
 #[cfg(test)]
@@ -6455,6 +6458,33 @@ mod export_tests {
         assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err());
         app.export_replace = None;
         assert!(app.confirm_replace(Path::new("Work/Plan.md"), &path).is_err(), "asked again");
+    }
+
+    // spec: DATA-016
+    // the break: let `export_holds` answer with the time and size of the file (their text is gone)
+    #[test]
+    fn data_016_a_change_that_keeps_the_size_and_the_time_of_the_file_is_not_replaced() {
+        let (mut app, d) = test_app("replace-same-stamp");
+        let file = d.join("exports").join("Plan.pdf");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"first text").unwrap();
+        let time = std::fs::metadata(&file).unwrap().modified().unwrap();
+        // another program saves as many bytes, and the file has the time it had
+        let change = |bytes: &[u8]| {
+            std::fs::write(&file, bytes).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(time).unwrap();
+            let meta = std::fs::metadata(&file).unwrap();
+            assert_eq!((meta.modified().unwrap(), meta.len()), (time, 10));
+        };
+        let (path, note) = (file.to_string_lossy().into_owned(), Path::new("Plan.md"));
+        assert!(app.confirm_replace(note, &path).is_err());
+        change(b"their text");
+        assert!(app.confirm_replace(note, &path).is_err(), "asked again: it is not the file of the question");
+        assert!(app.confirm_replace(note, &path).is_ok());
+        // changed once more while the export is made: it is saved beside
+        change(b"newer text");
+        assert_eq!(app.save_file(&path, b"the export", "PDF").unwrap(), d.join("exports").join("Plan (2).pdf"));
+        assert_eq!(std::fs::read(&file).unwrap(), b"newer text");
     }
 
     // spec: SYNC-149, DATA-016
