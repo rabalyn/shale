@@ -10,7 +10,7 @@ use crate::sidebar::Item;
 use crate::theme;
 use crate::vault::rel_to_string;
 use eframe::egui::{self, Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Icon {
@@ -748,7 +748,12 @@ impl ShaleApp {
             self.tab_bar(&mut child);
             self.view_header(&mut child);
             let body = body_rect(&child, rect);
-            in_rect(&mut child, body, |ui| self.content(ui));
+            if i == self.panes.focused {
+                in_rect(&mut child, body, |ui| self.content(ui));
+            } else {
+                // (the key that ticks the task under the pointer acts on the note of the focused pane, whose places these are not, TASK-012)
+                crate::reader::keeping_hovered_task(ui.ctx(), || in_rect(&mut child, body, |ui| self.content(ui)));
+            }
             if i + 1 == n {
                 indicator_at = self.panes.below_bars(body.right_top());
             }
@@ -1509,19 +1514,7 @@ impl ShaleApp {
                     ui.set_width(col.min(full - pad - 10.0).max(200.0));
                     // inline title (rename by editing)
                     let tab = &mut self.tabbar.tabs[active];
-                    if tab.title_for.as_deref() != Some(rel.as_path()) {
-                        tab.title_for = Some(rel.clone());
-                        tab.title_buf = display_name.clone();
-                        tab.title_shown = display_name.clone();
-                    }
-                    let title_id = egui::Id::unique(("title", tab.id));
-                    // the title changed by other means (an undo, a redo, a reload): the field follows unless it has the keyboard (VAULT-052, #895)
-                    if tab.title_shown != display_name {
-                        if !ui.memory(|m| m.has_focus(title_id)) {
-                            tab.title_buf = display_name.clone();
-                        }
-                        tab.title_shown = display_name.clone();
-                    }
+                    let title_id = title_follows(ui.ctx(), tab, &rel, &display_name);
                     let title = egui::TextEdit::singleline(&mut tab.title_buf).font(FontId::proportional(base * 1.9)).text_color(theme::palette().text_strong).frame(egui::Frame::NONE).desired_width(f32::INFINITY).id(title_id);
                     let tr = ui.add(title);
                     if tr.lost_focus() && tab.title_buf.trim() != display_name && !tab.title_buf.trim().is_empty() && has_title_property {
@@ -1738,6 +1731,26 @@ const RIGHT_RANGE: std::ops::RangeInclusive<f32> = 200.0..=560.0;
 pub(crate) fn body_rect(ui: &Ui, full: Rect) -> Rect {
     let top = ui.available_rect_before_wrap().min.y.clamp(full.min.y, full.max.y);
     Rect::from_min_max(Pos2::new(full.min.x, top), full.max)
+}
+
+/// The title field of a tab shows the title of the note of the tab; its id. Another note: what the field would undo to is the title of the one before,
+/// so it is dropped (EDIT-511). A title that changed by other means (an undo, a redo, a reload): the field follows unless it has the keyboard
+/// (VAULT-052, #895).
+fn title_follows(ctx: &egui::Context, tab: &mut crate::app::Tab, rel: &Path, title: &str) -> egui::Id {
+    let id = egui::Id::unique(("title", tab.id));
+    if tab.title_for.as_deref() != Some(rel) {
+        tab.title_for = Some(rel.to_path_buf());
+        tab.title_buf = title.to_string();
+        tab.title_shown = title.to_string();
+        crate::field_select::forget_undo(ctx, id);
+    }
+    if tab.title_shown != title {
+        if !ctx.memory(|m| m.has_focus(id)) {
+            tab.title_buf = title.to_string();
+        }
+        tab.title_shown = title.to_string();
+    }
+    id
 }
 
 /// Draw `add` in a Ui that is exactly `body` and clipped to it (see [`body_rect`]); the pane's Ui takes the room.

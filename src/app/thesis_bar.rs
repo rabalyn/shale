@@ -3,10 +3,12 @@
 //! open the formula builder, change the text), and what the dialogs answer.
 
 use super::{Modal, SettingsTab, ShaleApp, View};
-use crate::formula_builder::{FormulaBuilder, Insert, Place};
+use crate::formula_builder::{FormulaBuilder, Insert, Place, Target};
+use crate::media::paste_in;
 use crate::thesis_bar::dialogs::{self, Ask, Dialog, KeyRow, LabelRow};
 use crate::thesis_bar::edit::{self, Op};
 use crate::thesis_bar::{Menu, Request};
+use std::ops::Range;
 use std::path::Path;
 
 impl ShaleApp {
@@ -59,7 +61,7 @@ impl ShaleApp {
                     return;
                 }
                 let rows = thesis.bib.entries().map(|e| KeyRow { key: e.key.clone(), text: crate::bibliography::format::summary(e) }).collect();
-                self.open_modal(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Cite { rows, query: String::new(), sel: 0 } })));
+                self.open_modal(Modal::Thesis(Box::new(Dialog::new(rel, &text, at, Ask::Cite { rows, query: String::new(), sel: 0 }))));
             }
             Request::Reference => {
                 let thesis = self.thesis_view(rel, false);
@@ -73,14 +75,14 @@ impl ShaleApp {
                         LabelRow { kind: e.kind, id: e.id.clone(), text: if e.caption.is_empty() { head } else { format!("{head} · {}", e.caption) } }
                     })
                     .collect();
-                self.open_modal(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Reference { rows, query: String::new(), sel: 0, number_only: false } })));
+                self.open_modal(Modal::Thesis(Box::new(Dialog::new(rel, &text, at, Ask::Reference { rows, query: String::new(), sel: 0, number_only: false }))));
             }
             Request::Label => {
                 let Some(site) = edit::site(&text, at.clone()).filter(|s| !s.labelled) else { return };
                 let thesis = self.thesis_view(rel, false);
                 let used: Vec<String> = thesis.labels.entries.iter().filter(|e| e.kind == site.kind).map(|e| e.id.clone()).collect();
                 let id = edit::unique_id(&site.suggestion, &|i| used.iter().any(|u| u == i));
-                self.open_modal(Modal::Thesis(Box::new(Dialog { rel: rel.to_path_buf(), at, ask: Ask::Label { kind: site.kind, id, used } })));
+                self.open_modal(Modal::Thesis(Box::new(Dialog::new(rel, &text, at, Ask::Label { kind: site.kind, id, used }))));
             }
             Request::Formula => {
                 let place = self.tabbar.tabs[active].editor.formula_place(&ctx, &text);
@@ -145,11 +147,72 @@ impl ShaleApp {
         }
     }
 
-    /// What a question of the thesis bar answered: the change to the text of its note.
-    pub(crate) fn thesis_answer(&mut self, d: &Dialog, op: Op) {
-        if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if *r == d.rel)) {
-            t.editor.thesis_op(op, d.at.clone());
+    /// What a question of the thesis bar answered: the change to the text of its note, made in the same step in which its place is found
+    /// (EDIT-506). An error says why nothing was changed; the dialog stays open.
+    pub(crate) fn thesis_answer(&mut self, d: &Dialog, op: Op) -> Result<(), String> {
+        let refused = || refusal(&d.text, d.at.start, crate::i18n::tr("thesis-place-gone"));
+        let now = self.dialog_note_text(&d.rel).ok_or_else(refused)?;
+        let (new, sel) = paste_in::place_sure(&d.text, &now, d.at.clone()).and_then(|at| edit::apply(&op, &now, at)).ok_or_else(refused)?;
+        self.write_from_dialog(&d.rel, &now, new, sel);
+        Ok(())
+    }
+
+    /// The text of the open note `rel`, if it can be changed.
+    fn dialog_note_text(&self, rel: &Path) -> Option<String> {
+        self.notes.get(rel).filter(|d| d.unreadable.is_none()).map(|d| d.text.to_string())
+    }
+
+    /// Put `new` in place of the text `old` of the open note `rel` as one undo step, with `sel` (bytes of `new`) selected in the editor that
+    /// shows it; the autosave writes it.
+    fn write_from_dialog(&mut self, rel: &Path, old: &str, new: String, sel: Range<usize>) {
+        if !self.put_dialog_text(rel, old, &new, (true, true)) {
+            return;
         }
+        let active = self.tabbar.active;
+        let tab = self.tabbar.tabs.get_mut(active).filter(|t| matches!(&t.view, View::Note(r) if r == rel));
+        if let (Some(ctx), Some(tab)) = (&self.ctx, tab) {
+            tab.editor.place_after_dialog(ctx, &new, sel);
+            tab.editor.request_focus = true;
+        }
+    }
+
+    /// The text `old` of the open note `rel` becomes `new`; `undo` says which of the two are made undo steps. False when the note is not open.
+    fn put_dialog_text(&mut self, rel: &Path, old: &str, new: &str, undo: (bool, bool)) -> bool {
+        let Some(doc) = self.notes.get_mut(rel) else { return false };
+        if new != old {
+            let history = self.undo.of(rel);
+            if undo.0 {
+                history.checkpoint(old);
+            }
+            if undo.1 {
+                history.checkpoint(new);
+            }
+            doc.text = new.to_string().into();
+            doc.dirty = true;
+            doc.last_edit = crate::scheduler::now();
+            if let Some(v) = self.vault.as_mut() {
+                v.set_note_text(rel, new);
+            }
+            self.editors_follow(rel, old, new);
+        }
+        true
+    }
+
+    /// The formula builder's `e` of the cell `(row, col)` of the table at the bytes `found` of the note `now` (EDIT-150): written at once, in the
+    /// step that found the table, and shown by the cell's box when the cell is still edited.
+    fn write_cell(&mut self, rel: &Path, now: &str, found: (Range<usize>, crate::table::Block), (table, row, col): (usize, usize, usize), e: &crate::formula_builder::Edit) {
+        let (r, b) = found;
+        let change = crate::table::Change::Cell { row, col, text: e.result.clone() };
+        let Some(block) = crate::table::change_block(&now[r.clone()], b.has_meta, &b.meta, &change) else { return };
+        let mut new = now.to_string();
+        new.replace_range(r, &block);
+        // (the tab that edits this cell, not the first one with the note, EDIT-512)
+        let tab = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(n) if n == rel) && t.editor.edits_cell(rel, now, (table, row, col)));
+        let undo = match (&self.ctx, tab) {
+            (Some(ctx), Some(t)) => t.editor.insert_formula_in_cell(ctx, (table, row, col), (&e.result, e.range.start + e.with.len()), (now, &new)),
+            _ => (true, true),
+        };
+        self.put_dialog_text(rel, now, &new, undo);
     }
 
     /// Open the formula builder for the note `rel` on `place` (EDIT-147, EDIT-149): the formula at the cursor, or the
@@ -188,15 +251,37 @@ impl ShaleApp {
     /// The Insert of the formula builder (EDIT-149): the SVG file is written first, then the note's text changes in one
     /// undo step. An error says why nothing was changed; the dialog stays open.
     pub(crate) fn formula_answer(&mut self, rel: &Path, place: &Place, req: &Insert) -> Result<(), String> {
-        let Some(ctx) = self.ctx.clone() else { return Err("no window".to_string()) };
         let Some(root) = self.vault.as_ref().map(|v| v.root.clone()) else { return Err("No vault is open.".to_string()) };
         // a formula SVG is a file in the vault: the window tries the lock once (SYNC-149); busy, the dialog stays open with the typed formula and says why
         let tree = if req.how == crate::formula_builder::How::Svg { Some(self.try_hold_sync_tree().ok_or_else(|| crate::i18n::tr("formula-tree-busy"))?) } else { None };
-        let written = crate::formula_builder::insert(tree.as_ref(), &root, rel, place, req, crate::media::local_date())?;
+        // the note may have changed while the dialog was open: its place is found again before anything is written (EDIT-506). The note's
+        // text is not changed between here and the write below (taking the lock, above, may follow a move and change it)
+        let in_note = place.target == Target::Note && place.svg_file() != Some(rel);
+        let gone = || crate::i18n::tr("formula-place-gone");
+        let refused = || refusal(&place.text, place.sel.start, gone());
+        let mut cell = None;
+        let (now, place) = match place.target {
+            Target::Cell { table, row, col } => {
+                let now = self.dialog_note_text(rel).ok_or_else(gone)?;
+                cell = Some((cell_kept(place, &now, (table, row, col)).ok_or_else(gone)?, (table, row, col)));
+                (now, place.clone())
+            }
+            Target::Note if in_note => {
+                let now = self.dialog_note_text(rel).ok_or_else(refused)?;
+                let place = place.follow(&now).ok_or_else(refused)?;
+                (now, place)
+            }
+            Target::Note => (String::new(), place.clone()),
+        };
+        let written = crate::formula_builder::insert(tree.as_ref(), &root, rel, &place, req, crate::media::local_date())?;
         drop(tree);
         if let Some(e) = written.edit {
-            if let Some(t) = self.tabbar.tabs.iter_mut().find(|t| matches!(&t.view, View::Note(r) if r == rel)) {
-                t.editor.insert_formula(&ctx, e);
+            match cell {
+                Some((found, at)) => self.write_cell(rel, &now, found, at, &e),
+                None => {
+                    let at = e.range.start + e.with.len();
+                    self.write_from_dialog(rel, &now, e.result, at..at);
+                }
             }
         }
         // the search over everything finds the new TeX at once, not at the next periodic scan (NAV-075)
@@ -204,5 +289,25 @@ impl ShaleApp {
             v.rescan();
         }
         Ok(())
+    }
+}
+
+/// The table of the cell `(table, row, col)` of `place` in the note `now`, with its bytes there (EDIT-506): none unless it is surely the same
+/// table ([`paste_in::place_sure`]), still the one with that number (the grid's editing goes by it), and the cell holds what the dialog was opened on.
+fn cell_kept(place: &Place, now: &str, (table, row, col): (usize, usize, usize)) -> Option<(Range<usize>, crate::table::Block)> {
+    use crate::table::{byte_range, find_tables};
+    let was = find_tables(&place.note).into_iter().nth(table)?;
+    let to = paste_in::place_sure(&place.note, now, byte_range(&place.note, &was.lines))?;
+    let is = find_tables(now).into_iter().nth(table).filter(|b| byte_range(now, &b.lines) == to)?;
+    let cells = if row == 0 { Some(&is.table.header) } else { is.table.rows.get(row - 1) };
+    (cells?.get(col)? == &crate::table::stored_cell(&place.text)).then_some((to, is))
+}
+
+/// Why nothing was inserted at byte `start` of `before` (EDIT-506): the place is in the properties, else `changed`.
+fn refusal(before: &str, start: usize, changed: String) -> String {
+    if start < paste_in::front_len(before) {
+        crate::i18n::tr("place-in-properties")
+    } else {
+        changed
     }
 }

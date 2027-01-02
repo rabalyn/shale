@@ -47,7 +47,7 @@ src/import/dialog.rs | show | 263
 src/import/tb_store.rs | mork_rows | 103
 src/keymap_view/ui.rs | show | 101
 src/keys_ui.rs | show | 155
-src/layout.rs | note_view | 142
+src/layout.rs | note_view | 131
 src/layout.rs | paint_icon | 253
 src/layout.rs | tab_bar | 121
 src/layout.rs | view_header | 131
@@ -66,7 +66,7 @@ src/markdown.rs | find_links | 113
 src/math/parse.rs | command | 214
 src/media/player.rs | view | 120
 src/media/widget.rs | paint_titled | 150
-src/panels.rs | modals | 482
+src/panels.rs | modals | 481
 src/pdf/blocks.rs | parse_anchored | 163
 src/pdf/book_export.rs | lay_out | 228
 src/pdf/export.rs | note_body | 331

@@ -1,5 +1,5 @@
 //! What the editor does at the start of a frame, before its text box: the requests made since the last frame (a table
-//! change, a toolbar command, a formula, a jump...) and the keys that edit the text on their own (EDIT-206).
+//! change, a toolbar command, a jump...) and the keys that edit the text on their own (EDIT-206).
 
 use super::NoteEditor;
 use crate::markdown;
@@ -12,11 +12,9 @@ use std::path::Path;
 impl NoteEditor {
     /// The requests of the last frame, done on the text in the order of the frame. True when the text changed.
     pub(super) fn apply_requests(&mut self, ui: &mut Ui, text: &mut String, rel: &Path, undo: &mut crate::undo::Histories, focused: bool) -> bool {
-        let mut changed = false;
-        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, not the text box's snapshots of the whole text (EDIT-196)
-        if !self.vim_enabled {
-            changed |= self.typing_history(ui, text, rel, undo.of(rel), focused);
-        }
+        // Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z walk the note's history, never the text box's snapshots of the text, which can be another note's
+        // (EDIT-196, EDIT-508)
+        let mut changed = self.typing_history(ui, text, rel, undo.of(rel), focused);
         if let Some((n, change)) = self.table_edit.take() {
             changed |= self.apply_table_edit(ui, text, undo.of(rel), n, &change, true);
         }
@@ -57,19 +55,16 @@ impl NoteEditor {
                 changed = true;
             }
         }
-        if let Some((at, links)) = self.link_request.take() {
-            if self.apply_links(ui, text, at, &links, undo.of(rel)) {
+        if let Some(req) = self.link_request.take() {
+            if req.rel != rel {
+                self.refused = Some(crate::i18n::tr("insert-changed"));
+            } else if self.apply_links(ui, text, &req, undo.of(rel)) {
                 changed = true;
             }
         }
         // a template's text put into the note (TPL-012)
         if let Some(req) = self.template_request.take().filter(|r| r.rel == rel) {
             if self.apply_template(ui, text, req, undo.of(rel)) {
-                changed = true;
-            }
-        }
-        if let Some(e) = self.formula_request.take() {
-            if self.apply_formula(ui, text, &e, undo.of(rel)) {
                 changed = true;
             }
         }

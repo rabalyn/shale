@@ -11,6 +11,7 @@ use std::collections::HashSet;
 
 const DOCUMENT: &str = "word/document.xml";
 const STYLES: &str = "word/styles.xml";
+const FOOTNOTES: &str = "word/footnotes.xml";
 
 /// The name of the bookmark the filter puts in a paragraph that is aligned (DOCX-006), then the `w:jc`.
 const ALIGN_MARK: &str = "_shale_jc_";
@@ -33,6 +34,7 @@ pub fn finish(docx: &[u8], look: &PrintLook) -> Result<Vec<u8>, String> {
     let doc = crate::xml_limits::parse(&document).map_err(|e| broken(DOCUMENT, e))?;
     let mut edits = alignment(&document, &doc);
     edits.extend(page(&document, &doc, look));
+    edits.extend(picture_addresses(&doc));
     let sty = crate::xml_limits::parse(&styles).map_err(|e| broken(STYLES, e))?;
     let mut style_edits = colour_styles(&styles, &sty);
     style_edits.extend(callout_styles(&styles, &sty));
@@ -52,10 +54,30 @@ pub fn finish(docx: &[u8], look: &PrintLook) -> Result<Vec<u8>, String> {
         }
     }
     file.set(DOCUMENT, document);
+    // a footnote can hold a picture too
+    if let Ok(footnotes) = file.text(FOOTNOTES).map(str::to_string) {
+        let doc = crate::xml_limits::parse(&footnotes).map_err(|e| broken(FOOTNOTES, e))?;
+        if let Some(text) = apply(&footnotes, picture_addresses(&doc)) {
+            file.set(FOOTNOTES, text);
+        }
+    }
     // nothing leaves that Word would run or fetch when it opens the file (SEC-094)
     clean::clean(&mut file, true).map_err(|e| format!("pandoc's file cannot be finished: {e}"))?;
     prune_media(&mut file)?;
     file.pack()
+}
+
+/// pandoc describes a picture (`pic:cNvPr`) by the address it read it from. A `file:` address is one Shale wrote (a
+/// diagram, a picture from the web; the filter lets no other one through), a path of this computer: only the file's name stays.
+fn picture_addresses(doc: &Document) -> Vec<Edit> {
+    doc.descendants()
+        .filter(|n| n.is_element() && n.tag_name().name() == "cNvPr")
+        .filter_map(|n| n.attributes().find(|a| a.name() == "descr" && a.value().starts_with("file:")))
+        .map(|a| {
+            let range = a.range_value();
+            Edit { start: range.start, end: range.end, with: xml::escape(a.value().rsplit('/').next().unwrap_or("")) }
+        })
+        .collect()
 }
 
 /// The `w:jc` of the paragraphs that have the filter's mark, and the marks gone.

@@ -267,6 +267,17 @@ fn sync_249_a_purge_takes_a_file_out_of_the_store_too() {
     assert!(!objects(&held).contains("export.txt"));
 }
 
+// spec: CHAT-590
+#[test]
+fn chat_590_a_file_of_a_deleted_message_leaves_the_repository_of_the_vault_too() {
+    // the break: in `loose::sweep` leave `files` empty: a file holds no block id, so its copy from `git add` stays in `.git`
+    let (t, _held, red) = purge_setup("held-purge-loose");
+    let texts = || t.repo.ok(&osv!["cat-file", "--batch-all-objects", "--batch"]).unwrap().text();
+    assert!(texts().contains("text of a deleted message"), "the add of the snapshot wrote it");
+    purge::run(&t.repo, &t.opts(), &TreeLock::default(), &[red], &purge::Consent::No).unwrap();
+    assert!(!texts().contains("text of a deleted message"));
+}
+
 // spec: SYNC-249
 #[test]
 fn sync_249_a_store_that_cannot_be_written_is_said_and_the_outcome_of_the_vault_is_kept() {

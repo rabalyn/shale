@@ -26,6 +26,7 @@ mod find_ui;
 mod format;
 #[cfg(test)]
 mod front_ui_tests;
+mod grid_follow;
 mod held_keys;
 #[cfg(test)]
 mod insert_assist_ui_tests;
@@ -51,6 +52,8 @@ mod quote_ui_tests;
 mod requests;
 #[cfg(test)]
 mod selection_tests;
+#[cfg(test)]
+mod stale_places_tests;
 mod table_menu;
 pub(crate) mod view;
 #[cfg(test)]
@@ -99,6 +102,17 @@ struct TemplateEdit {
     cursor: usize,
     /// how many bytes the note's front matter takes now, and the one that replaces it
     front: Option<(usize, String)>,
+    /// the note as it was when the places above were taken
+    seen: String,
+}
+
+/// Links to put into the text at the start of the next frame (EDIT-210).
+struct LinkEdit {
+    /// the note they are for
+    rel: std::path::PathBuf,
+    /// the char index, in the text of this frame, they go to, with that text; none: the cursor
+    at: Option<(usize, String)>,
+    links: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Default, Hash)]
@@ -700,6 +714,16 @@ fn front_matter_extent(text: &str) -> (String, usize) {
     (text[..at].to_string(), text.len() - at)
 }
 
+/// The byte of `now` that the byte `at` of `seen` is: the same one in the same text, moved with the body when only the properties above it changed
+/// (a save stamps them), none in any other text (EDIT-509).
+fn carried(seen: &str, now: &str, at: usize) -> Option<usize> {
+    if seen == now {
+        return Some(at);
+    }
+    let (old, new) = (front_matter_extent(seen).0.len(), front_matter_extent(now).0.len());
+    (at >= old && seen[old..] == now[new..]).then(|| at - old + new)
+}
+
 fn moving_first(moving: usize, other: usize) -> CCursorRange {
     CCursorRange { primary: CCursor::new(moving), secondary: CCursor::new(other), h_pos: None }
 }
@@ -1198,13 +1222,13 @@ pub struct NoteEditor {
     thesis_bar: crate::thesis_bar::ThesisBar,
     /// A thesis-bar change to do to the text at the start of the next frame, with the selection it was asked on (EDIT-131)
     thesis_request: Option<(crate::thesis_bar::edit::Op, Range<usize>)>,
-    /// The change the formula builder's Insert made to the text of the note, done at the start of the next frame (EDIT-150)
-    formula_request: Option<crate::formula_builder::Edit>,
-    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame: the place
-    /// (a char index of the text, none: the cursor) and the text; one undo step (EDIT-210, EDIT-214, EDIT-217)
-    link_request: Option<(Option<usize>, String)>,
+    /// Links dropped from the file list or inserted from its menu, put into the text at the start of the next frame; one undo step
+    /// (EDIT-210, EDIT-214, EDIT-217)
+    link_request: Option<LinkEdit>,
     /// A template's text to put into the note at the start of the next frame; one undo step (TPL-012, TPL-080)
     template_request: Option<TemplateEdit>,
+    /// Why a request of the last frame was not done, for a message (EDIT-509)
+    refused: Option<String>,
     /// The selection (char indices, as the text box has them) when the editor last had the keyboard:
     /// a press on the toolbar takes the keyboard away, and the text box then drops its selection
     last_selection: Option<(usize, usize)>,
@@ -1216,6 +1240,8 @@ pub struct NoteEditor {
     keep_selection: Option<((usize, usize), u8)>,
     /// the painted task boxes of the last frame (rect, byte of the check), for the press that ticks one (EDIT-007)
     task_boxes: Vec<(Rect, usize)>,
+    /// how many bytes of the note stood behind the text box in the last frame: what is typed in the box leaves them as they are (EDIT-508)
+    box_tail: usize,
     /// the query blocks drawn as their result, and the keys of normal mode in them (QUERY-033, QUERY-036)
     query: query_ui::QueryUi,
     /// a press on a painted task box is on: the selection the text box had before it, put back each frame (EDIT-007)
@@ -1338,13 +1364,14 @@ impl NoteEditor {
             replace_request: None,
             thesis_bar: Default::default(),
             thesis_request: None,
-            formula_request: None,
             link_request: None,
             template_request: None,
+            refused: None,
             last_selection: None,
             fm_seen: None,
             keep_selection: None,
             task_boxes: Vec::new(),
+            box_tail: 0,
             query: Default::default(),
             box_hold: None,
             find: Default::default(),
@@ -1601,7 +1628,7 @@ impl NoteEditor {
     pub fn formula_place(&self, ctx: &egui::Context, text: &str) -> crate::formula_builder::Place {
         use crate::formula_builder::{Place, Target};
         match &self.grid.cell {
-            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()),
+            Some(c) => Place::at(Target::Cell { table: c.table, row: c.row, col: c.col }, &c.buf, c.selection_bytes()).in_note(text),
             None => Place::at(Target::Note, text, self.selection_bytes(ctx, text)),
         }
     }
@@ -1616,18 +1643,19 @@ impl NoteEditor {
         self.thesis_request = Some((op, at));
     }
 
-    /// The Insert of the formula builder (EDIT-150): in the note it is done at the next frame as one undo step; in a cell
-    /// the cell's text is replaced (the cell stays edited when it still is).
-    pub fn insert_formula(&mut self, ctx: &egui::Context, e: crate::formula_builder::Edit) {
-        use crate::formula_builder::Target;
-        match e.target.clone() {
-            Target::Note => self.formula_request = Some(e),
-            Target::Cell { table, row, col } => {
-                self.grid.set_cell_text(ctx, self.id, (table, row, col), &e.result, e.range.start + e.with.len());
-                self.table_edit = Some((table, crate::table::Change::Cell { row, col, text: e.result }));
-            }
-        }
+    /// The Insert of the formula builder in a table cell (EDIT-150), whose note the app writes: the cell that is still edited
+    /// ([`Self::edits_cell`]) shows its new text `new`, and the undo step of its editing starts at the note `before` it, as for a
+    /// change typed in it; the note `after` it is no change from outside (EDIT-512). The result says whether the note before and
+    /// after the write are undo steps of their own.
+    pub fn insert_formula_in_cell(&mut self, ctx: &egui::Context, (table, row, col): (usize, usize, usize), (new, cursor): (&str, usize), (before, after): (&str, &str)) -> (bool, bool) {
+        let Some(c) = self.grid.cell.as_mut().filter(|c| (c.row, c.col) == (row, col)) else { return (true, true) };
+        c.table = table;
+        c.written = Some(after.to_string());
+        let first = c.before.is_none();
+        c.before.get_or_insert_with(|| before.to_string());
+        self.grid.set_cell_text(ctx, self.id, (table, row, col), new, cursor);
         ctx.request_repaint();
+        (first, false)
     }
 
     /// Does the note's text (or the cell being edited) have the keyboard, or does no text field
@@ -1686,19 +1714,6 @@ impl NoteEditor {
         true
     }
 
-    /// The Insert of the formula builder in the note (EDIT-150): one undo step, the cursor behind the formula.
-    fn apply_formula(&mut self, ui: &Ui, text: &mut String, e: &crate::formula_builder::Edit, hist: &mut crate::undo::History) -> bool {
-        self.request_focus = true;
-        if e.range.end > text.len() || !text.is_char_boundary(e.range.start) || !text.is_char_boundary(e.range.end) {
-            return false;
-        }
-        let mut new = text.clone();
-        new.replace_range(e.range.clone(), &e.with);
-        let at = e.range.start + e.with.len();
-        self.commit(ui, text, new, at..at, hist);
-        true
-    }
-
     /// The one-click fix of the malformed label that starts at byte `at` (EDIT-199): the caption after the embed goes
     /// into the link (`![[a.svg|Caption]]{#fig:caption}`), as one undo step; the cursor stands behind the label. The label is
     /// found again in the text as it is now, so a text that changed since the peek is not fixed by a stale range. True when
@@ -1719,21 +1734,21 @@ impl NoteEditor {
         true
     }
 
-    /// Put `links` into the text at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
-    pub fn insert_links(&mut self, at: Option<usize>, links: String) {
-        self.link_request = Some((at, links));
+    /// Put `links` into the text of the note `rel` at the next frame: at the char index `at` of the text, or at the cursor when none (EDIT-210, EDIT-217).
+    pub fn insert_links(&mut self, rel: &Path, at: Option<usize>, links: String) {
+        self.link_request = Some(LinkEdit { rel: rel.to_path_buf(), at: at.map(|at| (at, self.win.text().to_string())), links });
     }
 
     /// Put the text of a template into the note at the next frame, in place of the bytes `replace` (the selection it was started on)
-    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012).
-    pub fn insert_template(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize) {
-        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None });
+    /// and with the cursor at `cursor` (a byte of `text`), as one undo step (TPL-012). `seen` is the note `replace` was taken from.
+    pub fn insert_template(&mut self, (rel, seen): (&Path, &str), replace: Range<usize>, text: String, cursor: usize) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: None, seen: seen.to_string() });
     }
 
     /// [`insert_template`](Self::insert_template) that also replaces the first `front` bytes of the note (its front matter) with the new
     /// front matter, as the same undo step (TPL-080). `replace` is a range of the note as it is, and lies behind the front matter.
-    pub fn insert_template_merged(&mut self, rel: &Path, replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
-        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front) });
+    pub fn insert_template_merged(&mut self, (rel, seen): (&Path, &str), replace: Range<usize>, text: String, cursor: usize, front: (usize, String)) {
+        self.template_request = Some(TemplateEdit { rel: rel.to_path_buf(), replace, text, cursor, front: Some(front), seen: seen.to_string() });
     }
 
     /// The text char index under the pointer `p` in the text of the last frame; the end of the text below it (EDIT-210).
@@ -1747,10 +1762,20 @@ impl NoteEditor {
         self.view.as_ref().map(|v| (v.galley().clone(), v.pos()))
     }
 
-    /// Insert `links` at the char index `at` (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214).
-    fn apply_links(&mut self, ui: &Ui, text: &mut String, at: Option<usize>, links: &str, hist: &mut crate::undo::History) -> bool {
+    /// Insert the links at their place (the cursor when none) as one undo step, with the cursor behind them (EDIT-210, EDIT-214). A note that changed
+    /// since the drop takes them only when the place is certain (EDIT-509).
+    fn apply_links(&mut self, ui: &Ui, text: &mut String, LinkEdit { at, links, rel: _ }: &LinkEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let byte = at.map_or_else(|| self.selection_bytes(ui.ctx(), text).end, |c| markdown::char_to_byte(text, c));
+        let byte = match at {
+            None => self.selection_bytes(ui.ctx(), text).end,
+            Some((c, seen)) => match carried(seen, text, markdown::char_to_byte(seen, *c)) {
+                Some(byte) => byte,
+                None => {
+                    self.refused = Some(crate::i18n::tr("insert-changed"));
+                    return false;
+                }
+            },
+        };
         let links = markdown::fit_to_row(text, byte, links);
         let Some(new) = crate::file_drag::links::insert_at(text, byte, &links) else { return false };
         let end = byte + new.len() - text.len();
@@ -1762,11 +1787,17 @@ impl NoteEditor {
         true
     }
 
-    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` (the end of the selection as it is now when the
-    /// range does not fit the text any more) and the cursor stands `cursor` bytes into it.
+    /// Do the insertion of a template (TPL-012) as one undo step: `ins` replaces `replace` and the cursor stands `cursor` bytes into it. A note that
+    /// changed since the request takes it only when nothing but the properties changed and they are not to be replaced (EDIT-509).
     fn apply_template(&mut self, ui: &Ui, text: &mut String, req: TemplateEdit, hist: &mut crate::undo::History) -> bool {
         self.request_focus = true;
-        let TemplateEdit { replace, text: ins, cursor, front, rel: _ } = req;
+        let TemplateEdit { replace, text: ins, cursor, front, seen, rel: _ } = req;
+        let place = if front.is_some() && *text != seen { None } else { carried(&seen, text, replace.start).zip(carried(&seen, text, replace.end)) };
+        let Some((start, end)) = place else {
+            self.refused = Some(crate::i18n::tr("insert-changed"));
+            return false;
+        };
+        let replace = start..end;
         // the front matter that is replaced is at the top: the text goes behind it
         let (old_front, new_front) = front.map_or((0, String::new()), |(n, f)| (n.min(text.len()), f));
         let fits = old_front <= replace.start && replace.start <= replace.end && replace.end <= text.len() && text.is_char_boundary(replace.start) && text.is_char_boundary(replace.end);
@@ -1815,6 +1846,12 @@ impl NoteEditor {
     /// the keyboard even when no widget has it (NAV-037).
     pub fn grid_has_keyboard(&self) -> bool {
         self.grid.cell.is_some()
+    }
+
+    /// Was the keyboard taken from the box of a cell on purpose (EDIT-512) in the frame `frame` or the one before? The guard
+    /// of NAV-037 then leaves it nowhere.
+    pub fn let_keyboard_go(&self, frame: u64) -> bool {
+        self.grid.let_go.is_some_and(|f| frame <= f + 1)
     }
 
     /// Is the `[!` file picker popup on screen?
@@ -2564,9 +2601,11 @@ impl NoteEditor {
     pub fn show(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         self.follow_front_matter(ui.ctx(), text);
         let (painted, rel) = (crate::editor::menu::preview::begin(ui), note.rel);
-        let shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
+        self.grid_follow(ui.ctx(), rel, text, &mut *note.undo);
+        let mut shown = self.frame_start(ui, text, vault, note, fonts, ctrl_to_follow);
         self.fm_seen = Some(front_matter_extent(text));
         self.paint_menu_preview(ui, painted, (rel, text), fonts);
+        self.grid_say(ui.ctx(), &mut shown.1);
         shown
     }
 
@@ -2635,12 +2674,18 @@ impl NoteEditor {
         if !focused {
             return false;
         }
+        // (also with vim: `u` and these keys walk one history, and the box never gets to its own undo points, EDIT-508)
         let (redo, undo) = ui.input_mut(|i| (i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || i.consume_key(Modifiers::COMMAND, Key::Y), i.consume_key(Modifiers::COMMAND, Key::Z)));
         if !redo && !undo {
             return false;
         }
         self.flush_typing(ui.ctx(), text, hist);
-        let cursor = self.text_cursor(ui).map(|c| c.0);
+        // (outside insert mode the cursor goes where `u` puts it, and a half-typed one does not go on at the new place, EDIT-508)
+        let command = self.vim_enabled && self.vim.mode != crate::vim::Mode::Insert;
+        if command {
+            self.vim.drop_pending();
+        }
+        let cursor = self.text_cursor(ui).map(|c| c.0).filter(|_| !command);
         let Some(m) = (if redo { hist.redo_step(text) } else { hist.undo_step(text) }) else { return false };
         // the cursor stays where it was in the text, moved by the step; in the place the step changed it goes behind it
         self.pending_cursor = Some(match cursor {
@@ -2668,6 +2713,15 @@ impl NoteEditor {
         self.width_step = self.width_step.filter(|w| frame <= w.1 + 1);
     }
 
+    /// The editor follows the note of this frame. When it is another one, or something else than this editor changed its body, the text box's own undo
+    /// points go: they are texts of the note before (EDIT-508).
+    fn follow_note(&mut self, ctx: &egui::Context, rel: &Path, text: &str) {
+        if self.win.is_another(rel, text) && self.sel().has_state(ctx) {
+            self.sel().drop_undo_points(ctx);
+        }
+        self.win.follow_text(rel, text);
+    }
+
     fn frame_start(&mut self, ui: &mut Ui, text: &mut String, vault: &Vault, note: Note, fonts: &EditorFonts, ctrl_to_follow: bool) -> (bool, Option<EditorAction>) {
         let Note { rel, undo } = note;
         self.drop_old_requests(ui.ctx().cumulative_frame_nr());
@@ -2678,7 +2732,7 @@ impl NoteEditor {
         let mut action = None;
         let mut changed = false;
         // the footnotes with a definition are marks in the grids of tables too (EDIT-050)
-        self.win.follow_text(rel, text);
+        self.follow_note(ui.ctx(), rel, text);
         // the revision of the text this call got: its region is handed out from this one only
         let from = self.win.rev();
         let _defined = markdown::DefinedFootnotes::set((*self.win.summary(text).defined).clone());
@@ -2690,6 +2744,9 @@ impl NoteEditor {
         self.do_pages(ui, text);
         changed |= self.order_events(ui, text, rel, note_top);
         changed |= self.apply_requests(ui, text, rel, undo, focused);
+        if let Some(why) = self.refused.take() {
+            action = Some(EditorAction::Say(why));
+        }
 
         // the selection a toolbar command left: the text box drops it while it has no keyboard
         if let Some(((a, b), left)) = self.keep_selection {
@@ -2849,7 +2906,7 @@ impl NoteEditor {
             Some(block) => self.probe_window(text, block),
             None => self.place_window(ui, (rel, text), fonts, &fold, note_top, max_w.floor()),
         };
-        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars));
+        let _ = probe.is_none().then(|| self.place_box(ui.ctx(), base, chars, text.len().saturating_sub(base.end)));
         // the links of the blocks of the slice, in the bytes of the note (EDIT-282): the rest of the note is not read
         let (window_links, links_text, links) = self.window_links(text, base, vault, rel);
         // the folds of the slice, in its lines: for the layout and the painters, after the planning (which is of the note)
@@ -4769,11 +4826,11 @@ mod tests {
         let mut h = Harness { ctx: egui::Context::default(), time: 0.0, texts: vec![], rects: vec![] };
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         let at = text.find("x |").unwrap() + 1;
-        ed.insert_links(Some(at), "[[Plan|words]]".into());
+        ed.insert_links(rel, Some(at), "[[Plan|words]]".into());
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(text.contains("[[Plan\\|words]]"), "{text:?}");
         let end = text.chars().count();
-        ed.insert_links(Some(end), "[[Plan|words]]".into());
+        ed.insert_links(rel, Some(end), "[[Plan|words]]".into());
         h.frame(&mut ed, &mut text, &v, rel, vec![]);
         assert!(text.ends_with("[[Plan|words]]"), "outside a table the bar stays as it is: {text:?}");
     }

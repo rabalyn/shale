@@ -23,6 +23,8 @@ pub struct CellEdit {
     pub buf: String,
     /// the note before the first change of this editing (the undo step starts there)
     pub before: Option<String>,
+    /// the note as the app wrote it for this cell since the editor drew it (EDIT-512)
+    pub written: Option<String>,
     /// the cell's box had the keyboard (losing it afterwards ends the editing)
     had_focus: bool,
     /// the selection in the box (chars: primary, secondary) when it last had the keyboard: a press on the
@@ -101,6 +103,23 @@ pub struct TableGrid {
     pub ask: Option<MenuAsk>,
     /// the menu of a cell is open and has the keyboard
     pub menu_open: bool,
+    /// what the person has to be told about a change that ended the editing or was not done (EDIT-512)
+    pub said: Option<String>,
+    /// the new path of the note the editor drew, when it was renamed or moved since (EDIT-512)
+    pub moved: Option<std::path::PathBuf>,
+    /// the frame (`Context::cumulative_frame_nr`) in which the keyboard was taken from the box of a cell on purpose (EDIT-512)
+    pub let_go: Option<u64>,
+}
+
+/// What [`TableGrid::follow`] dropped.
+#[derive(Default)]
+pub struct Dropped {
+    /// the cell being edited: its editing is over
+    pub cell: bool,
+    /// the text typed into a cell that was not written yet
+    pub typed: Option<String>,
+    /// a resize or another change of a table
+    pub other: bool,
 }
 
 impl CellEdit {
@@ -206,6 +225,62 @@ impl TableGrid {
         self.drag.as_ref().filter(|d| d.table == table).map_or(stored, |d| &d.now)
     }
 
+    /// Whether the grid holds anything that names a table by its number.
+    pub fn holds(&self) -> bool {
+        self.cell.is_some() || self.drag.is_some() || !self.pending.is_empty() || self.ended.is_some()
+    }
+
+    /// The note changed under the editing: no undo step of it starts before that change any more. True when one did.
+    pub fn forget_before(&mut self) -> bool {
+        let of_cell = self.cell.as_mut().and_then(|c| c.before.take());
+        let of_ended = self.ended.as_mut().and_then(|e| e.0.take());
+        of_cell.is_some() || of_ended.is_some()
+    }
+
+    /// The tables have other numbers: `to` gives the new one, or `None` when a table is not surely the same, and what was held
+    /// for it is dropped.
+    pub fn follow(&mut self, to: &dyn Fn(usize) -> Option<usize>) -> Dropped {
+        let mut dropped = Dropped::default();
+        let edited = self.cell.as_ref().map(|c| (c.row, c.col));
+        self.pending.retain_mut(|(table, change, _)| match to(*table) {
+            Some(n) => {
+                *table = n;
+                true
+            }
+            None => {
+                match change {
+                    Change::Cell { row, col, text } if !text.is_empty() && edited.is_none_or(|e| e == (*row, *col)) => dropped.typed = Some(text.clone()),
+                    Change::Cell { .. } => {}
+                    _ => dropped.other = true,
+                }
+                false
+            }
+        });
+        if let Some(mut d) = self.drag.take() {
+            match to(d.table) {
+                Some(n) => {
+                    d.table = n;
+                    self.drag = Some(d);
+                }
+                None => dropped.other = true,
+            }
+        }
+        if let Some(mut c) = self.cell.take() {
+            match to(c.table) {
+                Some(n) => {
+                    c.table = n;
+                    self.cell = Some(c);
+                }
+                None => dropped.cell = true,
+            }
+        }
+        // (an editing that ended with Esc would give the text box the keyboard: not when something of it was dropped)
+        if let Some(ended) = self.ended.as_mut().filter(|_| dropped.typed.is_some()) {
+            ended.1 = false;
+        }
+        dropped
+    }
+
     /// Whether a cell of this table is being edited (the editor then keeps it a grid).
     pub fn editing(&self, table: usize) -> bool {
         self.cell.as_ref().is_some_and(|c| c.table == table)
@@ -306,7 +381,7 @@ impl TableGrid {
         let mut state = egui::text_edit::TextEditState::default();
         state.cursor.set_char_range(Some(egui::text::CCursorRange::one(egui::text::CCursor::new(at))));
         state.store(ui.ctx(), id);
-        self.cell = Some(CellEdit { table: s.ordinal, row, col, buf, before, had_focus: false, held: false, sel: (at, at), first_line: true, last_line: true, block: None, view: None });
+        self.cell = Some(CellEdit { table: s.ordinal, row, col, buf, before, written: None, had_focus: false, held: false, sel: (at, at), first_line: true, last_line: true, block: None, view: None });
         ui.ctx().memory_mut(|m| m.request_focus(id));
         ui.ctx().request_repaint();
     }

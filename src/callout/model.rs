@@ -203,13 +203,19 @@ pub fn mark_in_line(line: &str) -> Option<usize> {
 }
 
 /// Write the fold mark `to` at byte `offset` of `text`, where the other mark stands: one character,
-/// nothing else (EDIT-159). False when there is no other mark there (nothing changes).
+/// nothing else (EDIT-159). False when there is no other mark there, or the place is not that of the mark of a callout's head line
+/// (nothing changes).
 pub fn set_mark(text: &mut String, offset: usize, to: Fold) -> bool {
     let (from, to) = match to {
         Fold::Open => (b'-', "+"),
         Fold::Closed => (b'+', "-"),
     };
     if text.as_bytes().get(offset) != Some(&from) {
+        return false;
+    }
+    let start = text[..offset].rfind('\n').map_or(0, |n| n + 1);
+    let head = text[start..].split('\n').next().unwrap_or_default();
+    if !head.trim_start().starts_with('>') || mark_in_line(head) != Some(offset - start) {
         return false;
     }
     text.replace_range(offset..offset + 1, to);

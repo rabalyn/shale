@@ -76,10 +76,20 @@ jobs:
           sh scripts/install-nextest.sh "$bin"
           if command -v cygpath >/dev/null 2>&1; then cygpath -w "$bin" >> "$GITHUB_PATH"; else echo "$bin" >> "$GITHUB_PATH"; fi
 
+      # BUILD-087: room beside the 16 GB of memory for the largest compiler (the runner is cut off without a word when it runs out)
+      - name: Swap space (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sh scripts/runner-swap.sh
+
       # BUILD-085: the peak memory of the compilers, printed at the end of the job
       - name: Watch the memory
         shell: bash
         run: bash scripts/peak-memory.sh start
+
+      # BUILD-087: the tests need the program, so building them alone compiles `shale` twice at once (the program and its
+      # test build), which is more than a runner has; `--examples` turns on the features the tests have, so all of it is reused
+      - name: Build the programs
+        run: cargo build --release --locked --bins --examples
 
       - name: Build the tests
         run: cargo nextest archive --release --locked --profile github --archive-file tests.tar.zst

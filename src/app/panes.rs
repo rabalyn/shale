@@ -362,6 +362,7 @@ impl ShaleApp {
     /// empty space is the user's own choice), no dialog or popup is open, the sidebar is not browsed, the
     /// search box does not want the keyboard and the open tab is not the mail view (it has its
     /// own panes keyboard) and has no table cell being edited, the keyboard goes into the editor of the focused pane's open tab.
+    /// A table cell whose editing ended because the table was changed elsewhere (EDIT-512) leaves the keyboard nowhere.
     pub(crate) fn keyboard_guard(&mut self, ctx: &eframe::egui::Context) {
         let has = ctx.memory(|m| m.focused()).is_some();
         let lost = self.panes.had_keyboard && !has;
@@ -375,6 +376,10 @@ impl ShaleApp {
         }
         // a panel of shared lists has the keyboard without a widget of its own (EXT-571)
         if pressed || pressed_before || !ctx.input(|i| i.focused) || eframe::egui::Popup::is_any_open(ctx) || self.shared_lists.side_has_keys() {
+            return;
+        }
+        // a dropped table cell gave the keyboard up on purpose: what is typed next must not land in a note (EDIT-512)
+        if self.all_tabs().any(|t| t.editor.let_keyboard_go(ctx.cumulative_frame_nr())) {
             return;
         }
         match self.current_tab() {

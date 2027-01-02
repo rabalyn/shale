@@ -38,7 +38,8 @@ impl ShaleApp {
                         self.toast("The formula is not in the cell any more.");
                         return;
                     };
-                    self.open_formula_builder(&rel, Place::at(Target::Cell { table: cell.0, row: cell.1, col: cell.2 }, &text, range));
+                    let note = self.notes.get(&rel).map(|d| d.text.to_string()).unwrap_or_default();
+                    self.open_formula_builder(&rel, Place::at(Target::Cell { table: cell.0, row: cell.1, col: cell.2 }, &text, range).in_note(&note));
                     return;
                 }
                 let Some(text) = self.notes.get(&rel).map(|d| d.text.clone()) else { return };
