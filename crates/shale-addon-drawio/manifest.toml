@@ -2,7 +2,7 @@
 # reads the one file the host copied into its read-only input folder (EXT-359) and writes display lists and pictures as new files into its
 # output folder; it has no network, no vault, no credential and no program. A picture at a web address or a file name is never loaded (EXT-361).
 id = "drawio"
-version = "0.10.0"
+version = "0.10.1"
 # the add-on is not installed by default (EXT-227); once it is installed, its files open without a visit to Settings (as the Typst add-on's engine does)
 default_enabled = true
 # the name the host shows

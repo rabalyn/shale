@@ -3,7 +3,7 @@
 # host's `http/request`, with the key that the host keeps in the keyring and adds for this account's server (EXT-443).
 id = "immich"
 name = "Immich"
-version = "0.10.0"
+version = "0.10.1"
 # The letter after `[[` (`[[i `); a default only, the setting `link_prefix` changes it (EXT-446).
 link_assist = "i"
 read_only = true

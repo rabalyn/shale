@@ -10,6 +10,12 @@ its section from this file.
 
 ## [Unreleased]
 
+## [0.10.1] - 2027-01-02
+
+### Fixed
+
+- For developers: GitHub's Linux jobs get their swap space. The step stopped itself, because `sudo` does not pass on that it runs on GitHub (BUILD-087, #2008).
+
 ## [0.10.0] - 2027-01-02
 
 ### Added
@@ -3949,7 +3955,8 @@ First public version (published before releases were tagged).
 - Ctrl+Shift+F always focuses the search box and selects the previous search.
 - File names with `#` work in links.
 
-[Unreleased]: https://github.com/rabalyn/shale/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/rabalyn/shale/compare/v0.10.1...HEAD
+[0.10.1]: https://github.com/rabalyn/shale/compare/v0.10.0...v0.10.1
 [0.10.0]: https://github.com/rabalyn/shale/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/rabalyn/shale/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/rabalyn/shale/compare/v0.8.1...v0.8.2
