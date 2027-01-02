@@ -254,7 +254,7 @@ fn files_split(vault: &Vault, private: &BTreeSet<PathBuf>, shown: &HashMap<PathB
     (sent, held)
 }
 
-/// What the files one note shows say of it when they are not sent (ADDON-044): the words, and the keys of the files that a private note links. Kept until the plan is made, so
+/// What the files one note shows say of it when they are not sent (ADDON-044): the words, and the keys of the files that stay on the target. Kept until the plan is made, so
 /// that a note the plan leaves out (too big) says nothing and holds nothing.
 #[derive(Default)]
 pub(super) struct Refused {
@@ -263,20 +263,18 @@ pub(super) struct Refused {
 }
 
 /// The `file` entries of the targets one note (`note`, its key) shows: each file once over the whole plan (`seen`). A file that is not sent is a word: the reason (ADDON-044, once for each
-/// note and file, without the name of any private note) for a hidden file or a file that a private note links, which is also added to `refused.held`; the content for a web page or a
-/// program, once, as a warning at once.
+/// note and file, without the name of any private note) for a hidden file or a file that a private note links; the content for a web page or a program, once, as a warning at once.
+/// Each of these is also added to `refused.held` of every note that shows it (XWIKI-194).
 fn file_entries(vault: &Vault, (note, targets): (&str, &[PathBuf]), private: &BTreeSet<PathBuf>, (seen, cache): (&mut HashSet<PathBuf>, &mut HashCache), (items, warnings, refused): (&mut Vec<PlanEntry>, &mut Vec<String>, &mut Refused)) {
     let mut said: HashSet<&PathBuf> = HashSet::new();
     for target in targets {
-        let found = verdict(vault, private, target);
-        match found {
+        match verdict(vault, private, target) {
             Verdict::Skip => continue,
             Verdict::Hidden(why) | Verdict::Private(why) => {
+                // XWIKI-194: the note shows it, so a version that was sent earlier stays on the target
+                refused.held.insert(rel_to_string(target));
                 if said.insert(target) {
                     refused.words.push(format!("{note}: {} is not sent: {why}", rel_to_string(target)));
-                    if matches!(found, Verdict::Private(_)) {
-                        refused.held.insert(rel_to_string(target));
-                    }
                 }
                 continue;
             }
@@ -286,6 +284,8 @@ fn file_entries(vault: &Vault, (note, targets): (&str, &[PathBuf]), private: &BT
                 continue;
             }
             Verdict::Active(why) => {
+                // held for every note that shows it, as above; the words are said once over the plan
+                refused.held.insert(rel_to_string(target));
                 if seen.insert(target.clone()) {
                     warnings.push(format!("{} is not sent: {why}", rel_to_string(target)));
                 }
@@ -475,7 +475,7 @@ fn build_pass(inputs: &Inputs, cache: &mut HashCache, too_big: &HashSet<PathBuf>
         if let Some(targets) = shown.get(rel) {
             file_entries(vault, (key.as_str(), targets.as_slice()), &private, (&mut files_seen, &mut *cache), (&mut items, &mut built.warnings, &mut said));
         }
-        if !said.words.is_empty() {
+        if !said.words.is_empty() || !said.held.is_empty() {
             refused_by_note.insert(key.clone(), said);
         }
     }
@@ -508,7 +508,7 @@ pub(super) fn settle_refused(plan: &Plan, by_note: BTreeMap<String, Refused>, wa
     let bytes = held_json_len(&held);
     if held.len() > MAX_HELD || total > MAX_HELD_FILES || bytes > MAX_HELD_BYTES {
         return Err(format!(
-            "{total} files of {} note(s) are held back because a private note that is not sent links them or because they are missing, more than one push can tell the add-on ({MAX_HELD_FILES} files, {MAX_HELD} notes, {} KB of names): send those private notes too, bring the missing files back, or narrow the rules that choose the notes",
+            "{total} files of {} note(s) are held back because a private note that is not sent links them, because they may not be sent or because they are missing, more than one push can tell the add-on ({MAX_HELD_FILES} files, {MAX_HELD} notes, {} KB of names): send those private notes too, bring the missing files back, or narrow the rules that choose the notes",
             held.len(),
             MAX_HELD_BYTES / 1024
         ));

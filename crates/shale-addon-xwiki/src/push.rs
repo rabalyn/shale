@@ -10,7 +10,7 @@ use crate::files;
 use crate::names::{attachment_name, PageRef};
 use crate::one_version::{self, Ended};
 use crate::overwrite;
-use crate::plan::{build_page, Attached, Entries, Layout, Page};
+use crate::plan::{build_page, Attached, Entries, Layout, LeftOut, Page};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shale_addon_sdk::host::{notify, request, Host};
@@ -735,19 +735,32 @@ fn changed_attachments(host: &mut dyn Host, client: &mut Client, page: &PageRef,
 
 /// The words for an attachment that was sent before and that the host holds back now (XWIKI-191).
 const KEPT_HELD: &str =
-    "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back or publish the private note too, or delete it there if nobody should see it there";
+    "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read, because it may not be sent, or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back, put one there that may be sent or publish the private note too, or delete it there if nobody should see it there";
+
+/// XWIKI-194: the words for an attachment that the note shows or may show and this push does not attach.
+const KEPT_LEFT_OUT: &str = "kept: the note still shows this file or diagram, or may show it, but this push leaves it out (the result says why). The XWiki still has the version sent earlier. Make the file smaller or mend the diagram or the note and push again, or delete it there if nobody should see it there";
 
 /// The words for an attachment whose name the page shows only in another letter case or Unicode form (XWIKI-193).
 const KEPT_TWIN: &str = "kept: the page now shows a file whose name differs from this one only in letter case or in how its characters are written. Some XWiki databases take both for one file, so deleting this one could take the other. If the XWiki shows both and nobody needs this one, delete it there";
+
+/// Whether the attachment `name` can be the one of a file whose own attachment name is `own`: the same name in any letter case and Unicode form, or
+/// that name with six hexadecimal digits in front (what two files of one name on a page are given).
+fn is_name_of(name: &str, own: &str) -> bool {
+    same_name(name, own) || name.split_once('-').is_some_and(|(hash, rest)| hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && same_name(rest, own))
+}
+
+/// XWIKI-194: whether the page shows or may show the attachment `name` though this push does not attach it. Of the pictures of diagrams,
+/// `mermaid-<number>.<ending>`, none is told apart from another, so all stay when one diagram of the page has no picture.
+fn may_show(left: &LeftOut, name: &str) -> bool {
+    let picture = || name.strip_prefix("mermaid-").and_then(|rest| rest.split_once('.')).is_some_and(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
+    left.all || (left.diagrams && picture()) || left.names.iter().any(|own| is_name_of(name, own))
+}
 
 /// Whether the attachment `name` is the one that a file of the host's held-back list of `note` has or had on a page (XWIKI-191): its own name (`attachment_name` of the file's name,
 /// as `PlanResolver::attachment` makes it), or that with six hexadecimal digits and a `-` in front (what `free_name` makes of two files of one name). A name that could be both
 /// a held file's and another's is kept: a doubtful match never deletes, so names are compared ignoring letter case and Unicode form (XWIKI-193).
 pub(crate) fn is_held(held: &[SinkHeld], note: &str, name: &str) -> bool {
-    held.iter().filter(|h| h.note == note).flat_map(|h| h.files.iter()).any(|key| {
-        let own = attachment_name(key);
-        same_name(name, &own) || name.split_once('-').is_some_and(|(hash, rest)| hash.len() == 6 && hash.bytes().all(|b| b.is_ascii_hexdigit()) && same_name(rest, &own))
-    })
+    held.iter().filter(|h| h.note == note).flat_map(|h| h.files.iter()).any(|key| is_name_of(name, &attachment_name(key)))
 }
 
 /// XWIKI-193: the names of `unused` that are another spelling (letter case, Unicode form) of one the page shows are kept and said, without a
@@ -773,6 +786,9 @@ fn clean_up_attachments(host: &mut dyn Host, client: &mut Client, r: &Run, (page
     let (kept, unused): (Vec<String>, Vec<String>) = now.attachments.keys().filter(|n| !page.attachments.iter().any(|a| &a.name == *n)).cloned().partition(|n| is_held(r.held, &page.note, n));
     out.not_deleted.extend(kept.into_iter().map(|name| (reference.to_string(), name, KEPT_HELD.to_string())));
     let unused = keep_twins(page, reference, unused, out);
+    // XWIKI-194: only a file or diagram that the note no longer shows is deleted
+    let (left, unused): (Vec<String>, Vec<String>) = unused.into_iter().partition(|n| may_show(&page.left, n));
+    out.not_deleted.extend(left.into_iter().map(|name| (reference.to_string(), name, KEPT_LEFT_OUT.to_string())));
     if unused.is_empty() {
         return Ok(0);
     }
