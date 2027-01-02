@@ -7,7 +7,7 @@ use super::reschedule::content;
 use super::Scope;
 use crate::calendar::ics::{parse_ics, to_ics, Alarm, Event};
 use crate::calendar::store::tests::wait;
-use crate::calendar::store::{fake, file_of, CalendarSource, CalendarStore, Occ, SourceKind, CHANGED_IN_FILE};
+use crate::calendar::store::{fake, file_of, CalendarSource, CalendarStore, Occ, SourceKind, CHANGED_IN_FILE, TWO_WITH_ONE_ID};
 use std::path::PathBuf;
 
 const H: i64 = 3600;
@@ -739,4 +739,97 @@ fn cal_063_an_edit_of_the_same_event_after_the_move_refuses_the_undo() {
     let err = undo(&mut store, &src).unwrap_err();
     assert!(err.contains("changed since the move"), "{err}");
     assert_eq!((link.text("once.ics"), puts(&link)), (theirs, sent), "nothing was sent");
+}
+
+/// Two daily series that differ in their place only; `uid` is their UID line, or nothing (both get the same made-up ID then).
+fn twins(uid: &str, second_place: &str) -> String {
+    let one = |place: &str| format!("BEGIN:VEVENT\r\n{uid}DTSTART:20261110T090000Z\r\nDTEND:20261110T100000Z\r\nRRULE:FREQ=DAILY;COUNT=3\r\nSUMMARY:Twin\r\nLOCATION:{place}\r\nEND:VEVENT\r\n");
+    format!("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n{}{}END:VCALENDAR\r\n", one("Room 1"), one(second_place))
+}
+
+/// A store with the calendar "Home" holding `text`, and the first event of the title "Twin".
+fn twinned(tag: &str, text: &str) -> (CalendarStore, CalendarSource, PathBuf, Event, test_dir::TestDir) {
+    let (mut store, src, file, dir) = local(tag);
+    std::fs::write(&file, text).unwrap();
+    store.reload_local();
+    let o = occ(&store, "Twin", start());
+    let loaded = store.event(&o).unwrap().clone();
+    (store, src, file, loaded, dir)
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_two_different_events_with_one_id_in_a_file_are_not_written_over() {
+    for (case, uid) in [("one UID", "UID:twin\r\n"), ("no UID", "")] {
+        let (mut store, src, file, loaded, _dir) = twinned("63-twins", &twins(uid, "Room 2"));
+        let (work, work_file) = with_work(&mut store, &src);
+        let before = std::fs::read(&file).unwrap();
+        let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+        let o = occ(&store, "Twin", start());
+        let refused = [
+            ("save", store.save_event(&src.id, edited, Some((src.id.clone(), loaded.clone())), None).err()),
+            ("drag", store.reschedule(&src.id, &o, o.start, o.end + H, Scope::All, None).err()),
+            ("move", store.save_event(&work.id, loaded.clone(), Some((src.id.clone(), loaded.clone())), None).err()),
+            ("one date", store.delete_occurrence(&src.id, &loaded, start() + DAY, None).err()),
+            ("delete", store.delete_event(&src.id, loaded.clone(), None).err()),
+        ];
+        for (op, err) in refused {
+            assert_eq!(err.as_deref(), Some(TWO_WITH_ONE_ID), "{case}, {op}");
+        }
+        assert_eq!(std::fs::read(&file).unwrap(), before, "{case}");
+        assert!(!work_file.exists(), "{case}: nothing was written to the other calendar");
+    }
+}
+
+// spec: CAL-063, CAL-040
+#[test]
+fn cal_063_one_date_of_two_events_with_one_id_is_moved_and_undone_without_losing_one() {
+    let (mut store, src, file, _loaded, _dir) = twinned("63-twins-date", &twins("UID:twin\r\n", "Room 2"));
+    let places = |file: &std::path::Path| {
+        let mut v: Vec<String> = stored(file).into_iter().map(|e| e.location).collect();
+        v.sort();
+        v
+    };
+    let o = occ(&store, "Twin", start() + DAY);
+    run(&mut store, &src, &o, o.start + H, o.end + H, Scope::This).unwrap();
+    assert_eq!(places(&file).len(), 3, "both series and the date that moved");
+    undo(&mut store, &src).unwrap();
+    assert_eq!(places(&file), ["Room 1", "Room 2"]);
+}
+
+// spec: CAL-063
+#[test]
+fn cal_063_two_identical_events_with_one_id_do_not_refuse_a_save() {
+    let (store, src, file, loaded, _dir) = twinned("63-same", &twins("UID:twin\r\n", "Room 1"));
+    let edited = Event { summary: "Mine".into(), ..loaded.clone() };
+    wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert!(stored(&file).iter().any(|e| e.summary == "Mine"));
+}
+
+// spec: CAL-063, EXT-195
+#[test]
+fn cal_063_one_of_two_events_of_a_server_with_one_id_is_saved_and_moved_alone() {
+    let (mut store, src, link, _dir) = addon_store("63-server-twins");
+    link.add("twin.ics", &resource("once").replace("SUMMARY:Once", "SUMMARY:Twin"));
+    store.sync_now(&src.id);
+    settle(&mut store);
+    let loaded = store.find(&src.id, "once").unwrap();
+    let mine = loaded.href.clone().unwrap();
+    let other = if mine == "once.ics" { "twin.ics" } else { "once.ics" };
+    let theirs = link.text(other);
+    let edited = Event { location: "Mine".into(), ..loaded.clone() };
+    wait(&store.save_event(&src.id, edited, Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert!(link.text(&mine).unwrap().contains("LOCATION:Mine"));
+    assert_eq!(link.text(other), theirs);
+    // loaded anew, so that each has its own address again, and moved to a calendar of this computer
+    store.after_write(std::slice::from_ref(&src.id));
+    settle(&mut store);
+    let (work, _) = with_work(&mut store, &src);
+    let loaded = store.find(&src.id, "once").unwrap();
+    let mine = loaded.href.clone().unwrap();
+    let other = if mine == "once.ics" { "twin.ics" } else { "once.ics" };
+    let theirs = link.text(other);
+    let said = wait(&store.save_event(&work.id, loaded.clone(), Some((src.id.clone(), loaded)), None).unwrap()).unwrap();
+    assert!(said.starts_with("Moved"), "{said}");
+    assert_eq!((link.text(&mine), link.text(other)), (None, theirs));
 }
