@@ -121,9 +121,9 @@ fn ext_367_a_text_that_is_not_sent_yet_is_kept_beside_the_other_edits_when_the_p
     let recovery = TestDir::new("diagram-refused-unsent-kept");
     w.app.recovery.root = recovery.to_path_buf();
     let diagram = w.app.diagram_tabs.tab_mut(Path::new("Plan.boxes")).unwrap();
-    diagram.apply(vec![EditOp::SetText { id: "a".into(), text: long() }]);
+    // (no frame in between: the text still waits. The move comes first: behind the text it would be dropped when the refusal is there already)
     diagram.apply(vec![EditOp::Move { ids: vec!["a".into()], dx: 5.0, dy: 7.0 }]);
-    // (no frame in between: both steps still wait for their answers)
+    diagram.apply(vec![EditOp::SetText { id: "a".into(), text: long() }]);
     let (_, unkept) = w.app.rescue_unsaved();
     assert!(unkept.is_empty());
     w.app.diagram_tabs.forget(Path::new("Plan.boxes"));
