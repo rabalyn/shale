@@ -203,7 +203,7 @@ fn xwiki_193_a_file_renamed_only_in_letter_case_or_form_keeps_the_old_attachment
     }
 }
 
-const LEFT_OUT: &str = "kept: the note still shows this file or diagram, or may show it, but this push leaves it out (the result says why). The XWiki still has the version sent earlier. Make the file smaller or mend the diagram or the note and push again, or delete it there if nobody should see it there";
+const LEFT_OUT: &str = "kept: the note still shows this file or diagram, or may show it, but this push leaves it out (the result says why, or the page as written has no place for it). The XWiki still has the version sent earlier. Make the file smaller or mend the diagram or the note and push again, or delete it there if nobody should see it there";
 
 /// `Note.md` as a tree of `blocks` that lists `files`, with the entries of the files and of the pictures of the diagrams `pictures`.
 fn note(w: &mut World, blocks: Vec<B>, files: &[&str], pictures: &[u32]) {
@@ -281,7 +281,7 @@ fn xwiki_194_a_file_without_an_entry_or_without_a_place_on_the_page_stays() {
     with_picture(&mut w, &["a.png", "b.png", "c.png"]);
     assert_eq!(w.go().outcome, SinkOutcome::Done);
     note(&mut w, vec![shows("a.png")], &["a.png", "b.png"], &[]);
-    left_out_stays(&mut w, "b.png", "c.png", "b.png is not attached: the page as written has no place for it");
+    left_out_stays(&mut w, "b.png", "c.png", "the page as written has no place for it");
 }
 
 // spec: XWIKI-194, XWIKI-071

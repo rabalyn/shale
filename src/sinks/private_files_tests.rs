@@ -239,6 +239,21 @@ fn xwiki_194_a_web_page_or_a_program_is_held_for_every_note_that_shows_it_and_sa
     assert_eq!(built.warnings.iter().filter(|w| w.starts_with("evil.svg is not sent")).count(), 1, "{:?}", built.warnings);
 }
 
+// spec: XWIKI-194, EXT-149
+// the break: take the loop over `find_links` out of `build_gated` (sink_doc.rs): the tree lists no file, and the helper deletes one it sent earlier
+#[test]
+fn xwiki_194_a_file_linked_only_in_a_heading_or_a_property_is_listed_in_the_tree() {
+    for (tag, note) in [("sinks-files-heading", "# The [[z_media/plan.pdf]]\n\ntext\n"), ("sinks-files-property", "---\ncover: \"[[z_media/plan.pdf]]\"\n---\n# A\n")] {
+        let dir = TestDir::new(tag);
+        let vault = vault_of(&dir, &[("A.md", note), (FILE, "pdf-bytes")]);
+        let built = plan_of(&vault, &rules(|r| r.all_notes = true), json!({}), true);
+        assert!(keys(&built).contains(&(FILE.to_string(), EntryKind::File)) && built.plan.held.is_empty(), "{tag}: {:?}", built.warnings);
+        let (json, _) = served(&TestDir::new(&format!("{tag}-served")), built, "A.md");
+        let doc: Doc = serde_json::from_str(&json).unwrap();
+        assert_eq!(doc.files.iter().map(|f| f.key.as_str()).collect::<Vec<_>>(), [FILE], "{tag}: {json}");
+    }
+}
+
 // spec: EXT-200, ADDON-044
 #[test]
 fn ext_200_a_list_over_the_byte_budget_is_refused_by_the_host_in_words_a_person_understands_and_a_list_under_it_is_told() {
