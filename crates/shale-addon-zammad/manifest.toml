@@ -6,7 +6,7 @@ id = "zammad"
 name = "Zammad"
 # the icon in the left bar, one of the host's (EXT-417)
 icon = "ticket"
-version = "0.10.0-rc.3"
+version = "0.10.0"
 families = ["ticket"]
 
 [protocol]
