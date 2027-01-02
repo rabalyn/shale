@@ -68,6 +68,27 @@ fn xwiki_193_a_file_that_goes_before_it_is_read_stays_on_the_page_of_every_note_
     }
 }
 
+// spec: XWIKI-193
+// the break: let `names_a_file` (missing.rs) take endings of at most five letters again: the `.drawio` file is not held, and the helper deletes it
+#[test]
+fn xwiki_193_a_missing_file_with_a_long_ending_is_held_and_a_link_without_an_ending_is_not() {
+    let dir = TestDir::new("sinks-missing-long-ending");
+    let note = "![[z_media/net.drawio]]\n[[Version 1.2]] [[Not written yet]] [[z_media/LICENSE]]\n";
+    let vault = vault_of(&dir, &[("A.md", note), ("z_media/net.drawio", "<mxfile/>")]);
+    for blocks in [true, false] {
+        let there = plan_of(&vault, blocks);
+        assert_eq!((keys(&there).len(), there.plan.held.len()), (2, 0), "blocks {blocks}: {:?}", there.warnings);
+    }
+    std::fs::remove_file(dir.join("z_media/net.drawio")).unwrap();
+    let vault = Vault::open(&dir).unwrap();
+    for blocks in [true, false] {
+        let away = plan_of(&vault, blocks);
+        assert_eq!(away.plan.held, [held("A.md", &["z_media/net.drawio"])], "blocks {blocks}: {:?}", away.warnings);
+        let said = "A.md: z_media/net.drawio is not sent: it is not in the vault now";
+        assert_eq!(away.warnings.iter().filter(|w| *w == said).count(), 1, "blocks {blocks}: {:?}", away.warnings);
+    }
+}
+
 // spec: DATA-063
 // the break: take `unread_folders::refuse` out of `build_with` (choose.rs): the plan is made without the notes of `Team`
 #[test]
