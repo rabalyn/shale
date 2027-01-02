@@ -5165,6 +5165,12 @@ mod tests {
         assert_eq!(fs::read_to_string(d.join("bin.md")).unwrap(), "text", "no disk text to compare: written as it is");
     }
 
+    /// Waits until a file written now gets another time than one written before: the clock of file times moves in steps of up to 10 ms
+    /// on Linux before 6.13 and about 16 ms on Windows, and a change of the same size within one step has the stamp of the file before it.
+    fn a_later_file_time() {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+
     // spec: NET-023, DATA-002
     #[test]
     fn net_023_a_note_is_as_indexed_only_while_its_stamp_is_the_one_held() {
@@ -5196,6 +5202,7 @@ mod tests {
         // the stamp (the content stamp of the save, DATA-003, still is), so only Unix proves it
         #[cfg(unix)]
         {
+            a_later_file_time();
             fs::write(&n, "dddd").unwrap();
             same_time(&n);
             assert!(!v.note_is_as_indexed(&n), "written in place with the same size and time");
@@ -5848,10 +5855,8 @@ mod tests {
         assert_eq!(v.notes[other].resolved, [None, Some(PathBuf::from("Note.md"))], "links of other notes are resolved again");
         v.set_note_text(Path::new("Note.md"), "# Note\n");
         assert_eq!(v.notes[other].resolved, [None, None]);
-        // a change on disk is seen by a rescan. Same size as the text before: Windows has no inode change
-        // time, so the write must be a clock tick later than the stamp (up to ~16 ms) to differ from it
-        #[cfg(windows)]
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        // a change on disk is seen by a rescan. Same size as the text before, so only its time tells
+        a_later_file_time();
         fs::write(v.abs(Path::new("Note.md")), aliased("Note", "aliases: [Old]")).unwrap();
         v.rescan();
         assert_eq!(v.notes[other].resolved, [Some(PathBuf::from("Note.md")), None]);

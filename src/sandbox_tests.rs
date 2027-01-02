@@ -766,6 +766,13 @@ fn sec_060_names_are_resolved_under_the_curl_policy_when_shale_is_not_dumpable()
         eprintln!("SKIPPED: github.com does not resolve outside the sandbox either (no network)");
         return;
     }
+    // a confined curl has no network for a lookup of its own (the broker looks names up, SEC-071): only the socket of systemd-resolved
+    // answers it, which the system asks where nsswitch.conf names it (Ubuntu as installed does not)
+    let sources = std::fs::read_to_string("/etc/nsswitch.conf").unwrap_or_default();
+    if !sources.lines().any(|l| l.trim_start().strip_prefix("hosts:").is_some_and(|l| l.split_whitespace().any(|w| w == "resolve"))) {
+        eprintln!("SKIPPED: this system looks names up over the network, not over the socket of systemd-resolved");
+        return;
+    }
     assert!(not_dumpable("resolve:github.com"), "a public name is resolved");
 }
 
