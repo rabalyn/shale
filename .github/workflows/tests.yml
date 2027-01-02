@@ -79,7 +79,7 @@ jobs:
       # BUILD-087: room beside the 16 GB of memory for the largest compiler (the runner is cut off without a word when it runs out)
       - name: Swap space (Linux)
         if: runner.os == 'Linux'
-        run: sudo env GITHUB_ACTIONS="$GITHUB_ACTIONS" sh scripts/runner-swap.sh
+        run: sudo sh scripts/runner-swap.sh "$GITHUB_ACTIONS"
 
       # BUILD-085: the peak memory of the compilers, printed at the end of the job
       - name: Watch the memory

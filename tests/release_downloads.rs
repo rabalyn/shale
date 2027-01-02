@@ -297,9 +297,9 @@ fn build_087_the_programs_are_built_before_the_tests_and_linux_has_swap_space_fi
     let at = |j: &str, what: &str| j.find(what).unwrap_or_else(|| panic!("no `{what}`"));
     let programs = at(&archive, "run: cargo build --release --locked --bins --examples\n");
     assert!(programs < at(&archive, "run: cargo nextest archive --release --locked"), "the programs first");
-    assert!(at(&archive, "if: runner.os == 'Linux'\n        run: sudo env GITHUB_ACTIONS=\"$GITHUB_ACTIONS\" sh scripts/runner-swap.sh") < programs);
+    assert!(at(&archive, "if: runner.os == 'Linux'\n        run: sudo sh scripts/runner-swap.sh") < programs);
     let linux = job(&workflow(), "linux");
-    assert!(at(&linux, "sudo env GITHUB_ACTIONS=\"$GITHUB_ACTIONS\" sh scripts/runner-swap.sh") < at(&linux, "cargo build --profile dist"));
+    assert!(at(&linux, "sudo sh scripts/runner-swap.sh") < at(&linux, "cargo build --profile dist"));
 }
 
 // spec: BUILD-087: the swap script does nothing on a computer that is no runner
