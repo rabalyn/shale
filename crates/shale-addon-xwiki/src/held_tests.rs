@@ -1,12 +1,14 @@
 //! XWIKI-191 (EXT-200, ADDON-044): a file that a note still shows but that the host holds back, because a private note that is not sent links it too, is never
 //! deleted from the page, though the page does not name it any more. Counted from the host's record of requests, never timed.
 
+use crate::client::MAX_ATTACHMENT;
 use crate::push::is_held;
 use crate::push_tests::{count, lines, with_picture, world, World};
+use shale_source_protocol::doc::{Block as B, Doc, FileRef, ListItem};
 use shale_source_protocol::{LineLevel, SinkHeld, SinkOutcome};
 
 const KEPT: &str =
-    "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back or publish the private note too, or delete it there if nobody should see it there";
+    "kept: the note still shows this file, but Shale does not send it now, because it is missing or cannot be read, because it may not be sent, or because a private note links it too (the result says which). The XWiki still has the version sent earlier. Bring the file back, put one there that may be sent or publish the private note too, or delete it there if nobody should see it there";
 
 fn held(note: &str, files: &[&str]) -> Vec<SinkHeld> {
     vec![SinkHeld { note: note.into(), files: files.iter().map(|f| (*f).to_string()).collect() }]
@@ -199,4 +201,166 @@ fn xwiki_193_a_file_renamed_only_in_letter_case_or_form_keeps_the_old_attachment
         let now = w.state().pages["Docs.Note.WebHome"].clone();
         assert!(now.attachments.contains_key(old) && now.attachments.contains_key(new), "{new:?}: {:?}", now.attachments);
     }
+}
+
+const LEFT_OUT: &str = "kept: the note still shows this file or diagram, or may show it, but this push leaves it out (the result says why). The XWiki still has the version sent earlier. Make the file smaller or mend the diagram or the note and push again, or delete it there if nobody should see it there";
+
+/// `Note.md` as a tree of `blocks` that lists `files`, with the entries of the files and of the pictures of the diagrams `pictures`.
+fn note(w: &mut World, blocks: Vec<B>, files: &[&str], pictures: &[u32]) {
+    let refs = files.iter().map(|f| FileRef { key: (*f).into(), name: (*f).into() }).collect();
+    w.host.entries.clear();
+    w.host.note("Note.md", &Doc { blocks, files: refs, ..Doc::default() });
+    for f in files {
+        w.host.file(f, f.as_bytes());
+    }
+    for n in pictures {
+        w.host.render("Note.md", *n, &format!("graph {n}"), format!("picture {n}").as_bytes());
+    }
+}
+
+fn shows(file: &str) -> B {
+    B::Figure { key: file.into(), url: None, alt: String::new(), title: String::new(), caption: vec![], width: None }
+}
+
+fn drawn(block: u32) -> B {
+    B::Render { block, alt: String::new() }
+}
+
+fn undrawn() -> B {
+    B::Code { language: "mermaid".into(), text: "graph 1".into() }
+}
+
+/// The dry run and then the push keep `kept`, say why with `why`, send no request about it and delete only `gone`.
+fn left_out_stays(w: &mut World, kept: &str, gone: &str, why: &str) {
+    let before = w.state().pages["Docs.Note.WebHome"].clone();
+    let asked = deletes(w).len();
+    let dry = w.dry();
+    assert!(lines(&dry, LineLevel::Warn).iter().any(|l| l.contains(&format!("the attachment {kept} of ")) && l.contains(LEFT_OUT)), "{:?}", dry.lines);
+    assert!(dry.lines.iter().all(|l| !l.text.contains(&format!("would delete the attachment {kept}"))), "{:?}", dry.lines);
+    assert!(dry.lines.iter().any(|l| l.text.contains(&format!("would delete the attachment {gone}"))), "{:?}", dry.lines);
+    assert!(dry.lines.iter().any(|l| l.text.contains(why)), "the result says why: {:?}", dry.lines);
+    assert_eq!(deletes(w).len(), asked, "a dry run sends no DELETE");
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments deleted")), (SinkOutcome::Done, 1), "{r:?}");
+    assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains(&format!("the attachment {kept} of ")) && l.contains(LEFT_OUT)), "{:?}", r.lines);
+    assert!(r.lines.iter().any(|l| l.text.contains(why)), "the result says why: {:?}", r.lines);
+    assert!(attached(w).iter().any(|n| n == kept) && !attached(w).iter().any(|n| n == gone), "{:?}", attached(w));
+    assert!(deletes(w).iter().skip(asked).all(|d| d.contains(gone)), "{:?}", deletes(w));
+    let now = w.state().pages["Docs.Note.WebHome"].clone();
+    assert_eq!((now.attachments.get(kept), now.attachment_versions.get(kept)), (before.attachments.get(kept), before.attachment_versions.get(kept)));
+    assert!(now.attachments.contains_key(kept) && !now.attachments.contains_key(gone));
+}
+
+// spec: XWIKI-194, XWIKI-013
+// the break: in `left_out` (plan.rs) push no name for a file of `doc.files` that is no attachment
+#[test]
+fn xwiki_194_a_file_over_the_limit_stays_and_is_not_sent_again_when_it_is_small_once_more() {
+    let mut w = world("xwiki-left-big");
+    with_picture(&mut w, &["a.png", "b.png", "c.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.host.entries.iter_mut().filter(|e| e.key == "b.png").for_each(|e| e.size = MAX_ATTACHMENT + 1);
+    left_out_stays(&mut w, "b.png", "c.png", "b.png is not pushed: it is larger than");
+    with_picture(&mut w, &["a.png", "b.png"]);
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "attachments deleted")), (SinkOutcome::Done, 0, 0), "{r:?}");
+    assert!(w.host.xwiki.pages["Docs.Note"].content.contains("b.png"), "{}", w.host.xwiki.pages["Docs.Note"].content);
+}
+
+// spec: XWIKI-194
+// the break: as above: a file without an entry in the plan, and one that the writer never asks for, are deleted
+#[test]
+fn xwiki_194_a_file_without_an_entry_or_without_a_place_on_the_page_stays() {
+    let mut w = world("xwiki-left-no-entry");
+    with_picture(&mut w, &["a.png", "b.png", "c.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    with_picture(&mut w, &["a.png", "b.png"]);
+    w.host.entries.retain(|e| e.key != "b.png");
+    left_out_stays(&mut w, "b.png", "c.png", "b.png is not pushed: Shale handed over no copy of it");
+    let mut w = world("xwiki-left-not-asked");
+    with_picture(&mut w, &["a.png", "b.png", "c.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    note(&mut w, vec![shows("a.png")], &["a.png", "b.png"], &[]);
+    left_out_stays(&mut w, "b.png", "c.png", "b.png is not attached: the page as written has no place for it");
+}
+
+// spec: XWIKI-194, XWIKI-071
+// the break: make `diagrams` of `left_out` (plan.rs) always false, or drop its search for the code block (the case of the list item) or `unpictured`
+#[test]
+fn xwiki_194_the_picture_of_a_diagram_that_is_not_drawn_stays_wherever_the_diagram_is() {
+    let in_a_list = B::List { ordered: false, start: None, items: vec![ListItem { checked: None, blocks: vec![undrawn()] }] };
+    // as a code block, as one in a list, and as a picture that the plan does not have
+    for (tag, first, why) in [("xwiki-left-code", undrawn(), ""), ("xwiki-left-list", in_a_list, "a block in a list item"), ("xwiki-left-render", drawn(1), "a diagram has no picture in the plan")] {
+        let mut w = world(tag);
+        note(&mut w, vec![drawn(1), drawn(2), shows("c.png")], &["c.png"], &[1, 2]);
+        assert_eq!(w.go().outcome, SinkOutcome::Done);
+        note(&mut w, vec![first, drawn(2)], &[], &[2]);
+        left_out_stays(&mut w, "mermaid-1.png", "c.png", why);
+        note(&mut w, vec![drawn(1), drawn(2)], &[], &[1, 2]);
+        let r = w.go();
+        assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "attachments deleted")), (SinkOutcome::Done, 0, 0), "{tag}: {r:?}");
+        assert!(w.host.xwiki.pages["Docs.Note"].content.contains("mermaid-1.png"), "{tag}");
+    }
+}
+
+// spec: XWIKI-194
+// the break: take the renders of the plan that are on no block (`unshown`) out of `left_out` (plan.rs)
+#[test]
+fn xwiki_194_a_drawn_diagram_that_the_page_has_no_place_for_keeps_its_picture() {
+    let mut w = world("xwiki-left-unshown");
+    note(&mut w, vec![drawn(1), shows("c.png")], &["c.png"], &[1]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    note(&mut w, vec![B::Rule], &[], &[1]);
+    left_out_stays(&mut w, "mermaid-1.png", "c.png", "a picture of a diagram of the note has no place on the page");
+}
+
+// spec: XWIKI-194, XWIKI-071, XWIKI-063
+#[test]
+fn xwiki_194_a_diagram_and_a_file_that_the_person_took_out_are_deleted() {
+    let mut w = world("xwiki-left-removed");
+    note(&mut w, vec![drawn(1), drawn(2), shows("c.png")], &["c.png"], &[1, 2]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    note(&mut w, vec![drawn(1)], &[], &[1]);
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments deleted")), (SinkOutcome::Done, 2), "{r:?}");
+    assert_eq!(attached(&w), ["mermaid-1.png"]);
+}
+
+// spec: XWIKI-194
+// the break: make `all` of `left_out` (plan.rs) always false: every attachment of the page is deleted
+#[test]
+fn xwiki_194_a_note_that_goes_as_one_block_of_its_markdown_deletes_nothing() {
+    let mut w = world("xwiki-left-protected");
+    note(&mut w, vec![drawn(1), shows("a.png")], &["a.png"], &[1]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    note(&mut w, vec![B::Protected { syntax: "markdown".into(), source: "![[a.png]]".into() }], &[], &[]);
+    let dry = w.dry();
+    let r = w.go();
+    for result in [&dry, &r] {
+        for kept in ["a.png", "mermaid-1.png"] {
+            assert!(lines(result, LineLevel::Warn).iter().any(|l| l.contains(&format!("the attachment {kept} of ")) && l.contains(LEFT_OUT)), "{:?}", result.lines);
+        }
+        assert!(result.lines.iter().any(|l| l.text.contains("a block that has no form in XWiki 2.1")), "{:?}", result.lines);
+    }
+    assert!(deletes(&w).is_empty(), "{:?}", deletes(&w));
+    assert_eq!(attached(&w), ["a.png", "mermaid-1.png"]);
+    assert_eq!(w.state().pages["Docs.Note.WebHome"].attachments.len(), 2);
+}
+
+// spec: XWIKI-194, XWIKI-065
+// a guard: this was safe before (the page still names the file, and a page with a failed upload deletes nothing)
+#[test]
+fn xwiki_194_a_file_that_goes_away_while_the_push_runs_is_not_deleted() {
+    let mut w = world("xwiki-left-goes-away");
+    with_picture(&mut w, &["a.png", "c.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    with_picture(&mut w, &["a.png"]);
+    w.host.entries.retain(|e| e.key != "a.png");
+    w.host.file("a.png", b"changed");
+    w.host.contents.remove(&("a.png".to_string(), None));
+    let r = w.go();
+    assert!(r.lines.iter().any(|l| l.text.contains("a.png")), "{:?}", r.lines);
+    assert!(deletes(&w).is_empty(), "{:?}", deletes(&w));
+    assert_eq!(attached(&w), ["a.png", "c.png"]);
+    assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key("a.png"));
 }

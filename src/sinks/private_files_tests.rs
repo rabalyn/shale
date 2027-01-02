@@ -214,14 +214,29 @@ fn addon_044_an_embed_that_is_held_back_does_not_write_the_files_name_and_a_form
 
 // spec: ADDON-044, ADDON-036
 #[test]
-fn addon_044_a_hidden_file_a_note_shows_is_said_in_the_same_words_and_is_no_entry() {
+fn addon_044_xwiki_194_a_hidden_file_a_note_shows_is_said_in_the_same_words_is_no_entry_and_is_held() {
     let dir = TestDir::new("sinks-private-files-hidden");
     let vault = vault_of(&dir, &[("A.md", "# A\n\n[[m.eml]]\n"), ("m.eml", "mail")]);
     let built = plan_of(&vault, &rules(|r| r.all_notes = true), json!({}), false);
     // the break: return `Verdict::Skip` for `Verdict::Hidden` in `file_entries` (choose.rs): it was dropped without a word before
     assert_eq!(keys(&built), [("A.md".to_string(), EntryKind::Note)]);
     assert!(built.warnings.iter().any(|w| w == "A.md: m.eml is not sent: it is a hidden file, a conflict copy, debris or a mail original"), "{:?}", built.warnings);
-    assert!(built.plan.held.is_empty(), "a hidden file is no private file: nothing is kept for it");
+    // spec: XWIKI-194
+    // the break: insert into `refused.held` only for `Verdict::Private` (choose.rs): a version sent before the file was hidden is then deleted
+    assert_eq!(built.plan.held, [SinkHeld { note: "A.md".into(), files: vec!["m.eml".into()] }], "a version sent earlier stays on the target");
+}
+
+// spec: XWIKI-194, EXT-200
+// the break: insert into `refused.held` only for `Verdict::Private`, or not for a readable `Verdict::Active` (choose.rs), or take `|| !said.held.is_empty()` out of `build_pass`
+#[test]
+fn xwiki_194_a_web_page_or_a_program_is_held_for_every_note_that_shows_it_and_said_once() {
+    let dir = TestDir::new("sinks-private-files-active");
+    let script = "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>";
+    let vault = vault_of(&dir, &[("A.md", "![[evil.svg]]\n"), ("B.md", "![[evil.svg]]\n"), ("evil.svg", script)]);
+    let built = plan_of(&vault, &rules(|r| r.all_notes = true), json!({}), true);
+    let held = |note: &str| SinkHeld { note: note.into(), files: vec!["evil.svg".into()] };
+    assert_eq!(built.plan.held, [held("A.md"), held("B.md")]);
+    assert_eq!(built.warnings.iter().filter(|w| w.starts_with("evil.svg is not sent")).count(), 1, "{:?}", built.warnings);
 }
 
 // spec: EXT-200, ADDON-044
