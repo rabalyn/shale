@@ -218,6 +218,9 @@ pub(crate) const FILE_MOVED: &str = "the calendar file was moved or renamed mean
 /// What a person is told when an event in a local calendar file is not the one that was loaded (CAL-053).
 pub(crate) const CHANGED_IN_FILE: &str = "the event was changed in the calendar file meanwhile; refresh the calendar and try again";
 
+/// What a person is told when a local calendar file holds two different events that a write takes for one and the same date of one event (CAL-063).
+pub(crate) const TWO_WITH_ONE_ID: &str = "the calendar file holds two different events with the same ID, and a save would keep only one of them, so nothing was written; give each its own UID in the file";
+
 /// The base of the link check of a calendar file: the vault root when the file lies in the vault (a
 /// linked folder of the vault is refused too), else the file's folder. The path is compared as
 /// written, never resolved: a resolved path would leave the vault through the very link to refuse.
@@ -331,14 +334,25 @@ fn finish_move(target: &Target, parts: &[Event], (new, old): (&str, &str), remov
 }
 
 /// The loaded parts of a series with the part the edit began with in place of the loaded one: a write may only replace what the person saw (CAL-063). A part the
-/// series does not have (the copy made for one date) replaces nothing.
+/// series does not have (the copy made for one date) replaces nothing, and so does one that the series still holds as it was (another part may share its ID and date).
 fn as_begun(mut series: Vec<Event>, original: Option<&Event>) -> Vec<Event> {
     if let Some(old) = original {
-        for part in series.iter_mut().filter(|p| p.uid == old.uid && p.recurrence_id == old.recurrence_id) {
-            *part = old.clone();
+        let same_place = |p: &Event| p.uid == old.uid && p.recurrence_id == old.recurrence_id;
+        let began = reschedule::content(std::slice::from_ref(old));
+        if !series.iter().any(|p| same_place(p) && reschedule::content(std::slice::from_ref(p)) == began) {
+            for part in series.iter_mut().filter(|p| same_place(p)) {
+                *part = old.clone();
+            }
         }
     }
     series
+}
+
+/// Whether `series` holds two different events for one date (`recurrence_id`, none: the event or series itself).
+fn two_in_one_place(series: &[Event], recurrence_id: Option<i64>) -> bool {
+    let mut keys = series.iter().filter(|p| p.recurrence_id == recurrence_id).map(|p| reschedule::content(std::slice::from_ref(p)));
+    let first = keys.next();
+    keys.any(|k| Some(&k) != first.as_ref())
 }
 
 /// Remove an event from a calendar after a copy of `series` was kept. Returns where the copy is.
@@ -927,6 +941,9 @@ impl CalendarStore {
             }
             _ => None,
         };
+        if let Some((sid, old)) = &original {
+            self.refuse_two_of_one_id(sid, &old.uid, &[old.recurrence_id])?;
+        }
         let in_place = original.is_some() && moved_from.is_none();
         let parts = self.parts_to_write(&event, original.as_ref(), in_place);
         let (fixes, fix_source, uid) = (self.fixes.clone(), target_id.to_string(), event.uid.clone());
@@ -963,12 +980,26 @@ impl CalendarStore {
         ))
     }
 
+    /// A write to a calendar file keeps one event for each ID and date: when the file holds two different ones at one of `dates` of `uid`, nothing may be
+    /// written (CAL-063). On a server each event is a file of its own, with its own address.
+    fn refuse_two_of_one_id(&self, source_id: &str, uid: &str, dates: &[Option<i64>]) -> Result<(), String> {
+        if !self.sources.iter().any(|s| s.id == source_id && s.is_local()) {
+            return Ok(());
+        }
+        let series = self.series(source_id, uid);
+        if dates.iter().any(|d| two_in_one_place(&series, *d)) {
+            return Err(TWO_WITH_ONE_ID.to_string());
+        }
+        Ok(())
+    }
+
     /// Remove an event in the background (local or CalDAV).
     pub fn delete_event(&self, source_id: &str, event: Event, ctx: Option<eframe::egui::Context>) -> Result<Job, String> {
         let (target, name) = self.target(source_id)?;
         if self.read_only.contains(source_id) {
             return Err(format!("“{name}” is read-only"));
         }
+        self.refuse_two_of_one_id(source_id, &event.uid, &[None, event.recurrence_id])?;
         let series = self.series(source_id, &event.uid);
         let trash = self.trash_dir.clone();
         Ok(run_job(move || remove_from(&target, &event, &trash, &series).map(|copy| format!("Event deleted. A copy is kept in {}", copy.display())).map_err(|e| format!("Could not delete the event from “{name}”: {e}")), ctx))
@@ -984,6 +1015,7 @@ impl CalendarStore {
             return Err(format!("“{name}” is read-only"));
         }
         let date = event.recurrence_id.unwrap_or(start);
+        self.refuse_two_of_one_id(source_id, &event.uid, &[None, Some(date)])?;
         let series = self.series(source_id, &event.uid);
         let mut parts: Vec<Event> = Vec::new();
         if let Some(master) = series.iter().find(|x| x.recurrence_id.is_none()) {
