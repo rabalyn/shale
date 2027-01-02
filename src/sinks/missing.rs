@@ -15,12 +15,12 @@ pub(super) fn files(vault: &Vault, rel: &Path, text: &str) -> BTreeSet<String> {
     gone.map(|l| l.target.trim().to_string()).collect()
 }
 
-/// Whether a link target that leads nowhere is the name of a file a sink would send: it ends like a file (`.png`, `.mp4`), so a link to a note that is
+/// Whether a link target that leads nowhere is the name of a file a sink would send: it ends like a file (`.png`, `.mp4`, `.drawio`; up to ten letters or digits), so a link to a note that is
 /// not written yet is none, `[[Version 1.2]]` too.
 fn names_a_file(target: &str) -> bool {
     let path = Path::new(target.trim());
     let ending = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
-    let like_a_file = (1..=5).contains(&ending.len()) && ending.chars().all(|c| c.is_ascii_alphanumeric()) && ending.chars().any(|c| c.is_ascii_alphabetic());
+    let like_a_file = (1..=10).contains(&ending.len()) && ending.chars().all(|c| c.is_ascii_alphanumeric()) && ending.chars().any(|c| c.is_ascii_alphabetic());
     like_a_file && !target.contains("://") && !target.contains('\0') && vault::kind_of(path) == FileKind::Other
 }
 

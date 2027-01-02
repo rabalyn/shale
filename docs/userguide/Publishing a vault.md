@@ -439,6 +439,10 @@ The same settings can be written in `<vault>/.shale/settings.json`:
   both, you can delete the old one there.
 - **Nothing is published or pushed while a folder of the vault cannot be read** (the drive fails, the share does not answer): its notes would look
   deleted. The message names the folder; try again when it can be read. A folder you have no right to read is only named in the result.
+- **Only what the note no longer shows is deleted**: a file or diagram that the note still shows, or may show, but that a push leaves out stays in the
+  XWiki as it was sent before: a file that is too large, hidden, a web page or a program, and a mermaid diagram that cannot be drawn (then no diagram
+  picture of that page is deleted until every diagram is drawn again). A note that can only be sent as its plain Markdown deletes nothing. The result says
+  why and lists each such attachment as "not deleted".
 - **A file that is away is kept in the XWiki**: when a note still shows a picture or file that is not in the vault now (its folder is on a drive that is
   not connected, or the file cannot be read), the page is written without it, but the version sent earlier stays in the XWiki. The result says
   `Note.md: z_media/plan.pdf is not sent: it is not in the vault now`. Connect the drive and push again. To remove the file from the XWiki, take its link out of the note.

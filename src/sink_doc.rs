@@ -692,6 +692,11 @@ fn build_gated(text: &str, left_out: usize, page_keys: &[String], targets: &mut 
             }
         }
     }
+    // XWIKI-194: `files` holds every file of the plan that the text links, also where the tree keeps no link (a heading, a property), so that a
+    // helper does not take such a file for one the note dropped; found as the plan finds them (`Vault::targets_of_text`)
+    for link in markdown::find_links(text) {
+        cx.file(&link.target);
+    }
     let mut warnings = cx.warnings;
     warnings.extend(crate::sinks::stripped::words(left_out));
     Built { doc: Doc { version: DOC_VERSION, title, properties, blocks: body, footnotes, files: cx.files }, warnings }
