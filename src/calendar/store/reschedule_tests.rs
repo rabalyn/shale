@@ -669,17 +669,23 @@ fn puts(link: &fake::FakeLink) -> usize {
 
 // spec: CAL-063, CAL-040, EXT-195
 #[test]
-fn cal_063_moves_on_a_server_that_adds_lines_are_undone_one_after_the_other() {
+fn cal_063_a_move_on_a_server_that_adds_lines_is_undone() {
     let (mut store, src, link, _dir) = addon_store("63-adds");
     server_adds_a_line(&link);
     let first = start() + DAY + 3 * H;
-    // one move
     move_once(&mut store, &src, first);
     assert!(link.text("once.ics").unwrap().contains("X-SERVER:added"));
     undo(&mut store, &src).unwrap();
     settle(&mut store);
     assert_eq!(text_events(&link, "once.ics")[0].start, first);
-    // two moves
+}
+
+// spec: CAL-063, CAL-040, EXT-195
+#[test]
+fn cal_063_two_moves_on_a_server_that_adds_lines_are_undone_one_after_the_other() {
+    let (mut store, src, link, _dir) = addon_store("63-adds-two");
+    server_adds_a_line(&link);
+    let first = start() + DAY + 3 * H;
     move_once(&mut store, &src, first);
     move_once(&mut store, &src, first + H);
     undo(&mut store, &src).unwrap();

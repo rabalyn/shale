@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
@@ -328,6 +328,17 @@ fn finish_move(target: &Target, parts: &[Event], (new, old): (&str, &str), remov
         Ok(_) => format!("Moved to “{new}”"),
         Err(e) => format!("⚠ Saved to “{new}”, but could not remove it from “{old}”: {e}. The event is now in both calendars."),
     })
+}
+
+/// The loaded parts of a series with the part the edit began with in place of the loaded one: a write may only replace what the person saw (CAL-063). A part the
+/// series does not have (the copy made for one date) replaces nothing.
+fn as_begun(mut series: Vec<Event>, original: Option<&Event>) -> Vec<Event> {
+    if let Some(old) = original {
+        for part in series.iter_mut().filter(|p| p.uid == old.uid && p.recurrence_id == old.recurrence_id) {
+            *part = old.clone();
+        }
+    }
+    series
 }
 
 /// Remove an event from a calendar after a copy of `series` was kept. Returns where the copy is.
@@ -898,6 +909,11 @@ impl CalendarStore {
     /// - moved to another calendar: written to the new calendar FIRST, and only when that
     ///   worked removed from the old one — so a failure never loses the event.
     pub fn save_event(&self, target_id: &str, event: Event, original: Option<(String, Event)>, ctx: Option<eframe::egui::Context>) -> Result<Job, String> {
+        self.save_noting(target_id, event, original, ctx, Arc::default())
+    }
+
+    /// [`Self::save_event`] that also puts the version tag a server answers the write with into `version`.
+    fn save_noting(&self, target_id: &str, event: Event, original: Option<(String, Event)>, ctx: Option<eframe::egui::Context>, version: Arc<OnceLock<String>>) -> Result<Job, String> {
         let (target, target_name) = self.target(target_id)?;
         if self.read_only.contains(target_id) {
             return Err(format!("“{target_name}” is read-only; choose another calendar"));
@@ -914,8 +930,15 @@ impl CalendarStore {
         let in_place = original.is_some() && moved_from.is_none();
         let parts = self.parts_to_write(&event, original.as_ref(), in_place);
         let (fixes, fix_source, uid) = (self.fixes.clone(), target_id.to_string(), event.uid.clone());
-        let before = self.series(target_id, &event.uid);
-        let old_series = original.as_ref().map(|(sid, old)| self.series(sid, &old.uid)).unwrap_or_default();
+        let old_series = original.as_ref().map(|(sid, old)| as_begun(self.series(sid, &old.uid), Some(old))).unwrap_or_default();
+        // a move writes the new calendar before it looks at the old one: a change that is loaded already stops it here
+        if let (Some((sid, old)), true) = (&original, moved_from.is_some()) {
+            if reschedule::content(&old_series) != reschedule::content(&self.series(sid, &old.uid)) {
+                return Err(CHANGED_IN_FILE.to_string());
+            }
+        }
+        let begun_with = original.as_ref().filter(|_| in_place).map(|(_, old)| old);
+        let before = as_begun(self.series(target_id, &event.uid), begun_with);
         let trash = self.trash_dir.clone();
         Ok(run_job(
             move || {
@@ -924,6 +947,10 @@ impl CalendarStore {
                 let write = tracing::info_span!("flow.caldav_move.write_new", peer = target.peer());
                 let written = write.in_scope(|| write_to(&target, &parts, in_place, &before)).map_err(|e| format!("Could not save to “{target_name}”: {e}"))?;
                 if let Some((href, etag)) = written {
+                    if let Some(made) = &etag {
+                        // the cell is this job's own, so it is empty
+                        let _ = version.set(made.clone());
+                    }
                     fixes.lock().unwrap().push((fix_source, uid, href, etag));
                 }
                 if let Some(((old_target, old_name), old)) = moved_from {

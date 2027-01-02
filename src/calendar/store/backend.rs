@@ -132,7 +132,7 @@ impl CalendarBackend for Local {
             crate::vault::place::check(root).map_err(|e| e.to_string())?;
         }
         // compared with what a reader makes of the event as it is written
-        if content(&here) != content(&ics::parse_ics(&ics::to_ics("", parts))) {
+        if content(&here) != content(parts) {
             return Err(format!("{} does not hold it as it was saved", self.file.display()));
         }
         Ok(())
