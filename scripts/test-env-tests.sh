@@ -795,7 +795,7 @@ par_run() {
   t0=$(date +%s%N)
   OUT=$(env -u SHALE_ENV_TESTS_SUITES SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env tex_env forgejo_env smb_fuse_env matrix_env zammad::env_tests" "$@" PATH="$TMP/pbin:$PATH" SCENARIO="$SCENARIO" \
     SHALE_CALDAV_ENV_SH="$TMP/pbin/caldav-env.sh" SHALE_MAIL_ENV_SH="$TMP/pbin/mail-env.sh" \
-    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/pbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/pbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/pbin/immich-env.sh" SHALE_KITCHENOWL_ENV_SH="$TMP/pbin/kitchenowl-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
+    SHALE_TEX_ENV_SH="$TMP/pbin/tex-env.sh" SHALE_FORGEJO_ENV_SH="$TMP/pbin/forgejo-env.sh" SHALE_SMB_ENV_SH="$TMP/pbin/smb-env.sh" SHALE_UI_ENV_SH="$TMP/pbin/ui-env.sh" SHALE_ZAMMAD_ENV_SH="$TMP/pbin/zammad-env.sh" SHALE_FORGE_ENV_SH="$TMP/pbin/forge-env.sh" SHALE_PAPERLESS_ENV_SH="$TMP/pbin/paperless-env.sh" SHALE_NETBOX_ENV_SH="$TMP/pbin/netbox-env.sh" SHALE_IMMICH_ENV_SH="$TMP/pbin/immich-env.sh" SHALE_KITCHENOWL_ENV_SH="$TMP/pbin/kitchenowl-env.sh" SHALE_XWIKI_ENV_SH="$TMP/pbin/xwiki-env.sh" SHALE_TEX_FAILED_LOGS="$SCENARIO/failed" \
     sh "$SCRIPT" run podman 2>&1)
   CODE=$?
   t1=$(date +%s%N)
@@ -895,7 +895,7 @@ check "run: the stack of two suites stays until both ended (#1936)" '
 par_run "ui tests" FAKE_AFTER="ui_env end mail_env" SHALE_ENV_TESTS_SUITES="mail_env ui_env" FAKE_LINGER="ui_env"
 # the break: drop ui_env from users_of mail
 check "run: every stack stays while the UI tests run, which may attach any (#1936)" '
-  [ "$CODE" = 0 ] && [ "$(grep -nx "begin mail reset" "$EVENTS" | tail -n 1 | cut -d: -f1)" -gt "$(nopos "end ui_env")" ]'
+  [ "$CODE" = 0 ] && grep -qx "finish ui image" "$EVENTS" && [ "$(grep -nx "begin mail reset" "$EVENTS" | tail -n 1 | cut -d: -f1)" -gt "$(nopos "end ui_env")" ]'
 par_run "take-down failing" FAKE_FAIL_HELPER="caldav reset" FAKE_AFTER="mail_env finish caldav reset" SHALE_ENV_TESTS_SUITES="addon_caldav::env_tests mail_env"
 # the break: count a stack as gone whatever its reset said
 check "run: a stack whose take-down failed is taken down again at the end (#1936)" '[ "$CODE" = 0 ] && [ "$(grep -c "^begin caldav reset$" "$EVENTS")" = 3 ]'

@@ -113,3 +113,90 @@ fn xwiki_191_a_name_matches_the_file_by_its_attachment_name_with_or_without_the_
     assert!(!is_held(&list, "M.md", "plan.pdf"), "another note's page");
     assert!(!is_held(&[], "N.md", "plan.pdf"));
 }
+
+fn attached(w: &World) -> Vec<String> {
+    w.host.xwiki.pages["Docs.Note"].attachments.keys().cloned().collect()
+}
+
+// spec: XWIKI-193
+#[test]
+fn xwiki_193_a_held_name_in_another_letter_case_keeps_the_attachment() {
+    for key in ["Pic.PNG", "z_media/Pic.PNG"] {
+        let mut w = world("xwiki-held-case");
+        with_picture(&mut w, &["a.png", "gone.png", "pic.png"]);
+        assert_eq!(w.go().outcome, SinkOutcome::Done);
+        with_picture(&mut w, &["a.png"]);
+        w.held = held("Note.md", &[key]);
+        let dry = w.dry();
+        assert!(lines(&dry, LineLevel::Warn).iter().any(|l| l.contains("the attachment pic.png") && l.contains(KEPT)), "{key}: {:?}", dry.lines);
+        assert!(dry.lines.iter().all(|l| !l.text.contains("would delete the attachment pic.png")), "{key}: {:?}", dry.lines);
+        assert!(deletes(&w).is_empty(), "a dry run sends no DELETE");
+        let r = w.go();
+        // the control: the file whose link was taken out is deleted in the same push
+        assert_eq!((r.outcome.clone(), count(&r, "attachments deleted")), (SinkOutcome::Done, 1), "{key}: {r:?}");
+        assert_eq!(attached(&w), ["a.png", "pic.png"], "{key}");
+        assert!(deletes(&w).iter().all(|d| !d.contains("pic.png")), "{key}: {:?}", deletes(&w));
+        assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains("the attachment pic.png") && l.contains(KEPT)), "{key}: {:?}", r.lines);
+        assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key("pic.png"), "{key}");
+    }
+}
+
+// spec: XWIKI-193
+#[test]
+fn xwiki_193_a_held_name_in_another_unicode_form_keeps_the_attachment() {
+    // é as one character and as e with a combining mark, each way round
+    for (sent, linked) in [("caf\u{e9}.png", "cafe\u{301}.png"), ("cafe\u{301}.png", "caf\u{e9}.png")] {
+        let mut w = world("xwiki-held-form");
+        with_picture(&mut w, &["a.png", "gone.png", sent]);
+        assert_eq!(w.go().outcome, SinkOutcome::Done);
+        with_picture(&mut w, &["a.png"]);
+        w.held = held("Note.md", &[linked]);
+        let dry = w.dry();
+        assert!(lines(&dry, LineLevel::Warn).iter().any(|l| l.contains(sent) && l.contains(KEPT)), "{sent:?}: {:?}", dry.lines);
+        assert!(deletes(&w).is_empty(), "a dry run sends no DELETE");
+        let r = w.go();
+        assert_eq!((r.outcome.clone(), count(&r, "attachments deleted")), (SinkOutcome::Done, 1), "{sent:?}: {r:?}");
+        assert!(attached(&w).iter().any(|n| n == sent) && !attached(&w).iter().any(|n| n == "gone.png"), "{sent:?}: {:?}", attached(&w));
+        assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains(sent) && l.contains(KEPT)), "{sent:?}: {:?}", r.lines);
+        assert!(w.state().pages["Docs.Note.WebHome"].attachments.contains_key(sent), "{sent:?}");
+    }
+}
+
+// spec: XWIKI-193, XWIKI-191
+#[test]
+fn xwiki_193_six_hexadecimal_digits_in_front_are_compared_the_same_way_and_other_fronts_are_not_held() {
+    let mut w = world("xwiki-held-front");
+    with_picture(&mut w, &["0a1b2c-pic.png", "0a1b2c3-pic.png", "xy12cd-pic.png", "a.png"]);
+    assert_eq!(w.go().outcome, SinkOutcome::Done);
+    with_picture(&mut w, &["a.png"]);
+    w.held = held("Note.md", &["Pic.PNG"]);
+    let r = w.go();
+    assert_eq!((r.outcome.clone(), count(&r, "attachments deleted")), (SinkOutcome::Done, 2), "{r:?}");
+    assert_eq!(attached(&w), ["0a1b2c-pic.png", "a.png"]);
+    assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains("0a1b2c-pic.png") && l.contains(KEPT)), "{:?}", r.lines);
+}
+
+// spec: XWIKI-193, XWIKI-063
+#[test]
+fn xwiki_193_a_file_renamed_only_in_letter_case_or_form_keeps_the_old_attachment_and_sends_the_new_one() {
+    const TWIN: &str = "kept: the page now shows a file whose name differs from this one only in letter case or in how its characters are written. Some XWiki databases take both for one file, so deleting this one could take the other. If the XWiki shows both and nobody needs this one, delete it there";
+    for (old, new) in [("pic.png", "Pic.PNG"), ("caf\u{e9}.png", "cafe\u{301}.png")] {
+        let mut w = world("xwiki-held-renamed");
+        with_picture(&mut w, &["a.png", "gone.png", old]);
+        assert_eq!(w.go().outcome, SinkOutcome::Done);
+        with_picture(&mut w, &["a.png", new]);
+        let dry = w.dry();
+        assert!(lines(&dry, LineLevel::Warn).iter().any(|l| l.contains(old) && l.contains(TWIN)), "{new:?}: {:?}", dry.lines);
+        assert!(dry.lines.iter().all(|l| !l.text.contains(&format!("would delete the attachment {old}"))), "{new:?}: {:?}", dry.lines);
+        assert!(deletes(&w).is_empty(), "a dry run sends no DELETE");
+        let r = w.go();
+        // the control: the file whose link was taken out is deleted in the same push
+        assert_eq!((r.outcome.clone(), count(&r, "attachments sent"), count(&r, "attachments deleted")), (SinkOutcome::Done, 1, 1), "{new:?}: {r:?}");
+        let there = attached(&w);
+        assert!(there.iter().any(|n| n == old) && there.iter().any(|n| n == new) && !there.iter().any(|n| n == "gone.png"), "{new:?}: {there:?}");
+        assert!(deletes(&w).iter().all(|d| d.contains("gone.png")), "{new:?}: {:?}", deletes(&w));
+        assert!(lines(&r, LineLevel::Warn).iter().any(|l| l.contains(old) && l.contains(TWIN) && !l.contains(KEPT)), "{new:?}: {:?}", r.lines);
+        let now = w.state().pages["Docs.Note.WebHome"].clone();
+        assert!(now.attachments.contains_key(old) && now.attachments.contains_key(new), "{new:?}: {:?}", now.attachments);
+    }
+}

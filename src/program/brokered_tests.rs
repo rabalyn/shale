@@ -118,7 +118,15 @@ fn sec_103_an_endpoint_outside_its_folder_is_refused_with_the_path_in_the_reason
 }
 
 /// A folder name with what a URL, a shell and a profile folder of Windows may hold. Windows forbids `" : * ?` in names.
-const ODD_NAME: &str = if cfg!(windows) { "ü o'B %41&;~1#(x)" } else { "ü o'B %41&;~1#?:\"$" };
+///
+/// Without `ü` on Linux: a curl built with libidn2 (8.5.0 of Ubuntu 24.04) converts the whole `localhost/<path>` like a host name and refuses that letter (#2062).
+const ODD_NAME: &str = if cfg!(windows) {
+    "ü o'B %41&;~1#(x)"
+} else if cfg!(target_os = "linux") {
+    "o'B %41&;~1#?:\"$"
+} else {
+    "ü o'B %41&;~1#?:\"$"
+};
 
 /// Run `cmd`, a program told to use the proxy socket that `listener` holds, and give the first byte it sends: `None` when the program
 /// ended without ever connecting.

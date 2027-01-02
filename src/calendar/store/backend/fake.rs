@@ -43,6 +43,10 @@ pub(crate) struct Inner {
     pub fail_sync: Mutex<Option<String>>,
     /// The list of the account's calendars fails with this text.
     pub fail_collections: Mutex<Option<String>>,
+    /// A line the server adds to every event it is given; it answers with the version it made all the same.
+    pub adds_line: Mutex<Option<String>>,
+    /// The server answers a write without a version.
+    pub no_version: AtomicBool,
     /// While true, every sync and every list of calendars waits (a hang guard of 20 seconds ends the wait); `entered` counts the syncs that got in.
     held: (Mutex<bool>, Condvar),
     entered: AtomicUsize,
@@ -78,6 +82,19 @@ impl Inner {
 
     pub(crate) fn ids(&self) -> Vec<String> {
         self.state().items.keys().cloned().collect()
+    }
+
+    /// The text as the server keeps what it was given.
+    fn as_stored(&self, text: String) -> String {
+        match self.adds_line.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+            Some(line) if !text.contains(line.as_str()) => text.replace("END:VEVENT\r\n", &format!("{line}\r\nEND:VEVENT\r\n")),
+            _ => text,
+        }
+    }
+
+    /// The version in the answer of a write.
+    fn answered(&self, n: u64) -> Option<String> {
+        (!self.no_version.load(Ordering::SeqCst)).then(|| version_of(n))
     }
 
     /// The answer of the next `put` or `delete`, whatever it is asked.
@@ -164,6 +181,8 @@ pub(crate) fn link() -> Arc<FakeLink> {
         accounts: Mutex::new(Vec::new()),
         fail_sync: Mutex::new(None),
         fail_collections: Mutex::new(None),
+        adds_line: Mutex::new(None),
+        no_version: AtomicBool::new(false),
         held: (Mutex::new(false), Condvar::new()),
         entered: AtomicUsize::new(0),
     })))
@@ -234,6 +253,7 @@ impl AddonCall for Call {
                 let p: PutParams = serde_json::from_value(params).map_err(|e| e.to_string())?;
                 s.log.push(format!("put id={:?} expected={:?} before={}", p.id, p.expected_version, p.before.is_some()));
                 let Payload::Icalendar(text) = p.payload else { return Err("not an iCalendar text".into()) };
+                let text = self.0.as_stored(text);
                 let answer = match (s.force.take(), &p.id) {
                     (Some(forced), _) => forced,
                     (None, None) => {
@@ -241,7 +261,7 @@ impl AddonCall for Call {
                         let id = format!("new-{}.ics", s.next);
                         s.items.insert(id.clone(), (text, 1));
                         s.token += 1;
-                        WriteResult::Done { id, version: Some(version_of(1)) }
+                        WriteResult::Done { id, version: self.0.answered(1) }
                     }
                     (None, Some(id)) => match s.items.get(id).map(|(_, v)| *v) {
                         None => WriteResult::Conflict { kind: ConflictKind::Gone, current_version: None },
@@ -249,7 +269,7 @@ impl AddonCall for Call {
                         Some(v) => {
                             s.items.insert(id.clone(), (text, v + 1));
                             s.token += 1;
-                            WriteResult::Done { id: id.clone(), version: Some(version_of(v + 1)) }
+                            WriteResult::Done { id: id.clone(), version: self.0.answered(v + 1) }
                         }
                     },
                 };

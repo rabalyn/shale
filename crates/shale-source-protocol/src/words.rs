@@ -110,6 +110,13 @@ pub fn holds_all<W: AsRef<str>, T: AsRef<str>>(words: &[W], texts: &[T]) -> bool
     words.iter().all(|word| texts.iter().any(|text| matches(word.as_ref(), text.as_ref())))
 }
 
+/// Whether two file names are one name ignoring letter case and Unicode form (NFC, then lower case, as Shale compares the names of
+/// files); accents count (XWIKI-193).
+pub fn same_name(a: &str, b: &str) -> bool {
+    let key = |name: &str| name.nfc().collect::<String>().to_lowercase();
+    a == b || key(a) == key(b)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -209,5 +216,18 @@ mod tests {
         assert!(!matches("\u{301}", "abc"));
         assert!(!begins("\u{301}\u{308}", "abc"));
         assert!(matches("\u{301}", "e\u{301}"));
+    }
+
+    // spec: XWIKI-193
+    #[test]
+    fn xwiki_193_names_are_compared_ignoring_letter_case_and_unicode_form_but_not_accents() {
+        assert!(same_name("pic.png", "pic.png") && same_name("", ""));
+        assert!(same_name("pic.png", "Pic.PNG"));
+        // (é as one character and as e with a combining mark)
+        assert!(same_name("caf\u{e9}.png", "Cafe\u{301}.PNG"));
+        assert!(same_name("Stra\u{df}e.pdf", "STRA\u{1e9e}E.PDF"));
+        assert!(!same_name("Stra\u{df}e.pdf", "Strasse.pdf"));
+        assert!(!same_name("pic.png", "pig.png") && !same_name("pic.png", "pic.png.bak") && !same_name("pic.png", ""));
+        assert!(!same_name("resume.pdf", "r\u{e9}sum\u{e9}.pdf"));
     }
 }
