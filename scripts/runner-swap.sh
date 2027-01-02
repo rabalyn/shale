@@ -3,7 +3,8 @@
 # and a runner without memory is cut off without an error message. Run as root by the workflows, never on a computer of a
 # person: it does nothing outside GitHub Actions. Too little space on the disk or a failure leaves the job as it was.
 set -u
-if [ "${GITHUB_ACTIONS:-}" != true ]; then
+# `sudo` empties the environment, so the workflows pass "$GITHUB_ACTIONS" as the argument
+if [ "${1:-${GITHUB_ACTIONS:-}}" != true ]; then
   echo "runner-swap: only for a runner of GitHub Actions" >&2
   exit 2
 fi
