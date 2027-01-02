@@ -3,7 +3,7 @@
 # and an output folder; the helper runs the TeX programs from the folder `tex_bin` of the request and nothing else (EXT-277). The one capability
 # is `programs`: the TeX program folder and the TeX trees are in the helper's read set (EXT-267). It has no network, no vault and no credential.
 id = "latex"
-version = "0.10.0"
+version = "0.10.1"
 # the add-on is not installed by default (EXT-227); once it is installed it works without a visit to Settings
 default_enabled = true
 # the name the host shows

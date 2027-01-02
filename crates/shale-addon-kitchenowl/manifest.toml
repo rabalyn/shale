@@ -3,7 +3,7 @@
 # `http/request`, with the token that the host keeps in the keyring and adds for this account's server.
 id = "kitchenowl"
 name = "KitchenOwl"
-version = "0.10.0"
+version = "0.10.1"
 read_only = true
 # the languages of i18n/ (EXT-581)
 languages = ["en", "de"]
