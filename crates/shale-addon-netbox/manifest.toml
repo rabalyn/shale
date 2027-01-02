@@ -3,7 +3,7 @@
 # that the host keeps in the keyring and adds for this account's server (EXT-443).
 id = "netbox"
 name = "NetBox"
-version = "0.10.0-rc.3"
+version = "0.10.0"
 # The letter after `[[` (`[[n `); a default only, the setting `link_prefix` changes it (EXT-446).
 link_assist = "n"
 read_only = true

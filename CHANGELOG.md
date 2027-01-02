@@ -10,6 +10,8 @@ its section from this file.
 
 ## [Unreleased]
 
+## [0.10.0] - 2027-01-02
+
 ### Added
 
 - **The check for personal data knows your contacts and looks harder**: before a site is published or a push is made, Shale also looks for the full names and street addresses of the people in your address books and people notes, for French and Dutch phone numbers, for French, Spanish, Italian and Dutch addresses, and in text attachments and file names; the dialog says what the check does not look into (pictures, PDFs) and that it does not find everything. It works in the background with a progress and Cancel and skips notes that were clean and have not changed. `shale publish site` ends with the exit code 7 when something was found and `--personal-data-checked` is not given, and `--dry-run` lists the findings (SITE-099 to SITE-102, SYNC-102, #835).
@@ -1050,6 +1052,16 @@ its section from this file.
 - **Matrix: the state of this device and the list of devices agree on what "verified" means**: both say so only after you verified the device here, by comparing the pictures or with the recovery key.
 - **Text another program wrote into an open file can no longer be lost** (#1875): when you undid such a change and typed on, Shale saved over it and it was nowhere. Before Shale saves over a version it did not write, it now keeps it in the file history, or in the trash as `Name (from another program)`.
 - **Keys act only in the pane that has the focus** (#1859, #1861): with panes side by side, the keys of mail, of a mail or post being written, of a drawing and of calendar and waiting-value undo no longer act from a view you are not working in.
+- **The deletion of a chat message is finished only when the vault's own `.git` folder is clean of it too** (#1939): in a vault with its own git repository, git could keep a copy of a chat note that no commit names. It was never uploaded. Shale now removes it when nothing in the repository uses it, and otherwise names it in the report of deleted messages.
+- A formula, citation, reference or label inserted from a dialog now lands where the dialog was opened, even when the note was saved or changed meanwhile; when that place is not certain, nothing is written and the dialog says why (#1969).
+- A table cell being edited is never written into another cell: when a sync, another program or another tab changed the note meanwhile, the editing goes on in the same table if it is surely unchanged, and else ends with a message that names text not written yet (#1980).
+- Ticking a task in the preview of a link ticks that task. Before, when the link pointed to a heading, or after the note had changed, a character elsewhere in the note could be changed instead. If the task can no longer be found for certain, nothing is changed and a message says so (#1986).
+- A tick from the task list, or with the key for the task under the pointer, never lands on another place of the note (#1986).
+- A template or a dropped file is inserted only where it was meant to go, also when the note is saved or changed by a sync at that very moment (#1986).
+- Vim-style editing: Ctrl+Z after going to another note in the same tab, or after a sync changed the note, no longer puts older text or the text of the other note into it (#1987). Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z now go through the note's own history there, as `u` and Ctrl+R do: in insert mode Ctrl+Z takes back what was typed since insert mode began.
+- Properties card: a field that had the keyboard while a sync changed the property no longer writes the old value back when it is left. Text typed meanwhile stays in the field, with a line that says what the note has now; leaving the field once more writes it, Escape drops it (#1989).
+- Ctrl+Z in the title field of a note, in a mail being written and in the capture window no longer brings back the name or the text of the one before (#1990).
+- An exported Word file no longer holds paths of your computer: the hidden document properties that named files in a temporary folder are gone, and a diagram or a picture from the web is described by its file name only (#1982).
 
 ### Security
 
@@ -3937,7 +3949,8 @@ First public version (published before releases were tagged).
 - Ctrl+Shift+F always focuses the search box and selects the previous search.
 - File names with `#` work in links.
 
-[Unreleased]: https://github.com/rabalyn/shale/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/rabalyn/shale/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/rabalyn/shale/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/rabalyn/shale/compare/v0.8.2...v0.9.0
 [0.8.2]: https://github.com/rabalyn/shale/compare/v0.8.1...v0.8.2
 [0.8.1]: https://github.com/rabalyn/shale/compare/v0.8.0...v0.8.1
