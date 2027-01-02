@@ -589,7 +589,7 @@ fn cal_063_a_dialog_that_was_open_while_the_calendar_was_loaded_again_does_not_w
         let err = wait(&store.save_event(&src.id, edited.clone(), Some((src.id.clone(), begun.clone())), None).unwrap()).unwrap_err();
         assert!(err.contains(CHANGED_IN_FILE), "{case}: {err}");
         assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}");
-        let err = store.save_event(&work.id, edited, Some((src.id.clone(), begun)), None).err().expect(case);
+        let err = store.save_event(&work.id, edited, Some((src.id.clone(), begun)), None).expect_err(case);
         assert!(err.contains(CHANGED_IN_FILE), "{case}: {err}");
         assert_eq!(std::fs::read(&file).unwrap(), theirs, "{case}");
         assert!(!work_file.exists(), "{case}: nothing was written to the other calendar");
