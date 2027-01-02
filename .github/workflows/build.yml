@@ -398,7 +398,7 @@ jobs:
       contents: read
     uses: ./.github/workflows/tests.yml
     with:
-      runner: ubuntu-22.04
+      runner: ubuntu-24.04
       shards: '[1, 2, 3]'
       total: 3
       cache: false

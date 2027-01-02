@@ -329,7 +329,7 @@ fn build_039_main_check_tests_every_system_on_pushes_of_main() {
     assert!(!code.contains("cargo clippy") && !code.contains("cargo fmt"), "land.sh runs these");
     let build = workflow();
     // both call the same tests.yml (BUILD-081): the check keeps a cache, the release none
-    for (name, runner, total) in [("linux", "ubuntu-22.04", 3), ("linux-arm64", "ubuntu-24.04-arm", 3), ("macos", "macos-latest", 3), ("windows", "windows-latest", 4)] {
+    for (name, runner, total) in [("linux", "ubuntu-24.04", 3), ("linux-arm64", "ubuntu-24.04-arm", 3), ("macos", "macos-latest", 3), ("windows", "windows-latest", 4)] {
         let shards = (1..=total).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
         let call = |cache: bool| format!("    permissions:\n      contents: read\n    uses: ./.github/workflows/tests.yml\n    with:\n      runner: {runner}\n      shards: '[{shards}]'\n      total: {total}\n      cache: {cache}\n");
         assert!(job(&mc, name).contains(&call(true)), "{name}: main-check.yml calls tests.yml");
@@ -357,6 +357,10 @@ fn build_081_the_tests_run_from_one_archive_in_parts_and_report_every_failure() 
     assert!(!archive.contains(" -p ") && !archive.contains("--package") && !archive.contains("-E "), "nothing is filtered out");
     assert!(archive.contains("cargo test --release --locked --doc --no-fail-fast"), "doctests");
     assert!(archive.find("name: Keep the tests").unwrap() < archive.find("name: Doctests").unwrap(), "a failed doctest does not stop the other tests");
+    // Break: take the step out: on Ubuntu 24.04 no program starts in the sandbox
+    let (allow, tests) = (run.find("run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0"), run.find("cargo nextest run"));
+    assert!(allow.expect("user namespaces are allowed") < tests.expect("the tests run"), "before the tests");
+    assert!(run.contains("libxkbcommon-x11-0 xvfb"), "the tests of a window under X11");
     assert!(run.contains("needs: archive") && run.contains("!cancelled() && needs.archive.outputs.archived == 'true'"));
     assert!(run.contains("fail-fast: false") && run.contains("--no-fail-fast") && run.contains("--profile github"));
     assert!(run.contains("--archive-file tests.tar.zst --extract-to \"$GITHUB_WORKSPACE\""), "the paths compiled into the tests exist on the runner");

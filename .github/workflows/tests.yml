@@ -143,8 +143,14 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y pkg-config libasound2-dev libwayland-dev libxkbcommon-dev libx11-dev \
-            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev curl git-lfs ffmpeg gnupg jq zip unzip
+            libxcursor-dev libxrandr-dev libxi-dev libgl1-mesa-dev libegl1-mesa-dev libxkbcommon-x11-0 xvfb curl git-lfs ffmpeg gnupg jq zip unzip
           echo "SHALE_REQUIRE_TOOLS=1" >> "$GITHUB_ENV"
+
+      # BUILD-081: Ubuntu 24.04 takes the rights of a user namespace away from programs without an AppArmor profile, and Shale's
+      # sandbox starts nothing then
+      - name: Allow user namespaces (Linux)
+        if: runner.os == 'Linux'
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 
       # some tests ask cargo about the workspace (`cargo metadata`, `cargo tree`)
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
